@@ -43,7 +43,7 @@ import dev.arrhub.ui.rememberLoader
 
 /** Search to add: voice first (big mic button), or type with the on-screen keyboard. */
 @Composable
-fun TvSearch(clients: Map<ArrService, ArrClient>, onOpen: (ArrClient, MediaItem) -> Unit) {
+fun TvSearch(clients: Map<ArrService, ArrClient>, takeFocus: Boolean = true, onOpen: (ArrClient, MediaItem) -> Unit) {
     var serviceName by rememberSaveable { mutableStateOf(clients.keys.first().name) }
     val service = ArrService.valueOf(serviceName).takeIf { it in clients } ?: clients.keys.first()
     val client = clients.getValue(service)
@@ -104,5 +104,6 @@ fun TvSearch(clients: Map<ArrService, ArrClient>, onOpen: (ArrClient, MediaItem)
             }
         }
     }
-    LaunchedEffect(Unit) { runCatching { micFocus.requestFocus() } }
+    // Only when opened by the remote's search button or coming back from a title, not while browsing the menu.
+    LaunchedEffect(Unit) { if (takeFocus) runCatching { micFocus.requestFocus() } }
 }

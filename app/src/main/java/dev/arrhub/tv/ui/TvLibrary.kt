@@ -76,6 +76,7 @@ fun TvLibrary(
     loader: Loader<List<MediaItem>>,
     matches: JellyfinMatches?,
     place: LibraryPlace,
+    takeFocus: Boolean = true,
     onOpen: (MediaItem) -> Unit,
 ) {
     LoadContent(loader) { all ->
@@ -132,8 +133,9 @@ fun TvLibrary(
                     }
                 }
                 }
-                // Put the remote back on the poster you opened (or the first one on a fresh visit).
-                LaunchedEffect(Unit) { delay(80); runCatching { restore.requestFocus() } }
+                // Put the remote back on the poster you opened (or the first one when the app starts).
+                // Not when you just moved onto this page in the side menu: focus stays in the menu until you press Right.
+                LaunchedEffect(Unit) { if (takeFocus) { delay(80); runCatching { restore.requestFocus() } } }
             }
         }
     }
