@@ -112,6 +112,8 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     var section by rememberSaveable { mutableStateOf(home) }
     if (section !in sections) section = home
     var open by remember { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
+    // The library takes focus at start-up and when you come back from a title, never while you browse the menu.
+    var libraryFocus by remember { mutableStateOf(true) }
     var overlay by rememberSaveable { mutableStateOf(TvOverlay.NONE) }
     val matches = rememberJellyfinMatches()
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
@@ -126,7 +128,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
 
     // Remote search button / "search Plundarr for …" lands on Search.
     val pending by PendingSearch.request.collectAsState()
-    LaunchedEffect(pending) { if (pending != null) { open = null; overlay = TvOverlay.NONE; section = TvSection.SEARCH } }
+    LaunchedEffect(pending) { if (pending != null) { open = null; overlay = TvOverlay.NONE; libraryFocus = true; section = TvSection.SEARCH } }
 
     // Settings sub-screens reuse the phone ones.
     when (overlay) {
@@ -167,12 +169,12 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     BackHandler(enabled = section != home) { section = home }
 
     Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        SideMenu(sections, section) { section = it }
+        SideMenu(sections, section) { libraryFocus = false; section = it }
         Box(Modifier.weight(1f).fillMaxHeight()) {
             when (section) {
-                TvSection.MOVIES -> if (radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace) { open = radarr to it }
-                TvSection.SHOWS -> if (sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace) { open = sonarr to it }
-                TvSection.SEARCH -> TvSearch(clients) { c, item -> open = c to item }
+                TvSection.MOVIES -> if (radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus) { libraryFocus = true; open = radarr to it }
+                TvSection.SHOWS -> if (sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus) { libraryFocus = true; open = sonarr to it }
+                TvSection.SEARCH -> TvSearch(clients, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
                 TvSection.QUEUE -> PerServer(clients) { QueueScreen(it) }
                 TvSection.CALENDAR -> PerServer(clients) { CalendarScreen(it) }
                 TvSection.SETTINGS -> SettingsScreen(

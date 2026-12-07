@@ -30,8 +30,9 @@ object DeviceProfile {
         val video = buildList {
             add("h264")
             if (has("video/hevc")) add("hevc")
-            if (has("video/x-vnd.on2.vp9")) add("vp9")
-            if (has("video/av01")) add("av1")
+            // VP9 and AV1 only with a hardware decoder: the software ones drop frames on TV sticks.
+            if (hasHardware("video/x-vnd.on2.vp9")) add("vp9")
+            if (hasHardware("video/av01")) add("av1")
             if (has("video/x-vnd.on2.vp8")) add("vp8")
             if (has("video/mp4v-es")) add("mpeg4")
         }.joinToString(",")
@@ -72,11 +73,17 @@ object DeviceProfile {
         }
     }
 
+    private fun isHardware(info: MediaCodecInfo): Boolean =
+        if (Build.VERSION.SDK_INT >= 29) info.isHardwareAccelerated
+        else info.name.lowercase().let { !it.startsWith("omx.google.") && !it.startsWith("c2.android.") }
+
+    private fun hasHardware(mime: String) = decoderFor(mime)?.let(::isHardware) == true
+
     /** Best decoder for a type: hardware first, since software decoders stutter on TV sticks. */
     private fun decoderFor(mime: String): MediaCodecInfo? = runCatching {
         val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
             .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
-        all.firstOrNull { Build.VERSION.SDK_INT < 29 || it.isHardwareAccelerated } ?: all.firstOrNull()
+        all.firstOrNull { isHardware(it) } ?: all.firstOrNull()
     }.getOrNull()
 
     private fun profiles(info: MediaCodecInfo, mime: String): Set<Int> =
@@ -123,7 +130,7 @@ object DeviceProfile {
             })
         }
         for ((codec, mime) in listOf("vp9" to "video/x-vnd.on2.vp9", "av1" to "video/av01")) {
-            if (!has(mime)) continue
+            if (!hasHardware(mime)) continue
             val info = decoderFor(mime)
             add(buildJsonObject {
                 put("Type", "Video"); put("Codec", codec)
