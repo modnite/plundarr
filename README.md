@@ -1,28 +1,51 @@
-# Plundarr
+<p align="center">
+  <img src="docs/icon.png" width="128" alt="Plundarr icon">
+</p>
 
-One Android app for your self-hosted Radarr, Sonarr and Jellyfin. Browse and add movies and shows, watch the download queue, and play what's ready, all in one place and signed in until you log out.
+<h1 align="center">Plundarr</h1>
 
-**Plundarr is a client, not a server.** It doesn't download, store or stream anything by itself. You need your own Radarr and/or Sonarr already running and reachable from your phone or TV. Jellyfin is optional and adds playback. Plundarr just puts them all behind one app so managing your media is simpler.
+<p align="center">
+  One Android app for your own Radarr, Sonarr and Jellyfin.<br>
+  Phone, tablet and Android TV.
+</p>
 
-Works on phones, tablets and Android TV / Google TV (including 32-bit ARM devices such as Chromecast with Google TV).
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
+</p>
 
-## What you need
-- Radarr (v3–v5) and/or Sonarr (v3–v4), with each server's address or IP, port and API key.
-- Optional: a Jellyfin server and account, for playing your library and Chromecast.
+<p align="center">
+  <img src="docs/screenshots/movies.jpg" width="19%" alt="Movie library">
+  <img src="docs/screenshots/shows.jpg" width="19%" alt="TV library">
+  <img src="docs/screenshots/details.jpg" width="19%" alt="Movie details">
+  <img src="docs/screenshots/add.jpg" width="19%" alt="Adding a movie">
+  <img src="docs/screenshots/calendar.jpg" width="19%" alt="Calendar">
+</p>
 
-## Features
-- **Sign in once.** Enter each server's address or IP, port, HTTPS on/off, API key and optional URL base. The connection is tested, then stored encrypted with an Android Keystore key until you tap Log out.
-- **Radarr ⇄ Sonarr switcher.** If only one is set up, only that one shows.
-- **Library** with posters, search, filters, details, cast, collections and multi-select delete.
-- **Add** movies and shows: pick quality profile and root folder, optionally start searching right away. Voice search from the TV remote.
-- **Queue** with live progress, remove / blocklist, and manual import.
-- **Calendar** of upcoming releases and episode airings.
-- **Notifications** for grabs, finished and failed downloads, items needing attention, servers going offline, and what releases today.
-- **Jellyfin (optional):** Play and Resume from your library, watched progress, a remote for other Jellyfin players, and Chromecast.
-- **Backup and restore** of server settings to a passphrase-encrypted file.
-- Light, dark and AMOLED themes with accent colours.
+If you run Radarr and Sonarr at home, you probably have a browser tab for each and another app for Jellyfin. Plundarr puts all of that in one app. Flip between movies and shows at the top, add something new, see what's downloading, and press play when it's ready.
 
-Talks straight to your own servers (`{server}/api/v3/...` with the `X-Api-Key` header for Radarr and Sonarr). No analytics, no Plundarr account, no cloud service in between.
+## Before you install
+
+Plundarr is a client. It doesn't download, store or stream anything on its own, and there's no Plundarr server or account. You need:
+
+- Radarr (v3 to v5) and/or Sonarr (v3 to v4) running somewhere your phone can reach, plus each one's address, port and API key. The key is under Settings > General in each app.
+- Jellyfin, if you want to watch from inside Plundarr. It's optional.
+
+## What it does
+
+- **Stays signed in.** Enter each server once. Plundarr tests the connection, then keeps the details encrypted on the device until you log out.
+- **Movies and shows side by side.** A switch at the top moves between Radarr and Sonarr. If you only use one, you only see one.
+- **Library.** Search, filter by unwatched, missing or on disk, and open any title for details, cast and collections. Long-press to select and delete several at once.
+- **Add.** Search for a movie or show, pick a quality profile and folder, and start the search right away if you like. On Android TV you can search by voice from the remote.
+- **Queue.** Live progress for everything downloading, with remove, blocklist and manual import when something gets stuck.
+- **Calendar.** Two weeks of upcoming movie releases and episode airings.
+- **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and servers going offline. Each kind can be turned off.
+- **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast.
+- **Backup.** Save your server settings to a passphrase-protected file and restore them on a new phone.
+- **Themes.** Light, dark or pure black, with a choice of accent colours.
+
+Plundarr only talks to your own servers, plus public lookups for cast details. No analytics and no tracking.
 
 ## Build
 Requires JDK 17 and the Android SDK (API 35).
@@ -37,11 +60,11 @@ Or open the folder in Android Studio (Ladybug or newer).
 Stack: Kotlin, Jetpack Compose (Material 3), OkHttp, kotlinx.serialization, DataStore, WorkManager, Media3, Coil. minSdk 26, targetSdk 35.
 
 ## Security notes
-- Plain HTTP is allowed because many home servers have no HTTPS; the setup screen warns when it is off. Self-signed HTTPS certificates are not trusted.
-- Android auto backup is disabled so API keys never leave the device except through an explicit, encrypted backup.
+- Plain HTTP is allowed because a lot of home servers don't have HTTPS. The setup screen warns you when it's off. Self-signed HTTPS certificates aren't trusted.
+- Android's automatic cloud backup is off, so your API keys only leave the device if you make a backup file yourself.
 
 ## Not affiliated
-Plundarr is an independent client. It is not affiliated with or endorsed by the Radarr, Sonarr or Jellyfin projects.
+Plundarr is an independent project and isn't affiliated with or endorsed by the Radarr, Sonarr or Jellyfin projects.
 
 ## License
 [MIT](LICENSE)
