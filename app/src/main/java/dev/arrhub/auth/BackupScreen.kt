@@ -1,5 +1,7 @@
 package dev.arrhub.auth
 
+import dev.arrhub.tv.tvTextInput
+import dev.arrhub.tv.isTv
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
@@ -35,10 +37,11 @@ import dev.arrhub.AppGraph
 fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val saved by store.configs.collectAsState(initial = emptyMap())
+    val saved by store.allConfigs.collectAsState(initial = emptyMap())
 
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     var includeJellyfin by remember { mutableStateOf(true) }
+    var includeSettings by remember { mutableStateOf(true) }
     var selected by remember { mutableStateOf(setOf<ArrService>()) }
     LaunchedEffect(saved.keys) { selected = saved.keys }         // default: everything
     var includeKeys by remember { mutableStateOf(true) }
@@ -56,7 +59,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
     }
     val passOk = !protect || (pass.length >= BackupCodec.MIN_PASSPHRASE && pass == confirm)
     val jellyfinChosen = jellyfin != null && includeJellyfin
-    val canBackup = !busy && (selected.isNotEmpty() || jellyfinChosen) && passOk
+    val canBackup = !busy && (selected.isNotEmpty() || jellyfinChosen || includeSettings) && passOk
 
     val createFile = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -67,18 +70,19 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
                     .map { if (includeKeys) it else it.copy(apiKey = "") }
                 // Jellyfin holds an API key or sign-in token, never a password.
                 val jf = jellyfin?.takeIf { includeJellyfin }?.let { if (includeKeys) it else it.copy(token = "") }
-                val bytes = withContext(Dispatchers.Default) { BackupCodec.encode(chosen, if (protect) pass.toCharArray() else null, jf) }
+                val settings = if (includeSettings) AppSettings.snapshot(context) else null
+                val bytes = withContext(Dispatchers.Default) { BackupCodec.encode(chosen, if (protect) pass.toCharArray() else null, jf, settings) }
                 withContext(Dispatchers.IO) {
                     context.contentResolver.openOutputStream(uri, "wt")!!.use { it.write(bytes) }
                 }
-                "Backed up ${(chosen.map { it.service.displayName } + listOfNotNull(jf?.let { "Jellyfin" })).joinToString(" and ")}."
+                "Backed up ${(chosen.map { it.service.displayName } + listOfNotNull(jf?.let { "Jellyfin" }, settings?.let { "app settings" })).joinToString(", ")}."
             }.getOrElse { "Backup failed: ${it.message}" }
             busy = false
         }
     }
 
     Scaffold(topBar = {
-        TopAppBar(title = { Text("Back up servers") }, navigationIcon = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Back") } })
+        TopAppBar(title = { Text("Back up") }, navigationIcon = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Back") } })
     }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
@@ -104,10 +108,19 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = includeJellyfin, onCheckedChange = { includeJellyfin = it })
                     Column {
-                        Text("Jellyfin remote")
+                        Text("Jellyfin")
                         Text(jf.baseUrl, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = includeSettings, onCheckedChange = { includeSettings = it })
+                Column {
+                    Text("App settings")
+                    Text("Theme, accent colour, library layout and notification choices",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -133,7 +146,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(checked = protect, onCheckedChange = { protect = it })
+                dev.arrhub.ui.AppSwitch(checked = protect, onCheckedChange = { protect = it })
             }
             if (!protect && includeKeys) {
                 Row(verticalAlignment = Alignment.Top) {
@@ -148,19 +161,19 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
                     )
                 }
             }
-            if (protect) OutlinedTextField(
+            if (protect) run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                 value = pass, onValueChange = { pass = it }, label = { Text("Passphrase") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
-            if (protect) OutlinedTextField(
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
+                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+            ) }
+            if (protect) run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                 value = confirm, onValueChange = { confirm = it }, label = { Text("Confirm passphrase") },
                 singleLine = true, visualTransformation = PasswordVisualTransformation(),
                 isError = passError != null, supportingText = { passError?.let { Text(it) } },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                modifier = Modifier.fillMaxWidth(),
-            )
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
+                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+            ) }
             Button(
                 onClick = { createFile.launch("plundarr-backup-${LocalDate.now()}.json") },
                 enabled = canBackup, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel(if (busy) "Saving…" else "Save backup") }
@@ -176,19 +189,21 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
 @Composable
 fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val restored: (BackupContents) -> Unit = { contents ->
+        contents.settings?.let { AppSettings.apply(context, it) }
+        onRestored(contents)
+    }
     val scope = rememberCoroutineScope()
     var fileBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pass by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
 
-    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    // Reads the chosen file (from the picker, or from the app's own folder on a TV) and restores it.
+    fun restoreFrom(read: () -> ByteArray) {
         scope.launch {
             fileBytes = runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)!!.use { it.readBytes() }
-                }.also { require(it.size < 1_000_000) }
+                withContext(Dispatchers.IO) { read() }.also { require(it.size < 1_000_000) }
             }.getOrNull()
             val bytes = fileBytes
             if (bytes == null) { error = "Couldn't read that file."; return@launch }
@@ -198,14 +213,37 @@ fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modi
                     if (!needsPass) {
                         fileBytes = null
                         runCatching { BackupCodec.decode(bytes, null) }
-                            .onSuccess(onRestored).onFailure { error = it.message }
+                            .onSuccess(restored).onFailure { error = it.message }
                     }
                 }
                 .onFailure { fileBytes = null; error = it.message }
         }
     }
 
-    OutlinedButton(onClick = { error = null; openFile.launch(arrayOf("application/json", "application/octet-stream", "*/*")) },
+    val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        restoreFrom { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
+    }
+
+    // TVs such as Chromecast with Google TV often have no file picker. A backup copied from a PC into
+    // Android/data/<app>/files/ is read directly instead (no storage permission needed).
+    fun newestLocalBackup(): java.io.File? =
+        context.getExternalFilesDir(null)?.listFiles { f -> f.isFile && f.name.endsWith(".json") && "backup" in f.name }
+            ?.maxByOrNull { it.lastModified() }
+
+    fun startRestore() {
+        error = null
+        val local = newestLocalBackup()
+        if (local != null && context.isTv()) { restoreFrom { local.readBytes() }; return }
+        try {
+            openFile.launch(arrayOf("application/json", "application/octet-stream", "*/*"))
+        } catch (_: android.content.ActivityNotFoundException) {
+            if (local != null) restoreFrom { local.readBytes() }
+            else error = "No file picker on this device. Copy the backup into Android/data/${context.packageName}/files/ and try again."
+        }
+    }
+
+    OutlinedButton(onClick = { startRestore() },
         modifier = modifier, contentPadding = ButtonPadding) { ButtonLabel("Restore from backup") }
     if (fileBytes == null && error != null) {
         Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -216,19 +254,19 @@ fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modi
             onDismissRequest = { if (!busy) { fileBytes = null; pass = ""; error = null } },
             title = { Text("Enter backup passphrase") },
             text = {
-                OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = pass, onValueChange = { pass = it; error = null }, label = { Text("Passphrase") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     isError = error != null, supportingText = { error?.let { Text(it) } },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                )
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)), modifier = Modifier.tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
             },
             confirmButton = {
                 TextButton(enabled = !busy && pass.isNotEmpty(), onClick = {
                     busy = true
                     scope.launch {
                         runCatching { withContext(Dispatchers.Default) { BackupCodec.decode(bytes, pass.toCharArray()) } }
-                            .onSuccess { onRestored(it); fileBytes = null; pass = "" }
+                            .onSuccess { restored(it); fileBytes = null; pass = "" }
                             .onFailure { error = it.message ?: "Couldn't restore." }
                         busy = false
                     }

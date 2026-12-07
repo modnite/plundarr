@@ -2,9 +2,18 @@ package dev.arrhub.auth
 
 import kotlinx.serialization.Serializable
 
-enum class ArrService(val displayName: String, val defaultPort: Int) {
+enum class ArrService(val displayName: String, val defaultPort: Int, val apiVersion: String = "v3") {
     RADARR("Radarr", 7878),
     SONARR("Sonarr", 8989),
+    /** Optional indexer manager. It has no library, so it never appears in the Radarr/Sonarr switcher. */
+    PROWLARR("Prowlarr", 9696, "v1");
+
+    /** Radarr and Sonarr hold a media library; Prowlarr does not. */
+    val isLibrary: Boolean get() = this != PROWLARR
+
+    companion object {
+        val library: List<ArrService> get() = entries.filter { it.isLibrary }
+    }
 }
 
 /**

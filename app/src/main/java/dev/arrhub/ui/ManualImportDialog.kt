@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import dev.arrhub.tv.tvTextInput
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -223,6 +224,7 @@ private fun CandidateCard(service: ArrService, f: ImportCandidate, checked: Bool
                     ArrService.SONARR -> f.seriesTitle?.let { s ->
                         if (f.episodes.isEmpty()) "$s · no episode" else "$s · " + f.episodes.joinToString(", ") { "S%02dE%02d".format(it.season, it.number) }
                     }
+                    ArrService.PROWLARR -> null
                 }
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Icon(
@@ -257,7 +259,7 @@ private fun MatchPicker(client: ArrClient, current: ImportCandidate, onDismiss: 
         title = { Text(if (client.service == ArrService.RADARR) "Which movie?" else "Which series?") },
         text = {
             Column {
-                OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Filter") }, modifier = Modifier.fillMaxWidth())
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Filter") }, modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), keyboardOptions = dev.arrhub.tv.tvKeyboard(), interactionSource = tvSrc) }
                 Box(Modifier.heightIn(max = 380.dp)) {
                     LoadContent(library) { all ->
                         val shown = all.filter { query.isBlank() || it.title.contains(query, true) }.take(200)

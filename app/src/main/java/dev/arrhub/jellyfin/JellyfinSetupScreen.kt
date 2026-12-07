@@ -1,5 +1,6 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.tv.tvTextInput
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
@@ -80,9 +81,10 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
 
     val portNum = port.toIntOrNull()?.takeIf { it in 1..65535 }
     val secretOk = if (mode == JellyfinAuth.API_KEY) apiKey.isNotBlank() else username.isNotBlank()
-    // Re-using a saved user token is allowed when the password is left empty and the address didn't change.
+    // A saved user token is re-used when the password is left empty and the user is the same, even if the
+    // address changed (it's checked against the new address before saving).
     val reuseToken = mode == JellyfinAuth.USER && password.isEmpty() && existing?.let {
-        it.isReady && it.auth == JellyfinAuth.USER && it.host == host && it.userName == username
+        it.isReady && it.auth == JellyfinAuth.USER && it.userName == username.trim()
     } == true
     val canSave = !busy && host.isNotBlank() && portNum != null && secretOk &&
         (mode == JellyfinAuth.API_KEY || password.isNotEmpty() || reuseToken)
@@ -95,7 +97,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     host = host.trim(), port = portNum!!, useHttps = https, urlBase = urlBase.trim(),
                     deviceId = existing?.deviceId ?: JellyfinConfig.newDeviceId(),
                 )
-                val config = when {
+                suspend fun attempt(base: JellyfinConfig): JellyfinConfig = when {
                     mode == JellyfinAuth.API_KEY -> JellyfinClient.testApiKey(base.copy(token = apiKey.trim())).let { tested ->
                         // Playback needs a user. Keep the earlier choice, or pick the only user automatically.
                         val keep = existing?.takeIf { it.auth == JellyfinAuth.API_KEY && it.userId != null }
@@ -105,9 +107,33 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                             playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate,
                         )
                     }
-                    reuseToken -> existing!!.copy(port = base.port, useHttps = https, urlBase = base.urlBase)
+                    reuseToken -> try {
+                        JellyfinClient.checkToken(
+                            existing!!.copy(host = base.host, port = base.port, useHttps = base.useHttps, urlBase = base.urlBase)
+                        )
+                    } catch (e: JellyfinException) {
+                        if (e.code == 401) throw JellyfinException("Sign in again: enter your password.", 401, e) else throw e
+                    }
                     else -> JellyfinClient.signIn(base, username.trim(), password)
                         .copy(playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate)
+                }
+                val config = try {
+                    attempt(base)
+                } catch (e: JellyfinException) {
+                    // Domains behind Cloudflare (and many reverse proxies) only answer on 443/80, so a custom
+                    // port like 8096 just times out. Try HTTPS on 443 once before giving up.
+                    val unreachable = e.cause is java.net.SocketTimeoutException || e.cause is java.net.ConnectException
+                    val isDomain = base.host.any(Char::isLetter) && !base.host.contains(':')
+                    if (!unreachable || !isDomain || base.port == 443 || base.port == 80) throw e
+                    android.util.Log.w(LOG_TAG, "port ${base.port} unreachable on a domain; retrying HTTPS on 443")
+                    val retried = runCatching { attempt(base.copy(useHttps = true, port = 443)) }.getOrNull()
+                        ?: throw JellyfinException(
+                            (e.message ?: "Couldn't connect.") + " If this address goes through Cloudflare or a reverse proxy, " +
+                                "only ports 443 and 80 work: turn on HTTPS and use port 443, or use the server's LAN IP.",
+                            e.code, e,
+                        )
+                    https = true; port = "443"
+                    retried
                 }
                 // Switching away from a user sign-in: end the old session on the server.
                 existing?.takeIf { it.isReady && it.token != config.token }?.let { JellyfinClient(it).signOut() }
@@ -117,6 +143,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                android.util.Log.w(LOG_TAG, "${if (mode == JellyfinAuth.API_KEY) "API key test" else "sign-in"} failed: ${e.javaClass.simpleName}: ${e.message}")
                 error = e.message ?: "Couldn't connect to Jellyfin."
             } finally {
                 busy = false
@@ -136,41 +163,31 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         ) {
             Text(
                 "Optional. Connect Jellyfin to watch your Radarr and Sonarr library right in Plundarr, and to " +
-                    "control any Jellyfin player (pause, skip, seek, volume) from your phone. Everything else works the same without it.",
+                    "control any Jellyfin player (pause, skip, seek, volume). Everything else works the same without it.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (existing?.isReady == true) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Connected to ${existing?.serverName ?: existing?.baseUrl}" +
-                            (existing?.userName?.let { " as $it" } ?: " with an API key"),
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-            }
+            existing?.takeIf { it.isReady }?.let { saved -> LiveStatus(saved) }
 
-            OutlinedTextField(
+            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                 value = host, onValueChange = ::onHost,
                 label = { Text("Public address or IP") },
                 placeholder = { Text("jf.example.com or 203.0.113.5") },
                 supportingText = { Text("No http:// needed. You can also paste a full URL.") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxWidth(),
-            )
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)),
+                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+            ) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = port, onValueChange = { port = it.filter(Char::isDigit).take(5); portEdited = true },
                     label = { Text("Port") }, isError = port.isNotEmpty() && portNum == null, singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                    modifier = Modifier.weight(1f),
-                )
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)),
+                    modifier = Modifier.weight(1f).tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                     Text("HTTPS", Modifier.weight(1f))
-                    Switch(checked = https, onCheckedChange = {
+                    dev.arrhub.ui.AppSwitch(checked = https, onCheckedChange = {
                         https = it
                         if (!portEdited) port = if (it) "8920" else "8096"
                     })
@@ -186,14 +203,14 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     )
                 }
             }
-            OutlinedTextField(
+            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                 value = urlBase, onValueChange = { urlBase = it.trim() },
                 label = { Text("URL base (optional)") }, placeholder = { Text("/jellyfin") },
                 supportingText = { Text("Only if Jellyfin runs under a path behind a reverse proxy") },
                 singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                modifier = Modifier.fillMaxWidth(),
-            )
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)),
+                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+            ) }
 
             Text("Sign in with", style = MaterialTheme.typography.titleSmall)
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -212,21 +229,21 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 }
             }
             if (mode == JellyfinAuth.API_KEY) {
-                OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = apiKey, onValueChange = { apiKey = it.trim() }, label = { Text("API key") },
                     supportingText = { Text("Jellyfin > Dashboard > API Keys > +. Can control every player on the server.") },
                     singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
             } else {
-                OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = username, onValueChange = { username = it }, label = { Text("Username") },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = password, onValueChange = { password = it }, label = { Text("Password") },
                     supportingText = {
                         Text(
@@ -235,9 +252,9 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                         )
                     },
                     singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
             }
 
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
@@ -268,7 +285,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove Jellyfin?") },
-            text = { Text("The remote is hidden and Jellyfin's address and sign-in are deleted from this phone. Radarr and Sonarr stay signed in.") },
+            text = { Text("Play buttons and the remote go away, and Jellyfin's address and sign-in are deleted from this device. Radarr and Sonarr stay signed in.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false
@@ -302,7 +319,7 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = config.playbackEnabled, onCheckedChange = { onChange(config.copy(playbackEnabled = it)) })
+            dev.arrhub.ui.AppSwitch(checked = config.playbackEnabled, onCheckedChange = { onChange(config.copy(playbackEnabled = it)) })
         }
         if (!config.playbackEnabled) return@Column
 
@@ -336,7 +353,7 @@ private fun <T> Picker(label: String, value: String, options: List<Pair<T, Strin
             value = value, onValueChange = {}, readOnly = true, label = { Text(label) }, isError = isError,
             supportingText = help?.let { { Text(it) } },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
-            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable), keyboardOptions = dev.arrhub.tv.tvKeyboard()
         )
         ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             if (options.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {}, enabled = false)
@@ -344,5 +361,45 @@ private fun <T> Picker(label: String, value: String, options: List<Pair<T, Strin
                 DropdownMenuItem(text = { Text(text) }, onClick = { open = false; onPick(v) })
             }
         }
+    }
+}
+
+private sealed interface LinkState {
+    data object Checking : LinkState
+    data class Ok(val serverName: String?) : LinkState
+    data class Failed(val reason: String) : LinkState
+}
+
+/** Checks the saved connection each time the screen opens, instead of trusting that it worked once. */
+@Composable
+private fun LiveStatus(saved: JellyfinConfig) {
+    val state by produceState<LinkState>(LinkState.Checking, saved) {
+        value = LinkState.Checking
+        value = try {
+            LinkState.Ok(JellyfinClient.checkToken(saved).serverName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(LOG_TAG, "saved connection check failed: ${e.javaClass.simpleName}: ${e.message}")
+            LinkState.Failed(e.message ?: "Couldn't reach Jellyfin.")
+        }
+    }
+    val who = saved.userName?.let { " as $it" } ?: " with an API key"
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        when (val s = state) {
+            LinkState.Checking -> CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+            is LinkState.Ok -> Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
+            is LinkState.Failed -> Icon(Icons.Filled.Warning, null, tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(6.dp))
+        Text(
+            when (val s = state) {
+                LinkState.Checking -> "Checking ${saved.serverName ?: saved.baseUrl}..."
+                is LinkState.Ok -> "Connected to ${s.serverName ?: saved.baseUrl}$who"
+                is LinkState.Failed -> "Saved, but Jellyfin isn't reachable right now. ${s.reason}"
+            },
+            style = MaterialTheme.typography.bodySmall,
+            color = if (state is LinkState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
     }
 }

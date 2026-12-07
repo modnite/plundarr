@@ -27,7 +27,7 @@ fun MediaItem.facts(): MediaFacts {
     val rating = ratings?.obj("imdb")?.double("value")?.takeIf { it > 0 }
         ?: ratings?.obj("tmdb")?.double("value")?.takeIf { it > 0 }
         ?: ratings?.double("value")?.takeIf { it > 0 }
-    val fanart = r["images"]?.objects()?.firstOrNull { it.str("coverType") == "fanart" }?.let { it.str("remoteUrl") ?: it.str("url")?.takeIf { u -> u.startsWith("http") } }
+    val fanart = r["images"]?.objects()?.firstOrNull { it.str("coverType") == "fanart" }?.let { it.str("remoteUrl") ?: it.str("url")?.takeIf { u -> u.startsWith("http") } }?.let { sizedImageUrl(it, 780) }
     val seasons = r.int("seasonCount") ?: r["seasons"]?.arr()?.count { (it as? JsonObject)?.int("seasonNumber")?.let { n -> n > 0 } == true }?.takeIf { it > 0 }
     val extra = listOfNotNull(
         seasons?.let { "$it season${if (it == 1) "" else "s"}" },

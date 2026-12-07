@@ -3,6 +3,7 @@ package dev.arrhub.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
@@ -54,32 +54,48 @@ fun SettingsScreen(
     onEditServers: () -> Unit,
     onBackup: () -> Unit,
     onNotifications: () -> Unit = {},
+    /** Opens Prowlarr's indexer management, once Prowlarr is set up. */
+    onProwlarr: () -> Unit = {},
     onLoggedOut: () -> Unit,
     jellyfin: JellyfinConfig? = null,
     onJellyfin: () -> Unit = {},
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
+    val all by store.allConfigs.collectAsState(initial = configs)
     Scaffold(topBar = { BackTopBar("Settings", onBack) }) { padding ->
         Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
             AppearanceSection()
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
             ArrService.entries.forEach { s ->
-                val c = configs[s]
+                val c = all[s]
                 ListItem(
+                    modifier = when {
+                        s.isLibrary -> Modifier
+                        c == null -> Modifier.clickable(onClick = onEditServers)
+                        else -> Modifier.clickable(onClick = onProwlarr)
+                    },
                     leadingContent = { Icon(Icons.Filled.Dns, null, tint = s.accent()) },
                     headlineContent = { Text(s.displayName) },
                     // The API key is never shown here.
-                    supportingContent = { Text(c?.baseUrl ?: "Not set up") },
+                    supportingContent = {
+                        Text(
+                            when {
+                                s.isLibrary -> c?.baseUrl ?: "Not set up"
+                                c == null -> "Optional. Manage your indexers"
+                                else -> "Indexers: add, remove, test and sync"
+                            }
+                        )
+                    },
                 )
             }
             ListItem(
                 modifier = Modifier.clickable(onClick = onJellyfin),
-                leadingContent = { Icon(Icons.Filled.SettingsRemote, null) },
+                leadingContent = { Icon(Icons.Filled.Dns, null, tint = dev.arrhub.jellyfin.JellyfinAccent) },
                 headlineContent = { Text("Jellyfin") },
                 supportingContent = {
                     Text(
                         when {
-                            jellyfin == null -> "Optional. Tap to control Jellyfin players from this phone"
+                            jellyfin == null -> "Optional. Watch your library and control Jellyfin players"
                             !jellyfin.isReady -> "${jellyfin.baseUrl} · sign in to turn on"
                             else -> jellyfin.baseUrl + (jellyfin.userName?.let { " · $it" } ?: "")
                         }
@@ -90,7 +106,7 @@ fun SettingsScreen(
                 modifier = Modifier.clickable(onClick = onNotifications),
                 leadingContent = { Icon(Icons.Filled.Notifications, null) },
                 headlineContent = { Text("Notifications") },
-                supportingContent = { Text("Downloads, failures, import problems, server health, Jellyfin ready…") },
+                supportingContent = { Text("Downloads, failures, import problems, Jellyfin ready…") },
             )
             HorizontalDivider()
             ListItem(
@@ -102,15 +118,17 @@ fun SettingsScreen(
             ListItem(
                 modifier = Modifier.clickable(onClick = onBackup),
                 leadingContent = { Icon(Icons.Filled.Backup, null) },
-                headlineContent = { Text("Back up servers") },
-                supportingContent = { Text("Save server logins (and Jellyfin, if set up) to a file you can restore later") },
+                headlineContent = { Text("Back up") },
+                supportingContent = { Text("Save servers, Jellyfin and app settings to a file you can restore later") },
             )
             ListItem(
                 modifier = Modifier.clickable { confirmLogout = true },
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = MaterialTheme.colorScheme.error) },
                 headlineContent = { Text("Log out", color = MaterialTheme.colorScheme.error) },
-                supportingContent = { Text("Forget all servers and their keys on this phone") },
+                supportingContent = { Text("Forget all servers and their keys on this device") },
             )
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            AboutSection()
         }
     }
     if (confirmLogout) {
@@ -127,16 +145,19 @@ private fun AppearanceSection() {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("Appearance", style = MaterialTheme.typography.titleMedium)
         androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // One segmented pill so all four modes always fit on a single line.
+        androidx.compose.foundation.layout.Row(
+            Modifier.fillMaxWidth().clip(CircleShape).background(cs.surfaceContainerHigh).padding(4.dp),
+        ) {
             ThemeMode.entries.forEach { m ->
                 val on = a.mode == m
-                androidx.compose.material3.Surface(
-                    onClick = { ThemePrefs.set(a.copy(mode = m)) },
-                    shape = CircleShape,
-                    color = if (on) cs.primary else cs.surfaceContainerHigh,
-                    contentColor = if (on) cs.onPrimary else cs.onSurface,
+                Box(
+                    Modifier.weight(1f).clip(CircleShape).background(if (on) cs.primary else Color.Transparent)
+                        .clickable { ThemePrefs.set(a.copy(mode = m)) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Box(Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) { ButtonLabel(m.label) }
+                    ButtonLabel(m.label, color = if (on) cs.onPrimary else cs.onSurface, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -162,5 +183,27 @@ private fun AppearanceSection() {
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun AboutSection() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val version = remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
+    }
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Text("About", style = MaterialTheme.typography.titleMedium)
+        androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
+        Text(
+            "Plundarr is a client for your own self-hosted Radarr, Sonarr and Jellyfin. " +
+                "It has no servers or media of its own, and talks only to the servers you add.",
+            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (version.isNotBlank()) {
+            androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
+            Text("Version $version", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
     }
 }

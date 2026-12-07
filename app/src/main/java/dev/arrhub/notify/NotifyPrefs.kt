@@ -13,7 +13,6 @@ enum class NotifyKind(val channelId: String, val title: String, val description:
     READY_JELLYFIN("jellyfin_ready", "Ready to watch on Jellyfin", "A finished download shows up in your Jellyfin library", true),
     DOWNLOAD_FAILED("download_failed", "Download failed", "The download client reported a failed download", true, important = true),
     NEEDS_ATTENTION("needs_attention", "Needs attention", "Import blocked, waiting on you, or a queue warning", true, important = true),
-    HEALTH("health", "Server health", "Radarr or Sonarr reports a new warning or error (indexers, disk space, download client…)", true),
     UNREACHABLE("unreachable", "Server unreachable", "Radarr or Sonarr couldn't be reached for a while, and when it's back", true, important = true),
     UPCOMING("upcoming", "Releasing today", "Once a day: what's airing or releasing today", false),
 }

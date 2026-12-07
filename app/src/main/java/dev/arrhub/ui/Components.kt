@@ -1,5 +1,8 @@
 package dev.arrhub.ui
 
+import dev.arrhub.tv.tvTextInput
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
@@ -57,7 +60,8 @@ import dev.arrhub.auth.ArrService
 /** Pill-shaped Radarr/Sonarr switcher with a sliding highlight in the service's own colour. */
 @Composable
 fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect: (ArrService) -> Unit, modifier: Modifier = Modifier) {
-    val segW = 104.dp
+    // Wide enough for icon + label with even room on both sides; the header keeps it unsqueezed.
+    val segW = 112.dp
     val index = available.indexOf(selected).coerceAtLeast(0)
     val offset by animateDpAsState(segW * index, spring(dampingRatio = 0.8f, stiffness = 500f), label = "switch")
     val pill by animateColorAsState(selected.accent(), label = "pill")
@@ -143,9 +147,9 @@ fun PillSearchField(
         value = value, onValueChange = onValueChange, singleLine = true,
         textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
         cursorBrush = SolidColor(cs.primary),
-        keyboardOptions = KeyboardOptions(imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Done),
+        keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Done)),
         keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
-        modifier = modifier.fillMaxWidth().height(52.dp),
+        modifier = modifier.fillMaxWidth().height(52.dp).tvTextInput(interaction),
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().fillMaxHeight().clip(CircleShape).background(cs.surfaceContainerHigh)
@@ -205,5 +209,43 @@ fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit)
                 }
             }
         }
+    }
+}
+
+/**
+ * Material Switch with a clear focus ring on TV. On TV the switch itself is not focusable: a wrapper
+ * takes focus and toggles it, and draws a pill-shaped ring that follows the switch (the app-wide ring
+ * would otherwise draw a circle around it).
+ */
+@androidx.compose.runtime.Composable
+fun AppSwitch(
+    checked: Boolean,
+    onCheckedChange: ((Boolean) -> Unit)?,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+) {
+    if (!dev.arrhub.tv.LocalIsTv.current || onCheckedChange == null) {
+        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled)
+        return
+    }
+    val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by src.collectIsFocusedAsState()
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(50)
+    val ring = if (focused) androidx.compose.material3.MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Transparent
+    androidx.compose.foundation.layout.Box(
+        modifier
+            .padding(end = 6.dp)
+            .border(3.dp, ring, pill)
+            .clip(pill)
+            .toggleable(
+                value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch,
+                interactionSource = src, indication = null, onValueChange = onCheckedChange,
+            )
+            .padding(horizontal = 6.dp, vertical = 4.dp),
+    ) {
+        androidx.compose.material3.Switch(
+            checked = checked, onCheckedChange = null, enabled = enabled,
+            modifier = Modifier.focusProperties { canFocus = false },
+        )
     }
 }

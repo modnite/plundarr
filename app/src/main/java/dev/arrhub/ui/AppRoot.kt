@@ -46,7 +46,7 @@ enum class Tab(val title: String, val icon: ImageVector) {
     CALENDAR("Calendar", Icons.Filled.CalendarMonth),
 }
 
-private enum class Overlay { NONE, SETTINGS, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS }
+private enum class Overlay { NONE, SETTINGS, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -56,6 +56,8 @@ fun AppRoot(store: CredentialStore) {
     // Optional Jellyfin remote: null (or no token) means the feature is off and hidden.
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     var jellyfinSetupReturn by rememberSaveable { mutableStateOf(Overlay.SETTINGS) }
+    // Optional Prowlarr: no button unless it's set up.
+    val prowlarr by store.prowlarr.collectAsState(initial = null)
 
     val current = configs
     when {
@@ -85,6 +87,10 @@ fun AppRoot(store: CredentialStore) {
                 onEditSetup = { jellyfinSetupReturn = Overlay.JELLYFIN_REMOTE; overlay = Overlay.JELLYFIN_SETUP },
             )
         }
+        overlay == Overlay.PROWLARR && prowlarr != null -> {
+            BackHandler { overlay = Overlay.SETTINGS }
+            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.SETTINGS })
+        }
         overlay == Overlay.NOTIFICATIONS -> {
             BackHandler { overlay = Overlay.SETTINGS }
             NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = Overlay.SETTINGS })
@@ -98,6 +104,7 @@ fun AppRoot(store: CredentialStore) {
                 onEditServers = { overlay = Overlay.EDIT_SERVERS },
                 onBackup = { overlay = Overlay.BACKUP },
                 onNotifications = { overlay = Overlay.NOTIFICATIONS },
+                onProwlarr = { overlay = Overlay.PROWLARR },
                 jellyfin = jellyfin,
                 onJellyfin = { jellyfinSetupReturn = Overlay.SETTINGS; overlay = Overlay.JELLYFIN_SETUP },
                 onLoggedOut = { overlay = Overlay.NONE },

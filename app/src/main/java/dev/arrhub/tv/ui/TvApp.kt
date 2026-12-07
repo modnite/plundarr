@@ -1,0 +1,258 @@
+package dev.arrhub.tv.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Tv
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import dev.arrhub.AppGraph
+import dev.arrhub.api.ArrClient
+import dev.arrhub.api.MediaItem
+import dev.arrhub.auth.ArrService
+import dev.arrhub.auth.BackupScreen
+import dev.arrhub.auth.CredentialStore
+import dev.arrhub.auth.ServerConfig
+import dev.arrhub.auth.SetupScreen
+import dev.arrhub.jellyfin.JellyfinSetupScreen
+import dev.arrhub.jellyfin.rememberJellyfinMatches
+import dev.arrhub.tv.PendingSearch
+import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.CalendarScreen
+import dev.arrhub.ui.NotificationSettingsScreen
+import dev.arrhub.ui.QueueScreen
+import dev.arrhub.ui.SettingsScreen
+import dev.arrhub.ui.rememberLoader
+
+/** Same icons as the phone's tabs. */
+private enum class TvSection(val label: String, val icon: ImageVector) {
+    SEARCH("Search", Icons.Filled.Search),
+    MOVIES("Movies", Icons.Filled.Movie),
+    SHOWS("Shows", Icons.Filled.Tv),
+    QUEUE("Queue", Icons.Filled.Download),
+    CALENDAR("Calendar", Icons.Filled.CalendarMonth),
+    SETTINGS("Settings", Icons.Filled.Settings),
+}
+
+private enum class TvOverlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS, PROWLARR }
+
+/**
+ * The TV interface: a side menu, poster rows and full-screen details. Shares the servers, login,
+ * Jellyfin setup and backups with the phone interface; MainActivity picks this one on a TV.
+ */
+@Composable
+fun TvApp(store: CredentialStore) {
+    val configs by store.configs.collectAsState(initial = null)
+    val current = configs
+    // A Surface sets the default text colour (onBackground); without it Compose text falls back to black.
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
+    when {
+        current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        current.isEmpty() -> SetupScreen(store = store, onDone = {})
+        else -> TvHome(store, current)
+    }
+    }
+}
+
+@Composable
+private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig>) {
+    val clients = remember(configs) { configs.mapValues { ArrClient.forConfig(it.value) } }
+    val prowlarr by store.prowlarr.collectAsState(initial = null)
+    val sections = TvSection.entries.filter {
+        when (it) {
+            TvSection.MOVIES -> ArrService.RADARR in clients
+            TvSection.SHOWS -> ArrService.SONARR in clients
+            else -> true
+        }
+    }
+    val home = if (ArrService.RADARR in clients) TvSection.MOVIES else TvSection.SHOWS
+    var section by rememberSaveable { mutableStateOf(home) }
+    if (section !in sections) section = home
+    var open by remember { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
+    var overlay by rememberSaveable { mutableStateOf(TvOverlay.NONE) }
+    val matches = rememberJellyfinMatches()
+    val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
+
+    // Libraries load once and stay loaded while you move around; places remember scroll and focus.
+    val radarr = clients[ArrService.RADARR]
+    val sonarr = clients[ArrService.SONARR]
+    val movies = radarr?.let { c -> rememberLoader(c) { c.library() } }
+    val shows = sonarr?.let { c -> rememberLoader(c) { c.library() } }
+    val moviePlace = remember(radarr) { LibraryPlace() }
+    val showPlace = remember(sonarr) { LibraryPlace() }
+
+    // Remote search button / "search Plundarr for …" lands on Search.
+    val pending by PendingSearch.request.collectAsState()
+    LaunchedEffect(pending) { if (pending != null) { open = null; overlay = TvOverlay.NONE; section = TvSection.SEARCH } }
+
+    // Settings sub-screens reuse the phone ones.
+    when (overlay) {
+        TvOverlay.EDIT_SERVERS -> { BackHandler { overlay = TvOverlay.NONE }; SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }); return }
+        TvOverlay.BACKUP -> { BackHandler { overlay = TvOverlay.NONE }; BackupScreen(store, onBack = { overlay = TvOverlay.NONE }); return }
+        TvOverlay.JELLYFIN_SETUP -> {
+            BackHandler { overlay = TvOverlay.NONE }
+            JellyfinSetupScreen(AppGraph.jellyfinStore, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }); return
+        }
+        TvOverlay.NOTIFICATIONS -> {
+            BackHandler { overlay = TvOverlay.NONE }
+            NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = TvOverlay.NONE }); return
+        }
+        TvOverlay.PROWLARR -> {
+            val p = prowlarr
+            if (p != null) {
+                BackHandler { overlay = TvOverlay.NONE }
+                dev.arrhub.ui.ProwlarrScreen(p, onBack = { overlay = TvOverlay.NONE }); return
+            }
+        }
+        TvOverlay.NONE -> {}
+    }
+
+    open?.let { (client, item) ->
+        BackHandler { open = null }
+        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+            TvDetails(
+                client, item, matches,
+                onAdded = { if (client === radarr) movies?.reload?.invoke() else shows?.reload?.invoke() },
+                onSetupJellyfin = { open = null; overlay = TvOverlay.JELLYFIN_SETUP },
+                jellyfinSignedIn = jellyfin?.isReady == true,
+            )
+        }
+        return
+    }
+
+    // Back from another section goes to the home library first, then leaves the app.
+    BackHandler(enabled = section != home) { section = home }
+
+    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        SideMenu(sections, section) { section = it }
+        Box(Modifier.weight(1f).fillMaxHeight()) {
+            when (section) {
+                TvSection.MOVIES -> if (radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace) { open = radarr to it }
+                TvSection.SHOWS -> if (sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace) { open = sonarr to it }
+                TvSection.SEARCH -> TvSearch(clients) { c, item -> open = c to item }
+                TvSection.QUEUE -> PerServer(clients) { QueueScreen(it) }
+                TvSection.CALENDAR -> PerServer(clients) { CalendarScreen(it) }
+                TvSection.SETTINGS -> SettingsScreen(
+                    store = store, configs = configs,
+                    onBack = { section = home },
+                    onEditServers = { overlay = TvOverlay.EDIT_SERVERS },
+                    onBackup = { overlay = TvOverlay.BACKUP },
+                    onNotifications = { overlay = TvOverlay.NOTIFICATIONS },
+                    onProwlarr = { overlay = TvOverlay.PROWLARR },
+                    onLoggedOut = { section = home },
+                    jellyfin = jellyfin,
+                    onJellyfin = { overlay = TvOverlay.JELLYFIN_SETUP },
+                )
+            }
+        }
+    }
+}
+
+/** Queue and Calendar are per server: a Movies/Shows switch on top, then the phone screen. */
+@Composable
+private fun PerServer(clients: Map<ArrService, ArrClient>, content: @Composable (ArrClient) -> Unit) {
+    var name by rememberSaveable { mutableStateOf(clients.keys.first().name) }
+    val service = ArrService.valueOf(name).takeIf { it in clients } ?: clients.keys.first()
+    Column(Modifier.fillMaxSize()) {
+        if (clients.size > 1) {
+            Row(Modifier.padding(start = TvDims.edge, top = 20.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                clients.keys.forEach { s ->
+                    TvButton(
+                        if (s == ArrService.RADARR) "Movies" else "Shows", { name = s.name },
+                        icon = if (s == service) Icons.Filled.Check else if (s == ArrService.RADARR) Icons.Filled.Movie else Icons.Filled.Tv,
+                    )
+                }
+            }
+        }
+        Box(Modifier.weight(1f)) { content(clients.getValue(service)) }
+    }
+}
+
+/** Icon rail that widens to show labels while the remote is in it. */
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (TvSection) -> Unit) {
+    var inside by remember { mutableStateOf(false) }
+    val cs = MaterialTheme.colorScheme
+    val requesters = remember { TvSection.entries.associateWith { FocusRequester() } }
+    Column(
+        Modifier.fillMaxHeight().background(cs.surfaceContainerLowest.copy(alpha = 0.9f))
+            // Coming back with Left always lands on the open section, so it doesn't switch by accident.
+            .focusProperties { enter = { requesters[selected] ?: FocusRequester.Default } }
+            .onFocusChanged { inside = it.hasFocus }.focusGroup()
+            .animateContentSize()
+            .padding(horizontal = 12.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+    ) {
+        sections.forEach { s ->
+            val source = remember { MutableInteractionSource() }
+            val focused by source.collectIsFocusedAsState()
+            val on = s == selected
+            // Like the TV home screen: moving onto a menu entry opens it, Right goes into it.
+            LaunchedEffect(focused) { if (focused && !on) onSelect(s) }
+            val bg = when {
+                focused -> cs.primary
+                on -> cs.primaryContainer
+                else -> Color.Transparent
+            }
+            val fg = when {
+                focused -> if (cs.primary.luminance() > 0.45f) Color(0xFF15120A) else Color.White
+                on -> cs.onPrimaryContainer
+                else -> cs.onSurfaceVariant
+            }
+            Row(
+                Modifier.focusRequester(requesters.getValue(s)).height(48.dp).let { if (inside) it.width(170.dp) else it.width(48.dp) }
+                    .background(bg, CircleShape)
+                    .clickable(source, indication = null) { onSelect(s) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(s.icon, s.label, Modifier.size(24.dp), tint = fg)
+                if (inside) { Spacer(Modifier.width(14.dp)); ButtonLabel(s.label, color = fg, style = MaterialTheme.typography.titleSmall) }
+            }
+        }
+    }
+}

@@ -20,7 +20,7 @@ fun LogoutDialog(store: CredentialStore, onDismiss: () -> Unit, onLoggedOut: () 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Log out?") },
-        text = { Text("This removes the saved addresses and keys for Radarr, Sonarr and Jellyfin from this phone.") },
+        text = { Text("This removes the saved addresses and keys for Radarr, Sonarr and Jellyfin from this device.") },
         confirmButton = {
             TextButton(onClick = { scope.launch {
                     // Jellyfin is optional: end its sign-in on the server (best effort), then forget it too.

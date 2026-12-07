@@ -25,12 +25,31 @@ internal fun JsonObject.bool(key: String): Boolean? = (this[key] as? JsonPrimiti
 fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 internal fun JsonElement.objects(): List<JsonObject> = arr().mapNotNull { it as? JsonObject }
 
-/** Picks the poster image, preferring the public remoteUrl. */
+/** Picks the poster image, preferring the public remoteUrl. Asks TMDB/TheTVDB for a small copy, not the original. */
 internal fun JsonObject.posterUrl(): String? {
     val images = this["images"]?.let { runCatching { it.jsonArray }.getOrNull() } ?: return null
     val poster = images.mapNotNull { it as? JsonObject }.firstOrNull { it.str("coverType") == "poster" }
         ?: return null
-    return poster.str("remoteUrl") ?: poster.str("url")?.takeIf { it.startsWith("http") }
+    return (poster.str("remoteUrl") ?: poster.str("url")?.takeIf { it.startsWith("http") })?.let { sizedImageUrl(it, 342) }
+}
+
+/**
+ * Radarr/Sonarr hand out full-size artwork (often 2000x3000, several MB). Slow TVs choke on those, so
+ * ask the image host for a smaller copy where it offers one: TMDB sizes (w185/w342/w500/w780/w1280)
+ * and TheTVDB's "_t" thumbnails for posters. Other URLs are left as they are.
+ */
+fun sizedImageUrl(url: String, width: Int): String {
+    val tmdb = Regex("""(image\.tmdb\.org/t/p/)(original|w\d+)/""")
+    if (tmdb.containsMatchIn(url)) {
+        val size = listOf(185, 342, 500, 780, 1280).firstOrNull { it >= width } ?: 1280
+        return tmdb.replace(url) { "${it.groupValues[1]}w$size/" }
+    }
+    // TheTVDB v4 artwork: .../posters/abc.jpg -> .../posters/abc_t.jpg (about 340px wide).
+    if ("artworks.thetvdb.com/banners/v4/" in url && "/posters/" in url && width <= 400 && !url.contains("_t.")) {
+        val dot = url.lastIndexOf('.')
+        if (dot > url.lastIndexOf('/')) return url.substring(0, dot) + "_t" + url.substring(dot)
+    }
+    return url
 }
 
 internal fun JsonObject.with(vararg pairs: Pair<String, JsonElement>): JsonObject =

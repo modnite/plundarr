@@ -31,12 +31,12 @@ class ArrStatusClient(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
-    /** GET {baseUrl}/api/v3/system/status with the X-Api-Key header. */
+    /** GET {baseUrl}/api/v3/system/status (v1 for Prowlarr) with the X-Api-Key header. */
     suspend fun check(config: ServerConfig): Result<SystemStatus> = withContext(Dispatchers.IO) {
         runCatching {
             val request = try {
                 Request.Builder()
-                .url("${config.baseUrl}/api/v3/system/status")
+                .url("${config.baseUrl}/api/${config.service.apiVersion}/system/status")
                 .header("X-Api-Key", config.apiKey.trim())
                 .header("Accept", "application/json")
                 .build()

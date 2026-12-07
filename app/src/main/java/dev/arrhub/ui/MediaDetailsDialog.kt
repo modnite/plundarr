@@ -48,6 +48,9 @@ import dev.arrhub.api.ArrClient
 import dev.arrhub.api.CastMember
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.facts
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 
 /**
  * Expanded card for a movie or show: big artwork, full summary, facts and cast.
@@ -116,6 +119,7 @@ fun MediaDetailsDialog(
                             action?.let { (label, onClick) ->
                                 Button(onClick = onClick, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel(label) }
                             }
+                            if (item.inLibrary && item.id != null) SearchNowButton(client, item)
                             if (onFiles != null || onDelete != null) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (onFiles != null) androidx.compose.material3.FilledTonalButton(
@@ -136,6 +140,30 @@ fun MediaDetailsDialog(
                 }
             }
         }
+    }
+}
+
+/** Starts a server search for this movie, or a series' missing episodes, and says when it's been queued. */
+@Composable
+private fun SearchNowButton(client: ArrClient, item: MediaItem) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var state by androidx.compose.runtime.remember(item.id) { androidx.compose.runtime.mutableStateOf<String?>(null) }
+    var busy by androidx.compose.runtime.remember(item.id) { androidx.compose.runtime.mutableStateOf(false) }
+    val label = if (client.service == dev.arrhub.auth.ArrService.SONARR) "Search missing" else "Search"
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        androidx.compose.material3.FilledTonalButton(
+            onClick = {
+                busy = true
+                scope.launch {
+                    state = try {
+                        if (client.searchNow(item) != null) "Search started. It shows in the Queue if a release is found." else "Couldn't start a search."
+                    } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
+                    busy = false
+                }
+            },
+            enabled = !busy, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding,
+        ) { ButtonLabel(if (busy) "Searching…" else label) }
+        state?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 

@@ -1,5 +1,6 @@
 package dev.arrhub.auth
 
+import dev.arrhub.tv.tvTextInput
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
@@ -31,7 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
-import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.Dns
 import dev.arrhub.AppGraph
 import dev.arrhub.jellyfin.JellyfinSetupScreen
 
@@ -80,8 +81,8 @@ fun SetupScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
-                "Add Radarr, Sonarr or both. Tap a card to fill it in. Find each API key in the server's " +
-                    "Settings > General. You'll stay signed in until you log out.",
+                "Add Radarr, Sonarr or both, and Prowlarr if you use it. Open a card to fill it in. Find each API key " +
+                    "in the server's Settings > General. You'll stay signed in until you log out.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -102,13 +103,13 @@ fun SetupScreen(
 
             OutlinedCard(Modifier.fillMaxWidth().clickable { showJellyfin = true }) {
                 ListItem(
-                    leadingContent = { Icon(Icons.Filled.SettingsRemote, null) },
-                    headlineContent = { Text("Jellyfin remote (optional)") },
+                    leadingContent = { Icon(Icons.Filled.Dns, null, tint = dev.arrhub.jellyfin.JellyfinAccent) },
+                    headlineContent = { Text("Jellyfin (optional)") },
                     supportingContent = {
                         val jf = jellyfin
                         Text(
                             when {
-                                jf == null -> "Control Jellyfin players from your phone. Skip this if you don't use Jellyfin."
+                                jf == null -> "Watch your library and control Jellyfin players. Skip this if you don't use Jellyfin."
                                 !jf.isReady -> "${jf.host} · tap to sign in"
                                 else -> "Connected to ${jf.serverName ?: jf.host}"
                             }
@@ -178,7 +179,7 @@ private fun ServiceCard(
         ) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(form.service.displayName, style = MaterialTheme.typography.titleMedium)
+                    Text(if (form.service.isLibrary) form.service.displayName else "${form.service.displayName} (optional)", style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.width(8.dp))
                     if (form.enabled) {
                         if (form.test == TestState.Running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
@@ -191,7 +192,7 @@ private fun ServiceCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(checked = form.enabled, onCheckedChange = { on -> onEdit { it.copy(enabled = on, expanded = on) } })
+            dev.arrhub.ui.AppSwitch(checked = form.enabled, onCheckedChange = { on -> onEdit { it.copy(enabled = on, expanded = on) } })
             if (form.enabled) {
                 IconButton(onClick = onToggleExpanded) {
                     Icon(
@@ -207,7 +208,7 @@ private fun ServiceCard(
                 Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = form.host,
                     onValueChange = onHost,
                     label = { Text("Public address or IP") },
@@ -221,23 +222,23 @@ private fun ServiceCard(
                     isError = form.hostStatus == FieldStatus.ERROR,
                     trailingIcon = { StatusIcon(form.hostStatus) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
+                    run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                         value = form.port,
                         onValueChange = onPort,
                         label = { Text("Port") },
                         isError = form.portStatus == FieldStatus.ERROR,
                         trailingIcon = { StatusIcon(form.portStatus) },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-                        modifier = Modifier.weight(1f),
-                    )
+                        keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)),
+                        modifier = Modifier.weight(1f).tvTextInput(tvSrc), interactionSource = tvSrc
+                    ) }
                     Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                         Text("HTTPS", Modifier.weight(1f))
-                        Switch(checked = form.useHttps, onCheckedChange = onHttps)
+                        dev.arrhub.ui.AppSwitch(checked = form.useHttps, onCheckedChange = onHttps)
                     }
                 }
                 if (!form.useHttps && form.host.isNotBlank()) {
@@ -251,7 +252,7 @@ private fun ServiceCard(
                         )
                     }
                 }
-                OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = form.apiKey,
                     onValueChange = { v -> onEdit { it.copy(apiKey = v.trim()) } },
                     label = { Text("API key") },
@@ -265,7 +266,7 @@ private fun ServiceCard(
                     },
                     singleLine = true,
                     visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
                     trailingIcon = {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             StatusIcon(form.apiKeyStatus)
@@ -277,9 +278,9 @@ private fun ServiceCard(
                             }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
                     value = form.urlBase,
                     onValueChange = { v -> onEdit { it.copy(urlBase = v.trim()) } },
                     label = { Text("URL base (optional)") },
@@ -288,9 +289,9 @@ private fun ServiceCard(
                     isError = form.urlBaseStatus == FieldStatus.ERROR,
                     trailingIcon = { StatusIcon(form.urlBaseStatus) },
                     singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
-                    modifier = Modifier.fillMaxWidth(),
-                )
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
 
                 OutlinedButton(
                     onClick = onTest,

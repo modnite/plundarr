@@ -1,6 +1,7 @@
 package dev.arrhub.jellyfin
 
 import android.os.Build
+import android.util.Log
 import dev.arrhub.api.ArrHttp
 import dev.arrhub.api.bool
 import dev.arrhub.api.int
@@ -95,6 +96,9 @@ data class JfSession(
 }
 
 const val TICKS_PER_MS = 10_000L
+
+/** Logcat tag for Jellyfin problems (never logs tokens or passwords). */
+internal const val LOG_TAG = "PlundarrJF"
 
 /** Talks to one Jellyfin server. All calls run on the IO dispatcher. */
 class JellyfinClient(val config: JellyfinConfig) {
@@ -203,6 +207,7 @@ class JellyfinClient(val config: JellyfinConfig) {
                 http.newCall(request).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
+                        Log.w(LOG_TAG, "${request.method} ${request.url.encodedPath} -> HTTP ${resp.code}")
                         throw JellyfinException(
                             when (resp.code) {
                                 401 -> "Jellyfin rejected the sign-in. Check the API key, or sign in again."
@@ -220,16 +225,26 @@ class JellyfinClient(val config: JellyfinConfig) {
             } catch (e: JellyfinException) {
                 throw e
             } catch (e: UnknownHostException) {
+                logFail(request, e)
                 throw JellyfinException("Can't find that address. Check the host name or IP.", cause = e)
             } catch (e: ConnectException) {
+                logFail(request, e)
                 throw JellyfinException("Nothing answered on that port. Check the port and that Jellyfin is reachable from this network.", cause = e)
             } catch (e: SocketTimeoutException) {
+                logFail(request, e)
                 throw JellyfinException("Timed out. The port may be blocked or not forwarded.", cause = e)
             } catch (e: SSLException) {
+                logFail(request, e)
                 throw JellyfinException("HTTPS failed. Jellyfin may not use HTTPS on this port, or its certificate isn't trusted.", cause = e)
             } catch (e: IOException) {
+                logFail(request, e)
                 throw JellyfinException("Connection failed: ${e.message ?: e.javaClass.simpleName}", cause = e)
             }
+        }
+
+        /** Path only: query strings can carry a token. */
+        private fun logFail(request: Request, e: Exception) {
+            Log.w(LOG_TAG, "${request.method} ${request.url.encodedPath} failed: ${e.javaClass.simpleName}: ${e.message}")
         }
 
         /**
@@ -263,6 +278,19 @@ class JellyfinClient(val config: JellyfinConfig) {
                 auth = JellyfinAuth.USER, token = token,
                 userId = user?.str("Id"), userName = user?.str("Name") ?: username, serverName = name,
             )
+        }
+
+        /**
+         * Checks that a saved config still works: the server answers and accepts the token.
+         * User sign-ins use Users/Me, API keys use Sessions. Returns the config with the server name refreshed.
+         */
+        suspend fun checkToken(config: JellyfinConfig): JellyfinConfig {
+            val name = publicInfo(config)
+            val path = if (config.auth == JellyfinAuth.USER) "Users/Me" else "Sessions"
+            val query = if (config.auth == JellyfinAuth.USER) emptyMap() else mapOf("ActiveWithinSeconds" to "60")
+            execute(Request.Builder().url(urlFor(config, path, query)).get()
+                .header("Authorization", authHeader(config.deviceId, config.token)))
+            return config.copy(serverName = name ?: config.serverName)
         }
 
         /** GET /System/Info/Public (no auth) to confirm this is Jellyfin. Returns the server name. */

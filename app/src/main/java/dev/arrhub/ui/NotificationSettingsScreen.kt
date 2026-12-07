@@ -51,7 +51,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
             if (!allowed) {
                 ListItem(
                     headlineContent = { Text("Notifications are blocked for Plundarr", color = MaterialTheme.colorScheme.error) },
-                    supportingContent = { Text("Tap to allow them") },
+                    supportingContent = { Text("Select to allow them") },
                     modifier = Modifier.clickable {
                         if (Build.VERSION.SDK_INT >= 33 && !prefs.askedPermission) {
                             prefs.askedPermission = true
@@ -67,7 +67,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
                 headlineContent = { Text("Notifications") },
                 supportingContent = { Text("Checks every 15 minutes in the background, and every minute while Plundarr is open") },
                 trailingContent = {
-                    Switch(checked = prefs.masterEnabled, onCheckedChange = { on ->
+                    dev.arrhub.ui.AppSwitch(checked = prefs.masterEnabled, onCheckedChange = { on ->
                         prefs.masterEnabled = on; tick++
                         Notifier.schedule(ctx)
                         if (on && !allowed && Build.VERSION.SDK_INT >= 33) {
@@ -84,7 +84,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
                     headlineContent = { Text(k.title) },
                     supportingContent = { Text(if (needsJellyfin) "Set up Jellyfin in Settings to use this" else k.description) },
                     trailingContent = {
-                        Switch(
+                        dev.arrhub.ui.AppSwitch(
                             checked = prefs.rawOn(k) && !needsJellyfin,
                             enabled = prefs.masterEnabled && !needsJellyfin,
                             onCheckedChange = { prefs.set(k, it); tick++ },

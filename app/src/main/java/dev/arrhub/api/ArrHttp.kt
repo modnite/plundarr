@@ -15,7 +15,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class ArrApiException(val code: Int, message: String) : IOException(message)
+class ArrApiException(val code: Int, message: String, val body: String = "") : IOException(message)
 
 val ArrJson = Json {
     ignoreUnknownKeys = true
@@ -35,13 +35,16 @@ object ArrHttp {
 
     fun url(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): HttpUrl {
         val base = config.baseUrl.trimEnd('/')
-        val builder = "$base/api/v3/${path.trimStart('/')}".toHttpUrl().newBuilder()
+        val builder = "$base/api/${config.service.apiVersion}/${path.trimStart('/')}".toHttpUrl().newBuilder()
         query.forEach { (k, v) -> builder.addQueryParameter(k, v) }
         return builder.build()
     }
 
     suspend fun get(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): JsonElement =
         call(config, Request.Builder().url(url(config, path, query)).get())
+
+    suspend fun getUrl(config: ServerConfig, url: HttpUrl): JsonElement =
+        call(config, Request.Builder().url(url).get())
 
     suspend fun post(config: ServerConfig, path: String, body: JsonElement): JsonElement =
         call(config, Request.Builder().url(url(config, path)).post(body.toString().toRequestBody(JSON_TYPE)))
@@ -66,7 +69,7 @@ object ArrHttp {
                         404 -> "Not found (404). Check the address, port and URL base."
                         else -> "Server answered ${resp.code}: ${text.take(300)}"
                     }
-                    throw ArrApiException(resp.code, msg)
+                    throw ArrApiException(resp.code, msg, text)
                 }
                 if (text.isBlank()) kotlinx.serialization.json.JsonNull else ArrJson.parseToJsonElement(text)
             }

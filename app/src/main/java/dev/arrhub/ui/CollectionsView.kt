@@ -121,7 +121,7 @@ private fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss
                         Text("Follow collection", style = MaterialTheme.typography.bodyMedium)
                         Text("Radarr adds new movies in it automatically", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    Switch(
+                    dev.arrhub.ui.AppSwitch(
                         checked = c.monitored, enabled = !busy,
                         onCheckedChange = { on ->
                             if (on) following = true

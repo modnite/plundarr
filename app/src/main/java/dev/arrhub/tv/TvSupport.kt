@@ -28,6 +28,29 @@ import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.composed
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.platform.LocalFocusManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
@@ -54,12 +77,14 @@ fun TvProviders(content: @Composable () -> Unit) {
         content()
         return
     }
-    val accent = MaterialTheme.colorScheme.primary
-    val indication = remember(accent) { TvFocusIndication(accent) }
-    val ripple = remember(accent) {
+    // The focus ring uses the text colour (white on dark themes), not the accent: it then shows up on
+    // every surface, including accent-filled buttons, selected pills and colour swatches.
+    val ring = MaterialTheme.colorScheme.onSurface
+    val indication = remember(ring) { TvFocusIndication(ring) }
+    val ripple = remember(ring) {
         RippleConfiguration(
-            color = accent,
-            rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.32f, hoveredAlpha = 0.08f, pressedAlpha = 0.24f),
+            color = ring,
+            rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.22f, hoveredAlpha = 0.08f, pressedAlpha = 0.24f),
         )
     }
     CompositionLocalProvider(
@@ -70,7 +95,10 @@ fun TvProviders(content: @Composable () -> Unit) {
     )
 }
 
-/** Accent outline plus a light fill while focused, a slightly stronger fill while pressed. */
+/**
+ * Ring while focused (no fill, so colours like theme swatches stay true), a light fill while pressed.
+ * The ring follows the item's shape: circles and short pills get round ends, wide rows 12dp corners.
+ */
 data class TvFocusIndication(val color: Color) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = Node(interactionSource, color)
 
@@ -98,9 +126,13 @@ data class TvFocusIndication(val color: Color) : IndicationNodeFactory {
             val focused = focuses.isNotEmpty()
             val pressed = presses.isNotEmpty()
             if (!focused && !pressed) return
-            val r = minOf(16.dp.toPx(), size.minDimension / 2)
+            // Circles (swatches, icon buttons) and short pills (chips, segments) get round ends; wide rows and
+            // cards get gentle 12dp corners so the ring hugs a rectangular row instead of turning it into a pill.
+            val round = kotlin.math.abs(size.width - size.height) < 2f ||
+                (size.height <= 56.dp.toPx() && size.width <= 420.dp.toPx())
+            val r = if (round) size.minDimension / 2 else 12.dp.toPx()
             val corner = CornerRadius(r, r)
-            drawRoundRect(color.copy(alpha = if (pressed) 0.22f else 0.12f), cornerRadius = corner)
+            if (pressed) drawRoundRect(color.copy(alpha = 0.2f), cornerRadius = corner)
             if (focused) {
                 val w = 3.dp.toPx()
                 drawRoundRect(
@@ -126,4 +158,76 @@ object PendingSearch {
     val request = MutableStateFlow<SearchRequest?>(null)
     fun post(r: SearchRequest) { request.value = r }
     fun consume(): SearchRequest? = request.value.also { request.value = null }
+}
+
+/**
+ * Keyboard options for text fields. On a TV the on-screen keyboard opens only when Centre/Enter is
+ * pressed on the field, not as soon as the remote passes over it, so Up/Down can move past fields.
+ */
+@Composable
+fun tvKeyboard(base: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default): androidx.compose.foundation.text.KeyboardOptions =
+    if (LocalIsTv.current) base.copy(showKeyboardOnFocus = false) else base
+
+/**
+ * Text fields on a TV: the remote can pass over a field without opening the keyboard. Pass the field's
+ * interactionSource as [source] so the field shows its normal focused look while the wrapper has focus. The field shows a
+ * focus ring as one item; Centre/Enter starts editing (focus goes into the field and the keyboard opens);
+ * leaving the field with the D-pad or Back ends editing. On phones this does nothing.
+ *
+ * Why not just showKeyboardOnFocus = false: TV keyboards (Gboard for TV) open as soon as any text field
+ * starts an input session, which Compose does on focus. So the field itself mustn't take focus until asked.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+fun Modifier.tvTextInput(source: MutableInteractionSource? = null): Modifier = composed {
+    if (!LocalIsTv.current) return@composed this
+    var editing by remember { mutableStateOf(false) }
+    val outer = remember { FocusRequester() }
+    val inner = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    val imeVisible = WindowInsets.isImeVisible
+    LaunchedEffect(editing) {
+        if (editing) {
+            runCatching { inner.requestFocus() }
+            delay(60)
+            keyboard?.show()
+        }
+    }
+    // Back closes the IME but leaves the field focused. Leave edit mode then, so focus sits on the
+    // wrapper again and the D-pad moves on normally. Waits for the IME to have shown first.
+    var imeSeen by remember { mutableStateOf(false) }
+    LaunchedEffect(imeVisible, editing) {
+        if (!editing) { imeSeen = false; return@LaunchedEffect }
+        if (imeVisible) imeSeen = true
+        else if (imeSeen) {
+            imeSeen = false
+            editing = false
+            runCatching { outer.requestFocus() }
+        }
+    }
+    this
+        // Up/Down inside a single-line field are eaten as cursor moves, which traps focus.
+        // While editing, they end editing and move focus out of the field instead.
+        .onPreviewKeyEvent { e ->
+            if (!editing || e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
+            val dir = when (e.key) {
+                Key.DirectionDown -> FocusDirection.Down
+                Key.DirectionUp -> FocusDirection.Up
+                else -> return@onPreviewKeyEvent false
+            }
+            keyboard?.hide()
+            editing = false
+            runCatching { outer.requestFocus() }
+            focusManager.moveFocus(dir)
+            true
+        }
+        // Observes the wrapper's focus; hasFocus stays true while the field inside is being edited.
+        .onFocusChanged { if (!it.hasFocus) editing = false }
+        .focusRequester(outer)
+        // With [source] shared with the field, the field draws its own focused outline (exact shape and
+        // size, label and helper text excluded), so no extra ring. Without it, the generic TV ring.
+        .clickable(source ?: remember { MutableInteractionSource() }, indication = if (source != null) null else LocalIndication.current) { editing = true }
+        // Applies to the text field's own focus target below: only focusable while editing.
+        .focusProperties { canFocus = editing }
+        .focusRequester(inner)
 }
