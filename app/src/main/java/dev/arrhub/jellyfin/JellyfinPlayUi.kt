@@ -54,6 +54,8 @@ fun JellyfinPosterBadge(jf: JfItem, modifier: Modifier = Modifier) {
                 Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(10.dp)).background(JellyfinAccent)
                     .padding(horizontal = 6.dp, vertical = 1.dp),
             ) { Text("${jf.unplayed}", color = Color.White, style = MaterialTheme.typography.labelSmall) }
+            // Not watched yet: a purple dot (in place of the green "on disk" dot) marks it as ready to play.
+            else -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(CircleShape).background(JellyfinAccent))
         }
         jf.progress?.let { p ->
             Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {

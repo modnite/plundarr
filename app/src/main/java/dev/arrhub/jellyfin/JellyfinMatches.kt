@@ -43,10 +43,14 @@ class JellyfinMatches internal constructor(
             tvdb = if (service == ArrService.SONARR) raw.int("tvdbId") else null,
             // Fallback when Jellyfin's metadata lacks the IDs: same title and year.
             title = item.title, year = item.year,
+            // Title alone only for titles that are on disk, so a missing remake can't borrow another version.
+            titleOnly = if (service == ArrService.RADARR) !item.missing else item.inLibrary,
         )
     }
 
     val isEmpty: Boolean get() = movies.size == 0 && series.size == 0
+
+    fun describeNear(service: ArrService, title: String) = (if (service == ArrService.RADARR) movies else series).describeNear(title)
 }
 
 internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
@@ -54,31 +58,71 @@ internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
     private val byImdb = HashMap<String, JfItem>()
     private val byTvdb = HashMap<String, JfItem>()
     private val byTitleYear = HashMap<String, JfItem>()
+    private val byTitle = HashMap<String, MutableList<JfItem>>()
+    /** Per Jellyfin item: its provider IDs (lowercase keys) and its cleaned title and year. */
+    private val idsOf = HashMap<String, Map<String, String>>()
+    private val unidentified = ArrayList<Triple<JfItem, String, Int?>>()
+    private val yearOf = HashMap<String, Int?>()
     val size = items.size
 
     init {
         for ((item, ids) in items) {
-            byTitleYear.putIfAbsent(titleKey(item.name, item.year), item)
-            ids ?: continue
-            for ((k, v) in ids) {
-                val value = (v as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: continue
-                when (k.lowercase()) {
-                    "tmdb" -> byTmdb.putIfAbsent(value, item)
-                    "imdb" -> byImdb.putIfAbsent(value.lowercase(), item)
-                    "tvdb" -> byTvdb.putIfAbsent(value, item)
-                }
-            }
+            // Names like "Saw 3D (2010)" from items Jellyfin never identified: split off the year.
+            val m = NAME_YEAR.matchEntire(item.name.trim())
+            val name = m?.groupValues?.get(1) ?: item.name
+            val year = item.year ?: m?.groupValues?.get(2)?.toIntOrNull()
+            yearOf[item.id] = year
+            byTitleYear.putIfAbsent(titleKey(name, year), item)
+            byTitle.getOrPut(norm(name)) { mutableListOf() }.add(item)
+            val clean = ids.orEmpty().mapNotNull { (k, v) ->
+                (v as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }?.let { k.lowercase() to it.lowercase() }
+            }.toMap()
+            idsOf[item.id] = clean
+            if (clean.isEmpty()) unidentified += Triple(item, norm(name), year)
+            clean["tmdb"]?.let { byTmdb.putIfAbsent(it, item) }
+            clean["imdb"]?.let { byImdb.putIfAbsent(it, item) }
+            clean["tvdb"]?.let { byTvdb.putIfAbsent(it, item) }
         }
     }
 
-    fun find(tmdb: Int?, imdb: String?, tvdb: Int?, title: String? = null, year: Int? = null): JfItem? =
-        tvdb?.takeIf { it > 0 }?.let { byTvdb[it.toString()] }
-            ?: tmdb?.takeIf { it > 0 }?.let { byTmdb[it.toString()] }
-            ?: imdb?.takeIf { it.isNotBlank() }?.let { byImdb[it.lowercase()] }
-            ?: title?.let { byTitleYear[titleKey(it, year)] }
+    fun find(tmdb: Int?, imdb: String?, tvdb: Int?, title: String? = null, year: Int? = null, titleOnly: Boolean = false): JfItem? {
+        val want = buildMap {
+            tmdb?.takeIf { it > 0 }?.let { put("tmdb", it.toString()) }
+            imdb?.takeIf { it.isNotBlank() }?.let { put("imdb", it.lowercase()) }
+            tvdb?.takeIf { it > 0 }?.let { put("tvdb", it.toString()) }
+        }
+        want["tvdb"]?.let { byTvdb[it] }?.let { return it }
+        want["tmdb"]?.let { byTmdb[it] }?.let { return it }
+        want["imdb"]?.let { byImdb[it] }?.let { return it }
+        title ?: return null
+        // Title fallbacks keep remakes apart (UK Shameless 2004 vs US 2011): the years must agree within one,
+        // or one side has no year, and a Jellyfin item whose own IDs name a different title is never taken.
+        fun near(c: JfItem) = year == null || yearOf[c.id] == null || kotlin.math.abs(yearOf[c.id]!! - year) <= 1
+        fun noConflict(c: JfItem) = idsOf[c.id].orEmpty().none { (k, v) -> want[k] != null && want[k] != v }
+        val t = norm(title)
+        byTitleYear[titleKey(title, year)]?.takeIf(::noConflict)?.let { return it }
+        if (year != null) (byTitleYear[titleKey(title, year - 1)]?.takeIf(::noConflict)
+            ?: byTitleYear[titleKey(title, year + 1)]?.takeIf(::noConflict))?.let { return it }
+        if (titleOnly) byTitle[t]?.filter { near(it) && noConflict(it) }?.singleOrNull()?.let { return it }
+        // Unidentified Jellyfin items (no IDs) with a longer name, e.g. "Saw 3D: The Final Chapter", same year.
+        if (year != null) unidentified.filter { (_, n, y) -> n.startsWith(t) && (y == null || kotlin.math.abs(y - year) <= 1) }
+            .singleOrNull()?.let { return it.first }
+        return null
+    }
 
-    private fun titleKey(title: String, year: Int?) =
-        title.lowercase().filter(Char::isLetterOrDigit) + "|" + (year ?: 0)
+    /** For the diagnostics log: what Jellyfin has under a similar title, with year and ID keys. */
+    fun describeNear(title: String): String {
+        val t = norm(title)
+        return byTitle.values.asSequence().flatten()
+            .filter { norm(it.name).let { n -> n.startsWith(t) || t.startsWith(n) } }
+            .take(3).joinToString { "\"${it.name}\" (${yearOf[it.id]}) ids=${idsOf[it.id].orEmpty()}" }
+            .ifEmpty { "nothing similar" }
+    }
+
+    private fun norm(title: String) = title.lowercase().filter(Char::isLetterOrDigit)
+    private fun titleKey(title: String, year: Int?) = norm(title) + "|" + (year ?: 0)
+
+    private companion object { val NAME_YEAR = Regex("""(.+?)\s*\((\d{4})\)""") }
 }
 
 /**
@@ -93,6 +137,9 @@ private suspend fun JellyfinClient.index(userId: String, type: String): Provider
         val res = get("Items", mapOf(
             "userId" to userId, "IncludeItemTypes" to type, "Recursive" to "true",
             "Fields" to "ProviderIds", "EnableImages" to "false", "EnableUserData" to "true",
+            // Without this, a user with "Group movies into collections" on gets each collection back as one
+            // BoxSet instead of its movies, so every movie in a collection (Iron Man, John Wick, Bad Santa...) went missing.
+            "CollapseBoxSetItems" to "false",
             "SortBy" to "SortName,Id", "SortOrder" to "Ascending",
             "StartIndex" to "$start", "Limit" to "$PAGE", "EnableTotalRecordCount" to "true",
         ))
@@ -106,7 +153,8 @@ private suspend fun JellyfinClient.index(userId: String, type: String): Provider
         if (page.isEmpty() || page.size < PAGE && (total == null || start >= total)) break
         if (total != null && start >= total) break
     }
-    Log.i(LOG_TAG, "indexed ${all.size} Jellyfin ${type.lowercase()} items (server total ${total ?: "?"})")
+    Log.i(LOG_TAG, "indexed ${all.size} Jellyfin ${type.lowercase()} items (server total ${total ?: "?"}), " +
+        "${all.count { it.second.isNullOrEmpty() }} without provider IDs")
     return ProviderIndex(all)
 }
 
@@ -156,7 +204,7 @@ fun rememberJellyfinMatches(): JellyfinMatches? {
     val config by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     val c = config?.takeIf { it.isReady && it.playbackEnabled && it.userId != null }
     val why = when {
-        config == null -> "Jellyfin not set up"
+        config == null -> null   // still loading the saved config
         config?.isReady != true -> "Jellyfin not signed in"
         config?.playbackEnabled != true -> "Play in Plundarr is off"
         config?.userId == null -> "no Watch as user (API-key setup)"

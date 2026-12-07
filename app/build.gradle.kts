@@ -14,15 +14,27 @@ android {
         minSdk = 26
         targetSdk = 35
         versionCode = 1
-        versionName = "0.1.0"
+        versionName = "1.0.0"
+    }
+
+    // Release key: set plundarr.storeFile/storePassword/keyAlias/keyPassword in ~/.gradle/gradle.properties
+    // (never in this repo). Without them, release builds fall back to the local debug key.
+    val releaseStore = (findProperty("plundarr.storeFile") as String?)?.let { file(it) }?.takeIf { it.exists() }
+    signingConfigs {
+        if (releaseStore != null) create("release") {
+            storeFile = releaseStore
+            storePassword = findProperty("plundarr.storePassword") as String?
+            keyAlias = findProperty("plundarr.keyAlias") as String?
+            keyPassword = findProperty("plundarr.keyPassword") as String?
+        }
     }
 
     buildTypes {
         // The main build for phone and TV: R8-optimised (much faster on slow TVs), names kept for readable
-        // crash logs. Signed with the same key as the earlier debug installs so it updates them in place.
+        // crash logs. Signed with the release key when one is configured, otherwise the debug key.
         release {
             isMinifyEnabled = true
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-app.pro")
         }
         // Installs beside the main app as "Plundarr Preview", for trying UI changes before they ship.

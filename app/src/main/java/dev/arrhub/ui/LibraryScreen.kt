@@ -80,7 +80,7 @@ fun LibraryScreen(client: ArrClient) {
             "${client.service} library: ${all.size} items, ${onDisk.size} on disk, " +
                 "${all.count { matches.forItem(client.service, it) != null }} matched, ${missing.size} on disk without a match")
         missing.take(60).forEach {
-            android.util.Log.i(dev.arrhub.jellyfin.LOG_TAG, "  unmatched: ${it.title} (${it.year}) tmdb=${it.raw.int("tmdbId")} tvdb=${it.raw.int("tvdbId")} imdb=${it.raw.str("imdbId")}")
+            android.util.Log.i(dev.arrhub.jellyfin.LOG_TAG, "  unmatched: ${it.title} (${it.year}) tmdb=${it.raw.int("tmdbId")} tvdb=${it.raw.int("tvdbId")} imdb=${it.raw.str("imdbId")}; Jellyfin has: ${matches.describeNear(client.service, it.title)}")
         }
     }
     fun toggle(item: MediaItem) { val id = item.id ?: return; if (id in picked) picked.remove(id) else picked.add(id); if (picked.isEmpty()) selecting = false }

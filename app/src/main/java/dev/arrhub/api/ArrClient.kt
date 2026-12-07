@@ -32,6 +32,17 @@ interface ArrClient {
     suspend fun episodes(seriesId: Int): List<EpisodeRef> = emptyList()
     suspend fun calendar(start: LocalDate, end: LocalDate): List<CalendarEntry>
 
+    /** Asks the server to search for a library item now: the movie, or a series' missing monitored episodes. Returns the command id. */
+    suspend fun searchNow(item: MediaItem): Int? {
+        val id = item.id ?: return null
+        val ids = kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(id)))
+        return when (service) {
+            ArrService.RADARR -> runCommand(config, "MoviesSearch", mapOf("movieIds" to ids))
+            ArrService.SONARR -> runCommand(config, "SeriesSearch", mapOf("seriesId" to kotlinx.serialization.json.JsonPrimitive(id)))
+            ArrService.PROWLARR -> null
+        }
+    }
+
     companion object {
         fun forConfig(config: ServerConfig): ArrClient = when (config.service) {
             ArrService.RADARR -> RadarrClient(config)

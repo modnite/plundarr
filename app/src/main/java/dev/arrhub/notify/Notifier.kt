@@ -302,6 +302,7 @@ object Notifier {
         val pi = PendingIntent.getActivity(ctx, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(ctx, kind.channelId)
             .setSmallIcon(R.drawable.ic_notification)
+            .apply { appIcon(ctx)?.let { setLargeIcon(it) } }
             .setContentTitle(title)
             .apply { if (!body.isNullOrBlank()) setContentText(body.lineSequence().first()).setStyle(NotificationCompat.BigTextStyle().bigText(body)) }
             .setGroup(kind.channelId)
@@ -311,6 +312,18 @@ object Notifier {
             .build()
         NotificationManagerCompat.from(ctx).notify(id, n)
     }
+
+    /** The full-colour app icon (its safe-zone square), shown beside the text in the shade and in pop-ups. */
+    @Volatile private var cachedAppIcon: android.graphics.Bitmap? = null
+    private fun appIcon(ctx: Context): android.graphics.Bitmap? = cachedAppIcon ?: runCatching {
+        val src = android.graphics.BitmapFactory.decodeResource(ctx.resources, R.mipmap.ic_launcher_foreground) ?: return null
+        // Adaptive icon art is 108dp with the visible 72dp in the middle: keep that centre square.
+        val inset = src.width / 6
+        val side = src.width - 2 * inset
+        val crop = android.graphics.Bitmap.createBitmap(src, inset, inset, side, side)
+        val px = (64 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(64)
+        android.graphics.Bitmap.createScaledBitmap(crop, px, px, true)
+    }.getOrNull()?.also { cachedAppIcon = it }
 
     private fun cancel(ctx: Context, kind: NotifyKind, key: String) {
         NotificationManagerCompat.from(ctx).cancel((kind.channelId + key).hashCode())
