@@ -1,6 +1,10 @@
 package dev.arrhub.jellyfin
 
+import android.media.MediaCodecInfo
+import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
+import android.os.Build
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -63,8 +67,68 @@ object DeviceProfile {
                 })
             })
             put("ContainerProfiles", buildJsonArray { })
-            put("CodecProfiles", buildJsonArray { })
+            put("CodecProfiles", codecProfiles())
             put("SubtitleProfiles", subtitleProfiles())
+        }
+    }
+
+    /** Best decoder for a type: hardware first, since software decoders stutter on TV sticks. */
+    private fun decoderFor(mime: String): MediaCodecInfo? = runCatching {
+        val all = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { !it.isEncoder && it.supportedTypes.any { t -> t.equals(mime, ignoreCase = true) } }
+        all.firstOrNull { Build.VERSION.SDK_INT < 29 || it.isHardwareAccelerated } ?: all.firstOrNull()
+    }.getOrNull()
+
+    private fun profiles(info: MediaCodecInfo, mime: String): Set<Int> =
+        runCatching { info.getCapabilitiesForType(mime).profileLevels.map { it.profile }.toSet() }.getOrDefault(emptySet())
+
+    private fun cond(condition: String, property: String, value: String) = buildJsonObject {
+        put("Condition", condition); put("Property", property); put("Value", value); put("IsRequired", false)
+    }
+
+    /**
+     * Limits from the device's own decoders, so Jellyfin converts what the hardware can't play smoothly:
+     * 10-bit H.264 (common in anime, almost no hardware decodes it), 10-bit HEVC on decoders without Main 10,
+     * and anything larger than the decoder's maximum size.
+     */
+    private fun codecProfiles(): JsonArray = buildJsonArray {
+        fun sizeConds(info: MediaCodecInfo?, mime: String) = buildList {
+            val caps = info?.let { runCatching { it.getCapabilitiesForType(mime).videoCapabilities }.getOrNull() } ?: return@buildList
+            add(cond("LessThanEqual", "Width", caps.supportedWidths.upper.toString()))
+            add(cond("LessThanEqual", "Height", caps.supportedHeights.upper.toString()))
+        }
+        val avc = decoderFor("video/avc")
+        add(buildJsonObject {
+            put("Type", "Video"); put("Codec", "h264")
+            put("Conditions", buildJsonArray {
+                if (avc == null || CodecProfileLevel.AVCProfileHigh10 !in profiles(avc, "video/avc")) {
+                    add(cond("EqualsAny", "VideoProfile", "high|main|baseline|constrained baseline|constrained high"))
+                    add(cond("LessThanEqual", "VideoBitDepth", "8"))
+                }
+                sizeConds(avc, "video/avc").forEach(::add)
+            })
+        })
+        if (has("video/hevc")) {
+            val hevc = decoderFor("video/hevc")
+            val main10 = hevc != null && CodecProfileLevel.HEVCProfileMain10 in profiles(hevc, "video/hevc")
+            add(buildJsonObject {
+                put("Type", "Video"); put("Codec", "hevc")
+                put("Conditions", buildJsonArray {
+                    if (!main10) {
+                        add(cond("EqualsAny", "VideoProfile", "main"))
+                        add(cond("LessThanEqual", "VideoBitDepth", "8"))
+                    }
+                    sizeConds(hevc, "video/hevc").forEach(::add)
+                })
+            })
+        }
+        for ((codec, mime) in listOf("vp9" to "video/x-vnd.on2.vp9", "av1" to "video/av01")) {
+            if (!has(mime)) continue
+            val info = decoderFor(mime)
+            add(buildJsonObject {
+                put("Type", "Video"); put("Codec", codec)
+                put("Conditions", buildJsonArray { sizeConds(info, mime).forEach(::add) })
+            })
         }
     }
 
