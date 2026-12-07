@@ -1,0 +1,225 @@
+package dev.arrhub.ui
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import dev.arrhub.api.ArrClient
+import dev.arrhub.api.MediaItem
+
+private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk") }
+
+@Composable
+fun LibraryScreen(client: ArrClient) {
+    val loader = rememberLoader(client) { client.library() }
+    var query by rememberSaveable(client.service) { mutableStateOf("") }
+    var filter by rememberSaveable(client.service) { mutableStateOf(LibFilter.ALL) }
+    var showCollections by rememberSaveable(client.service) { mutableStateOf(false) }
+    var unwatchedOnly by rememberSaveable(client.service) { mutableStateOf(false) }
+    val radarr = client as? dev.arrhub.api.RadarrClient
+    var open by remember(client) { mutableStateOf<MediaItem?>(null) }
+    // Jellyfin-style library: null unless Jellyfin playback is set up.
+    val matches = dev.arrhub.jellyfin.rememberJellyfinMatches()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    fun jfFor(item: MediaItem) = matches?.forItem(client.service, item)
+    fun play(item: MediaItem) {
+        val jf = jfFor(item) ?: return
+        if (jf.isPlayable) dev.arrhub.jellyfin.playJellyfin(ctx, jf, resume = true) else open = item   // shows: pick an episode in details
+    }
+    val layoutPrefs = rememberLibraryLayoutPrefs()
+    var layout by remember { mutableStateOf(layoutPrefs.load()) }
+    // Selection mode (long-press a poster or row) for removing several at once.
+    var selecting by remember(client) { mutableStateOf(false) }
+    val picked = remember(client) { androidx.compose.runtime.mutableStateListOf<Int>() }
+    var deleting by remember(client) { mutableStateOf<List<MediaItem>?>(null) }
+    var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
+    var notice by remember(client) { mutableStateOf<String?>(null) }
+    val all = (loader.state as? Load.Ok<List<MediaItem>>)?.value.orEmpty()
+    fun toggle(item: MediaItem) { val id = item.id ?: return; if (id in picked) picked.remove(id) else picked.add(id); if (picked.isEmpty()) selecting = false }
+    fun startSelect(item: MediaItem) { selecting = true; picked.clear(); item.id?.let { picked.add(it) } }
+    androidx.activity.compose.BackHandler(enabled = selecting) { selecting = false; picked.clear() }
+
+    Column {
+        if (selecting) {
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { selecting = false; picked.clear() }) { Icon(Icons.Filled.Close, "Cancel selection") }
+                Text("${picked.size} selected", style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                TextButton(onClick = {
+                    val ids = all.mapNotNull { it.id }
+                    if (picked.size == ids.size) picked.clear() else { picked.clear(); picked.addAll(ids) }
+                }, contentPadding = TextButtonPadding) { ButtonLabel(if (picked.size == all.size) "None" else "All") }
+                androidx.compose.material3.Button(
+                    enabled = picked.isNotEmpty(),
+                    onClick = { deleting = all.filter { it.id in picked } },
+                    contentPadding = ButtonPadding,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                        containerColor = androidx.compose.material3.MaterialTheme.colorScheme.error,
+                        contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onError,
+                    ),
+                ) { ButtonLabel("Remove") }
+            }
+        } else Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            PillSearchField(
+                value = query, onValueChange = { query = it },
+                placeholder = "Filter ${client.service.label().lowercase()}",
+                modifier = Modifier.weight(1f),
+            )
+            LayoutControls(layout, layoutPrefs) { layout = it; layoutPrefs.save(it) }
+            IconButton(onClick = loader.reload) { Icon(Icons.Filled.Refresh, "Refresh") }
+        }
+        notice?.let {
+            Text(it, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp))
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            if (matches != null) {
+                FilterChip(selected = !showCollections && unwatchedOnly, onClick = { unwatchedOnly = !unwatchedOnly; showCollections = false }, label = { ButtonLabel("Unwatched") })
+            }
+            LibFilter.entries.forEach { f ->
+                FilterChip(selected = !showCollections && filter == f, onClick = { filter = f; showCollections = false }, label = { ButtonLabel(f.label) })
+            }
+            if (radarr != null) {
+                FilterChip(selected = showCollections, onClick = { showCollections = !showCollections }, label = { ButtonLabel("Collections") })
+            }
+        }
+        if (radarr != null && showCollections) {
+            CollectionsView(radarr, query)
+        } else LoadContent(loader) { all ->
+            val shown = all.filter { item ->
+                (query.isBlank() || item.title.contains(query, ignoreCase = true)) &&
+                    (!unwatchedOnly || matches == null || jfFor(item)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } == true) &&
+                    when (filter) {
+                        LibFilter.ALL -> true
+                        LibFilter.MISSING -> item.missing
+                        LibFilter.HAVE -> !item.missing
+                    }
+            }
+            if (shown.isEmpty()) {
+                EmptyBox(if (all.isEmpty()) "Nothing in the library yet. Use Add to find something." else "No matches.")
+            } else if (layout.view == LibraryView.GRID) {
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(layout.size.gridMin),
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(8.dp),
+                ) {
+                    val resume = if (query.isBlank()) shown.filter { jfFor(it)?.canResume == true } else emptyList()
+                    if (resume.isNotEmpty()) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                            ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it })
+                        }
+                    }
+                    gridItems(shown, key = { it.id ?: it.title.hashCode() }) { item ->
+                        val jf = jfFor(item)
+                        MediaTile(
+                            item, layout.size, onClick = { if (selecting) toggle(item) else open = item }, jf = jf,
+                            onPlay = if (selecting) null else jf?.let { { play(item) } },
+                            onLongClick = { if (selecting) toggle(item) else startSelect(item) },
+                            selected = if (selecting) item.id in picked else null,
+                        )
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.fillMaxWidth()) {
+                    val resume = if (query.isBlank()) shown.filter { jfFor(it)?.canResume == true } else emptyList()
+                    if (resume.isNotEmpty()) {
+                        item { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }) }
+                    }
+                    items(shown, key = { it.id ?: it.title.hashCode() }) { item ->
+                        val jf = jfFor(item)
+                        MediaRow(
+                            item, onClick = { if (selecting) toggle(item) else open = item }, size = layout.size, jf = jf,
+                            onLongClick = { if (selecting) toggle(item) else startSelect(item) },
+                            selected = if (selecting) item.id in picked else null,
+                        ) {
+                            if (jf != null && !selecting) {
+                                IconButton(onClick = { play(item) }) {
+                                    Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Play", tint = dev.arrhub.jellyfin.JellyfinAccent)
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+
+    open?.let { item ->
+        MediaDetailsDialog(
+            client = client, item = item, onDismiss = { open = null },
+            onFiles = { filesFor = item },
+            onDelete = { deleting = listOf(item) },
+        )
+    }
+    filesFor?.let { item -> MediaFilesDialog(client, item, onDismiss = { filesFor = null; loader.reload() }) }
+    deleting?.let { list ->
+        DeleteMediaDialog(
+            client, list, onDismiss = { deleting = null },
+            onDeleted = { ok, failed ->
+                deleting = null; open = null; selecting = false; picked.clear()
+                notice = "Removed $ok" + (if (failed > 0) ", $failed couldn't be removed" else "") + "."
+                loader.reload()
+            },
+        )
+    }
+}
+
+/** Jellyfin-style "Continue watching" shelf: in-progress items with their progress, tap to resume. */
+@Composable
+private fun ContinueWatching(
+    list: List<MediaItem>,
+    jfFor: (MediaItem) -> dev.arrhub.jellyfin.JfItem?,
+    onPlay: (MediaItem) -> Unit,
+    onOpen: (MediaItem) -> Unit,
+) {
+    Column(Modifier.padding(vertical = 8.dp)) {
+        Text(
+            "Continue watching", style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+        )
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = 12.dp),
+            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+        ) {
+            items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item ->
+                Box(Modifier.width(120.dp)) {
+                    MediaTile(item, ItemSize.MEDIUM, onClick = { onOpen(item) }, jf = jfFor(item), onPlay = { onPlay(item) })
+                }
+            }
+        }
+    }
+}

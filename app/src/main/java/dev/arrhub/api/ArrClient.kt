@@ -1,0 +1,52 @@
+package dev.arrhub.api
+
+import dev.arrhub.auth.ArrService
+import dev.arrhub.auth.ServerConfig
+import java.time.LocalDate
+
+/** What the screens can do with either server. Radarr and Sonarr each implement it. */
+interface ArrClient {
+    val service: ArrService
+    val config: ServerConfig
+    suspend fun library(): List<MediaItem>
+    suspend fun lookup(term: String): List<MediaItem>
+    suspend fun qualityProfiles(): List<QualityProfile>
+    suspend fun rootFolders(): List<RootFolder>
+    suspend fun add(item: MediaItem, options: AddOptions)
+    suspend fun queue(): List<QueueEntry>
+    suspend fun removeFromQueue(id: Int, options: RemoveOptions) = removeQueueItem(config, id, options)
+    /** Releases held by a delay profile can be grabbed right away. */
+    suspend fun grabPending(id: Int) { ArrHttp.post(config, "queue/grab/$id", kotlinx.serialization.json.JsonObject(emptyMap())) }
+    /** Asks the server to re-check its download clients now instead of on its own ~1 minute timer. */
+    suspend fun refreshDownloads() { runCommand(config, "RefreshMonitoredDownloads") }
+    suspend fun commandStatus(id: Int): CommandStatus? = dev.arrhub.api.commandStatus(config, id)
+    suspend fun recentCommands(name: String): List<CommandStatus> = dev.arrhub.api.recentCommands(config, name)
+    /** Files in a finished download that can be imported by hand (for "import blocked" and friends). */
+    suspend fun manualImportCandidates(entry: QueueEntry): List<ImportCandidate>
+    /** Imports the given files. [mode] is "auto" (server decides), "move" or "copy". Returns the command id. */
+    suspend fun manualImport(files: List<ImportCandidate>, mode: String): Int?
+    /** A few main cast members, best effort: empty if no source answers. */
+    suspend fun cast(item: MediaItem): List<CastMember>
+
+    /** Episodes of a series, for matching files by hand (Sonarr only). */
+    suspend fun episodes(seriesId: Int): List<EpisodeRef> = emptyList()
+    suspend fun calendar(start: LocalDate, end: LocalDate): List<CalendarEntry>
+
+    companion object {
+        fun forConfig(config: ServerConfig): ArrClient = when (config.service) {
+            ArrService.RADARR -> RadarrClient(config)
+            ArrService.SONARR -> SonarrClient(config)
+        }
+    }
+}
+
+internal fun formatBytes(bytes: Long?): String {
+    if (bytes == null || bytes <= 0) return "0 B"
+    val units = listOf("B", "KB", "MB", "GB", "TB")
+    var v = bytes.toDouble(); var i = 0
+    while (v >= 1024 && i < units.lastIndex) { v /= 1024; i++ }
+    return if (i == 0) "${bytes} B" else String.format("%.1f %s", v, units[i])
+}
+
+/** Human-readable size, for the UI. */
+fun formatBytesPublic(bytes: Long?): String = formatBytes(bytes)

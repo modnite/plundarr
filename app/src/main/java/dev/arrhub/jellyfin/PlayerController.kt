@@ -1,0 +1,603 @@
+package dev.arrhub.jellyfin
+
+import android.net.Uri
+import androidx.annotation.OptIn
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.media3.cast.CastPlayer
+import androidx.media3.cast.SessionAvailabilityListener
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.appcompat.app.AppCompatActivity
+import android.util.Log
+import androidx.media3.exoplayer.DefaultLoadControl
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import dev.arrhub.AppGraph
+import dev.arrhub.api.ArrHttp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+private const val TAG = "PlundarrPlayer"
+
+enum class SubStyle(val label: String) { WHITE("White"), YELLOW("Yellow"), BOXED("Boxed") }
+
+data class SyncUi(
+    val available: Boolean = true,
+    val unavailableReason: String? = null,
+    val inGroup: Boolean = false,
+    val groupName: String? = null,
+    val people: List<String> = emptyList(),
+)
+
+/** One choice in the audio menu. [jfIndex] for Jellyfin streams, [exoGroup] when switched inside the player. */
+data class AudioOption(val label: String, val selected: Boolean, val jfIndex: Int?, val exoGroup: Int?)
+
+/**
+ * Everything behind the player screen: Jellyfin playback info, the local ExoPlayer and the Chromecast player,
+ * our own subtitle drawing (delay, size, style), audio/subtitle switching, progress reports, next episode,
+ * and SyncPlay. UI reads the Compose state below; all calls happen on the main thread.
+ */
+@OptIn(UnstableApi::class)
+class PlayerController(private val activity: AppCompatActivity) : SyncPlayListener {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val reportScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    // ---- State for the UI ----
+    var exo by mutableStateOf<ExoPlayer?>(null); private set
+    var item by mutableStateOf<JfItem?>(null); private set
+    var playback by mutableStateOf<JfPlayback?>(null); private set
+    var loading by mutableStateOf(true); private set
+    var error by mutableStateOf<String?>(null); private set
+    var toast by mutableStateOf<String?>(null)
+    var isPlaying by mutableStateOf(false); private set
+    var cues by mutableStateOf<List<Cue>>(emptyList()); private set
+    /** Jellyfin index of the chosen subtitle; -1 = off. */
+    var subtitleIndex by mutableIntStateOf(-1); private set
+    var subtitleDelayMs by mutableLongStateOf(0L)
+    var subtitleScale by mutableFloatStateOf(1f)
+    var subtitleStyle by mutableStateOf(SubStyle.WHITE)
+    var speed by mutableFloatStateOf(1f); private set
+    var audioOptions by mutableStateOf<List<AudioOption>>(emptyList()); private set
+    var casting by mutableStateOf(false); private set
+    var sync by mutableStateOf(SyncUi()); private set
+    var hasNext by mutableStateOf(false); private set
+    /** Changes whenever the active player is swapped, so the view rebinds. */
+    var playerVersion by mutableIntStateOf(0); private set
+
+    val castAvailable: Boolean get() = castContext != null
+
+    private var client: JellyfinClient? = null
+    private var userId: String? = null
+    private var subtitleTrack: SubtitleTrack? = null
+    private var triedTranscode = false
+    private var started = false
+    private var progressJob: Job? = null
+    private val castContext = castContextOrNull(activity)
+    private var castPlayer: CastPlayer? = null
+    private var syncPlay: SyncPlay? = null
+    private var syncWaitingReady = false
+    private var queueOnJoin = false
+    private var subtitleJob: Job? = null
+    private var loadStartedAt = 0L
+
+    val activePlayer: Player? get() = if (casting) castPlayer else exo
+
+    // ---- Start / load ----
+
+    fun start(itemId: String, startTicks: Long?) {
+        scope.launch {
+            try {
+                val config = AppGraph.jellyfinStore.current()?.takeIf { it.isReady }
+                    ?: return@launch fail("Jellyfin isn't set up. Add it in Settings > Jellyfin.")
+                val uid = config.userId ?: return@launch fail("Choose a \"Watch as\" user in Settings > Jellyfin first.")
+                val c = JellyfinClient(config)
+                client = c; userId = uid
+                if (exo == null) exo = createExo(c)
+                if (config.auth != JellyfinAuth.USER) {
+                    sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Jellyfin.")
+                }
+                if (castPlayer == null) castContext?.let { ctx ->
+                    castPlayer = CastPlayer(ctx).apply {
+                        addListener(listener)
+                        setSessionAvailabilityListener(castListener)
+                    }
+                }
+                // Fetch the item (for the resume point) and Jellyfin's playback plan at the same time.
+                val t0 = System.currentTimeMillis()
+                val (first, plan) = coroutineScope {
+                    val itemAsync = async { c.item(uid, itemId) }
+                    val planAsync = async { fetchPlan(itemId, forceTranscode = false, audio = null, subtitle = null) }
+                    itemAsync.await() to planAsync.await()
+                }
+                Log.i(TAG, "item + playback info in ${System.currentTimeMillis() - t0} ms")
+                load(first, startTicks ?: if (first.canResume) first.positionTicks else 0L, prefetched = plan)
+                if (castPlayer?.isCastSessionAvailable == true) castListener.onCastSessionAvailable()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                fail(e.message ?: "Couldn't start playback.")
+            }
+        }
+    }
+
+    private fun fail(message: String) { loading = false; error = message }
+
+    /** (Re)loads [target] on the active player. Also used to switch audio or burn in subtitles. */
+    private suspend fun load(
+        target: JfItem, startTicks: Long, forceTranscode: Boolean = false,
+        audio: Int? = null, subtitle: Int? = null, playWhenReady: Boolean = true,
+        prefetched: JfPlayback? = null,
+    ) {
+        val c = client ?: return
+        stopReport()
+        loading = true; error = null
+        item = target
+        val p = prefetched ?: fetchPlan(target.id, forceTranscode, audio, subtitle)
+        playback = p
+        hasNext = target.isEpisode && target.seriesId != null
+        subtitleIndex = p.subtitleIndex ?: -1
+        // Subtitles load alongside the video instead of before it: Jellyfin may need several seconds
+        // to pull a subtitle out of a large MKV, and the video shouldn't wait for that.
+        subtitleJob?.cancel()
+        subtitleJob = scope.launch { loadSubtitleTrack() }
+        refreshAudioOptions()
+        loadStartedAt = System.currentTimeMillis()
+        Log.i(TAG, "playing via ${p.playMethod}" + (if (p.transcodeReasons.isNotEmpty()) " because ${p.transcodeReasons}" else ""))
+
+        val media = MediaItem.Builder()
+            .setUri(p.url)
+            .setMediaId(target.id)
+            .setMimeType(if (p.isHls) MimeTypes.APPLICATION_M3U8 else if (casting) MimeTypes.VIDEO_MP4 else null)
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(title())
+                    .setArtworkUri(Uri.parse(c.imageUrl(target.seriesId?.takeIf { casting } ?: target.id)))
+                    .build()
+            )
+            .build()
+        val player = activePlayer ?: return
+        player.setMediaItem(media, startTicks / TICKS_PER_MS)
+        player.prepare()
+        player.playWhenReady = playWhenReady && !(sync.inGroup && syncWaitingReady)
+        player.setPlaybackSpeed(speed)
+    }
+
+    /**
+     * Asks Jellyfin how to play the item. If the only reason it wants to convert the video is a picture-based
+     * default subtitle (PGS/DVD), ask again with subtitles off: direct play starts in about a second, while
+     * burning subtitles in means waiting for the server to start converting.
+     */
+    private suspend fun fetchPlan(itemId: String, forceTranscode: Boolean, audio: Int?, subtitle: Int?): JfPlayback {
+        val c = client ?: throw JellyfinException("Jellyfin isn't set up.")
+        val uid = userId ?: throw JellyfinException("No Jellyfin user chosen.")
+        val profile = withContext(Dispatchers.Default) {
+            if (casting) DeviceProfile.buildCast(c.config.maxBitrate) else DeviceProfile.build(c.config.maxBitrate)
+        }
+        val p = c.playbackInfo(uid, itemId, profile, forceTranscode, audio, subtitle, withToken = casting)
+        val onlySubtitles = p.transcodeReasons.isNotEmpty() && p.transcodeReasons.all { it.startsWith("Subtitle", ignoreCase = true) }
+        if (subtitle == null && !forceTranscode && !casting && onlySubtitles) {
+            Log.i(TAG, "default subtitle would force a transcode; retrying with subtitles off")
+            val direct = c.playbackInfo(uid, itemId, profile, false, audio, -1, withToken = false)
+            if (direct.playMethod != "Transcode") {
+                toast = "Picture subtitles are off so the video starts faster. Turn them on in Subtitles."
+                return direct
+            }
+        }
+        return p
+    }
+
+    fun title(): String {
+        val i = item ?: return ""
+        return i.seriesName ?: i.name
+    }
+
+    fun subtitleLine(): String? {
+        val i = item ?: return null
+        return if (i.seriesName != null) listOfNotNull(i.episodeLabel, i.name).joinToString(" · ") else i.year?.toString()
+    }
+
+    private fun createExo(c: JellyfinClient): ExoPlayer {
+        // Auth in a header, so the token never shows up in stream URLs or logs.
+        val http = OkHttpDataSource.Factory(ArrHttp.client).setDefaultRequestProperties(mapOf("Authorization" to c.authorization))
+        return ExoPlayer.Builder(activity)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(http))
+            .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
+            .setHandleAudioBecomingNoisy(true)
+            // Start after 1 s of video instead of ExoPlayer's default 2.5 s; keep a deeper buffer once playing.
+            .setLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build()
+            )
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(30_000)
+            .build()
+            .apply {
+                // Plundarr draws text subtitles itself (for delay and styling), so the player's own text output is off.
+                trackSelectionParameters = trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+                addListener(listener)
+                startSubtitleLoop()
+            }
+    }
+
+    // ---- Player events ----
+
+    private val listener = object : Player.Listener {
+        override fun onPlaybackStateChanged(state: Int) {
+            val p = activePlayer ?: return
+            when (state) {
+                Player.STATE_READY -> {
+                    if (loading && loadStartedAt > 0) Log.i(TAG, "first frame ready ${System.currentTimeMillis() - loadStartedAt} ms after loading the stream")
+                    loading = false
+                    if (!started) {
+                        started = true
+                        val pos = ticks()
+                        report { c, pb -> c.reportStart(pb, pos) }
+                        startProgressLoop()
+                    }
+                    if (sync.inGroup && syncWaitingReady) {
+                        syncWaitingReady = false
+                        val pos = ticks()
+                        scope.launch { runCatching { syncPlay?.ready(pos, false) } }
+                    }
+                }
+                Player.STATE_BUFFERING -> {
+                    loading = true
+                    if (sync.inGroup && started) {
+                        val pos = ticks(); val playing = p.playWhenReady
+                        scope.launch { runCatching { syncPlay?.buffering(pos, playing) } }
+                        syncWaitingReady = true
+                    }
+                }
+                Player.STATE_ENDED -> onEnded()
+                else -> Unit
+            }
+        }
+
+        override fun onIsPlayingChanged(playing: Boolean) {
+            isPlaying = playing
+            if (started) { val pos = ticks(); report { c, pb -> c.reportProgress(pb, pos, !playing) } }
+        }
+
+        override fun onTracksChanged(tracks: Tracks) = refreshAudioOptions()
+
+        override fun onPlayerError(error: PlaybackException) {
+            val target = item ?: return
+            // The phone couldn't play the original file: ask Jellyfin to convert it, from the same spot.
+            Log.w(TAG, "playback error ${error.errorCodeName} via ${playback?.playMethod}", error)
+            if (!triedTranscode && !casting && playback?.playMethod != "Transcode") {
+                triedTranscode = true
+                val at = ticks()
+                scope.launch { safely { load(target, at, forceTranscode = true, audio = playback?.audioIndex, subtitle = subtitleIndex) } }
+            } else {
+                fail("Playback failed (${error.errorCodeName}).")
+            }
+        }
+    }
+
+    private fun ticks(): Long = (activePlayer?.currentPosition ?: 0L) * TICKS_PER_MS
+
+    private suspend fun safely(block: suspend () -> Unit) {
+        try { block() } catch (e: CancellationException) { throw e } catch (e: Exception) { fail(e.message ?: "Something went wrong.") }
+    }
+
+    // ---- Controls (route through SyncPlay when in a group) ----
+
+    fun togglePlay() {
+        val p = activePlayer ?: return
+        if (sync.inGroup) {
+            scope.launch { runCatching { if (p.isPlaying) syncPlay?.requestPause() else syncPlay?.requestUnpause() } }
+        } else {
+            if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
+            p.playWhenReady = !p.playWhenReady
+        }
+    }
+
+    fun pause() { activePlayer?.pause() }
+
+    fun seekTo(ms: Long) {
+        val target = ms.coerceAtLeast(0)
+        if (sync.inGroup) scope.launch { runCatching { syncPlay?.requestSeek(target * TICKS_PER_MS) } }
+        else activePlayer?.seekTo(target)
+    }
+
+    fun seekBy(deltaMs: Long) = seekTo((activePlayer?.currentPosition ?: 0L) + deltaMs)
+
+    @JvmName("applySpeed") fun setSpeed(value: Float) { speed = value; activePlayer?.setPlaybackSpeed(value) }
+
+    fun nextEpisode() {
+        val cur = item ?: return
+        val c = client ?: return
+        val uid = userId ?: return
+        val sid = cur.seriesId ?: return
+        scope.launch {
+            safely {
+                val next = c.nextEpisode(uid, sid, cur.id) ?: run { toast = "That was the last episode."; return@safely }
+                triedTranscode = false
+                if (sync.inGroup) syncPlay?.setQueue(next.id, 0L) else load(next, 0L)
+            }
+        }
+    }
+
+    private fun onEnded() {
+        stopReport()
+        if (sync.inGroup) return // the group decides what's next
+        if (hasNext) nextEpisode() else activity.finish()
+    }
+
+    // ---- Subtitles ----
+
+    /** -1 turns subtitles off. Text subtitles switch instantly; image ones are burned in by Jellyfin. */
+    fun selectSubtitle(index: Int) {
+        val p = playback ?: return
+        val target = item ?: return
+        val stream = p.subtitleStreams.firstOrNull { it.index == index }
+        val burnedIn = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.let { !it.isText } == true
+        val needsReload = casting || burnedIn || (stream != null && !stream.isText)
+        subtitleIndex = index
+        if (needsReload) {
+            val at = ticks()
+            scope.launch { safely { load(target, at, audio = p.audioIndex, subtitle = index, playWhenReady = activePlayer?.playWhenReady ?: true) } }
+        } else {
+            playback = p.copy(subtitleIndex = index)
+            subtitleJob?.cancel()
+            subtitleJob = scope.launch { loadSubtitleTrack() }
+        }
+    }
+
+    private suspend fun loadSubtitleTrack() {
+        subtitleTrack = null; cues = emptyList()
+        val p = playback ?: return
+        val c = client ?: return
+        val stream = p.subtitleStreams.firstOrNull { it.index == subtitleIndex } ?: return
+        if (!stream.isText || casting) return
+        subtitleTrack = try {
+            SubtitleTrack.load(c.subtitleUrl(p, stream.index), c.authorization)
+        } catch (e: CancellationException) { throw e } catch (e: Exception) {
+            toast = "Couldn't load those subtitles."; null
+        }
+    }
+
+    private fun startSubtitleLoop() {
+        scope.launch {
+            while (isActive) {
+                val track = subtitleTrack
+                val player = exo
+                if (track != null && player != null && !casting) {
+                    val t = (player.currentPosition - subtitleDelayMs) * 1000
+                    val now = track.cuesAt(t)
+                    if (now != cues) cues = now
+                } else if (cues.isNotEmpty()) cues = emptyList()
+                delay(50)
+            }
+        }
+    }
+
+    fun nudgeSubtitleDelay(deltaMs: Long) { subtitleDelayMs = (subtitleDelayMs + deltaMs).coerceIn(-60_000, 60_000) }
+
+    // ---- Audio ----
+
+    private fun refreshAudioOptions() {
+        val p = playback ?: return
+        val player = exo
+        val groups = player?.currentTracks?.groups.orEmpty().filter { it.type == C.TRACK_TYPE_AUDIO }
+        // Direct play: the file's audio tracks are inside the player, so switch there (instant).
+        // Jellyfin lists them in the same order as the file, which gives nicer names.
+        audioOptions = if (!casting && p.playMethod != "Transcode" && groups.size > 1) {
+            groups.mapIndexed { i, g ->
+                val name = if (groups.size == p.audioStreams.size) p.audioStreams[i].title
+                else g.getTrackFormat(0).let { f -> listOfNotNull(f.label, f.language, f.channelCount.takeIf { it > 0 }?.let { "${it}ch" }).joinToString(" · ").ifBlank { "Track ${i + 1}" } }
+                AudioOption(name, g.isSelected, jfIndex = p.audioStreams.getOrNull(i)?.index, exoGroup = i)
+            }
+        } else {
+            p.audioStreams.map { AudioOption(it.title, it.index == p.audioIndex, it.index, null) }
+        }
+    }
+
+    fun selectAudio(option: AudioOption) {
+        val p = playback ?: return
+        val target = item ?: return
+        val player = exo
+        val groupIndex = option.exoGroup
+        if (groupIndex != null && player != null) {
+            val group = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }.getOrNull(groupIndex) ?: return
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                .setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, 0)).build()
+            playback = p.copy(audioIndex = option.jfIndex ?: p.audioIndex)
+        } else if (option.jfIndex != null && option.jfIndex != p.audioIndex) {
+            // Transcoding or casting: Jellyfin has to restart the stream with the other track.
+            val at = ticks()
+            scope.launch { safely { load(target, at, audio = option.jfIndex, subtitle = subtitleIndex, playWhenReady = activePlayer?.playWhenReady ?: true) } }
+        }
+    }
+
+    // ---- Progress reports to Jellyfin ----
+
+    private fun report(block: suspend (JellyfinClient, JfPlayback) -> Unit) {
+        val c = client ?: return
+        val p = playback ?: return
+        reportScope.launch { runCatching { block(c, p) } }
+    }
+
+    private fun startProgressLoop() {
+        progressJob?.cancel()
+        progressJob = scope.launch {
+            while (isActive) {
+                delay(10_000)
+                val player = activePlayer ?: break
+                val pos = ticks(); val paused = !player.isPlaying
+                report { c, p -> c.reportProgress(p, pos, paused) }
+            }
+        }
+    }
+
+    /** Saves the resume point in Jellyfin and lets it stop any transcode. */
+    fun stopReport() {
+        if (!started) return
+        started = false
+        progressJob?.cancel()
+        val c = client ?: return
+        val p = playback ?: return
+        val at = ticks()
+        reportScope.launch { withContext(NonCancellable) { runCatching { c.reportStopped(p, at) } } }
+    }
+
+    fun reportPausedNow() {
+        if (started) { val pos = ticks(); report { c, p -> c.reportProgress(p, pos, true) } }
+    }
+
+    // ---- Chromecast ----
+
+    private val castListener = object : SessionAvailabilityListener {
+        override fun onCastSessionAvailable() {
+            val target = item ?: return
+            val at = ticks()
+            exo?.pause()
+            if (sync.inGroup) leaveGroup()
+            casting = true; playerVersion++
+            cues = emptyList()
+            scope.launch { safely { load(target, at, audio = playback?.audioIndex, subtitle = subtitleIndex) } }
+        }
+
+        override fun onCastSessionUnavailable() {
+            val target = item ?: return
+            val at = ticks()
+            casting = false; playerVersion++
+            scope.launch { safely { load(target, at, audio = playback?.audioIndex, subtitle = subtitleIndex, playWhenReady = false) } }
+        }
+    }
+
+    // ---- SyncPlay (watch together) ----
+
+    private fun syncClient(): SyncPlay? {
+        if (!sync.available) return null
+        val c = client ?: return null
+        return syncPlay ?: SyncPlay(c, this).also { syncPlay = it }
+    }
+
+    suspend fun groups(): List<SyncGroup> = syncClient()?.groups().orEmpty()
+
+    fun createGroup(name: String) {
+        val s = syncClient() ?: return
+        queueOnJoin = true
+        scope.launch { runCatching { s.create(name) }.onFailure { toast = it.message ?: "Couldn't start a group." } }
+    }
+
+    fun joinGroup(group: SyncGroup) {
+        val s = syncClient() ?: return
+        queueOnJoin = false
+        scope.launch { runCatching { s.join(group.id) }.onFailure { toast = it.message ?: "Couldn't join." } }
+    }
+
+    fun leaveGroup() {
+        val s = syncPlay ?: return
+        scope.launch { s.leave() }
+        sync = sync.copy(inGroup = false, groupName = null, people = emptyList())
+    }
+
+    override fun onJoined(group: SyncGroup) {
+        sync = sync.copy(inGroup = true, groupName = group.name, people = group.participants)
+        toast = "Joined ${group.name}"
+        val target = item ?: return
+        if (queueOnJoin) {
+            queueOnJoin = false
+            // Everyone in the group starts this video from where we are.
+            val at = ticks()
+            scope.launch { runCatching { syncPlay?.setQueue(target.id, at) } }
+        }
+    }
+
+    override fun onLeft(reason: String?) {
+        sync = sync.copy(inGroup = false, groupName = null, people = emptyList())
+        toast = reason ?: "Left the group."
+    }
+
+    override fun onMessage(text: String) { toast = text }
+
+    override fun onQueue(queue: SyncQueue) {
+        val c = client ?: return
+        val uid = userId ?: return
+        syncWaitingReady = true
+        activePlayer?.pause()
+        scope.launch {
+            safely {
+                if (queue.itemId != item?.id) {
+                    triedTranscode = false
+                    load(c.item(uid, queue.itemId), queue.startTicks, playWhenReady = false)
+                } else {
+                    activePlayer?.seekTo(queue.startTicks / TICKS_PER_MS)
+                    if (activePlayer?.playbackState == Player.STATE_READY) {
+                        syncWaitingReady = false
+                        syncPlay?.ready(queue.startTicks, false)
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onCommand(command: SyncCommand) {
+        scope.launch {
+            val wait = command.atLocalMs - System.currentTimeMillis()
+            if (wait > 0) delay(wait)
+            val player = activePlayer ?: return@launch
+            val posMs = command.positionTicks?.div(TICKS_PER_MS)
+            when (command) {
+                is SyncCommand.Unpause -> {
+                    if (posMs != null && kotlin.math.abs(player.currentPosition - posMs) > 750) player.seekTo(posMs)
+                    player.play()
+                }
+                is SyncCommand.Pause -> {
+                    player.pause()
+                    if (posMs != null) player.seekTo(posMs)
+                }
+                is SyncCommand.Seek -> {
+                    player.pause()
+                    syncWaitingReady = true
+                    if (posMs != null) player.seekTo(posMs)
+                    if (player.playbackState == Player.STATE_READY && posMs == null) {
+                        syncWaitingReady = false
+                        runCatching { syncPlay?.ready(ticks(), false) }
+                    }
+                }
+                is SyncCommand.Stop -> { player.pause(); toast = "The group stopped playback." }
+            }
+        }
+    }
+
+    // ---- Lifecycle ----
+
+    fun release() {
+        stopReport()
+        syncPlay?.close(); syncPlay = null
+        castPlayer?.setSessionAvailabilityListener(null)
+        castPlayer?.release(); castPlayer = null
+        exo?.release(); exo = null
+        scope.coroutineContext[Job]?.cancel()
+    }
+}

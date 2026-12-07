@@ -1,0 +1,348 @@
+package dev.arrhub.jellyfin
+
+import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.ButtonPadding
+import dev.arrhub.ui.TextButtonPadding
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import java.net.URI
+
+/**
+ * Optional Jellyfin sign-in for the player remote. Reached from the first-run setup screen and from Settings.
+ * Calls [onDone] after saving or removing; [onBack] leaves without changes.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    val existing by store.config.collectAsState(initial = null)
+    var loaded by rememberSaveable { mutableStateOf(false) }
+
+    var host by rememberSaveable { mutableStateOf("") }
+    var port by rememberSaveable { mutableStateOf("8096") }
+    var portEdited by rememberSaveable { mutableStateOf(false) }
+    var https by rememberSaveable { mutableStateOf(false) }
+    var urlBase by rememberSaveable { mutableStateOf("") }
+    var mode by rememberSaveable { mutableStateOf(JellyfinAuth.API_KEY) }
+    var apiKey by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") } // never saved, not even across rotation
+    var showSecret by rememberSaveable { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var confirmRemove by remember { mutableStateOf(false) }
+
+    // Pre-fill once from what's saved (including an address-only draft from a backup).
+    LaunchedEffect(existing) {
+        val c = existing ?: return@LaunchedEffect
+        if (loaded) return@LaunchedEffect
+        loaded = true
+        host = c.host; port = c.port.toString(); portEdited = true; https = c.useHttps; urlBase = c.urlBase
+        mode = c.auth
+        if (c.auth == JellyfinAuth.API_KEY) apiKey = c.token else username = c.userName.orEmpty()
+    }
+
+    fun onHost(input: String) {
+        val trimmed = input.trim()
+        // Accept a pasted full URL like https://jf.example.com:8920/jellyfin
+        if (trimmed.contains("://")) {
+            runCatching { URI(trimmed) }.getOrNull()?.takeIf { it.host != null }?.let { u ->
+                host = u.host.trim('[', ']')
+                https = u.scheme.equals("https", true)
+                port = if (u.port > 0) u.port.toString() else if (https) "443" else "80"
+                portEdited = true
+                u.path?.trim('/')?.takeIf { it.isNotEmpty() }?.let { urlBase = "/$it" }
+                return
+            }
+        }
+        host = trimmed
+    }
+
+    val portNum = port.toIntOrNull()?.takeIf { it in 1..65535 }
+    val secretOk = if (mode == JellyfinAuth.API_KEY) apiKey.isNotBlank() else username.isNotBlank()
+    // Re-using a saved user token is allowed when the password is left empty and the address didn't change.
+    val reuseToken = mode == JellyfinAuth.USER && password.isEmpty() && existing?.let {
+        it.isReady && it.auth == JellyfinAuth.USER && it.host == host && it.userName == username
+    } == true
+    val canSave = !busy && host.isNotBlank() && portNum != null && secretOk &&
+        (mode == JellyfinAuth.API_KEY || password.isNotEmpty() || reuseToken)
+
+    fun save() {
+        busy = true; error = null
+        scope.launch {
+            try {
+                val base = JellyfinConfig(
+                    host = host.trim(), port = portNum!!, useHttps = https, urlBase = urlBase.trim(),
+                    deviceId = existing?.deviceId ?: JellyfinConfig.newDeviceId(),
+                )
+                val config = when {
+                    mode == JellyfinAuth.API_KEY -> JellyfinClient.testApiKey(base.copy(token = apiKey.trim())).let { tested ->
+                        // Playback needs a user. Keep the earlier choice, or pick the only user automatically.
+                        val keep = existing?.takeIf { it.auth == JellyfinAuth.API_KEY && it.userId != null }
+                        val only = if (keep == null) runCatching { JellyfinClient(tested).users().singleOrNull() }.getOrNull() else null
+                        tested.copy(
+                            userId = keep?.userId ?: only?.id, userName = keep?.userName ?: only?.name,
+                            playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate,
+                        )
+                    }
+                    reuseToken -> existing!!.copy(port = base.port, useHttps = https, urlBase = base.urlBase)
+                    else -> JellyfinClient.signIn(base, username.trim(), password)
+                        .copy(playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate)
+                }
+                // Switching away from a user sign-in: end the old session on the server.
+                existing?.takeIf { it.isReady && it.token != config.token }?.let { JellyfinClient(it).signOut() }
+                store.save(config)
+                password = ""
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Couldn't connect to Jellyfin."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Scaffold(topBar = {
+        TopAppBar(
+            title = { Text("Jellyfin") },
+            navigationIcon = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+        )
+    }) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(
+                "Optional. Connect Jellyfin to watch your Radarr and Sonarr library right in Plundarr, and to " +
+                    "control any Jellyfin player (pause, skip, seek, volume) from your phone. Everything else works the same without it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (existing?.isReady == true) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.CheckCircle, null, tint = Color(0xFF2E7D32), modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Connected to ${existing?.serverName ?: existing?.baseUrl}" +
+                            (existing?.userName?.let { " as $it" } ?: " with an API key"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = host, onValueChange = ::onHost,
+                label = { Text("Public address or IP") },
+                placeholder = { Text("jf.example.com or 203.0.113.5") },
+                supportingText = { Text("No http:// needed. You can also paste a full URL.") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(
+                    value = port, onValueChange = { port = it.filter(Char::isDigit).take(5); portEdited = true },
+                    label = { Text("Port") }, isError = port.isNotEmpty() && portNum == null, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    modifier = Modifier.weight(1f),
+                )
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Text("HTTPS", Modifier.weight(1f))
+                    Switch(checked = https, onCheckedChange = {
+                        https = it
+                        if (!portEdited) port = if (it) "8920" else "8096"
+                    })
+                }
+            }
+            if (!https && host.isNotBlank()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Filled.Warning, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Without HTTPS your Jellyfin key or password is sent unencrypted over the internet.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary,
+                    )
+                }
+            }
+            OutlinedTextField(
+                value = urlBase, onValueChange = { urlBase = it.trim() },
+                label = { Text("URL base (optional)") }, placeholder = { Text("/jellyfin") },
+                supportingText = { Text("Only if Jellyfin runs under a path behind a reverse proxy") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Text("Sign in with", style = MaterialTheme.typography.titleSmall)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                listOf(JellyfinAuth.API_KEY to "API key", JellyfinAuth.USER to "Username").forEachIndexed { i, (m, label) ->
+                    SegmentedButton(
+                        selected = mode == m, onClick = { mode = m; error = null },
+                        shape = SegmentedButtonDefaults.itemShape(i, 2),
+                    ) { ButtonLabel(label) }
+                }
+            }
+
+            val secretVisual = if (showSecret) VisualTransformation.None else PasswordVisualTransformation()
+            val eye: @Composable () -> Unit = {
+                IconButton(onClick = { showSecret = !showSecret }) {
+                    Icon(if (showSecret) Icons.Filled.VisibilityOff else Icons.Filled.Visibility, if (showSecret) "Hide" else "Show")
+                }
+            }
+            if (mode == JellyfinAuth.API_KEY) {
+                OutlinedTextField(
+                    value = apiKey, onValueChange = { apiKey = it.trim() }, label = { Text("API key") },
+                    supportingText = { Text("Jellyfin > Dashboard > API Keys > +. Can control every player on the server.") },
+                    singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                OutlinedTextField(
+                    value = username, onValueChange = { username = it }, label = { Text("Username") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password, onValueChange = { password = it }, label = { Text("Password") },
+                    supportingText = {
+                        Text(
+                            if (reuseToken) "Leave empty to keep the current sign-in."
+                            else "Used once to sign in. Plundarr keeps Jellyfin's sign-in token, never your password."
+                        )
+                    },
+                    singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+
+            Button(onClick = ::save, enabled = canSave, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) {
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    ButtonLabel("Connecting…")
+                } else ButtonLabel("Test and save")
+            }
+            existing?.takeIf { it.isReady }?.let { saved ->
+                HorizontalDivider()
+                PlaybackSettings(saved, onChange = { scope.launch { store.save(it) } })
+            }
+
+            if (existing != null) {
+                TextButton(
+                    onClick = { confirmRemove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth(),
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    contentPadding = TextButtonPadding,
+                ) { ButtonLabel("Remove Jellyfin") }
+            }
+        }
+    }
+
+    if (confirmRemove) {
+        AlertDialog(
+            onDismissRequest = { confirmRemove = false },
+            title = { Text("Remove Jellyfin?") },
+            text = { Text("The remote is hidden and Jellyfin's address and sign-in are deleted from this phone. Radarr and Sonarr stay signed in.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRemove = false
+                    scope.launch {
+                        existing?.let { JellyfinClient(it).signOut() }
+                        store.clear()
+                        onDone()
+                    }
+                }, contentPadding = TextButtonPadding) { ButtonLabel("Remove") }
+            },
+            dismissButton = { TextButton(onClick = { confirmRemove = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+        )
+    }
+}
+
+private val QUALITIES = listOf<Pair<Int?, String>>(
+    null to "Original (direct play when possible)",
+    40_000_000 to "40 Mbps", 20_000_000 to "20 Mbps", 10_000_000 to "10 Mbps",
+    6_000_000 to "6 Mbps", 3_000_000 to "3 Mbps", 1_500_000 to "1.5 Mbps (mobile data)",
+)
+
+/** Settings for watching in Plundarr. Changes save straight away. */
+@Composable
+private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Play in Plundarr", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Adds Play, Resume and watched progress to your Radarr and Sonarr library, using what's in Jellyfin.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = config.playbackEnabled, onCheckedChange = { onChange(config.copy(playbackEnabled = it)) })
+        }
+        if (!config.playbackEnabled) return@Column
+
+        if (config.auth == JellyfinAuth.API_KEY) {
+            val users by produceState<List<JfUser>?>(null, config.token) {
+                value = runCatching { JellyfinClient(config).users() }.getOrDefault(emptyList())
+            }
+            Picker(
+                label = "Watch as",
+                value = config.userName ?: "Choose a user",
+                options = users.orEmpty().map { it to it.name },
+                isError = config.userId == null,
+                help = if (config.userId == null) "Pick whose resume points and watched status to use." else null,
+            ) { u -> onChange(config.copy(userId = u.id, userName = u.name)) }
+        }
+        Picker(
+            label = "Streaming quality",
+            value = QUALITIES.firstOrNull { it.first == config.maxBitrate }?.second ?: "Original",
+            options = QUALITIES,
+            help = "Lower it if videos buffer away from home. Jellyfin then converts on the fly.",
+        ) { bitrate -> onChange(config.copy(maxBitrate = bitrate)) }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun <T> Picker(label: String, value: String, options: List<Pair<T, String>>, isError: Boolean = false, help: String? = null, onPick: (T) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ExposedDropdownMenuBox(expanded = open, onExpandedChange = { open = it }) {
+        OutlinedTextField(
+            value = value, onValueChange = {}, readOnly = true, label = { Text(label) }, isError = isError,
+            supportingText = help?.let { { Text(it) } },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(open) },
+            modifier = Modifier.fillMaxWidth().menuAnchor(MenuAnchorType.PrimaryNotEditable),
+        )
+        ExposedDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            if (options.isEmpty()) DropdownMenuItem(text = { Text("Loading…") }, onClick = {}, enabled = false)
+            options.forEach { (v, text) ->
+                DropdownMenuItem(text = { Text(text) }, onClick = { open = false; onPick(v) })
+            }
+        }
+    }
+}

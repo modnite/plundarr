@@ -1,0 +1,268 @@
+package dev.arrhub.jellyfin
+
+import dev.arrhub.api.bool
+import dev.arrhub.api.double
+import dev.arrhub.api.int
+import dev.arrhub.api.long
+import dev.arrhub.api.obj
+import dev.arrhub.api.objects
+import dev.arrhub.api.str
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+// Item lookups and playback calls for the optional in-app player.
+// Uses the Jellyfin 10.9+ routes (/UserViews, /UserItems/Resume, /Items?userId=...).
+
+data class JfUser(val id: String, val name: String)
+
+data class JfItem(
+    val id: String,
+    val name: String,
+    val type: String,
+    val seriesId: String?,
+    val seriesName: String?,
+    val seasonId: String?,
+    val season: Int?,
+    val episode: Int?,
+    val year: Int?,
+    val overview: String?,
+    val runTimeTicks: Long?,
+    val positionTicks: Long,
+    val played: Boolean,
+    val unplayed: Int?,
+    val rating: Double?,
+    val officialRating: String?,
+    val hasPrimary: Boolean,
+) {
+    val isSeries get() = type == "Series"
+    val isEpisode get() = type == "Episode"
+    val isPlayable get() = type == "Movie" || type == "Episode" || type == "Video" || type == "MusicVideo"
+    val canResume get() = positionTicks > 0 && !played
+    val progress: Float? get() = runTimeTicks?.takeIf { it > 0 && positionTicks > 0 }?.let { (positionTicks.toFloat() / it).coerceIn(0f, 1f) }
+    val episodeLabel: String?
+        get() = if (season != null && episode != null) "S%02dE%02d".format(season, episode) else episode?.let { "E$it" }
+}
+
+private const val FIELDS = "Overview,PrimaryImageAspectRatio,MediaSourceCount"
+
+private fun JsonElement.items(): List<JfItem> =
+    ((this as? JsonObject)?.get("Items") ?: this).objects().mapNotNull(::parseItem)
+
+internal fun parseItem(o: JsonObject): JfItem? {
+    val id = o.str("Id") ?: return null
+    val ud = o.obj("UserData")
+    return JfItem(
+        id = id,
+        name = o.str("Name") ?: "Untitled",
+        type = o.str("Type").orEmpty(),
+        seriesId = o.str("SeriesId"),
+        seriesName = o.str("SeriesName"),
+        seasonId = o.str("SeasonId"),
+        season = o.int("ParentIndexNumber"),
+        episode = o.int("IndexNumber"),
+        year = o.int("ProductionYear"),
+        overview = o.str("Overview"),
+        runTimeTicks = o.long("RunTimeTicks"),
+        positionTicks = ud?.long("PlaybackPositionTicks") ?: 0L,
+        played = ud?.bool("Played") == true,
+        unplayed = ud?.int("UnplayedItemCount"),
+        rating = o.double("CommunityRating"),
+        officialRating = o.str("OfficialRating"),
+        hasPrimary = o.obj("ImageTags")?.containsKey("Primary") == true,
+    )
+}
+
+suspend fun JellyfinClient.users(): List<JfUser> =
+    get("Users").objects().mapNotNull { u -> u.str("Id")?.let { JfUser(it, u.str("Name") ?: "User") } }
+
+suspend fun JellyfinClient.item(userId: String, id: String): JfItem =
+    (get("Items/$id", mapOf("userId" to userId)) as? JsonObject)?.let(::parseItem)
+        ?: throw JellyfinException("Couldn't load that item.")
+
+suspend fun JellyfinClient.seasons(userId: String, seriesId: String): List<JfItem> =
+    get("Shows/$seriesId/Seasons", mapOf("userId" to userId, "Fields" to FIELDS)).items()
+
+suspend fun JellyfinClient.episodes(userId: String, seriesId: String, seasonId: String?): List<JfItem> =
+    get("Shows/$seriesId/Episodes", buildMap {
+        put("userId", userId); put("Fields", FIELDS)
+        seasonId?.let { put("seasonId", it) }
+    }).items()
+
+/** The episode after [episodeId] in the same series, or null at the end. */
+suspend fun JellyfinClient.nextEpisode(userId: String, seriesId: String, episodeId: String): JfItem? =
+    get("Shows/$seriesId/Episodes", mapOf("userId" to userId, "startItemId" to episodeId, "Limit" to "2", "Fields" to FIELDS))
+        .items().firstOrNull { it.id != episodeId }
+
+/** Starts [itemId] on another Jellyfin player (TV etc.). */
+suspend fun JellyfinClient.playOnSession(sessionId: String, itemId: String, startTicks: Long) {
+    post("Sessions/$sessionId/Playing", null, buildMap {
+        put("playCommand", "PlayNow"); put("itemIds", itemId)
+        if (startTicks > 0) put("startPositionTicks", startTicks.toString())
+        config.userId?.let { put("controllingUserId", it) }
+    })
+}
+
+// ---- Playback ----
+
+/** One audio or subtitle stream of the file, as Jellyfin numbers it. */
+data class JfMediaStream(
+    val index: Int,
+    val title: String,
+    val language: String?,
+    val codec: String?,
+    /** Subtitles only: text (we render it, with delay and styling) vs image (burned in by Jellyfin). */
+    val isText: Boolean,
+    val isExternal: Boolean,
+    val isDefault: Boolean,
+)
+
+data class JfPlayback(
+    val itemId: String,
+    val mediaSourceId: String,
+    val playSessionId: String?,
+    /** Absolute URL to give the player. */
+    val url: String,
+    val isHls: Boolean,
+    /** DirectPlay, DirectStream or Transcode, as Jellyfin expects in progress reports. */
+    val playMethod: String,
+    val audioStreams: List<JfMediaStream>,
+    val subtitleStreams: List<JfMediaStream>,
+    val audioIndex: Int?,
+    /** -1 or null = subtitles off. */
+    val subtitleIndex: Int?,
+    /** Why Jellyfin is converting (e.g. SubtitleCodecNotSupported, ContainerBitrateExceedsLimit); empty for direct play. */
+    val transcodeReasons: List<String> = emptyList(),
+)
+
+/**
+ * Asks Jellyfin how to play [itemId]. Direct play when the device can decode the file, otherwise
+ * Jellyfin's HLS transcode. [forceTranscode] is the fallback when direct play fails on the phone.
+ * [audioIndex]/[subtitleIndex] pick streams; an image subtitle index makes Jellyfin burn it in.
+ * [withToken] puts the token in the URL, for Chromecast, which can't send headers.
+ */
+suspend fun JellyfinClient.playbackInfo(
+    userId: String,
+    itemId: String,
+    profile: JsonObject,
+    forceTranscode: Boolean = false,
+    audioIndex: Int? = null,
+    subtitleIndex: Int? = null,
+    withToken: Boolean = false,
+): JfPlayback {
+    val maxBitrate = config.maxBitrate ?: 120_000_000
+    val body = buildJsonObject {
+        put("UserId", userId)
+        put("MaxStreamingBitrate", maxBitrate)
+        put("StartTimeTicks", 0)
+        put("AutoOpenLiveStream", true)
+        put("EnableDirectPlay", !forceTranscode)
+        put("EnableDirectStream", !forceTranscode)
+        put("EnableTranscoding", true)
+        put("AllowVideoStreamCopy", !forceTranscode)
+        put("AllowAudioStreamCopy", !forceTranscode)
+        audioIndex?.let { put("AudioStreamIndex", it) }
+        subtitleIndex?.let { put("SubtitleStreamIndex", it) }
+        put("DeviceProfile", profile)
+    }
+    val res = post("Items/$itemId/PlaybackInfo", body, mapOf("userId" to userId)) as? JsonObject
+        ?: throw JellyfinException("Jellyfin sent an unexpected answer.")
+    res.str("ErrorCode")?.let { code ->
+        throw JellyfinException(
+            when (code) {
+                "NotAllowed" -> "This Jellyfin user isn't allowed to play that."
+                "NoCompatibleStream" -> "Jellyfin couldn't find a way to play this here."
+                "RateLimitExceeded" -> "Jellyfin's streaming limit for this user was reached."
+                else -> "Jellyfin can't play this ($code)."
+            }
+        )
+    }
+    val source = res["MediaSources"]?.objects()?.firstOrNull() ?: throw JellyfinException("This item has no playable file.")
+    val sourceId = source.str("Id") ?: itemId
+    val playSessionId = res.str("PlaySessionId")
+    val transcodingUrl = source.str("TranscodingUrl")
+    val directPlay = source.bool("SupportsDirectPlay") == true && !forceTranscode
+    val directStream = source.bool("SupportsDirectStream") == true && !forceTranscode
+
+    val (streamUrl, method) = when {
+        directPlay || (directStream && transcodingUrl == null) -> {
+            val u = url("Videos/$itemId/stream", buildMap {
+                put("static", "true"); put("mediaSourceId", sourceId); put("deviceId", config.deviceId)
+                playSessionId?.let { put("playSessionId", it) }
+                source.str("Container")?.let { put("container", it) }
+                if (withToken) put("api_key", config.token)
+            }).toString()
+            u to (if (directPlay) "DirectPlay" else "DirectStream")
+        }
+        transcodingUrl != null -> {
+            var u = config.baseUrl + transcodingUrl
+            if (withToken && !u.contains("api_key=", true) && !u.contains("ApiKey=", true)) {
+                u += (if (u.contains('?')) "&" else "?") + "api_key=" + config.token
+            }
+            u to "Transcode"
+        }
+        else -> throw JellyfinException("Jellyfin couldn't find a way to play this here.")
+    }
+
+    val streams = (source["MediaStreams"] as? JsonArray)?.objects().orEmpty()
+    fun parse(type: String) = streams.filter { it.str("Type") == type }.mapNotNull { s ->
+        val idx = s.int("Index") ?: return@mapNotNull null
+        JfMediaStream(
+            index = idx,
+            title = s.str("DisplayTitle") ?: s.str("Language") ?: "Track $idx",
+            language = s.str("Language"),
+            codec = s.str("Codec"),
+            isText = s.bool("IsTextSubtitleStream") == true,
+            isExternal = s.bool("IsExternal") == true,
+            isDefault = s.bool("IsDefault") == true,
+        )
+    }
+    return JfPlayback(
+        itemId = itemId, mediaSourceId = sourceId, playSessionId = playSessionId, url = streamUrl,
+        isHls = method == "Transcode" || streamUrl.contains(".m3u8"), playMethod = method,
+        audioStreams = parse("Audio"), subtitleStreams = parse("Subtitle"),
+        audioIndex = audioIndex ?: source.int("DefaultAudioStreamIndex"),
+        subtitleIndex = subtitleIndex ?: source.int("DefaultSubtitleStreamIndex"),
+        transcodeReasons = if (method == "Transcode") transcodingUrl?.let(::reasonsFrom).orEmpty() else emptyList(),
+    )
+}
+
+private fun reasonsFrom(url: String): List<String> =
+    Regex("[?&]TranscodeReasons=([^&]*)", RegexOption.IGNORE_CASE).find(url)?.groupValues?.get(1)
+        ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+
+/** Jellyfin converts any text subtitle (external or inside the file) to WebVTT at this URL. */
+fun JellyfinClient.subtitleUrl(p: JfPlayback, index: Int): String =
+    url("Videos/${p.itemId}/${p.mediaSourceId}/Subtitles/$index/0/Stream.vtt").toString()
+
+private fun progressBody(p: JfPlayback, positionTicks: Long, paused: Boolean) = buildJsonObject {
+    put("ItemId", p.itemId)
+    put("MediaSourceId", p.mediaSourceId)
+    p.playSessionId?.let { put("PlaySessionId", it) }
+    put("PositionTicks", positionTicks.coerceAtLeast(0))
+    put("IsPaused", paused)
+    put("CanSeek", true)
+    put("PlayMethod", p.playMethod)
+    p.audioIndex?.let { put("AudioStreamIndex", it) }
+    p.subtitleIndex?.let { put("SubtitleStreamIndex", it) }
+}
+
+suspend fun JellyfinClient.reportStart(p: JfPlayback, positionTicks: Long) {
+    post("Sessions/Playing", progressBody(p, positionTicks, false))
+}
+
+suspend fun JellyfinClient.reportProgress(p: JfPlayback, positionTicks: Long, paused: Boolean) {
+    post("Sessions/Playing/Progress", progressBody(p, positionTicks, paused))
+}
+
+/** Saves the resume point and lets Jellyfin stop any transcode. */
+suspend fun JellyfinClient.reportStopped(p: JfPlayback, positionTicks: Long) {
+    post("Sessions/Playing/Stopped", buildJsonObject {
+        put("ItemId", p.itemId)
+        put("MediaSourceId", p.mediaSourceId)
+        p.playSessionId?.let { put("PlaySessionId", it) }
+        put("PositionTicks", positionTicks.coerceAtLeast(0))
+    })
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon: one-colour parrot-with-eyepatch silhouette (status bar icons must be flat). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp" android:height="24dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="-1" android:translateY="4">
+        <path android:fillColor="#FFFFFFFF" android:fillType="evenOdd"
+            android:pathData="M34,44 C34,30 44,24 54,24 C64,24 70,30 70,40 C70,52 66,58 70,66 C76,78 80,92 80,110 L28,110 C28,88 34,70 34,44 Z M53.6,39 a5.4,5.4 0 1,0 10.8,0 a5.4,5.4 0 1,0 -10.8,0 Z M54.82,35.58 L39.58,28.72 L38.42,31.28 L53.66,38.14 Z"/>
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M52,25 C46,20 40,19 34,22 C37,25 38,30 37,37 C40,31 45,27 52,25 Z"/>
+        <path android:fillColor="#FFFFFFFF"
+            android:pathData="M64,30 C79,28 89,38 87,52 C86,60 81,63 77,60 C79,53 76,48 66,49 Z M66,49 C73,49 76,53 75,57 C72,61 68,59 66,55 Z"/>
+    </group>
+</vector>

@@ -1,0 +1,192 @@
+package dev.arrhub.jellyfin
+
+import android.app.PendingIntent
+import android.app.PictureInPictureParams
+import android.app.RemoteAction
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.drawable.Icon
+import android.os.Build
+import android.os.Bundle
+import android.util.Rational
+import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import dev.arrhub.AppGraph
+import kotlinx.coroutines.launch
+
+/**
+ * Full-screen Jellyfin player: Plundarr's own controls (subtitles, delay, audio, speed), picture-in-picture,
+ * Chromecast and Jellyfin SyncPlay. The work happens in [PlayerController]; this class handles the window.
+ */
+class JellyfinPlayerActivity : AppCompatActivity() {
+
+    companion object {
+        private const val EXTRA_ITEM = "item"
+        private const val EXTRA_START = "start"
+        private const val ACTION_PIP = "dev.arrhub.jellyfin.PIP_CONTROL"
+        private const val EXTRA_CMD = "cmd"
+        private const val CMD_BACK = 1
+        private const val CMD_TOGGLE = 2
+        private const val CMD_FORWARD = 3
+
+        /** [startTicks] null = resume from Jellyfin's saved position; 0 = from the beginning. */
+        fun start(context: Context, itemId: String, startTicks: Long? = null) {
+            context.startActivity(Intent(context, JellyfinPlayerActivity::class.java).apply {
+                putExtra(EXTRA_ITEM, itemId)
+                startTicks?.let { putExtra(EXTRA_START, it) }
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+        }
+    }
+
+    private lateinit var controller: PlayerController
+    private var inPip by mutableStateOf(false)
+
+    private val pipReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            when (intent.getIntExtra(EXTRA_CMD, 0)) {
+                CMD_BACK -> controller.seekBy(-10_000)
+                CMD_TOGGLE -> controller.togglePlay()
+                CMD_FORWARD -> controller.seekBy(30_000)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppGraph.init(this)
+        controller = PlayerController(this)
+        hideSystemBars()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
+
+        setContent {
+            MaterialTheme(colorScheme = darkColorScheme(primary = JellyfinAccent)) {
+                PlayerScreen(controller, inPip = inPip, onBack = { finish() }, onPip = { enterPip() })
+            }
+        }
+        // Keep the picture-in-picture buttons (and auto-enter) in step with play/pause.
+        lifecycleScope.launch { snapshotFlow { controller.isPlaying }.collect { updatePipParams() } }
+
+        openFrom(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        controller.stopReport()
+        openFrom(intent)
+    }
+
+    private fun openFrom(intent: Intent) {
+        val itemId = intent.getStringExtra(EXTRA_ITEM) ?: return finish()
+        val startTicks = if (intent.hasExtra(EXTRA_START)) intent.getLongExtra(EXTRA_START, 0) else null
+        controller.start(itemId, startTicks)
+    }
+
+    private fun hideSystemBars() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            hide(WindowInsetsCompat.Type.systemBars())
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) hideSystemBars()
+    }
+
+    // ---- Picture-in-picture ----
+
+    private fun pipParams(): PictureInPictureParams {
+        val size = controller.exo?.videoSize
+        val ratio = if (size != null && size.width > 0 && size.height > 0) {
+            val r = size.width.toFloat() * size.pixelWidthHeightRatio / size.height
+            // Android only accepts ratios between 1:2.39 and 2.39:1.
+            Rational((r.coerceIn(0.42f, 2.38f) * 1000).toInt(), 1000)
+        } else Rational(16, 9)
+        fun action(cmd: Int, icon: Int, title: String) = RemoteAction(
+            Icon.createWithResource(this, icon), title, title,
+            PendingIntent.getBroadcast(
+                this, cmd, Intent(ACTION_PIP).setPackage(packageName).putExtra(EXTRA_CMD, cmd),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            ),
+        )
+        val playing = controller.isPlaying
+        return PictureInPictureParams.Builder()
+            .setAspectRatio(ratio)
+            .setActions(listOf(
+                action(CMD_BACK, android.R.drawable.ic_media_rew, "Back 10 seconds"),
+                if (playing) action(CMD_TOGGLE, android.R.drawable.ic_media_pause, "Pause")
+                else action(CMD_TOGGLE, android.R.drawable.ic_media_play, "Play"),
+                action(CMD_FORWARD, android.R.drawable.ic_media_ff, "Forward 30 seconds"),
+            ))
+            .apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    // Swiping home while a video plays drops it into a small window, like other video apps.
+                    setAutoEnterEnabled(playing && !controller.casting)
+                    setSeamlessResizeEnabled(true)
+                }
+            }
+            .build()
+    }
+
+    private fun updatePipParams() {
+        if (!::controller.isInitialized) return
+        runCatching { setPictureInPictureParams(pipParams()) }
+    }
+
+    private fun enterPip() {
+        if (controller.casting) return
+        runCatching { enterPictureInPictureMode(pipParams()) }
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Before Android 12 there's no auto-enter, so do it by hand when leaving mid-video.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && controller.isPlaying && !controller.casting) enterPip()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        inPip = isInPictureInPictureMode
+        // The small window was swiped away: the activity is stopped, so close the player.
+        if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) finish()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Keep playing on the TV when casting; otherwise pause when the player isn't visible.
+        if (!controller.casting && !isInPictureInPictureMode) {
+            controller.pause()
+            controller.reportPausedNow()
+        }
+    }
+
+    override fun onDestroy() {
+        runCatching { unregisterReceiver(pipReceiver) }
+        controller.release()
+        super.onDestroy()
+    }
+}

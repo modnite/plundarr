@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- GUESS: many home servers run plain HTTP on a LAN IP, so cleartext is allowed.
+     The setup screen warns when HTTPS is off. Remove this to force HTTPS everywhere. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors><certificates src="system" /></trust-anchors>
+    </base-config>
+</network-security-config>

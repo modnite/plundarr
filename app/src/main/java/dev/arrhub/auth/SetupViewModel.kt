@@ -1,0 +1,307 @@
+package dev.arrhub.auth
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import java.net.URI
+import dev.arrhub.AppGraph
+
+sealed interface TestState {
+    data object Idle : TestState
+    data object Running : TestState
+    data class Ok(val status: SystemStatus) : TestState
+    data class Failed(val message: String) : TestState
+}
+
+/** Drives the green tick / red X next to each field. */
+enum class FieldStatus { NONE, OK, ERROR }
+
+data class ServiceForm(
+    val service: ArrService,
+    val enabled: Boolean,
+    val host: String = "",
+    val port: String = service.defaultPort.toString(),
+    val useHttps: Boolean = false,
+    val apiKey: String = "",
+    val urlBase: String = "",
+    val test: TestState = TestState.Idle,
+    /** True once the user typed a port themselves; until then we pick it for them. */
+    val portEdited: Boolean = false,
+    /** Set when Test/Save is pressed with missing fields, so blanks turn red. */
+    val showErrors: Boolean = false,
+    val expanded: Boolean = false,
+) {
+    val hostError: String?
+        get() = when {
+            host.isBlank() -> "Required"
+            host.trim().contains(' ') -> "No spaces"
+            !HOST_REGEX.matches(host.trim()) -> "Not a valid address"
+            else -> null
+        }
+    val portError: String?
+        get() = port.trim().toIntOrNull().let { p -> if (p != null && p in 1..65535) null else "1 to 65535" }
+    val apiKeyError: String?
+        get() = if (apiKey.isBlank()) "Required" else null
+    /** Radarr/Sonarr keys are 32 hex characters. Marked red, but the test still runs. */
+    val apiKeyLooksOdd: Boolean
+        get() = apiKey.isNotBlank() && !API_KEY_REGEX.matches(apiKey.trim())
+    val isValid: Boolean get() = hostError == null && portError == null && apiKeyError == null
+
+    val hostStatus get() = status(host.isNotBlank(), hostError)
+    val portStatus get() = status(true, portError)
+    val apiKeyStatus get() = when {
+        apiKey.isNotBlank() && apiKeyLooksOdd -> FieldStatus.ERROR
+        else -> status(apiKey.isNotBlank(), apiKeyError)
+    }
+    val urlBaseStatus get() = when {
+        urlBase.isBlank() -> FieldStatus.NONE
+        urlBase.trim().contains(' ') -> FieldStatus.ERROR
+        else -> FieldStatus.OK
+    }
+
+    /** Header icon: green after a passing test, red after a failed one or when fields are wrong. */
+    val cardStatus: FieldStatus get() = when {
+        test is TestState.Ok -> FieldStatus.OK
+        test is TestState.Failed -> FieldStatus.ERROR
+        showErrors && !isValid -> FieldStatus.ERROR
+        else -> FieldStatus.NONE
+    }
+
+    val summary: String get() = when {
+        !enabled -> "Not used"
+        test is TestState.Ok -> "Connected"
+        test is TestState.Running -> "Testing…"
+        test is TestState.Failed -> "Connection failed"
+        host.isBlank() -> "Not set up"
+        else -> "Not tested yet"
+    }
+
+    private fun status(filled: Boolean, error: String?) = when {
+        error == null -> FieldStatus.OK
+        filled || showErrors -> FieldStatus.ERROR
+        else -> FieldStatus.NONE
+    }
+
+    fun toConfig() = ServerConfig(
+        service = service,
+        host = host.trim(),
+        port = port.trim().toInt(),
+        useHttps = useHttps,
+        apiKey = apiKey.trim(),
+        urlBase = urlBase.trim(),
+    )
+
+    /** Port we'd choose: 443/80 for a domain behind a reverse proxy, the app's own port for an IP. */
+    fun suggestedPort(): String = when {
+        isDomain(host) -> if (useHttps) "443" else "80"
+        else -> service.defaultPort.toString()
+    }
+
+    companion object {
+        private val API_KEY_REGEX = Regex("^[0-9a-fA-F]{32}$")
+        private val HOST_REGEX = Regex("^[A-Za-z0-9.\\-:\\[\\]]+$")
+        private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
+
+        /** "r.example.com" yes; "192.168.1.5", "localhost", IPv6 no. */
+        fun isDomain(host: String): Boolean {
+            val h = host.trim()
+            return h.contains('.') && !IPV4.matches(h) && !h.contains(':') && h.any { it.isLetter() }
+        }
+
+        fun from(c: ServerConfig) = ServiceForm(
+            service = c.service, enabled = true, host = c.host, port = c.port.toString(),
+            useHttps = c.useHttps, apiKey = c.apiKey, urlBase = c.urlBase, portEdited = true,
+        )
+    }
+}
+
+data class SetupUiState(
+    val forms: Map<ArrService, ServiceForm> = ArrService.entries.associateWith { ServiceForm(it, enabled = true) },
+    val saving: Boolean = false,
+    val error: String? = null,
+    /** Set after a failed test on Save, so the user can choose to save anyway. */
+    val offerSaveAnyway: Boolean = false,
+    /** Shown after a backup is loaded into the form. */
+    val notice: String? = null,
+) {
+    val enabledForms get() = forms.values.filter { it.enabled }
+}
+
+class SetupViewModel(
+    private val store: CredentialStore,
+    private val client: ArrStatusClient = ArrStatusClient(),
+) : ViewModel() {
+
+    private val _state = MutableStateFlow(SetupUiState())
+    val state: StateFlow<SetupUiState> = _state.asStateFlow()
+
+    init {
+        // Pre-fill when opened from "Edit servers".
+        viewModelScope.launch {
+            val saved = store.configs.first()
+            if (saved.isNotEmpty()) {
+                _state.update { s ->
+                    s.copy(forms = ArrService.entries.associateWith { svc ->
+                        saved[svc]?.let(ServiceForm::from) ?: ServiceForm(svc, enabled = false)
+                    })
+                }
+            }
+        }
+    }
+
+    fun edit(service: ArrService, change: (ServiceForm) -> ServiceForm) = _state.update { s ->
+        val old = s.forms.getValue(service)
+        val new = change(old)
+        // Any change to the connection details invalidates the previous test result.
+        val detailsChanged = new.copy(test = old.test, expanded = old.expanded, showErrors = old.showErrors) != old
+        val reset = if (detailsChanged) new.copy(test = TestState.Idle) else new
+        s.copy(forms = s.forms + (service to reset), error = null, offerSaveAnyway = false)
+    }
+
+    fun toggleExpanded(service: ArrService) = edit(service) { it.copy(expanded = !it.expanded) }
+
+    fun onPortChanged(service: ArrService, input: String) =
+        edit(service) { it.copy(port = input.filter(Char::isDigit).take(5), portEdited = true) }
+
+    fun onHttpsChanged(service: ArrService, on: Boolean) = edit(service) {
+        val f = it.copy(useHttps = on)
+        if (f.portEdited) f else f.copy(port = f.suggestedPort())
+    }
+
+    /**
+     * Typing a domain (r.example.com) switches to HTTPS on 443, since that's almost always a reverse
+     * proxy. Pasting a full URL fills every field from it.
+     */
+    fun onHostChanged(service: ArrService, input: String) {
+        val text = input.trim()
+        if (text.startsWith("http://", true) || text.startsWith("https://", true)) {
+            val uri = runCatching { URI(text) }.getOrNull()
+            if (uri?.host != null) {
+                edit(service) {
+                    val https = uri.scheme.equals("https", true)
+                    it.copy(
+                        host = uri.host.removePrefix("[").removeSuffix("]"),
+                        useHttps = https,
+                        port = if (uri.port != -1) uri.port.toString() else if (https) "443" else "80",
+                        portEdited = true,
+                        urlBase = uri.path.orEmpty().trimEnd('/').removeSuffix("/api/v3").trim('/'),
+                    )
+                }
+                return
+            }
+        }
+        edit(service) {
+            val wasDomain = ServiceForm.isDomain(it.host)
+            var f = it.copy(host = input)
+            val isDomain = ServiceForm.isDomain(input)
+            if (!f.portEdited && isDomain != wasDomain) {
+                // Only auto-switch HTTPS on the transition, so the user can still turn it off.
+                f = f.copy(useHttps = isDomain)
+                f = f.copy(port = f.suggestedPort())
+            }
+            f
+        }
+    }
+
+    /** Pre-fills the form from a backup. Nothing is saved until "Test and save". */
+    fun applyRestore(contents: BackupContents) {
+        val configs = contents.servers
+        // Jellyfin is optional and separate: save it straight away. Without a token it's an address-only
+        // draft that stays hidden until the user signs in from the Jellyfin row.
+        contents.jellyfin?.let { jf -> viewModelScope.launch { AppGraph.jellyfinStore.save(jf) } }
+        val byService = configs.associateBy { it.service }
+        val missingKeys = configs.filter { it.apiKey.isBlank() }.map { it.service.displayName }
+        _state.update { s ->
+            s.copy(
+                forms = ArrService.entries.associateWith { svc ->
+                    byService[svc]?.let { ServiceForm.from(it).copy(expanded = it.apiKey.isBlank()) }
+                        ?: ServiceForm(svc, enabled = false)
+                },
+                error = null,
+                offerSaveAnyway = false,
+                notice = buildString {
+                    if (configs.isNotEmpty()) append("Loaded ${configs.joinToString(" and ") { it.service.displayName }} from the backup.")
+                    contents.jellyfin?.let { jf ->
+                        append(if (jf.isReady) " Jellyfin remote restored." else " Jellyfin address restored; tap the Jellyfin row to sign in.")
+                    }
+                    if (missingKeys.isNotEmpty()) append(" Enter the API key for ${missingKeys.joinToString(" and ")}.")
+                    append(" Tap Test and save to finish.")
+                },
+            )
+        }
+    }
+
+    /** Always clickable: if fields are missing, mark them and say what's wrong instead of doing nothing. */
+    fun test(service: ArrService) {
+        val form = _state.value.forms.getValue(service)
+        if (!form.isValid) {
+            edit(service) { it.copy(showErrors = true, expanded = true, test = TestState.Failed(missingMessage(it))) }
+            return
+        }
+        setForm(service) { it.copy(test = TestState.Running) }
+        viewModelScope.launch {
+            val result = client.check(form.toConfig())
+            setForm(service) { it.copy(test = result.fold({ r -> TestState.Ok(r) }, { e -> TestState.Failed(e.message ?: "Failed") })) }
+        }
+    }
+
+    private fun missingMessage(f: ServiceForm): String {
+        val bad = listOfNotNull(
+            f.hostError?.let { "address" }, f.portError?.let { "port" }, f.apiKeyError?.let { "API key" },
+        )
+        return "Fill in the ${bad.joinToString(", ")} first."
+    }
+
+    private fun setForm(service: ArrService, change: (ServiceForm) -> ServiceForm) = _state.update { s ->
+        s.copy(forms = s.forms + (service to change(s.forms.getValue(service))))
+    }
+
+    /** Tests every enabled server that hasn't passed yet, then saves if all pass. */
+    fun save(onDone: () -> Unit, force: Boolean = false) {
+        val s = _state.value
+        if (s.saving) return
+        if (s.enabledForms.isEmpty()) {
+            _state.update { it.copy(error = "Turn on Radarr, Sonarr or both.") }
+            return
+        }
+        val invalid = s.enabledForms.filter { !it.isValid }
+        if (invalid.isNotEmpty()) {
+            invalid.forEach { f -> setForm(f.service) { it.copy(showErrors = true, expanded = true, test = TestState.Failed(missingMessage(it))) } }
+            _state.update { it.copy(error = "Some details are missing. They're marked in red.") }
+            return
+        }
+        _state.update { it.copy(saving = true, error = null, offerSaveAnyway = false) }
+        viewModelScope.launch {
+            var allOk = true
+            if (!force) {
+                for (form in s.enabledForms) {
+                    if (form.test is TestState.Ok) continue
+                    setForm(form.service) { it.copy(test = TestState.Running) }
+                    val r = client.check(form.toConfig())
+                    setForm(form.service) {
+                        it.copy(
+                            test = r.fold({ st -> TestState.Ok(st) }, { e -> TestState.Failed(e.message ?: "Failed") }),
+                            expanded = it.expanded || r.isFailure,
+                        )
+                    }
+                    if (r.isFailure) allOk = false
+                }
+            }
+            if (!allOk) {
+                _state.update { it.copy(saving = false, error = "A connection test failed.", offerSaveAnyway = true) }
+                return@launch
+            }
+            for (svc in ArrService.entries) {
+                val form = _state.value.forms.getValue(svc)
+                if (form.enabled) store.save(form.toConfig()) else store.clear(svc)
+            }
+            _state.update { it.copy(saving = false) }
+            onDone()
+        }
+    }
+}

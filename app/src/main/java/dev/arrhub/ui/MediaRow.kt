@@ -1,0 +1,88 @@
+package dev.arrhub.ui
+
+import androidx.compose.foundation.combinedClickable
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import dev.arrhub.api.MediaItem
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun MediaRow(
+    item: MediaItem,
+    onClick: (() -> Unit)? = null,
+    size: ItemSize = ItemSize.MEDIUM,
+    onPosterClick: (() -> Unit)? = null,
+    jf: dev.arrhub.jellyfin.JfItem? = null,
+    onLongClick: (() -> Unit)? = null,
+    selected: Boolean? = null,
+    trailing: @Composable () -> Unit = {},
+) {
+    val w = size.posterWidth
+    val h = w * 1.5f
+    Row(
+        Modifier
+            .let { if (onClick != null) it.combinedClickable(onClick = onClick, onLongClick = onLongClick) else it }
+            .let { if (selected == true) it.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else it }
+            .padding(horizontal = 16.dp, vertical = if (size == ItemSize.SMALL) 4.dp else 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (selected != null) SelectBadge(selected)
+        Box(
+            Modifier.size(width = w, height = h).clip(RoundedCornerShape(10.dp))
+                .background(MaterialTheme.colorScheme.surfaceVariant)
+                .let { m -> if (onPosterClick != null) m.clickable(onClick = onPosterClick) else m },
+        ) {
+            if (item.posterUrl != null) {
+                AsyncImage(
+                    model = item.posterUrl,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(width = w, height = h),
+                )
+            }
+            if (jf != null) dev.arrhub.jellyfin.JellyfinPosterBadge(jf, Modifier.matchParentSize())
+        }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                item.title + (item.year?.let { " ($it)" } ?: ""),
+                style = if (size == ItemSize.LARGE) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                maxLines = if (size == ItemSize.SMALL) 1 else 2, overflow = TextOverflow.Ellipsis,
+            )
+            if (jf != null) {
+                val state = when {
+                    jf.isSeries && (jf.unplayed ?: 0) > 0 -> "${jf.unplayed} unwatched"
+                    jf.played -> "Watched"
+                    jf.canResume -> "In progress"
+                    else -> "Ready to watch"
+                }
+                Text(state, style = MaterialTheme.typography.labelMedium, color = dev.arrhub.jellyfin.JellyfinAccent)
+            }
+            if (item.status.isNotBlank()) {
+                Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (size.overviewLines > 0) item.overview?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = size.overviewLines, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        trailing()
+    }
+}

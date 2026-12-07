@@ -1,0 +1,98 @@
+package dev.arrhub.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import dev.arrhub.api.ArrClient
+import dev.arrhub.api.QueuePhase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
+
+/** What the Queue tab's badge shows. [serious] = failed or import blocked (red), otherwise amber. */
+data class QueueSummary(val downloading: Int = 0, val attention: Int = 0, val serious: Boolean = false)
+
+private val SERIOUS = setOf(QueuePhase.FAILED, QueuePhase.FAILED_PENDING, QueuePhase.IMPORT_BLOCKED)
+
+/** Light background poll (every 15 s while the app is open) so the badge stays current on any tab. */
+@Composable
+fun rememberQueueSummary(client: ArrClient): QueueSummary {
+    var summary by remember(client) { mutableStateOf(QueueSummary()) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(client) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                try {
+                    val q = client.queue()
+                    summary = QueueSummary(
+                        downloading = q.count { it.phase == QueuePhase.DOWNLOADING },
+                        attention = q.count { it.phase.needsAttention },
+                        serious = q.any { it.phase in SERIOUS },
+                    )
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    // Keep the last known badge; the Queue screen itself reports connection problems.
+                }
+                delay(15_000)
+            }
+        }
+    }
+    return summary
+}
+
+/**
+ * Queue icon with one count bubble per server in its own colour (yellow = Radarr, blue = Sonarr),
+ * e.g. a yellow 3 means Radarr is downloading 3 movies, plus a warning triangle when something needs you.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun QueueTabIcon(icon: ImageVector, summaries: List<Pair<Color, QueueSummary>>) {
+    val attention = summaries.sumOf { it.second.attention }
+    val serious = summaries.any { it.second.serious }
+    val active = summaries.filter { it.second.downloading > 0 }
+    BadgedBox(
+        badge = {
+            if (active.isNotEmpty() || attention > 0) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (attention > 0) {
+                        Icon(
+                            Icons.Filled.Warning,
+                            contentDescription = "$attention need attention",
+                            modifier = Modifier.size(14.dp),
+                            tint = if (serious) MaterialTheme.colorScheme.error else Color(0xFFE69500),
+                        )
+                    }
+                    active.forEach { (color, sum) ->
+                        Badge(containerColor = color, contentColor = Color.Black) {
+                            Text(if (sum.downloading > 99) "99+" else "${sum.downloading}")
+                        }
+                    }
+                }
+            }
+        },
+    ) {
+        Icon(icon, contentDescription = null)
+    }
+}

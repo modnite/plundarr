@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Plundarr</string>
+    <string name="search_hint">Search movies or shows</string>
+</resources>

@@ -1,0 +1,70 @@
+package dev.arrhub
+
+import android.app.SearchManager
+import android.content.Intent
+import android.graphics.Color
+import android.view.KeyEvent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
+import dev.arrhub.tv.PendingSearch
+import dev.arrhub.tv.SearchRequest
+import dev.arrhub.ui.AppRoot
+import dev.arrhub.ui.ArrTheme
+import dev.arrhub.ui.LocalIsDark
+import dev.arrhub.ui.ThemePrefs
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        AppGraph.init(this)
+        ThemePrefs.init(this)
+        dev.arrhub.notify.Notifier.createChannels(this)
+        dev.arrhub.notify.Notifier.schedule(this)
+        handleSearchIntent(intent)
+        enableEdgeToEdge()
+        setContent {
+            ArrTheme {
+                // Status/navigation bar icons follow the app's own light/dark choice, not just the system's.
+                val dark = LocalIsDark.current
+                DisposableEffect(dark) {
+                    val style = if (dark) SystemBarStyle.dark(Color.TRANSPARENT)
+                    else SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                    onDispose { }
+                }
+                dev.arrhub.tv.TvProviders { AppRoot(AppGraph.credentialStore) }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSearchIntent(intent)
+    }
+
+    /** "Search Plundarr for …" from the system/Assistant, or a voice search handed to the app. */
+    private fun handleSearchIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEARCH && intent?.action != "com.google.android.gms.actions.SEARCH_ACTION") return
+        val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
+        PendingSearch.post(if (q.isNotEmpty()) SearchRequest.Query(q) else SearchRequest.Listen)
+    }
+
+    /** The remote's search button (and a keyboard's) opens the Add tab and starts listening. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_SEARCH) {
+            PendingSearch.post(SearchRequest.Listen)
+            return true
+        }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onSearchRequested(): Boolean {
+        PendingSearch.post(SearchRequest.Listen)
+        return true
+    }
+}

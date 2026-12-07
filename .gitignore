@@ -1,0 +1,32 @@
+# Gradle / Android Studio
+.gradle/
+build/
+.kotlin/
+captures/
+.idea/
+*.iml
+.externalNativeBuild/
+.cxx/
+local.properties
+
+# Signing and secrets
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+google-services.json
+
+# Build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Backups exported from the app
+plundarr-backup-*.json
+sodarr-backup-*.json
+arrhub-backup-*.json
+
+# OS
+.DS_Store
+Thumbs.db
