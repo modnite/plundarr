@@ -1,8 +1,14 @@
 # Plundarr
 
-Radarr and Sonarr in one Android app. Switch between your movies and shows with one tap, and stay signed in until you log out.
+One Android app for your self-hosted Radarr, Sonarr and Jellyfin. Browse and add movies and shows, watch the download queue, and play what's ready, all in one place and signed in until you log out.
+
+**Plundarr is a client, not a server.** It doesn't download, store or stream anything by itself. You need your own Radarr and/or Sonarr already running and reachable from your phone or TV. Jellyfin is optional and adds playback. Plundarr just puts them all behind one app so managing your media is simpler.
 
 Works on phones, tablets and Android TV / Google TV (including 32-bit ARM devices such as Chromecast with Google TV).
+
+## What you need
+- Radarr (v3–v5) and/or Sonarr (v3–v4), with each server's address or IP, port and API key.
+- Optional: a Jellyfin server and account, for playing your library and Chromecast.
 
 ## Features
 - **Sign in once.** Enter each server's address or IP, port, HTTPS on/off, API key and optional URL base. The connection is tested, then stored encrypted with an Android Keystore key until you tap Log out.
@@ -11,12 +17,12 @@ Works on phones, tablets and Android TV / Google TV (including 32-bit ARM device
 - **Add** movies and shows: pick quality profile and root folder, optionally start searching right away. Voice search from the TV remote.
 - **Queue** with live progress, remove / blocklist, and manual import.
 - **Calendar** of upcoming releases and episode airings.
-- **Notifications** for grabs, finished and failed downloads, items needing attention, server health and outages, and what releases today.
-- **Optional Jellyfin** playback, remote control and Chromecast.
+- **Notifications** for grabs, finished and failed downloads, items needing attention, servers going offline, and what releases today.
+- **Jellyfin (optional):** Play and Resume from your library, watched progress, a remote for other Jellyfin players, and Chromecast.
 - **Backup and restore** of server settings to a passphrase-encrypted file.
 - Light, dark and AMOLED themes with accent colours.
 
-Talks to `{server}/api/v3/...` with the `X-Api-Key` header. Works with Radarr v3–v5 and Sonarr v3–v4. No analytics, no third-party accounts.
+Talks straight to your own servers (`{server}/api/v3/...` with the `X-Api-Key` header for Radarr and Sonarr). No analytics, no Plundarr account, no cloud service in between.
 
 ## Build
 Requires JDK 17 and the Android SDK (API 35).
