@@ -12,7 +12,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
-import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -89,8 +88,8 @@ fun AppRoot(store: CredentialStore) {
             )
         }
         overlay == Overlay.PROWLARR && prowlarr != null -> {
-            BackHandler { overlay = Overlay.NONE }
-            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.NONE })
+            BackHandler { overlay = Overlay.SETTINGS }
+            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.SETTINGS })
         }
         overlay == Overlay.NOTIFICATIONS -> {
             BackHandler { overlay = Overlay.SETTINGS }
@@ -105,6 +104,7 @@ fun AppRoot(store: CredentialStore) {
                 onEditServers = { overlay = Overlay.EDIT_SERVERS },
                 onBackup = { overlay = Overlay.BACKUP },
                 onNotifications = { overlay = Overlay.NOTIFICATIONS },
+                onProwlarr = { overlay = Overlay.PROWLARR },
                 jellyfin = jellyfin,
                 onJellyfin = { jellyfinSetupReturn = Overlay.SETTINGS; overlay = Overlay.JELLYFIN_SETUP },
                 onLoggedOut = { overlay = Overlay.NONE },
@@ -114,7 +114,6 @@ fun AppRoot(store: CredentialStore) {
             configs = current,
             onOpenSettings = { overlay = Overlay.SETTINGS },
             onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
-            onOpenProwlarr = if (prowlarr != null) ({ overlay = Overlay.PROWLARR }) else null,
         )
     }
 }
@@ -125,7 +124,6 @@ private fun Home(
     configs: Map<ArrService, dev.arrhub.auth.ServerConfig>,
     onOpenSettings: () -> Unit,
     onOpenRemote: (() -> Unit)? = null,
-    onOpenProwlarr: (() -> Unit)? = null,
 ) {
     val available = ArrService.entries.filter { it in configs }
     var selected by rememberSaveable { mutableStateOf(available.first()) }
@@ -164,7 +162,6 @@ private fun Home(
                     }
                 },
                 actions = {
-                    if (onOpenProwlarr != null) HeaderIconButton(Icons.Filled.TravelExplore, "Prowlarr", onOpenProwlarr)
                     if (onOpenRemote != null) HeaderIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote)
                     HeaderIconButton(Icons.Filled.Settings, "Settings", onOpenSettings)
                 },

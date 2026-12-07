@@ -73,7 +73,7 @@ data class ServiceForm(
     }
 
     val summary: String get() = when {
-        !enabled -> if (service.isLibrary) "Not used" else "Search your indexers. Skip this if you don't use Prowlarr."
+        !enabled -> if (service.isLibrary) "Not used" else "Manage your indexers. Skip this if you don't use Prowlarr."
         test is TestState.Ok -> "Connected"
         test is TestState.Running -> "Testing…"
         test is TestState.Failed -> "Connection failed"

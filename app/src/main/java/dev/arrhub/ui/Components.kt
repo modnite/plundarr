@@ -60,7 +60,8 @@ import dev.arrhub.auth.ArrService
 /** Pill-shaped Radarr/Sonarr switcher with a sliding highlight in the service's own colour. */
 @Composable
 fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect: (ArrService) -> Unit, modifier: Modifier = Modifier) {
-    val segW = 104.dp
+    // Wide enough for icon + label with even room on both sides; the header keeps it unsqueezed.
+    val segW = 112.dp
     val index = available.indexOf(selected).coerceAtLeast(0)
     val offset by animateDpAsState(segW * index, spring(dampingRatio = 0.8f, stiffness = 500f), label = "switch")
     val pill by animateColorAsState(selected.accent(), label = "pill")

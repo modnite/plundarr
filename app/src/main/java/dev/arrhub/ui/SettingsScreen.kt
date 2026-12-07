@@ -54,6 +54,8 @@ fun SettingsScreen(
     onEditServers: () -> Unit,
     onBackup: () -> Unit,
     onNotifications: () -> Unit = {},
+    /** Opens Prowlarr's indexer management, once Prowlarr is set up. */
+    onProwlarr: () -> Unit = {},
     onLoggedOut: () -> Unit,
     jellyfin: JellyfinConfig? = null,
     onJellyfin: () -> Unit = {},
@@ -67,11 +69,23 @@ fun SettingsScreen(
             ArrService.entries.forEach { s ->
                 val c = all[s]
                 ListItem(
-                    modifier = if (c == null && !s.isLibrary) Modifier.clickable(onClick = onEditServers) else Modifier,
+                    modifier = when {
+                        s.isLibrary -> Modifier
+                        c == null -> Modifier.clickable(onClick = onEditServers)
+                        else -> Modifier.clickable(onClick = onProwlarr)
+                    },
                     leadingContent = { Icon(Icons.Filled.Dns, null, tint = s.accent()) },
                     headlineContent = { Text(s.displayName) },
                     // The API key is never shown here.
-                    supportingContent = { Text(c?.baseUrl ?: if (s.isLibrary) "Not set up" else "Optional. Search your indexers") },
+                    supportingContent = {
+                        Text(
+                            when {
+                                s.isLibrary -> c?.baseUrl ?: "Not set up"
+                                c == null -> "Optional. Manage your indexers"
+                                else -> "Indexers: add, remove, test and sync"
+                            }
+                        )
+                    },
                 )
             }
             ListItem(

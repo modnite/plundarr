@@ -30,7 +30,7 @@ If you run Radarr and Sonarr at home, you probably have a browser tab for each a
 Plundarr is a client. It doesn't download, store or stream anything on its own, and there's no Plundarr server or account. You need:
 
 - Radarr (v3 to v5) and/or Sonarr (v3 to v4) running somewhere your phone can reach, plus each one's address, port and API key. The key is under Settings > General in each app.
-- Prowlarr, if you want to search your indexers from your phone. It's optional.
+- Prowlarr, if you want to manage your indexers from your phone. It's optional.
 - Jellyfin, if you want to watch from inside Plundarr. It's optional.
 
 ## What it does
@@ -42,7 +42,7 @@ Plundarr is a client. It doesn't download, store or stream anything on its own, 
 - **Queue.** Live progress for everything downloading, with remove, blocklist and manual import when something gets stuck.
 - **Calendar.** Two weeks of upcoming movie releases and episode airings.
 - **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and servers going offline. Each kind can be turned off.
-- **Prowlarr.** Search every indexer at once and send a release to your download client. See which indexers are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
+- **Prowlarr.** Optional, under Settings. Add and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
 - **Android TV.** The same APK has a TV layout with poster rows, a side menu and voice search from the remote.
 - **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast.
 - **Backup.** Save your server settings to a passphrase-protected file and restore them on a new phone.

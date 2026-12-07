@@ -1,7 +1,9 @@
 package dev.arrhub.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,32 +13,42 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Error
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -46,229 +58,77 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.arrhub.api.ArrApiException
-import dev.arrhub.api.ArrJson
+import dev.arrhub.api.IndexerTemplate
 import dev.arrhub.api.IndexerTest
-import dev.arrhub.api.ProwlarrCategory
 import dev.arrhub.api.ProwlarrClient
 import dev.arrhub.api.ProwlarrHealth
 import dev.arrhub.api.ProwlarrIndexer
-import dev.arrhub.api.ProwlarrRelease
-import dev.arrhub.api.formatBytesPublic
-import dev.arrhub.api.str
-import dev.arrhub.auth.ArrService
+import dev.arrhub.api.TemplateField
 import dev.arrhub.auth.ServerConfig
+import dev.arrhub.tv.tvKeyboard
+import dev.arrhub.tv.tvTextInput
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private enum class ProwlarrTab(val label: String) { SEARCH("Search"), INDEXERS("Indexers") }
-
-private enum class ReleaseSort(val label: String) { SEEDERS("Seeders"), NEWEST("Newest"), SIZE("Size") }
-
 /**
- * Prowlarr: search every indexer at once and grab a release, or check, test and switch indexers.
- * [onBack] is null on TV, where this sits inside the side menu instead of over the app.
+ * Settings > Prowlarr: the indexer list, with add, remove, enable, test and sync.
+ * Searching stays in Radarr and Sonarr; this is only for looking after the indexers.
  */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun ProwlarrScreen(config: ServerConfig, onBack: (() -> Unit)?) {
+fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
     val client = remember(config) { ProwlarrClient(config) }
-    var tab by rememberSaveable { mutableStateOf(ProwlarrTab.SEARCH) }
     val snackbar = remember { SnackbarHostState() }
+    var adding by rememberSaveable { mutableStateOf(false) }
+    // Bumped after an add so the list reloads when we come back to it.
+    var version by remember { mutableIntStateOf(0) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    if (adding) {
+        BackHandler { adding = false }
+        AddIndexerScreen(
+            client,
+            onBack = { adding = false },
+            onAdded = { name -> adding = false; version++; notice = "Added $name" },
+        )
+        return
+    }
+    LaunchedEffect(notice) { notice?.let { snackbar.showSnackbar(it); notice = null } }
     Scaffold(
-        topBar = { if (onBack != null) BackHeader("Prowlarr", onBack) },
+        topBar = {
+            BackHeader("Prowlarr", onBack, actions = {
+                HeaderIconButton(Icons.Filled.Add, "Add indexer") { adding = true }
+            })
+        },
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ProwlarrTab.entries.forEach { t ->
-                    FilterChip(selected = tab == t, onClick = { tab = t }, label = { ButtonLabel(t.label) })
-                }
-            }
-            when (tab) {
-                ProwlarrTab.SEARCH -> ReleaseSearch(client, snackbar)
-                ProwlarrTab.INDEXERS -> IndexerList(client, snackbar)
-            }
-        }
+        Box(Modifier.padding(padding).fillMaxSize()) { IndexerList(client, version, snackbar) }
     }
 }
 
-// ---- Search ----
-
-@OptIn(ExperimentalLayoutApi::class, androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun ReleaseSearch(client: ProwlarrClient, snackbar: SnackbarHostState) {
-    var term by rememberSaveable { mutableStateOf("") }
-    var submitted by rememberSaveable { mutableStateOf("") }
-    var category by rememberSaveable { mutableStateOf(ProwlarrCategory.ALL) }
-    var sort by rememberSaveable { mutableStateOf(ReleaseSort.SEEDERS) }
-    var open by remember { mutableStateOf<ProwlarrRelease?>(null) }
-    val grabbed = remember { mutableStateMapOf<String, Boolean>() }
-    val focus = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
-    val results = rememberLoader(client, submitted, category) {
-        if (submitted.isBlank()) emptyList() else client.search(submitted, category)
-    }
-
-    Column {
-        PillSearchField(
-            value = term, onValueChange = { term = it },
-            placeholder = "Search all indexers",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            onSearch = { submitted = term.trim(); focus.clearFocus() },
-        )
-        FlowRow(
-            Modifier.padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            ProwlarrCategory.entries.forEach { c ->
-                FilterChip(selected = category == c, onClick = { category = c }, label = { ButtonLabel(c.label) })
-            }
-            // One chip that steps through the sort orders, so the row stays short.
-            FilterChip(
-                selected = false,
-                onClick = { sort = ReleaseSort.entries[(sort.ordinal + 1) % ReleaseSort.entries.size] },
-                label = { ButtonLabel("Sort: ${sort.label}") },
-            )
-        }
-        if (submitted.isBlank()) {
-            EmptyBox("Search every indexer in Prowlarr at once. Grab sends a release to the download client set up in Prowlarr.")
-        } else {
-            LoadContent(results) { list ->
-                val sorted = when (sort) {
-                    ReleaseSort.SEEDERS -> list.sortedByDescending { it.seeders ?: -1 }
-                    ReleaseSort.NEWEST -> list.sortedBy { it.ageHours ?: Double.MAX_VALUE }
-                    ReleaseSort.SIZE -> list.sortedByDescending { it.size }
-                }
-                if (sorted.isEmpty()) EmptyBox("No releases for \"$submitted\".")
-                else LazyColumn {
-                    item {
-                        Text(
-                            "${sorted.size} results from ${sorted.map { it.indexer }.distinct().size} indexers",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        )
-                    }
-                    itemsIndexed(sorted) { _, r ->
-                        ReleaseRow(r, grabbed[r.guid] == true) { open = r }
-                        HorizontalDivider()
-                    }
-                    item { Spacer(Modifier.padding(bottom = 24.dp)) }
-                }
-            }
-        }
-    }
-
-    open?.let { r ->
-        var busy by remember(r) { mutableStateOf(false) }
-        val uri = LocalUriHandler.current
-        AlertDialog(
-            onDismissRequest = { if (!busy) open = null },
-            title = { Text(r.title, maxLines = 4, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(r.indexer)
-                    Text(releaseFacts(r), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (r.categories.isNotEmpty()) Text(r.categories.take(3).joinToString(", "), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    enabled = !busy && grabbed[r.guid] != true,
-                    contentPadding = TextButtonPadding,
-                    onClick = {
-                        busy = true
-                        scope.launch {
-                            val msg = try {
-                                client.grab(r); grabbed[r.guid] = true; "Sent to the download client"
-                            } catch (e: Exception) {
-                                grabError(e)
-                            }
-                            busy = false; open = null
-                            snackbar.showSnackbar(msg)
-                        }
-                    },
-                ) {
-                    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else ButtonLabel(if (grabbed[r.guid] == true) "Grabbed" else "Grab")
-                }
-            },
-            dismissButton = {
-                Row {
-                    r.infoUrl?.takeIf { it.startsWith("http") }?.let { url ->
-                        TextButton(onClick = { runCatching { uri.openUri(url) } }, contentPadding = TextButtonPadding) { ButtonLabel("Open page") }
-                    }
-                    TextButton(onClick = { open = null }, enabled = !busy, contentPadding = TextButtonPadding) { ButtonLabel("Close") }
-                }
-            },
-        )
-    }
-}
-
-@Composable
-private fun ReleaseRow(r: ProwlarrRelease, grabbed: Boolean, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(r.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(
-                r.indexer + " · " + releaseFacts(r),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
-        }
-        if (grabbed) {
-            Spacer(Modifier.width(8.dp))
-            Icon(Icons.Filled.CheckCircle, "Grabbed", tint = MaterialTheme.colorScheme.primary)
-        }
-    }
-}
-
-private fun releaseFacts(r: ProwlarrRelease): String = listOfNotNull(
-    formatBytesPublic(r.size),
-    r.ageHours?.let(::formatAge),
-    if (r.protocol == "torrent") "${r.seeders ?: 0} seeders" else null,
-    r.grabs?.takeIf { it > 0 }?.let { "$it grabs" },
-).joinToString(" · ")
-
-private fun formatAge(hours: Double): String = when {
-    hours < 1 -> "now"
-    hours < 48 -> "${hours.toInt()}h"
-    hours < 24 * 60 -> "${(hours / 24).toInt()}d"
-    hours < 24 * 730 -> "${(hours / 24 / 30).toInt()}mo"
-    else -> "${(hours / 24 / 365).toInt()}y"
-}
-
-/** Prowlarr explains failed grabs in a JSON "message"; show that instead of the raw body. */
-private fun grabError(e: Exception): String {
-    val api = e as? ArrApiException ?: return "Grab failed: ${e.message}"
-    val msg = runCatching { (ArrJson.parseToJsonElement(api.body) as? kotlinx.serialization.json.JsonObject)?.str("message") }.getOrNull()
-    return "Grab failed: " + (msg ?: api.message ?: "HTTP ${api.code}") +
-        if (api.code in 400..599 && msg == null) ". Check that Prowlarr has a download client." else ""
-}
-
-// ---- Indexers ----
+// ---- Indexer list ----
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IndexerList(client: ProwlarrClient, snackbar: SnackbarHostState) {
-    val loader = rememberLoader(client) { client.indexers() }
-    val health = rememberLoader(client) { runCatching { client.health() }.getOrDefault(emptyList()) }
+private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState) {
+    val loader = rememberLoader(client, version) { client.indexers() }
+    val health = rememberLoader(client, version) { runCatching { client.health() }.getOrDefault(emptyList()) }
     val apps = rememberLoader(client) { runCatching { client.apps() }.getOrDefault(emptyList()) }
     val tests = remember(client) { mutableStateMapOf<Int, IndexerTest>() }
-    val toggling = remember(client) { mutableStateMapOf<Int, Boolean>() }
+    val busyIds = remember(client) { mutableStateMapOf<Int, Boolean>() }
     var testing by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
+    var removing by remember { mutableStateOf<ProwlarrIndexer?>(null) }
     val scope = rememberCoroutineScope()
 
     fun reloadAll() { loader.reload(); health.reload() }
@@ -278,7 +138,7 @@ private fun IndexerList(client: ProwlarrClient, snackbar: SnackbarHostState) {
             val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
             if (warnings.isNotEmpty()) item { HealthCard(warnings) }
             item {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     val on = list.count { it.enabled }
                     val paused = list.count { it.disabledTill != null }
                     Text(
@@ -325,19 +185,20 @@ private fun IndexerList(client: ProwlarrClient, snackbar: SnackbarHostState) {
                     }
                 }
             }
-            if (list.isEmpty()) item { Text("No indexers yet. Add them in Prowlarr's web page.", Modifier.padding(16.dp)) }
+            if (list.isEmpty()) item { Text("No indexers yet. Use + to add one.", Modifier.padding(16.dp)) }
             items(list, key = { it.id }) { ix ->
                 IndexerRow(
-                    ix, tests[ix.id], busy = toggling[ix.id] == true,
+                    ix, tests[ix.id], busy = busyIds[ix.id] == true,
                     onToggle = { on ->
-                        toggling[ix.id] = true
+                        busyIds[ix.id] = true
                         scope.launch {
                             runCatching { client.setEnabled(ix, on) }
                                 .onFailure { snackbar.showSnackbar("Couldn't change ${ix.name}: ${it.message}") }
-                            toggling.remove(ix.id)
+                            busyIds.remove(ix.id)
                             loader.reload()
                         }
                     },
+                    onRemove = { removing = ix },
                 )
                 HorizontalDivider()
             }
@@ -352,17 +213,38 @@ private fun IndexerList(client: ProwlarrClient, snackbar: SnackbarHostState) {
             item { Spacer(Modifier.padding(bottom = 24.dp)) }
         }
     }
+
+    removing?.let { ix ->
+        AlertDialog(
+            onDismissRequest = { removing = null },
+            title = { Text("Remove ${ix.name}?") },
+            text = { Text("Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.") },
+            confirmButton = {
+                TextButton(contentPadding = TextButtonPadding, onClick = {
+                    removing = null
+                    busyIds[ix.id] = true
+                    scope.launch {
+                        val msg = runCatching { client.deleteIndexer(ix.id) }.fold({ "Removed ${ix.name}" }, { "Couldn't remove ${ix.name}: ${it.message}" })
+                        busyIds.remove(ix.id)
+                        reloadAll()
+                        snackbar.showSnackbar(msg)
+                    }
+                }) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { removing = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+        )
+    }
 }
 
 @Composable
-private fun HealthCard(items: List<ProwlarrHealth>) {
+private fun HealthCard(entries: List<ProwlarrHealth>) {
     val cs = MaterialTheme.colorScheme
     Column(
         Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
             .background(cs.errorContainer, RoundedCornerShape(16.dp)).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        items.forEach { h ->
+        entries.forEach { h ->
             Row(verticalAlignment = Alignment.Top) {
                 Icon(if (h.type == "error") Icons.Filled.Error else Icons.Filled.Warning, null, Modifier.size(18.dp), tint = cs.onErrorContainer)
                 Spacer(Modifier.width(8.dp))
@@ -375,9 +257,9 @@ private fun HealthCard(items: List<ProwlarrHealth>) {
 private val timeFmt = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(ZoneId.systemDefault())
 
 @Composable
-private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, onToggle: (Boolean) -> Unit) {
+private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, onToggle: (Boolean) -> Unit, onRemove: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
@@ -412,6 +294,7 @@ private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, o
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             else AppSwitch(checked = ix.enabled, onCheckedChange = onToggle)
         }
+        IconButton(onClick = onRemove, enabled = !busy) { Icon(Icons.Filled.Delete, "Remove ${ix.name}", tint = cs.onSurfaceVariant) }
     }
 }
 
@@ -422,5 +305,151 @@ private fun privacyLabel(p: String) = when (p) {
     else -> null
 }
 
-/** Prowlarr's colour, for the header button. */
-val ProwlarrAccent get() = ArrService.PROWLARR.accent()
+// ---- Add an indexer ----
+
+/** Pick one of Prowlarr's indexer definitions, fill in what it needs, then test and save it. */
+@Composable
+private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded: (String) -> Unit) {
+    val templates = rememberLoader(client) { client.indexerTemplates() }
+    var filter by rememberSaveable { mutableStateOf("") }
+    var picked by remember { mutableStateOf<IndexerTemplate?>(null) }
+
+    picked?.let { t ->
+        BackHandler { picked = null }
+        IndexerForm(client, t, onBack = { picked = null }, onAdded = onAdded)
+        return
+    }
+    Scaffold(topBar = { BackHeader("Add indexer", onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            PillSearchField(
+                value = filter, onValueChange = { filter = it }, placeholder = "Find an indexer",
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            LoadContent(templates) { all ->
+                val q = filter.trim()
+                val shown = if (q.isEmpty()) all else all.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true }
+                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".")
+                else LazyColumn {
+                    items(shown) { t ->
+                        Column(Modifier.fillMaxWidth().clickable { picked = t }.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                            Text(t.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                listOfNotNull(
+                                    t.protocol.replaceFirstChar { it.uppercase() }.ifBlank { null },
+                                    t.privacy?.let { privacyLabel(it) }, t.language,
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        HorizontalDivider()
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val TEXT_TYPES = setOf("textbox", "password", "number", "url")
+
+private fun JsonElement?.text(): String = (this as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+@Composable
+private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBack: () -> Unit, onAdded: (String) -> Unit) {
+    // Only the fields someone normally fills in; advanced ones keep Prowlarr's defaults.
+    val fields = remember(template) {
+        template.fields.filter { !it.hidden && !it.advanced && (it.type in TEXT_TYPES || it.type == "checkbox" || it.type == "select" || it.type == "info") }
+    }
+    var name by rememberSaveable(template.name) { mutableStateOf(template.name) }
+    val values = remember(template) { mutableStateMapOf<String, JsonElement>().apply { fields.forEach { f -> f.value?.let { put(f.name, it) } } } }
+    var saving by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val nameSrc = remember { MutableInteractionSource() }
+
+    Scaffold(topBar = { BackHeader(template.name, onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
+        Column(
+            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            template.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            OutlinedTextField(
+                value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true,
+                keyboardOptions = tvKeyboard(KeyboardOptions()),
+                modifier = Modifier.fillMaxWidth().tvTextInput(nameSrc), interactionSource = nameSrc,
+            )
+            fields.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+            Button(
+                enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    saving = true; error = null
+                    scope.launch {
+                        runCatching { client.addIndexer(template, name.trim(), values.toMap()) }
+                            .onSuccess { onAdded(name.trim().ifBlank { template.name }) }
+                            .onFailure { error = it.message ?: "Couldn't add it" }
+                        saving = false
+                    }
+                },
+            ) {
+                if (saving) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); ButtonLabel("Testing") }
+                else ButtonLabel("Test and add")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FieldInput(f: TemplateField, value: JsonElement?, onChange: (JsonElement) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    when (f.type) {
+        "info" -> Text(dev.arrhub.api.plainText(value.text()).ifBlank { f.helpText ?: f.label }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        "checkbox" -> Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(f.label)
+                f.helpText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+            }
+            AppSwitch(checked = (value as? JsonPrimitive)?.booleanOrNull == true, onCheckedChange = { onChange(JsonPrimitive(it)) })
+        }
+        "select" -> if (f.options.isEmpty()) TextInput(f, value, onChange) else Column {
+            Text(f.label, style = MaterialTheme.typography.labelLarge)
+            f.options.forEach { (label, v) ->
+                Row(
+                    Modifier.fillMaxWidth().clickable { onChange(v) }.padding(vertical = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    RadioButton(selected = value == v, onClick = { onChange(v) })
+                    Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+            f.helpText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
+        }
+        else -> TextInput(f, value, onChange)
+    }
+}
+
+@Composable
+private fun TextInput(f: TemplateField, value: JsonElement?, onChange: (JsonElement) -> Unit) {
+    val isNumber = f.type == "number"
+    val isPassword = f.type == "password"
+    val src = remember { MutableInteractionSource() }
+    // Help goes underneath as plain text, lined up with the other fields' help (supportingText is indented).
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    OutlinedTextField(
+        value = value.text(),
+        onValueChange = { t -> onChange(if (isNumber) (t.toIntOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(t)) else JsonPrimitive(t)) },
+        label = { Text(f.label) },
+        singleLine = true,
+        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = tvKeyboard(
+            KeyboardOptions(keyboardType = when {
+                isNumber -> KeyboardType.Number
+                isPassword -> KeyboardType.Password
+                f.type == "url" -> KeyboardType.Uri
+                else -> KeyboardType.Text
+            })
+        ),
+        modifier = Modifier.fillMaxWidth().tvTextInput(src), interactionSource = src,
+    )
+    f.helpText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}

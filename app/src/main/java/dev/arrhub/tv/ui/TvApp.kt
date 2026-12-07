@@ -27,7 +27,6 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Tv
-import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -75,11 +74,10 @@ private enum class TvSection(val label: String, val icon: ImageVector) {
     SHOWS("Shows", Icons.Filled.Tv),
     QUEUE("Queue", Icons.Filled.Download),
     CALENDAR("Calendar", Icons.Filled.CalendarMonth),
-    INDEXERS("Prowlarr", Icons.Filled.TravelExplore),
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
-private enum class TvOverlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS }
+private enum class TvOverlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS, PROWLARR }
 
 /**
  * The TV interface: a side menu, poster rows and full-screen details. Shares the servers, login,
@@ -107,7 +105,6 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
         when (it) {
             TvSection.MOVIES -> ArrService.RADARR in clients
             TvSection.SHOWS -> ArrService.SONARR in clients
-            TvSection.INDEXERS -> prowlarr != null
             else -> true
         }
     }
@@ -143,6 +140,13 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
             BackHandler { overlay = TvOverlay.NONE }
             NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = TvOverlay.NONE }); return
         }
+        TvOverlay.PROWLARR -> {
+            val p = prowlarr
+            if (p != null) {
+                BackHandler { overlay = TvOverlay.NONE }
+                dev.arrhub.ui.ProwlarrScreen(p, onBack = { overlay = TvOverlay.NONE }); return
+            }
+        }
         TvOverlay.NONE -> {}
     }
 
@@ -171,13 +175,13 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 TvSection.SEARCH -> TvSearch(clients) { c, item -> open = c to item }
                 TvSection.QUEUE -> PerServer(clients) { QueueScreen(it) }
                 TvSection.CALENDAR -> PerServer(clients) { CalendarScreen(it) }
-                TvSection.INDEXERS -> prowlarr?.let { dev.arrhub.ui.ProwlarrScreen(it, onBack = null) }
                 TvSection.SETTINGS -> SettingsScreen(
                     store = store, configs = configs,
                     onBack = { section = home },
                     onEditServers = { overlay = TvOverlay.EDIT_SERVERS },
                     onBackup = { overlay = TvOverlay.BACKUP },
                     onNotifications = { overlay = TvOverlay.NOTIFICATIONS },
+                    onProwlarr = { overlay = TvOverlay.PROWLARR },
                     onLoggedOut = { section = home },
                     jellyfin = jellyfin,
                     onJellyfin = { overlay = TvOverlay.JELLYFIN_SETUP },
