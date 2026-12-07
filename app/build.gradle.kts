@@ -18,9 +18,12 @@ android {
     }
 
     buildTypes {
+        // The main build for phone and TV: R8-optimised (much faster on slow TVs), names kept for readable
+        // crash logs. Signed with the same key as the earlier debug installs so it updates them in place.
         release {
-            isMinifyEnabled = false
-            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            isMinifyEnabled = true
+            signingConfig = signingConfigs.getByName("debug")
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro", "proguard-app.pro")
         }
         // Installs beside the main app as "Plundarr Preview", for trying UI changes before they ship.
         create("preview") {
@@ -47,6 +50,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.core:core-ktx:1.15.0")
+    // Installs Compose's built-in startup/scroll profiles on sideloaded installs (big win on slow TVs).
+    implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     implementation("androidx.activity:activity-compose:1.9.3")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
@@ -57,7 +62,7 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-compose:3.0.4")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.0.4")
 
-    // Login / credential storage (dev.arrhub.auth)
+    // Login / credential storage (owned by the login thread, dev.arrhub.auth)
     implementation("androidx.datastore:datastore-preferences:1.1.1")
 
     // Background checks for notifications

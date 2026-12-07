@@ -12,6 +12,7 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
+import androidx.compose.material.icons.filled.TravelExplore
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,7 +47,7 @@ enum class Tab(val title: String, val icon: ImageVector) {
     CALENDAR("Calendar", Icons.Filled.CalendarMonth),
 }
 
-private enum class Overlay { NONE, SETTINGS, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS }
+private enum class Overlay { NONE, SETTINGS, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -56,6 +57,8 @@ fun AppRoot(store: CredentialStore) {
     // Optional Jellyfin remote: null (or no token) means the feature is off and hidden.
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     var jellyfinSetupReturn by rememberSaveable { mutableStateOf(Overlay.SETTINGS) }
+    // Optional Prowlarr: no button unless it's set up.
+    val prowlarr by store.prowlarr.collectAsState(initial = null)
 
     val current = configs
     when {
@@ -85,6 +88,10 @@ fun AppRoot(store: CredentialStore) {
                 onEditSetup = { jellyfinSetupReturn = Overlay.JELLYFIN_REMOTE; overlay = Overlay.JELLYFIN_SETUP },
             )
         }
+        overlay == Overlay.PROWLARR && prowlarr != null -> {
+            BackHandler { overlay = Overlay.NONE }
+            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.NONE })
+        }
         overlay == Overlay.NOTIFICATIONS -> {
             BackHandler { overlay = Overlay.SETTINGS }
             NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = Overlay.SETTINGS })
@@ -107,6 +114,7 @@ fun AppRoot(store: CredentialStore) {
             configs = current,
             onOpenSettings = { overlay = Overlay.SETTINGS },
             onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
+            onOpenProwlarr = if (prowlarr != null) ({ overlay = Overlay.PROWLARR }) else null,
         )
     }
 }
@@ -117,6 +125,7 @@ private fun Home(
     configs: Map<ArrService, dev.arrhub.auth.ServerConfig>,
     onOpenSettings: () -> Unit,
     onOpenRemote: (() -> Unit)? = null,
+    onOpenProwlarr: (() -> Unit)? = null,
 ) {
     val available = ArrService.entries.filter { it in configs }
     var selected by rememberSaveable { mutableStateOf(available.first()) }
@@ -155,6 +164,7 @@ private fun Home(
                     }
                 },
                 actions = {
+                    if (onOpenProwlarr != null) HeaderIconButton(Icons.Filled.TravelExplore, "Prowlarr", onOpenProwlarr)
                     if (onOpenRemote != null) HeaderIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote)
                     HeaderIconButton(Icons.Filled.Settings, "Settings", onOpenSettings)
                 },

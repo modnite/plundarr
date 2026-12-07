@@ -30,11 +30,13 @@ import dev.arrhub.auth.ArrService
 fun ArrService.accent(): Color = when (this) {
     ArrService.RADARR -> Color(0xFFFFC230)
     ArrService.SONARR -> Color(0xFF35C5F4)
+    ArrService.PROWLARR -> Color(0xFFFF8A3D)
 }
 
 fun ArrService.label(): String = when (this) {
     ArrService.RADARR -> "Movies"
     ArrService.SONARR -> "TV"
+    ArrService.PROWLARR -> "Indexers"
 }
 
 /** True when the current theme is dark (dark or AMOLED, or system dark). */

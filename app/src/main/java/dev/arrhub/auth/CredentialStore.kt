@@ -17,8 +17,12 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 interface CredentialStore {
-    /** Saved servers. Empty map = logged out, show SetupScreen. */
+    /** Saved Radarr/Sonarr servers. Empty map = logged out (or nothing to browse), show SetupScreen. */
     val configs: Flow<Map<ArrService, ServerConfig>>
+    /** Every saved server, Prowlarr included. For setup and backups. */
+    val allConfigs: Flow<Map<ArrService, ServerConfig>>
+    /** The optional Prowlarr server, or null when it isn't set up. */
+    val prowlarr: Flow<ServerConfig?>
     suspend fun save(config: ServerConfig)
     suspend fun clear(service: ArrService)
     /** Log out: wipes every saved server and the encryption key. */
@@ -38,11 +42,17 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
     private val json = Json { ignoreUnknownKeys = true }
     private val serializer = ListSerializer(ServerConfig.serializer())
 
-    override val configs: Flow<Map<ArrService, ServerConfig>> =
+    override val allConfigs: Flow<Map<ArrService, ServerConfig>> =
         dataStore.data
             .map { prefs -> decode(prefs[BLOB]) }
             .distinctUntilChanged()
             .flowOn(Dispatchers.IO)
+
+    override val configs: Flow<Map<ArrService, ServerConfig>> =
+        allConfigs.map { all -> all.filterKeys { it.isLibrary } }.distinctUntilChanged()
+
+    override val prowlarr: Flow<ServerConfig?> =
+        allConfigs.map { it[ArrService.PROWLARR] }.distinctUntilChanged()
 
     override suspend fun save(config: ServerConfig) = update { it + (config.service to config) }
 
@@ -77,7 +87,7 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
         }.getOrDefault(emptyMap())
     }
 
-    suspend fun current(): Map<ArrService, ServerConfig> = configs.first()
+    suspend fun current(): Map<ArrService, ServerConfig> = allConfigs.first()
 
     private companion object {
         val BLOB = stringPreferencesKey("servers_v1")

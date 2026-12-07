@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.drawable.Icon
 import android.os.Build
@@ -57,6 +58,9 @@ class JellyfinPlayerActivity : AppCompatActivity() {
 
     private lateinit var controller: PlayerController
     private var inPip by mutableStateOf(false)
+    /** Android TV / Google TV: driven by a remote, and picture-in-picture is off (most TVs don't support it). */
+    private val isTv by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+    private val pipSupported by lazy { !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -82,7 +86,10 @@ class JellyfinPlayerActivity : AppCompatActivity() {
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = JellyfinAccent)) {
-                PlayerScreen(controller, inPip = inPip, onBack = { finish() }, onPip = { enterPip() })
+                // TV: same clear focus ring as the rest of the app (menus, chips, radio rows).
+                dev.arrhub.tv.TvProviders {
+                    PlayerScreen(controller, inPip = inPip, onBack = { finish() }, onPip = { enterPip() }, isTv = isTv, pipSupported = pipSupported)
+                }
             }
         }
         // Keep the picture-in-picture buttons (and auto-enter) in step with play/pause.
@@ -153,19 +160,19 @@ class JellyfinPlayerActivity : AppCompatActivity() {
     }
 
     private fun updatePipParams() {
-        if (!::controller.isInitialized) return
+        if (!::controller.isInitialized || !pipSupported) return
         runCatching { setPictureInPictureParams(pipParams()) }
     }
 
     private fun enterPip() {
-        if (controller.casting) return
+        if (controller.casting || !pipSupported) return
         runCatching { enterPictureInPictureMode(pipParams()) }
     }
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         // Before Android 12 there's no auto-enter, so do it by hand when leaving mid-video.
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && controller.isPlaying && !controller.casting) enterPip()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && pipSupported && controller.isPlaying && !controller.casting) enterPip()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {

@@ -5,7 +5,20 @@ import android.view.View
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -39,7 +52,7 @@ import dev.arrhub.ui.ProgressBar
 import dev.arrhub.ui.TextButtonPadding
 import kotlinx.coroutines.delay
 
-private enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER }
+internal enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER }
 
 private val SIZES = listOf(0.75f to "Small", 1f to "Normal", 1.3f to "Large", 1.6f to "Huge")
 private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
@@ -47,8 +60,17 @@ private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 /** The full-screen player: video, our subtitles, and the controls overlay with its menus. */
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: () -> Unit) {
+fun PlayerScreen(
+    c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: () -> Unit,
+    isTv: Boolean = false, pipSupported: Boolean = true,
+) {
     var controlsVisible by remember { mutableStateOf(true) }
+    // Remote / D-pad support (Google TV, keyboards).
+    val rootFocus = remember { FocusRequester() }
+    val playFocus = remember { FocusRequester() }
+    var keyMode by remember { mutableStateOf(isTv) }
+    var controlsFocused by remember { mutableStateOf(false) }
+    var seekFlash by remember { mutableIntStateOf(0) }
     var menu by remember { mutableStateOf(Menu.NONE) }
     var interaction by remember { mutableIntStateOf(0) }
     var position by remember { mutableLongStateOf(0L) }
@@ -69,13 +91,63 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
     LaunchedEffect(controlsVisible, c.isPlaying, interaction, menu) {
         if (controlsVisible && c.isPlaying && menu == Menu.NONE) { delay(4_000); controlsVisible = false }
     }
+    LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
+    // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
+    LaunchedEffect(controlsVisible, keyMode) {
+        if (controlsVisible && keyMode) { delay(80); runCatching { playFocus.requestFocus() } }
+        else if (!controlsVisible) runCatching { rootFocus.requestFocus() }
+    }
+    LaunchedEffect(seekFlash) { if (seekFlash > 0) { delay(1_500); seekFlash = 0 } }
+    // Back hides the controls first; a second Back leaves the player.
+    BackHandler(enabled = controlsVisible && menu == Menu.NONE && c.error == null && !inPip) { controlsVisible = false }
+
+    fun onKey(e: KeyEvent): Boolean {
+        if (inPip) return false
+        // Back: Compose turns it into "leave focus" when a control has focus, so the BackHandler never fires
+        // on a TV remote. Handle it here: first Back hides the controls, the next leaves the player.
+        if (e.key == Key.Back && menu == Menu.NONE) {
+            if (e.type == KeyEventType.KeyUp) {
+                if (controlsVisible && c.error == null) controlsVisible = false else onBack()
+            }
+            return true
+        }
+        if (e.type != KeyEventType.KeyDown) return false
+        keyMode = true; interaction++
+        val center = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
+        val direction = e.key == Key.DirectionLeft || e.key == Key.DirectionRight || e.key == Key.DirectionUp || e.key == Key.DirectionDown
+        when (e.key) {
+            Key.MediaPlayPause -> { c.togglePlay(); controlsVisible = true; return true }
+            Key.MediaPlay -> { if (!c.isPlaying) c.togglePlay(); return true }
+            Key.MediaPause -> { if (c.isPlaying) c.togglePlay(); controlsVisible = true; return true }
+            Key.MediaFastForward -> { c.seekBy(30_000); seekFlash++; return true }
+            Key.MediaRewind -> { c.seekBy(-10_000); seekFlash++; return true }
+        }
+        if (menu != Menu.NONE || c.error != null) return false
+        if (!controlsVisible) {
+            when {
+                center -> { c.togglePlay(); controlsVisible = true }
+                e.key == Key.DirectionLeft -> { c.seekBy(-10_000); seekFlash++ }
+                e.key == Key.DirectionRight -> { c.seekBy(30_000); seekFlash++ }
+                e.key == Key.DirectionUp || e.key == Key.DirectionDown -> controlsVisible = true
+                else -> return false
+            }
+            return true
+        }
+        // Controls showing but nothing focused yet (e.g. after touch): the first key lands on play/pause.
+        if (!controlsFocused && (center || direction)) { runCatching { playFocus.requestFocus() }; return true }
+        return false
+    }
+
     // Short messages (group joins, errors loading subtitles...).
     LaunchedEffect(c.toast) { if (c.toast != null) { delay(3_500); c.toast = null } }
 
     Box(
-        Modifier.fillMaxSize().background(Color.Black).pointerInput(c) {
+        Modifier.fillMaxSize().background(Color.Black)
+            .focusRequester(rootFocus).focusable()
+            .onPreviewKeyEvent(::onKey)
+            .pointerInput(c) {
             detectTapGestures(
-                onTap = { controlsVisible = !controlsVisible; interaction++ },
+                onTap = { keyMode = false; controlsVisible = !controlsVisible; interaction++ },
                 onDoubleTap = { o -> if (o.x < size.width / 2) c.seekBy(-10_000) else c.seekBy(30_000); interaction++ },
             )
         },
@@ -105,7 +177,7 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
 
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
-            modifier = Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) 96.dp else 8.dp),
+            modifier = Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) (if (isTv) 230.dp else 200.dp) else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
                 v.setCues(c.cues)
@@ -129,13 +201,30 @@ fun PlayerScreen(c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip:
 
         if (!inPip) {
             AnimatedVisibility(visible = controlsVisible && c.error == null, enter = fadeIn(), exit = fadeOut()) {
-                Controls(
+                if (isTv) TvPlayerControls(
+                    c = c, position = position, duration = duration,
+                    onMenu = { menu = it; interaction++ }, onInteract = { interaction++ },
+                    playFocus = playFocus, onFocusState = { controlsFocused = it },
+                ) else PhonePlayerControls(
                     c = c, position = position, duration = duration, dragging = dragging,
                     onDrag = { dragging = it; interaction++ },
                     onDragEnd = { dragging?.let { f -> c.seekTo((f * duration).toLong()) }; dragging = null },
                     onBack = onBack, onPip = onPip, onMenu = { menu = it; interaction++ },
                     onInteract = { interaction++ },
+                    pipSupported = pipSupported, playFocus = playFocus,
+                    onFocusState = { controlsFocused = it },
                 )
+            }
+            // Seeking with the remote while the controls are hidden: a small position bar instead of the full overlay.
+            if (seekFlash > 0 && !controlsVisible && duration > 0) {
+                Column(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 32.dp, vertical = 16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text("${clockMs(position)} / ${clockMs(duration)}", color = Color.White, style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    ProgressBar(progress = { position.toFloat() / duration }, modifier = Modifier.fillMaxWidth(), color = JellyfinAccent, trackColor = Color.White.copy(alpha = 0.3f))
+                }
             }
             c.toast?.let {
                 Text(
@@ -166,70 +255,6 @@ private fun captionStyle(style: SubStyle): CaptionStyleCompat = when (style) {
         Color.White.toArgb(), Color.Black.copy(alpha = 0.7f).toArgb(), Color.Transparent.toArgb(),
         CaptionStyleCompat.EDGE_TYPE_NONE, Color.Transparent.toArgb(), Typeface.DEFAULT,
     )
-}
-
-@Composable
-private fun Controls(
-    c: PlayerController, position: Long, duration: Long, dragging: Float?,
-    onDrag: (Float) -> Unit, onDragEnd: () -> Unit, onBack: () -> Unit, onPip: () -> Unit,
-    onMenu: (Menu) -> Unit, onInteract: () -> Unit,
-) {
-    val white = Color.White
-    Box(
-        Modifier.fillMaxSize().background(
-            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.3f to Color.Transparent, 0.7f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))
-        ),
-    ) {
-        // Top: back, title, watch together, cast, picture-in-picture.
-        Row(Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back", tint = white) }
-            Column(Modifier.weight(1f)) {
-                Text(c.title(), color = white, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                c.subtitleLine()?.let { Text(it, color = white.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-            }
-            IconButton(onClick = { onMenu(Menu.TOGETHER) }) {
-                Icon(Icons.Filled.Groups, "Watch together", tint = if (c.sync.inGroup) JellyfinAccent else white)
-            }
-            if (c.castAvailable) CastButton(Modifier.size(48.dp))
-            IconButton(onClick = onPip) { Icon(Icons.Filled.PictureInPictureAlt, "Picture in picture", tint = white) }
-        }
-
-        // Centre: back 10s, play/pause, forward 30s.
-        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-            IconButton(onClick = { c.seekBy(-10_000); onInteract() }, Modifier.size(56.dp)) { Icon(Icons.Filled.Replay10, "Back 10 seconds", Modifier.size(36.dp), tint = white) }
-            IconButton(onClick = { c.togglePlay(); onInteract() }, Modifier.size(72.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f))) {
-                Icon(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", Modifier.size(48.dp), tint = white)
-            }
-            IconButton(onClick = { c.seekBy(30_000); onInteract() }, Modifier.size(56.dp)) { Icon(Icons.Filled.Forward30, "Forward 30 seconds", Modifier.size(36.dp), tint = white) }
-        }
-
-        // Bottom: seek bar and menus.
-        Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 16.dp)) {
-            val fraction = dragging ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(clockMs((fraction * duration).toLong()), color = white, style = MaterialTheme.typography.labelMedium)
-                PlainSlider(
-                    value = fraction, onValueChange = onDrag, onValueChangeFinished = onDragEnd,
-                    enabled = duration > 0, modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-                    colors = SliderDefaults.colors(thumbColor = JellyfinAccent, activeTrackColor = JellyfinAccent, inactiveTrackColor = white.copy(alpha = 0.3f)),
-                )
-                Text("-" + clockMs(duration - (fraction * duration).toLong()), color = white, style = MaterialTheme.typography.labelMedium)
-            }
-            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                MenuButton(Icons.Filled.Subtitles, "Subtitles") { onMenu(Menu.SUBTITLES) }
-                MenuButton(Icons.Filled.Audiotrack, "Audio") { onMenu(Menu.AUDIO) }
-                MenuButton(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
-                if (c.hasNext) MenuButton(Icons.Filled.SkipNext, "Next episode") { c.nextEpisode(); onInteract() }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MenuButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    TextButton(onClick = onClick, contentPadding = TextButtonPadding, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
-        Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)); ButtonLabel(label)
-    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -358,7 +383,7 @@ private fun TogetherMenu(c: PlayerController) {
 
 @Composable
 private fun ChoiceRow(label: String, selected: Boolean, note: String? = null, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected = selected, onClick = onClick)
         Spacer(Modifier.width(8.dp))
         Column {
@@ -368,11 +393,11 @@ private fun ChoiceRow(label: String, selected: Boolean, note: String? = null, on
     }
 }
 
-private fun speedLabel(s: Float) = (if (s % 1f == 0f) "%.0f".format(s) else "%s".format(s)) + "×"
+internal fun speedLabel(s: Float) = (if (s % 1f == 0f) "%.0f".format(s) else "%s".format(s)) + "×"
 
 private fun delayLabel(ms: Long): String = if (ms == 0L) "0.0 s" else "%+.1f s".format(ms / 1000.0).replace("-", "−")
 
-private fun clockMs(ms: Long): String = clock(ms.coerceAtLeast(0) * TICKS_PER_MS)
+internal fun clockMs(ms: Long): String = clock(ms.coerceAtLeast(0) * TICKS_PER_MS)
 
 /** Slider without Material 3's stop-indicator dot and thumb gap (app-wide rule), so the track reads as one bar. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -393,4 +418,13 @@ internal fun PlainSlider(
             SliderDefaults.Track(sliderState = state, colors = colors, enabled = enabled, drawStopIndicator = null, thumbTrackGapSize = 0.dp)
         },
     )
+}
+
+/** Clear focus outline for remote/D-pad use; invisible until the element is focused. */
+@Composable
+internal fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape = CircleShape): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    return this
+        .onFocusChanged { focused = it.isFocused || it.hasFocus }
+        .border(width = 2.dp, color = if (focused) Color.White else Color.Transparent, shape = shape)
 }

@@ -5,6 +5,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import android.content.Context
+import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
@@ -36,10 +37,13 @@ class JellyfinMatches internal constructor(
     /** The Jellyfin movie or series for this library item, or null if Jellyfin doesn't have it (yet). */
     fun forItem(service: ArrService, item: MediaItem): JfItem? {
         val raw = item.raw
-        return when (service) {
-            ArrService.RADARR -> movies.find(tmdb = raw.int("tmdbId"), imdb = raw.str("imdbId"), tvdb = null)
-            ArrService.SONARR -> series.find(tmdb = raw.int("tmdbId"), imdb = raw.str("imdbId"), tvdb = raw.int("tvdbId"))
-        }
+        val index = if (service == ArrService.RADARR) movies else series
+        return index.find(
+            tmdb = raw.int("tmdbId"), imdb = raw.str("imdbId"),
+            tvdb = if (service == ArrService.SONARR) raw.int("tvdbId") else null,
+            // Fallback when Jellyfin's metadata lacks the IDs: same title and year.
+            title = item.title, year = item.year,
+        )
     }
 
     val isEmpty: Boolean get() = movies.size == 0 && series.size == 0
@@ -49,10 +53,12 @@ internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
     private val byTmdb = HashMap<String, JfItem>()
     private val byImdb = HashMap<String, JfItem>()
     private val byTvdb = HashMap<String, JfItem>()
+    private val byTitleYear = HashMap<String, JfItem>()
     val size = items.size
 
     init {
         for ((item, ids) in items) {
+            byTitleYear.putIfAbsent(titleKey(item.name, item.year), item)
             ids ?: continue
             for ((k, v) in ids) {
                 val value = (v as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() } ?: continue
@@ -65,26 +71,56 @@ internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
         }
     }
 
-    fun find(tmdb: Int?, imdb: String?, tvdb: Int?): JfItem? =
+    fun find(tmdb: Int?, imdb: String?, tvdb: Int?, title: String? = null, year: Int? = null): JfItem? =
         tvdb?.takeIf { it > 0 }?.let { byTvdb[it.toString()] }
             ?: tmdb?.takeIf { it > 0 }?.let { byTmdb[it.toString()] }
             ?: imdb?.takeIf { it.isNotBlank() }?.let { byImdb[it.lowercase()] }
+            ?: title?.let { byTitleYear[titleKey(it, year)] }
+
+    private fun titleKey(title: String, year: Int?) =
+        title.lowercase().filter(Char::isLetterOrDigit) + "|" + (year ?: 0)
 }
 
+/**
+ * Every movie or series in Jellyfin, fetched in pages. A single unpaged request isn't safe: servers and proxies
+ * can cap how many items one answer holds, which left only the first titles of the library matched.
+ */
 private suspend fun JellyfinClient.index(userId: String, type: String): ProviderIndex {
-    val res = get("Items", mapOf(
-        "userId" to userId, "IncludeItemTypes" to type, "Recursive" to "true",
-        "Fields" to "ProviderIds", "EnableImages" to "false", "EnableTotalRecordCount" to "false",
-    ))
-    val list = ((res as? JsonObject)?.get("Items") ?: res).objects()
-        .filterNot { it.str("LocationType").equals("Virtual", ignoreCase = true) }
-        .mapNotNull { o -> parseItem(o)?.let { it to o.obj("ProviderIds") } }
-    return ProviderIndex(list)
+    val all = ArrayList<Pair<JfItem, JsonObject?>>()
+    var start = 0
+    var total: Int? = null
+    while (start < 100_000) {
+        val res = get("Items", mapOf(
+            "userId" to userId, "IncludeItemTypes" to type, "Recursive" to "true",
+            "Fields" to "ProviderIds", "EnableImages" to "false", "EnableUserData" to "true",
+            "SortBy" to "SortName,Id", "SortOrder" to "Ascending",
+            "StartIndex" to "$start", "Limit" to "$PAGE", "EnableTotalRecordCount" to "true",
+        ))
+        val obj = res as? JsonObject
+        if (total == null) total = obj?.int("TotalRecordCount")
+        val page = (obj?.get("Items") ?: res).objects()
+        all += page.filterNot { it.str("LocationType").equals("Virtual", ignoreCase = true) }
+            .mapNotNull { o -> parseItem(o)?.let { it to o.obj("ProviderIds") } }
+        start += page.size
+        // Stop on a short or empty page, or once we have everything the server says exists.
+        if (page.isEmpty() || page.size < PAGE && (total == null || start >= total)) break
+        if (total != null && start >= total) break
+    }
+    Log.i(LOG_TAG, "indexed ${all.size} Jellyfin ${type.lowercase()} items (server total ${total ?: "?"})")
+    return ProviderIndex(all)
 }
+
+private const val PAGE = 500
 
 /** Builds the lookup (two Jellyfin calls). */
-suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches =
-    JellyfinMatches(this, userId, index(userId, "Movie"), index(userId, "Series"))
+suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches {
+    // Diagnostics: a user limited to some libraries only sees part of the server.
+    runCatching { get("Users/$userId") as? JsonObject }.getOrNull()?.obj("Policy")?.let { p ->
+        Log.i(LOG_TAG, "watch-as user policy: EnableAllFolders=${(p["EnableAllFolders"] as? JsonPrimitive)?.content}, " +
+            "EnabledFolders=${(p["EnabledFolders"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0}, IsAdministrator=${(p["IsAdministrator"] as? JsonPrimitive)?.content}")
+    }
+    return JellyfinMatches(this, userId, index(userId, "Movie"), index(userId, "Series"))
+}
 
 /** One shared lookup for the whole app, so every screen that asks reuses the same data. */
 private object MatchCache {
@@ -97,11 +133,14 @@ private object MatchCache {
         val fresh = state.value?.first == config && System.currentTimeMillis() - loadedAt < 15_000
         if (fresh && !force) return@withLock
         try {
-            state.value = config to JellyfinClient(config).loadMatches(userId)
+            val m = JellyfinClient(config).loadMatches(userId)
+            Log.i(LOG_TAG, "library matches loaded (movies/series indexed: ${!m.isEmpty})")
+            state.value = config to m
             loadedAt = System.currentTimeMillis()
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            Log.w(LOG_TAG, "loading library matches failed: ${e.javaClass.simpleName}: ${e.message}")
             // Jellyfin unreachable: keep the last result. The Radarr/Sonarr library still works without it.
         }
     }
@@ -116,6 +155,28 @@ private object MatchCache {
 fun rememberJellyfinMatches(): JellyfinMatches? {
     val config by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     val c = config?.takeIf { it.isReady && it.playbackEnabled && it.userId != null }
+    val why = when {
+        config == null -> "Jellyfin not set up"
+        config?.isReady != true -> "Jellyfin not signed in"
+        config?.playbackEnabled != true -> "Play in Plundarr is off"
+        config?.userId == null -> "no Watch as user (API-key setup)"
+        else -> null
+    }
+    LaunchedEffect(why) { why?.let { Log.i(LOG_TAG, "no library matches: $it") } }
+    // API-key setup without a "Watch as" user: if the server has exactly one user, pick it automatically.
+    LaunchedEffect(config?.token, config?.userId) {
+        val cfg = config ?: return@LaunchedEffect
+        if (!cfg.isReady || !cfg.playbackEnabled || cfg.userId != null) return@LaunchedEffect
+        runCatching { JellyfinClient(cfg).users() }
+            .onSuccess { users ->
+                val only = users.singleOrNull()
+                if (only != null) {
+                    Log.i(LOG_TAG, "picked the only Jellyfin user for Watch as")
+                    AppGraph.jellyfinStore.save(cfg.copy(userId = only.id, userName = only.name))
+                } else Log.i(LOG_TAG, "${users.size} Jellyfin users; choose one under Settings > Jellyfin > Watch as")
+            }
+            .onFailure { Log.w(LOG_TAG, "listing users failed: ${it.javaClass.simpleName}: ${it.message}") }
+    }
     val cached by MatchCache.state.collectAsState()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(c, lifecycle) {

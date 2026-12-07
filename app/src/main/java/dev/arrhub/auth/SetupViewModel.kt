@@ -73,7 +73,7 @@ data class ServiceForm(
     }
 
     val summary: String get() = when {
-        !enabled -> "Not used"
+        !enabled -> if (service.isLibrary) "Not used" else "Search your indexers. Skip this if you don't use Prowlarr."
         test is TestState.Ok -> "Connected"
         test is TestState.Running -> "Testing…"
         test is TestState.Failed -> "Connection failed"
@@ -121,7 +121,7 @@ data class ServiceForm(
 }
 
 data class SetupUiState(
-    val forms: Map<ArrService, ServiceForm> = ArrService.entries.associateWith { ServiceForm(it, enabled = true) },
+    val forms: Map<ArrService, ServiceForm> = ArrService.entries.associateWith { ServiceForm(it, enabled = it.isLibrary) },
     val saving: Boolean = false,
     val error: String? = null,
     /** Set after a failed test on Save, so the user can choose to save anyway. */
@@ -143,7 +143,7 @@ class SetupViewModel(
     init {
         // Pre-fill when opened from "Edit servers".
         viewModelScope.launch {
-            val saved = store.configs.first()
+            val saved = store.allConfigs.first()
             if (saved.isNotEmpty()) {
                 _state.update { s ->
                     s.copy(forms = ArrService.entries.associateWith { svc ->
@@ -189,7 +189,7 @@ class SetupViewModel(
                         useHttps = https,
                         port = if (uri.port != -1) uri.port.toString() else if (https) "443" else "80",
                         portEdited = true,
-                        urlBase = uri.path.orEmpty().trimEnd('/').removeSuffix("/api/v3").trim('/'),
+                        urlBase = uri.path.orEmpty().trimEnd('/').removeSuffix("/api/v3").removeSuffix("/api/v1").trim('/'),
                     )
                 }
                 return
@@ -227,10 +227,10 @@ class SetupViewModel(
                 notice = buildString {
                     if (configs.isNotEmpty()) append("Loaded ${configs.joinToString(" and ") { it.service.displayName }} from the backup.")
                     contents.jellyfin?.let { jf ->
-                        append(if (jf.isReady) " Jellyfin remote restored." else " Jellyfin address restored; tap the Jellyfin row to sign in.")
+                        append(if (jf.isReady) " Jellyfin restored." else " Jellyfin address restored; tap the Jellyfin row to sign in.")
                     }
                     if (missingKeys.isNotEmpty()) append(" Enter the API key for ${missingKeys.joinToString(" and ")}.")
-                    append(" Tap Test and save to finish.")
+                    append(" Choose Test and save to finish.")
                 },
             )
         }
@@ -265,8 +265,8 @@ class SetupViewModel(
     fun save(onDone: () -> Unit, force: Boolean = false) {
         val s = _state.value
         if (s.saving) return
-        if (s.enabledForms.isEmpty()) {
-            _state.update { it.copy(error = "Turn on Radarr, Sonarr or both.") }
+        if (s.enabledForms.none { it.service.isLibrary }) {
+            _state.update { it.copy(error = "Turn on Radarr, Sonarr or both. Prowlarr is an extra.") }
             return
         }
         val invalid = s.enabledForms.filter { !it.isValid }

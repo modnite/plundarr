@@ -1,0 +1,205 @@
+package dev.arrhub.tv.ui
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import dev.arrhub.api.MediaItem
+import dev.arrhub.api.facts
+import dev.arrhub.api.str
+import dev.arrhub.auth.ArrService
+import dev.arrhub.jellyfin.JellyfinMatches
+import dev.arrhub.ui.EmptyBox
+import dev.arrhub.ui.LoadContent
+import dev.arrhub.ui.Loader
+import dev.arrhub.ui.accent
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
+
+/** Remembers where you were in a library, so coming back from a details page lands on the same poster. */
+class LibraryPlace {
+    val list = LazyListState()
+    /** Plain field, not state: writing it on every focus move must not recompose the posters. */
+    var focusedKey: String? = null
+}
+
+/** The list scrolls itself to whole rows (see TvLibrary), so it skips the default nudge scrolling. */
+@OptIn(ExperimentalFoundationApi::class)
+private object NoAutoScroll : BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
+}
+
+private data class Shelf(val title: String, val items: List<MediaItem>, val key: String)
+
+/**
+ * TV library for one server: the focused title's backdrop and summary on top, and rows of posters
+ * underneath ("Continue watching", "Recently added", "Not downloaded yet", then everything A to Z).
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun TvLibrary(
+    service: ArrService,
+    loader: Loader<List<MediaItem>>,
+    matches: JellyfinMatches?,
+    place: LibraryPlace,
+    onOpen: (MediaItem) -> Unit,
+) {
+    LoadContent(loader) { all ->
+        if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some."); return@LoadContent }
+        val byKey = remember(all) { all.associateBy { keyOf(it) } }
+        // Performance: these states are only written from focus callbacks and read inside the small
+        // hero/backdrop composables, so moving between posters doesn't recompose the rows.
+        val hero = remember(all) { mutableStateOf(place.focusedKey?.let { byKey[it.substringAfter(":")] } ?: all.first()) }
+        // Backdrop follows focus, but only once you stop on a poster for a moment (saves loads on slow TVs).
+        val heroShown = remember(all) { mutableStateOf(hero.value) }
+        LaunchedEffect(all) { snapshotFlow { hero.value }.collectLatest { delay(350); heroShown.value = it } }
+
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val perRow = ((maxWidth - TvDims.edge * 2 + TvDims.rowGap) / (TvDims.posterW + TvDims.rowGap)).toInt().coerceAtLeast(3)
+            val shelves = remember(all, matches, perRow) { shelves(service, all, matches, perRow) }
+            HeroBackdrop(heroShown)
+            val heroH = maxHeight * 0.42f
+            Column(Modifier.fillMaxSize()) {
+                Hero(service, heroShown, Modifier.height(heroH))
+                val restore = remember { FocusRequester() }
+                val first = shelves.first().key
+                // TV-style scrolling: the row you move onto settles exactly at the top of the list, title
+                // included, so no row is ever half cut (titles used to get clipped). The list itself
+                // ignores the default "scroll just enough" requests; rows still scroll sideways normally.
+                val rowSpec = LocalBringIntoViewSpec.current
+                val scope = rememberCoroutineScope()
+                CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
+                LazyColumn(
+                    state = place.list,
+                    contentPadding = PaddingValues(top = 4.dp, bottom = 300.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
+                    itemsIndexed(shelves, key = { _, sh -> sh.key }) { index, shelf ->
+                        val grid = shelf.key.startsWith("all")
+                        Column(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { place.list.animateScrollToItem(index) } }) {
+                            if (!grid || shelf.key == "all0") RowTitle(shelf.title, Modifier.padding(top = 6.dp))
+                            if (grid) {
+                                // A–Z grid, as plain rows so it scrolls cheaply.
+                                Row(Modifier.padding(horizontal = TvDims.edge, vertical = 6.dp), horizontalArrangement = TvRowArrangement) {
+                                    shelf.items.forEach { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
+                                }
+                            } else {
+                                CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = TvDims.edge, vertical = 6.dp),
+                                        horizontalArrangement = TvRowArrangement,
+                                    ) {
+                                        items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                }
+                // Put the remote back on the poster you opened (or the first one on a fresh visit).
+                LaunchedEffect(Unit) { delay(80); runCatching { restore.requestFocus() } }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Card(
+    m: MediaItem, shelf: Shelf, firstShelf: String, place: LibraryPlace, restore: FocusRequester,
+    onOpen: (MediaItem) -> Unit, onFocused: () -> Unit,
+) {
+    val key = shelf.key + ":" + keyOf(m)
+    val target = place.focusedKey == key || (place.focusedKey == null && shelf.items.firstOrNull() === m && shelf.key == firstShelf)
+    PosterCard(
+        m,
+        onClick = { place.focusedKey = key; onOpen(m) },
+        modifier = if (target) Modifier.focusRequester(restore) else Modifier,
+        onFocused = { place.focusedKey = key; onFocused() },
+        badge = { StatusDot(m) },
+    )
+}
+
+private fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
+
+private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int): List<Shelf> {
+    val out = mutableListOf<Shelf>()
+    if (matches != null && service == ArrService.RADARR) {
+        val resume = all.filter { matches.forItem(service, it)?.canResume == true }
+        if (resume.isNotEmpty()) out += Shelf("Continue watching", resume.take(30), "resume")
+    }
+    val recent = all.sortedByDescending { it.raw.str("added") ?: "" }.take(30)
+    out += Shelf("Recently added", recent, "recent")
+    val missing = all.filter { it.missing && it.monitored }
+    if (missing.isNotEmpty()) out += Shelf("Not downloaded yet", missing.take(60), "missing")
+    all.sortedBy { it.title.lowercase().removePrefix("the ") }.chunked(perRow).forEachIndexed { i, chunk ->
+        out += Shelf("All ${if (service == ArrService.RADARR) "movies" else "shows"} (${all.size})", chunk, "all$i")
+    }
+    return out
+}
+
+@Composable
+private fun HeroBackdrop(shown: State<MediaItem>) {
+    val item = shown.value
+    val url = remember(item) { item.facts().fanartUrl }
+    Backdrop(url)
+}
+
+/** Title, facts and summary of the poster in focus. */
+@Composable
+private fun Hero(service: ArrService, shown: State<MediaItem>, modifier: Modifier = Modifier) {
+    val item = shown.value
+    val f = remember(item) { item.facts() }
+    Column(modifier.fillMaxWidth().padding(start = TvDims.edge, top = 28.dp, end = TvDims.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(item.title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val meta = listOfNotNull(
+            item.year?.toString(),
+            f.runtimeMinutes?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
+            f.certification, f.extra,
+            f.rating?.let { "★ %.1f".format(it) },
+            item.status.takeIf { it.isNotBlank() },
+        )
+        Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = metaColor(service.accent()), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            item.overview?.ifBlank { null } ?: "No summary available.",
+            style = MaterialTheme.typography.bodyMedium, color = softText(),
+            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(520.dp),
+        )
+        Spacer(Modifier.height(4.dp))
+    }
+}

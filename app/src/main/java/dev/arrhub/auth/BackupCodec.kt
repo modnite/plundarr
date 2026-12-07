@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import dev.arrhub.jellyfin.JellyfinConfig
 import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
@@ -33,6 +34,8 @@ private data class BackupFile(
     val servers: List<ServerConfig>? = null,
     /** Only in unprotected backups (version 2+): the optional Jellyfin remote. */
     val jellyfin: JellyfinConfig? = null,
+    /** Only in unprotected backups: app settings (theme, layout, notifications). Older apps ignore it. */
+    val settings: Map<String, Map<String, JsonElement>>? = null,
 )
 
 /** Version 2 plaintext inside encrypted backups. Version 1 held a bare List<ServerConfig>. */
@@ -40,10 +43,15 @@ private data class BackupFile(
 private data class BackupPayload(
     val servers: List<ServerConfig> = emptyList(),
     val jellyfin: JellyfinConfig? = null,
+    val settings: Map<String, Map<String, JsonElement>>? = null,
 )
 
-/** What a backup restores. [jellyfin] is null when the backup didn't include it. */
-data class BackupContents(val servers: List<ServerConfig>, val jellyfin: JellyfinConfig? = null)
+/** What a backup restores. [jellyfin] and [settings] are null when the backup didn't include them. */
+data class BackupContents(
+    val servers: List<ServerConfig>,
+    val jellyfin: JellyfinConfig? = null,
+    val settings: Map<String, Map<String, JsonElement>>? = null,
+)
 
 private const val FORMAT = "plundarr-backup"
 /** Accepted on restore so backups made before the rename still work. */
@@ -63,9 +71,14 @@ object BackupCodec {
      * Pass null (or empty) for an unprotected backup. The file then holds API keys in plain text.
      * [jellyfin] should never hold a password; Plundarr only ever stores a token.
      */
-    fun encode(configs: List<ServerConfig>, passphrase: CharArray?, jellyfin: JellyfinConfig? = null): ByteArray {
+    fun encode(
+        configs: List<ServerConfig>,
+        passphrase: CharArray?,
+        jellyfin: JellyfinConfig? = null,
+        settings: Map<String, Map<String, JsonElement>>? = null,
+    ): ByteArray {
         if (passphrase == null || passphrase.isEmpty()) {
-            val file = BackupFile(version = 2, encrypted = false, kdf = null, servers = configs, jellyfin = jellyfin)
+            val file = BackupFile(version = 2, encrypted = false, kdf = null, servers = configs, jellyfin = jellyfin, settings = settings)
             return json.encodeToString(BackupFile.serializer(), file).encodeToByteArray()
         }
         require(passphrase.size >= MIN_PASSPHRASE)
@@ -73,7 +86,7 @@ object BackupCodec {
         val iv = ByteArray(12).also(random::nextBytes)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, deriveKey(passphrase, salt, ITERATIONS), GCMParameterSpec(128, iv))
-        val plain = json.encodeToString(BackupPayload.serializer(), BackupPayload(configs, jellyfin)).encodeToByteArray()
+        val plain = json.encodeToString(BackupPayload.serializer(), BackupPayload(configs, jellyfin, settings)).encodeToByteArray()
         val file = BackupFile(
             version = 2,
             iterations = ITERATIONS,
@@ -96,7 +109,7 @@ object BackupCodec {
     fun decode(bytes: ByteArray, passphrase: CharArray?): BackupContents {
         val file = parse(bytes)
         if (!file.encrypted) {
-            return BackupContents(file.servers ?: throw BackupException("That backup file is damaged."), file.jellyfin)
+            return BackupContents(file.servers ?: throw BackupException("That backup file is damaged."), file.jellyfin, file.settings)
         }
         if (passphrase == null || passphrase.isEmpty()) throw BackupException("Enter the backup's passphrase.")
         if (file.salt == null || file.iv == null || file.data == null) throw BackupException("That backup file is damaged.")
@@ -115,7 +128,7 @@ object BackupCodec {
             // Version 1 encrypted a bare list of servers; version 2 an object with servers and jellyfin.
             val element = json.parseToJsonElement(plain.decodeToString())
             if (element is JsonArray) BackupContents(json.decodeFromJsonElement(listSerializer, element))
-            else json.decodeFromJsonElement(BackupPayload.serializer(), element).let { BackupContents(it.servers, it.jellyfin) }
+            else json.decodeFromJsonElement(BackupPayload.serializer(), element).let { BackupContents(it.servers, it.jellyfin, it.settings) }
         }.getOrElse { throw BackupException("That backup file is damaged.", it) }
     }
 

@@ -62,6 +62,8 @@ object Notifier {
             ).apply { description = k.description }
             nm.createNotificationChannel(ch)
         }
+        // Server health alerts were removed (too noisy, and nothing in the app can fix them).
+        nm.deleteNotificationChannel("health")
     }
 
     /** Starts or stops the background check to match the settings. */
@@ -94,7 +96,6 @@ object Notifier {
             try {
                 checkHistory(ctx, prefs, service, cfg, jellyfin != null)
                 checkQueue(ctx, prefs, service, cfg)
-                checkHealth(ctx, prefs, service, cfg)
                 markReachable(ctx, prefs, service, true)
             } catch (e: CancellationException) {
                 throw e
@@ -158,6 +159,7 @@ object Notifier {
             val e = r.obj("episode")
             if (e != null) "$s " + "S%02dE%02d".format(e.int("seasonNumber") ?: 0, e.int("episodeNumber") ?: 0) else s
         }
+        ArrService.PROWLARR -> r.str("sourceTitle") ?: "Release"
     }
 
     /** One line per movie; Sonarr episodes of the same series are grouped into one notification. */
@@ -179,6 +181,7 @@ object Notifier {
                 )
             }
         }
+        ArrService.PROWLARR -> emptyList()
     }
 
     private fun toPending(service: ArrService, r: JsonObject): PendingWatch? = when (service) {
@@ -196,6 +199,7 @@ object Notifier {
                 episodeTitle = e.str("title"), since = System.currentTimeMillis(),
             )
         }
+        ArrService.PROWLARR -> null
     }
 
     // ---- Queue: import blocked, failed pending, warnings ----
@@ -213,23 +217,6 @@ object Notifier {
                     "${e.phase.label}: ${e.title}",
                     (listOf(e.detail).filter { it.isNotBlank() } + e.messages.take(2)).joinToString("\n").ifBlank { null },
                 )
-            }
-        }
-        prefs.setStringSet(name, now.keys)
-    }
-
-    // ---- Health: indexers down, disk space, download client problems... ----
-
-    private suspend fun checkHealth(ctx: Context, prefs: NotifyPrefs, service: ArrService, cfg: ServerConfig) {
-        val items = (ArrHttp.get(cfg, "health") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
-            .filter { it.str("type")?.lowercase() in setOf("warning", "error") }
-        val name = "seen_health_${service.name}"
-        val seen = prefs.stringSet(name)
-        val now = items.associateBy { "${it.str("source")}|${it.str("message")}" }
-        if (prefs.isOn(NotifyKind.HEALTH)) {
-            now.filterKeys { it !in seen }.forEach { (k, h) ->
-                val level = if (h.str("type").equals("error", true)) "error" else "warning"
-                post(ctx, NotifyKind.HEALTH, "h:${service.name}:$k", "${service.displayName} health $level", h.str("message"))
             }
         }
         prefs.setStringSet(name, now.keys)

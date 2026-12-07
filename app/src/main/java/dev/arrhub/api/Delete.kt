@@ -18,6 +18,7 @@ suspend fun ArrClient.deleteItem(id: Int, options: DeleteOptions) {
     val (path, exclusionKey) = when (service) {
         ArrService.RADARR -> "movie/$id" to "addImportExclusion"
         ArrService.SONARR -> "series/$id" to "addImportListExclusion"
+        ArrService.PROWLARR -> return
     }
     ArrHttp.delete(config, path, mapOf("deleteFiles" to "${options.deleteFiles}", exclusionKey to "${options.addExclusion}"))
 }
@@ -64,6 +65,7 @@ suspend fun ArrClient.mediaFiles(item: MediaItem): List<MediaFile> {
                 MediaFile(fid, season, label, o.str("path") ?: o.str("relativePath") ?: "", o.longOrZero("size"), o.qualityName())
             }.sortedWith(compareBy({ it.season ?: 0 }, { it.label }))
         }
+        ArrService.PROWLARR -> emptyList()
     }
 }
 

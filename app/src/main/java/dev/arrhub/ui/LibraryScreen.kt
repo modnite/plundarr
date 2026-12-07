@@ -40,6 +40,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
+import dev.arrhub.api.int
+import dev.arrhub.api.str
 
 private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk") }
 
@@ -69,6 +71,18 @@ fun LibraryScreen(client: ArrClient) {
     var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
     var notice by remember(client) { mutableStateOf<String?>(null) }
     val all = (loader.state as? Load.Ok<List<MediaItem>>)?.value.orEmpty()
+    // Diagnostics: how much of the library has a Jellyfin match, and which on-disk titles don't (logcat PlundarrJF).
+    androidx.compose.runtime.LaunchedEffect(matches, all.size) {
+        if (matches == null || all.isEmpty()) return@LaunchedEffect
+        val onDisk = all.filter { it.inLibrary && !it.missing }
+        val missing = onDisk.filter { matches.forItem(client.service, it) == null }
+        android.util.Log.i(dev.arrhub.jellyfin.LOG_TAG,
+            "${client.service} library: ${all.size} items, ${onDisk.size} on disk, " +
+                "${all.count { matches.forItem(client.service, it) != null }} matched, ${missing.size} on disk without a match")
+        missing.take(60).forEach {
+            android.util.Log.i(dev.arrhub.jellyfin.LOG_TAG, "  unmatched: ${it.title} (${it.year}) tmdb=${it.raw.int("tmdbId")} tvdb=${it.raw.int("tvdbId")} imdb=${it.raw.str("imdbId")}")
+        }
+    }
     fun toggle(item: MediaItem) { val id = item.id ?: return; if (id in picked) picked.remove(id) else picked.add(id); if (picked.isEmpty()) selecting = false }
     fun startSelect(item: MediaItem) { selecting = true; picked.clear(); item.id?.let { picked.add(it) } }
     androidx.activity.compose.BackHandler(enabled = selecting) { selecting = false; picked.clear() }

@@ -50,6 +50,7 @@ import kotlinx.coroutines.launch
 private fun noun(service: ArrService, n: Int) = when (service) {
     ArrService.RADARR -> if (n == 1) "movie" else "movies"
     ArrService.SONARR -> if (n == 1) "show" else "shows"
+    ArrService.PROWLARR -> if (n == 1) "item" else "items"
 }
 
 /**

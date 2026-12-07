@@ -36,6 +36,7 @@ interface ArrClient {
         fun forConfig(config: ServerConfig): ArrClient = when (config.service) {
             ArrService.RADARR -> RadarrClient(config)
             ArrService.SONARR -> SonarrClient(config)
+            ArrService.PROWLARR -> throw IllegalArgumentException("Prowlarr has no library; use ProwlarrClient")
         }
     }
 }

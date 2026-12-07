@@ -36,7 +36,11 @@ class MainActivity : ComponentActivity() {
                     enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
                     onDispose { }
                 }
-                dev.arrhub.tv.TvProviders { AppRoot(AppGraph.credentialStore) }
+                dev.arrhub.tv.TvProviders {
+                    // One APK: TVs get the TV-first interface, phones and tablets the touch one.
+                    if (dev.arrhub.tv.LocalIsTv.current) dev.arrhub.tv.ui.TvApp(AppGraph.credentialStore)
+                    else AppRoot(AppGraph.credentialStore)
+                }
             }
         }
     }
