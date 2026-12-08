@@ -93,8 +93,8 @@ internal fun PhonePlayerControls(
                     modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(12.dp)).onPreviewKeyEvent { e ->
                         if (e.type != KeyEventType.KeyDown) false
                         else when (e.key) {
-                            Key.DirectionLeft -> { c.seekBy(-10_000); onInteract(); true }
-                            Key.DirectionRight -> { c.seekBy(30_000); onInteract(); true }
+                            Key.DirectionLeft -> { c.skipBack(); onInteract(); true }
+                            Key.DirectionRight -> { c.skipForward(); onInteract(); true }
                             else -> false
                         }
                     },
@@ -120,8 +120,8 @@ internal fun PhonePlayerControls(
                     RoundButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", Modifier.focusRequester(playFocus), big = true) {
                         c.togglePlay(); onInteract()
                     }
-                    RoundButton(Icons.Filled.Replay10, "Back 10 s") { c.seekBy(-10_000); onInteract() }
-                    RoundButton(Icons.Filled.Forward30, "Fwd 30 s") { c.seekBy(30_000); onInteract() }
+                    RoundButton(skipIcon(back = true, c.skipBackMs), "Back ${c.skipBackMs / 1000} s") { c.skipBack(); onInteract() }
+                    RoundButton(skipIcon(back = false, c.skipForwardMs), "Fwd ${c.skipForwardMs / 1000} s") { c.skipForward(); onInteract() }
                     if (c.hasNext) RoundButton(Icons.Filled.SkipNext, "Next") { c.nextEpisode(); onInteract() }
                 }
                 val menus: @Composable () -> Unit = {

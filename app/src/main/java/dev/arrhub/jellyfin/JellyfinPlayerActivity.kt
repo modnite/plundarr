@@ -70,9 +70,9 @@ class JellyfinPlayerActivity : AppCompatActivity() {
     private val pipReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.getIntExtra(EXTRA_CMD, 0)) {
-                CMD_BACK -> controller.seekBy(-10_000)
+                CMD_BACK -> controller.skipBack()
                 CMD_TOGGLE -> controller.togglePlay()
-                CMD_FORWARD -> controller.seekBy(30_000)
+                CMD_FORWARD -> controller.skipForward()
             }
         }
     }

@@ -32,6 +32,9 @@ data class JellyfinConfig(
     val playbackEnabled: Boolean = true,
     /** Max streaming bitrate in bits/s; null = original quality (direct play whenever possible). */
     val maxBitrate: Int? = null,
+    /** Double-tap and skip-button amounts in seconds, 5 to 30. */
+    val skipBackSec: Int = 10,
+    val skipForwardSec: Int = 30,
 ) {
     val isReady: Boolean get() = token.isNotBlank()
 

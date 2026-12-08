@@ -408,6 +408,12 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
             options = QUALITIES,
             help = "Lower it if videos buffer away from home. Jellyfin then converts on the fly.",
         ) { bitrate -> onChange(config.copy(maxBitrate = bitrate)) }
+        val skips = (5..30 step 5).map { it to "$it s" }
+        Picker(label = "Skip back", value = "${config.skipBackSec} s", options = skips) { onChange(config.copy(skipBackSec = it)) }
+        Picker(
+            label = "Skip forward", value = "${config.skipForwardSec} s", options = skips,
+            help = "Used by the skip buttons, double-tap and the remote's left and right keys.",
+        ) { onChange(config.copy(skipForwardSec = it)) }
     }
 }
 

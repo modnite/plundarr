@@ -83,8 +83,8 @@ internal fun TvPlayerControls(
                 RoundButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", upMod.focusRequester(playFocus), big = true) {
                     c.togglePlay(); onInteract()
                 }
-                RoundButton(Icons.Filled.Replay10, "Back 10 s", upMod) { c.seekBy(-10_000); onInteract() }
-                RoundButton(Icons.Filled.Forward30, "Forward 30 s", upMod) { c.seekBy(30_000); onInteract() }
+                RoundButton(skipIcon(back = true, c.skipBackMs), "Back ${c.skipBackMs / 1000} s", upMod) { c.skipBack(); onInteract() }
+                RoundButton(skipIcon(back = false, c.skipForwardMs), "Forward ${c.skipForwardMs / 1000} s", upMod) { c.skipForward(); onInteract() }
                 if (c.hasNext) RoundButton(Icons.Filled.SkipNext, "Next episode", upMod) { c.nextEpisode(); onInteract() }
                 Spacer(Modifier.width(18.dp))
                 RoundButton(Icons.Filled.Subtitles, "Subtitles", upMod) { onMenu(Menu.SUBTITLES) }
