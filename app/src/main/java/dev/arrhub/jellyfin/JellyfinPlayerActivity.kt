@@ -30,6 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import dev.arrhub.AppGraph
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.collectLatest
 
 /**
  * Full-screen Jellyfin player: Plundarr's own controls (subtitles, delay, audio, speed), picture-in-picture,
@@ -110,6 +111,17 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         }
         // Keep the picture-in-picture buttons (and auto-enter) in step with play/pause.
         lifecycleScope.launch { snapshotFlow { controller.isPlaying }.collect { updatePipParams() } }
+        // Keep the screen (phone or TV) awake while a video plays, and for 10 minutes after pausing or while
+        // it buffers, so it never sleeps mid-episode. The window flag works whatever view is on screen.
+        lifecycleScope.launch {
+            snapshotFlow { controller.isPlaying }.collectLatest { playing ->
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (!playing) {
+                    kotlinx.coroutines.delay(10 * 60_000L)
+                    window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
 
         openFrom(intent)
     }
