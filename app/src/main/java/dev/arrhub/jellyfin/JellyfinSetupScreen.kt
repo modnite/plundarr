@@ -140,7 +140,10 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     // port like 8096 just times out. Try HTTPS on 443 once before giving up.
                     val unreachable = e.cause is java.net.SocketTimeoutException || e.cause is java.net.ConnectException
                     val isDomain = base.host.any(Char::isLetter) && !base.host.contains(':')
-                    if (!unreachable || !isDomain || base.port == 443 || base.port == 80) throw e
+                    // Plain HTTP on 80 often only redirects to HTTPS (and a redirected sign-in loses its password),
+                    // so any failure there is retried over HTTPS too.
+                    val plain80 = base.port == 80 && !base.useHttps
+                    if (!(unreachable || plain80) || !isDomain || base.port == 443 || (base.port == 80 && !plain80)) throw e
                     android.util.Log.w(LOG_TAG, "port ${base.port} unreachable on a domain; retrying HTTPS on 443")
                     val retried = runCatching { attempt(base.copy(useHttps = true, port = 443)) }.getOrNull()
                         ?: throw JellyfinException(

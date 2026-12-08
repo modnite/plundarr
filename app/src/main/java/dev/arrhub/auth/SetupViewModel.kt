@@ -262,9 +262,27 @@ class SetupViewModel(
         }
         setForm(service) { it.copy(test = TestState.Running) }
         viewModelScope.launch {
-            val result = client.check(form.toConfig())
+            val result = checkWithHttpsFallback(form)
             setForm(service) { it.copy(test = result.fold({ r -> TestState.Ok(r) }, { e -> TestState.Failed(e.message ?: "Failed") })) }
         }
+    }
+
+    /**
+     * Tests the form. A domain on plain HTTP port 80 that fails is tried once more as HTTPS on 443:
+     * reverse proxies and Cloudflare often only serve the apps over HTTPS (port 80 just redirects or
+     * shows a default page). When that works, the form switches to HTTPS 443 and says so.
+     */
+    private suspend fun checkWithHttpsFallback(form: ServiceForm): Result<SystemStatus> {
+        val first = client.check(form.toConfig())
+        if (first.isSuccess || form.useHttps || form.port.trim() != "80" || !ServiceForm.isDomain(form.host)) return first
+        val https = form.copy(useHttps = true, port = "443")
+        val second = client.check(https.toConfig())
+        if (second.isSuccess) {
+            setForm(form.service) { it.copy(useHttps = true, port = "443", portEdited = true) }
+            _state.update { it.copy(notice = "${form.service.displayName} only answers over HTTPS, so it now uses HTTPS on port 443.") }
+            return second
+        }
+        return first
     }
 
     private fun missingMessage(f: ServiceForm): String {
@@ -299,7 +317,7 @@ class SetupViewModel(
                 for (form in s.enabledForms) {
                     if (form.test is TestState.Ok) continue
                     setForm(form.service) { it.copy(test = TestState.Running) }
-                    val r = client.check(form.toConfig())
+                    val r = checkWithHttpsFallback(form)
                     setForm(form.service) {
                         it.copy(
                             test = r.fold({ st -> TestState.Ok(st) }, { e -> TestState.Failed(e.message ?: "Failed") }),
