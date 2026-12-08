@@ -51,6 +51,8 @@ import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.ProgressBar
 import dev.arrhub.ui.TextButtonPadding
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.coroutineScope
 
 internal enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER }
 
@@ -76,6 +78,12 @@ fun PlayerScreen(
     var position by remember { mutableLongStateOf(0L) }
     var duration by remember { mutableLongStateOf(0L) }
     var dragging by remember { mutableStateOf<Float?>(null) }
+    // Double-tap feedback: which side and how many seconds, shown briefly.
+    var skipBubble by remember { mutableStateOf<Pair<Boolean, Int>?>(null) }
+    var skipBubbleKey by remember { mutableIntStateOf(0) }
+    LaunchedEffect(skipBubbleKey) { if (skipBubble != null) { delay(900); skipBubble = null } }
+    // Press-and-hold 2x: the speed to go back to on release.
+    var speedBeforeHold by remember { mutableStateOf<Float?>(null) }
 
     // Progress clock.
     LaunchedEffect(c) {
@@ -119,15 +127,15 @@ fun PlayerScreen(
             Key.MediaPlayPause -> { c.togglePlay(); controlsVisible = true; return true }
             Key.MediaPlay -> { if (!c.isPlaying) c.togglePlay(); return true }
             Key.MediaPause -> { if (c.isPlaying) c.togglePlay(); controlsVisible = true; return true }
-            Key.MediaFastForward -> { c.seekBy(30_000); seekFlash++; return true }
-            Key.MediaRewind -> { c.seekBy(-10_000); seekFlash++; return true }
+            Key.MediaFastForward -> { c.skipForward(); seekFlash++; return true }
+            Key.MediaRewind -> { c.skipBack(); seekFlash++; return true }
         }
         if (menu != Menu.NONE || c.error != null) return false
         if (!controlsVisible) {
             when {
                 center -> { c.togglePlay(); controlsVisible = true }
-                e.key == Key.DirectionLeft -> { c.seekBy(-10_000); seekFlash++ }
-                e.key == Key.DirectionRight -> { c.seekBy(30_000); seekFlash++ }
+                e.key == Key.DirectionLeft -> { c.skipBack(); seekFlash++ }
+                e.key == Key.DirectionRight -> { c.skipForward(); seekFlash++ }
                 e.key == Key.DirectionUp || e.key == Key.DirectionDown -> controlsVisible = true
                 else -> return false
             }
@@ -148,7 +156,26 @@ fun PlayerScreen(
             .pointerInput(c) {
             detectTapGestures(
                 onTap = { keyMode = false; controlsVisible = !controlsVisible; interaction++ },
-                onDoubleTap = { o -> if (o.x < size.width / 2) c.seekBy(-10_000) else c.seekBy(30_000); interaction++ },
+                onDoubleTap = { o ->
+                    val back = o.x < size.width / 2
+                    if (back) c.skipBack() else c.skipForward()
+                    // Repeated double-taps on the same side add up in the bubble ("+60 s").
+                    val step = ((if (back) c.skipBackMs else c.skipForwardMs) / 1000).toInt()
+                    skipBubble = if (skipBubble?.first == back) back to skipBubble!!.second + step else back to step
+                    skipBubbleKey++
+                    interaction++
+                },
+                // Press and hold: 2x speed until you let go.
+                onLongPress = { },
+                onPress = { coroutineScope {
+                    val hold = launch {
+                        delay(viewConfiguration.longPressTimeoutMillis)
+                        if (!c.casting && c.isPlaying) { speedBeforeHold = c.speed; c.setSpeed(2f) }
+                    }
+                    tryAwaitRelease()
+                    hold.cancel()
+                    speedBeforeHold?.let { c.setSpeed(it); speedBeforeHold = null }
+                } },
             )
         },
     ) {
@@ -224,6 +251,24 @@ fun PlayerScreen(
                     Text("${clockMs(position)} / ${clockMs(duration)}", color = Color.White, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
                     ProgressBar(progress = { position.toFloat() / duration }, modifier = Modifier.fillMaxWidth(), color = JellyfinAccent, trackColor = Color.White.copy(alpha = 0.3f))
+                }
+            }
+            skipBubble?.let { (back, secs) ->
+                Text(
+                    if (back) "−$secs s" else "+$secs s", color = Color.White, style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.align(if (back) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 20.dp, vertical = 12.dp),
+                )
+            }
+            if (speedBeforeHold != null) {
+                Row(
+                    Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Filled.FastForward, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("2×", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
             c.toast?.let {

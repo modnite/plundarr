@@ -2,7 +2,17 @@ package dev.arrhub.jellyfin
 
 import android.net.Uri
 import androidx.annotation.OptIn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FastForward
+import androidx.compose.material.icons.filled.Forward10
+import androidx.compose.material.icons.filled.Forward30
+import androidx.compose.material.icons.filled.Forward5
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Replay10
+import androidx.compose.material.icons.filled.Replay30
+import androidx.compose.material.icons.filled.Replay5
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -82,6 +92,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var subtitleScale by mutableFloatStateOf(1f)
     var subtitleStyle by mutableStateOf(SubStyle.WHITE)
     var speed by mutableFloatStateOf(1f); private set
+    /** Skip amounts from Settings > Jellyfin (5 to 30 s), used by double-tap, skip buttons and the remote. */
+    var skipBackMs by mutableLongStateOf(10_000L); private set
+    var skipForwardMs by mutableLongStateOf(30_000L); private set
     var audioOptions by mutableStateOf<List<AudioOption>>(emptyList()); private set
     var casting by mutableStateOf(false); private set
     var sync by mutableStateOf(SyncUi()); private set
@@ -117,6 +130,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 val uid = config.userId ?: return@launch fail("Choose a \"Watch as\" user in Settings > Jellyfin first.")
                 val c = JellyfinClient(config)
                 client = c; userId = uid
+                skipBackMs = config.skipBackSec.coerceIn(5, 30) * 1000L
+                skipForwardMs = config.skipForwardSec.coerceIn(5, 30) * 1000L
                 if (exo == null) exo = createExo(c)
                 if (config.auth != JellyfinAuth.USER) {
                     sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Jellyfin.")
@@ -328,6 +343,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     }
 
     fun seekBy(deltaMs: Long) = seekTo((activePlayer?.currentPosition ?: 0L) + deltaMs)
+    fun skipBack() = seekBy(-skipBackMs)
+    fun skipForward() = seekBy(skipForwardMs)
 
     @JvmName("applySpeed") fun setSpeed(value: Float) { speed = value; activePlayer?.setPlaybackSpeed(value) }
 
@@ -600,4 +617,12 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         exo?.release(); exo = null
         scope.coroutineContext[Job]?.cancel()
     }
+}
+
+/** Material has numbered icons for 5, 10 and 30 seconds; other amounts use the plain arrows (the label says the time). */
+fun skipIcon(back: Boolean, ms: Long): ImageVector = when ((ms / 1000).toInt()) {
+    5 -> if (back) Icons.Filled.Replay5 else Icons.Filled.Forward5
+    10 -> if (back) Icons.Filled.Replay10 else Icons.Filled.Forward10
+    30 -> if (back) Icons.Filled.Replay30 else Icons.Filled.Forward30
+    else -> if (back) Icons.Filled.Replay else Icons.Filled.FastForward
 }
