@@ -219,11 +219,18 @@ class SetupViewModel(
     }
 
     /** Pre-fills the form from a backup. Nothing is saved until "Test and save". */
-    fun applyRestore(contents: BackupContents) {
+    /** [keepDeviceId]: the Jellyfin sign-in was made for this device already (Copy from phone does that). */
+    fun applyRestore(contents: BackupContents, keepDeviceId: Boolean = false) {
         val configs = contents.servers
         // Jellyfin is optional and separate: save it straight away. Without a token it's an address-only
         // draft that stays hidden until the user signs in from the Jellyfin row.
-        contents.jellyfin?.let { jf -> viewModelScope.launch { AppGraph.jellyfinStore.save(jf) } }
+        // Each device keeps its own Jellyfin device ID. Sharing one made Jellyfin treat phone and TV as the
+        // same device, so signing in on one cancelled the other's sign-in.
+        contents.jellyfin?.let { jf ->
+            viewModelScope.launch {
+                AppGraph.jellyfinStore.save(if (keepDeviceId) jf else jf.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId()))
+            }
+        }
         val byService = configs.associateBy { it.service }
         val missingKeys = configs.filter { it.apiKey.isBlank() }.map { it.service.displayName }
         _state.update { s ->
@@ -255,9 +262,27 @@ class SetupViewModel(
         }
         setForm(service) { it.copy(test = TestState.Running) }
         viewModelScope.launch {
-            val result = client.check(form.toConfig())
+            val result = checkWithHttpsFallback(form)
             setForm(service) { it.copy(test = result.fold({ r -> TestState.Ok(r) }, { e -> TestState.Failed(e.message ?: "Failed") })) }
         }
+    }
+
+    /**
+     * Tests the form. A domain on plain HTTP port 80 that fails is tried once more as HTTPS on 443:
+     * reverse proxies and Cloudflare often only serve the apps over HTTPS (port 80 just redirects or
+     * shows a default page). When that works, the form switches to HTTPS 443 and says so.
+     */
+    private suspend fun checkWithHttpsFallback(form: ServiceForm): Result<SystemStatus> {
+        val first = client.check(form.toConfig())
+        if (first.isSuccess || form.useHttps || form.port.trim() != "80" || !ServiceForm.isDomain(form.host)) return first
+        val https = form.copy(useHttps = true, port = "443")
+        val second = client.check(https.toConfig())
+        if (second.isSuccess) {
+            setForm(form.service) { it.copy(useHttps = true, port = "443", portEdited = true) }
+            _state.update { it.copy(notice = "${form.service.displayName} only answers over HTTPS, so it now uses HTTPS on port 443.") }
+            return second
+        }
+        return first
     }
 
     private fun missingMessage(f: ServiceForm): String {
@@ -292,7 +317,7 @@ class SetupViewModel(
                 for (form in s.enabledForms) {
                     if (form.test is TestState.Ok) continue
                     setForm(form.service) { it.copy(test = TestState.Running) }
-                    val r = client.check(form.toConfig())
+                    val r = checkWithHttpsFallback(form)
                     setForm(form.service) {
                         it.copy(
                             test = r.fold({ st -> TestState.Ok(st) }, { e -> TestState.Failed(e.message ?: "Failed") }),

@@ -73,7 +73,7 @@ fun SetupScreen(
         CopyFromPhoneDialog(
             onReceived = { contents ->
                 contents.settings?.let { AppSettings.apply(context, it) }
-                vm.applyRestore(contents)
+                vm.applyRestore(contents, keepDeviceId = true)
                 copyFromPhone = false
             },
             onDismiss = { copyFromPhone = false },

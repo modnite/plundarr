@@ -170,6 +170,12 @@ class JellyfinClient(val config: JellyfinConfig) {
     private suspend fun call(builder: Request.Builder): JsonElement =
         execute(builder.header("Authorization", authorization))
 
+    /** Approves another device's Quick Connect [code] for this signed-in user (Copy from phone). */
+    suspend fun authorizeQuickConnect(code: String) {
+        val uid = config.userId ?: throw JellyfinException("Sign in with a Jellyfin user first.")
+        post("QuickConnect/Authorize", null, mapOf("code" to code, "userId" to uid))
+    }
+
     /** Header value for every authenticated request, also used by the video player. */
     val authorization: String get() = authHeader(config.deviceId, config.token)
 
@@ -278,6 +284,54 @@ class JellyfinClient(val config: JellyfinConfig) {
                 auth = JellyfinAuth.USER, token = token,
                 userId = user?.str("Id"), userName = user?.str("Name") ?: username, serverName = name,
             )
+        }
+
+        /**
+         * Quick Connect, step 1 (on the device signing in): asks the server for a 6-digit code. Returns
+         * (code, secret). The code is approved from any signed-in Jellyfin app; the secret stays here.
+         */
+        suspend fun quickConnectStart(config: JellyfinConfig): Pair<String, String> {
+            publicInfo(config)
+            val o = try {
+                execute(Request.Builder().url(urlFor(config, "QuickConnect/Initiate"))
+                    .post("".toRequestBody(JSON_TYPE)).header("Authorization", authHeader(config.deviceId, null))) as? JsonObject
+            } catch (e: JellyfinException) {
+                if (e.code == 401 || e.code == 403) throw JellyfinException("Quick Connect is off on this server (Dashboard > General).", e.code, e)
+                throw e
+            }
+            val code = o?.str("Code") ?: throw JellyfinException("Jellyfin didn't return a Quick Connect code.")
+            val secret = o.str("Secret") ?: throw JellyfinException("Jellyfin didn't return a Quick Connect code.")
+            return code to secret
+        }
+
+        /**
+         * Quick Connect, step 2: waits (up to [timeoutMs]) for the code to be approved, then signs in.
+         * Returns the config holding this device's own token, or null if it wasn't approved in time.
+         */
+        suspend fun quickConnectFinish(config: JellyfinConfig, secret: String, timeoutMs: Long = 5 * 60_000L): JellyfinConfig? {
+            val until = System.currentTimeMillis() + timeoutMs
+            while (System.currentTimeMillis() < until) {
+                val state = runCatching {
+                    execute(Request.Builder().url(urlFor(config, "QuickConnect/Connect", mapOf("secret" to secret))).get()
+                        .header("Authorization", authHeader(config.deviceId, null))) as? JsonObject
+                }.getOrNull()
+                if (state?.bool("Authenticated") == true) {
+                    val body = buildJsonObject { put("Secret", secret) }
+                    val obj = execute(Request.Builder().url(urlFor(config, "Users/AuthenticateWithQuickConnect"))
+                        .post(body.toString().toRequestBody(JSON_TYPE))
+                        .header("Authorization", authHeader(config.deviceId, null))) as? JsonObject
+                        ?: throw JellyfinException("Jellyfin sent an unexpected answer when signing in.")
+                    val user = obj.obj("User")
+                    return config.copy(
+                        auth = JellyfinAuth.USER,
+                        token = obj.str("AccessToken") ?: throw JellyfinException("Jellyfin didn't return a sign-in token."),
+                        userId = user?.str("Id"), userName = user?.str("Name"),
+                        serverName = runCatching { publicInfo(config) }.getOrNull() ?: config.serverName,
+                    )
+                }
+                kotlinx.coroutines.delay(2_000)
+            }
+            return null
         }
 
         /**

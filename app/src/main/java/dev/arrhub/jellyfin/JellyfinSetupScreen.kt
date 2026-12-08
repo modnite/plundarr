@@ -140,7 +140,10 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     // port like 8096 just times out. Try HTTPS on 443 once before giving up.
                     val unreachable = e.cause is java.net.SocketTimeoutException || e.cause is java.net.ConnectException
                     val isDomain = base.host.any(Char::isLetter) && !base.host.contains(':')
-                    if (!unreachable || !isDomain || base.port == 443 || base.port == 80) throw e
+                    // Plain HTTP on 80 often only redirects to HTTPS (and a redirected sign-in loses its password),
+                    // so any failure there is retried over HTTPS too.
+                    val plain80 = base.port == 80 && !base.useHttps
+                    if (!(unreachable || plain80) || !isDomain || base.port == 443 || (base.port == 80 && !plain80)) throw e
                     android.util.Log.w(LOG_TAG, "port ${base.port} unreachable on a domain; retrying HTTPS on 443")
                     val retried = runCatching { attempt(base.copy(useHttps = true, port = 443)) }.getOrNull()
                         ?: throw JellyfinException(
@@ -163,6 +166,35 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 error = e.message ?: "Couldn't connect to Jellyfin."
             } finally {
                 busy = false
+            }
+        }
+    }
+
+    // Quick Connect: no password needed (handy on a TV). Shows a code to approve in any signed-in Jellyfin app.
+    var qcCode by remember { mutableStateOf<String?>(null) }
+    var qcJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    fun quickConnect() {
+        error = null
+        qcJob?.cancel()
+        qcJob = scope.launch {
+            try {
+                val base = JellyfinConfig(
+                    host = host.trim(), port = portNum ?: return@launch, useHttps = https, urlBase = urlBase.trim(),
+                    deviceId = existing?.deviceId ?: JellyfinConfig.newDeviceId(),
+                )
+                val (code, secret) = JellyfinClient.quickConnectStart(base)
+                qcCode = code
+                val config = JellyfinClient.quickConnectFinish(base, secret)
+                    ?: throw JellyfinException("The code expired. Try Quick Connect again.")
+                existing?.takeIf { it.isReady && it.token != config.token }?.let { runCatching { JellyfinClient(it).signOut() } }
+                store.save(config.copy(playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate))
+                qcCode = null
+                onDone()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                qcCode = null
+                error = e.message ?: "Quick Connect failed."
             }
         }
     }
@@ -271,6 +303,25 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
                     modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
                 ) }
+            }
+
+            if (mode == JellyfinAuth.USER) {
+                val code = qcCode
+                if (code != null) {
+                    Text("Quick Connect code", style = MaterialTheme.typography.titleSmall)
+                    Text(code, style = MaterialTheme.typography.displaySmall)
+                    Text(
+                        "In Jellyfin on a phone or computer where you're signed in, open your profile > Quick Connect and enter this code. " +
+                            "Plundarr signs in by itself once it's approved.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { qcJob?.cancel(); qcCode = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") }
+                } else {
+                    OutlinedButton(
+                        onClick = ::quickConnect, enabled = !busy && host.isNotBlank() && portNum != null,
+                        modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding,
+                    ) { ButtonLabel("Use Quick Connect") }
+                }
             }
 
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
