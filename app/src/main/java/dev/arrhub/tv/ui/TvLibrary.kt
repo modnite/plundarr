@@ -161,8 +161,9 @@ private fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
 
 private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int): List<Shelf> {
     val out = mutableListOf<Shelf>()
-    if (matches != null && service == ArrService.RADARR) {
-        val resume = all.filter { matches.forItem(service, it)?.canResume == true }
+    if (matches != null) {
+        val resume = all.filter { matches.inProgress(matches.forItem(service, it)) }
+            .sortedBy { matches.progressRank(matches.forItem(service, it)) }
         if (resume.isNotEmpty()) out += Shelf("Continue watching", resume.take(30), "resume")
     }
     val recent = all.sortedByDescending { it.raw.str("added") ?: "" }.take(30)

@@ -33,7 +33,15 @@ class JellyfinMatches internal constructor(
     val userId: String,
     private val movies: ProviderIndex,
     private val series: ProviderIndex,
+    /** Series you're partway through (an episode half watched, or watched some and more are left), most recent first. */
+    private val seriesInProgress: Map<String, Int> = emptyMap(),
 ) {
+    /** For "Continue watching": a half-watched movie or episode, or a series with more to watch. */
+    fun inProgress(jf: JfItem?): Boolean = jf != null && (jf.canResume || (jf.isSeries && jf.id in seriesInProgress))
+
+    /** Sort key for "Continue watching": most recently watched first. */
+    fun progressRank(jf: JfItem?): Int = jf?.let { seriesInProgress[it.id] } ?: Int.MAX_VALUE
+
     /** The Jellyfin movie or series for this library item, or null if Jellyfin doesn't have it (yet). */
     fun forItem(service: ArrService, item: MediaItem): JfItem? {
         val raw = item.raw
@@ -160,6 +168,25 @@ private suspend fun JellyfinClient.index(userId: String, type: String): Provider
 
 private const val PAGE = 500
 
+/**
+ * Series to show under "Continue watching", most recent first: ones with a half-watched episode
+ * (Jellyfin's Resume list), then ones with a next episode after the last one watched (Next Up).
+ */
+private suspend fun JellyfinClient.seriesInProgress(userId: String): Map<String, Int> {
+    val order = LinkedHashSet<String>()
+    val resume = runCatching {
+        get("UserItems/Resume", mapOf("userId" to userId, "IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
+    }.recoverCatching {
+        get("Users/$userId/Items/Resume", mapOf("IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
+    }.getOrNull()
+    resume?.let { (it as? JsonObject)?.get("Items") ?: it }?.objects()?.forEach { o -> o.str("SeriesId")?.let(order::add) }
+    runCatching {
+        get("Shows/NextUp", mapOf("userId" to userId, "Limit" to "200", "EnableImages" to "false", "EnableRewatching" to "false"))
+    }.getOrNull()?.let { (it as? JsonObject)?.get("Items") ?: it }?.objects()?.forEach { o -> o.str("SeriesId")?.let(order::add) }
+    Log.i(LOG_TAG, "series in progress: ${order.size}")
+    return order.withIndex().associate { (i, id) -> id to i }
+}
+
 /** Builds the lookup (two Jellyfin calls). */
 suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches {
     // Diagnostics: a user limited to some libraries only sees part of the server.
@@ -167,7 +194,7 @@ suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches {
         Log.i(LOG_TAG, "watch-as user policy: EnableAllFolders=${(p["EnableAllFolders"] as? JsonPrimitive)?.content}, " +
             "EnabledFolders=${(p["EnabledFolders"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0}, IsAdministrator=${(p["IsAdministrator"] as? JsonPrimitive)?.content}")
     }
-    return JellyfinMatches(this, userId, index(userId, "Movie"), index(userId, "Series"))
+    return JellyfinMatches(this, userId, index(userId, "Movie"), index(userId, "Series"), seriesInProgress(userId))
 }
 
 /** One shared lookup for the whole app, so every screen that asks reuses the same data. */

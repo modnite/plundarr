@@ -70,9 +70,7 @@
             android:exported="false"
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
-            android:launchMode="singleTask"
-            android:taskAffinity="dev.arrhub.player"
-            android:autoRemoveFromRecents="true"
+            android:launchMode="singleTop"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|density"
             android:theme="@style/Theme.AppCompat.NoActionBar" />
         <receiver android:name=".update.InstallResultReceiver" android:exported="false" />
