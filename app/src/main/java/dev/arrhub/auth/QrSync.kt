@@ -106,14 +106,20 @@ object QrSync {
      * TV side: waits for the phone and returns what it sent. Requests that weren't sealed with the
      * ticket's key are answered with an error and ignored, so a stray request can't end the wait.
      */
-    suspend fun receive(server: ServerSocket, ticket: Ticket): BackupContents = withContext(Dispatchers.IO) {
+    suspend fun receive(
+        server: ServerSocket,
+        ticket: Ticket,
+        /** The answer to send the phone once the data checks out, e.g. a Jellyfin Quick Connect code. */
+        respond: suspend (BackupContents) -> String = { "OK" },
+    ): BackupContents = withContext(Dispatchers.IO) {
         while (isActive) {
             val socket = server.accept()
             val contents = socket.use { s ->
                 s.soTimeout = 15_000
                 val body = runCatching { readPost(s.getInputStream()) }.getOrNull()
                 val result = body?.let { runCatching { BackupCodec.open(ticket.key, it) }.getOrNull() }
-                val (status, text) = if (result != null) "200 OK" to "OK" else "400 Bad Request" to "Rejected"
+                val (status, text) = if (result != null) "200 OK" to runCatching { respond(result) }.getOrDefault("OK")
+                    else "400 Bad Request" to "Rejected"
                 runCatching {
                     s.getOutputStream().apply {
                         write("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".encodeToByteArray())
@@ -162,10 +168,19 @@ object QrSync {
             .url("http://$host:${ticket.port}/sync")
             .post(sealed.toRequestBody("application/octet-stream".toMediaType()))
             .build()
-        client.newCall(request).execute().use { r ->
+        val answer = client.newCall(request).execute().use { r ->
             if (!r.isSuccessful) throw BackupException("The TV didn't accept it. Show a new code on the TV and scan again.")
+            r.body?.string().orEmpty()
         }
-        (servers.map { it.service.displayName } + listOfNotNull(jellyfin?.let { "Jellyfin" }, "app settings")).joinToString(", ")
+        // The TV asked Jellyfin for its own sign-in (Quick Connect); approve it with this phone's sign-in,
+        // so the TV gets a token of its own instead of sharing this phone's.
+        var jellyfinOk = jellyfin != null
+        if (answer.startsWith("QC:") && jellyfin != null) {
+            jellyfinOk = runCatching { dev.arrhub.jellyfin.JellyfinClient(jellyfin).authorizeQuickConnect(answer.removePrefix("QC:").trim()) }.isSuccess
+        }
+        (servers.map { it.service.displayName } + listOfNotNull(
+            jellyfin?.let { if (jellyfinOk) "Jellyfin" else "Jellyfin's address (sign in on the TV)" }, "app settings",
+        )).joinToString(", ")
     }
 }
 
@@ -194,6 +209,7 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
     val context = LocalContext.current
     var ticket by remember { mutableStateOf<QrSync.Ticket?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         val address = QrSync.lanAddress(context)
@@ -204,7 +220,30 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
         kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { runCatching { server.close() } }
         ticket = t
         try {
-            onReceived(QrSync.receive(server, t))
+            // A Jellyfin user sign-in isn't copied: the TV gets its own through Quick Connect, approved by the phone.
+            var qc: Pair<dev.arrhub.jellyfin.JellyfinConfig, String>? = null
+            val received = QrSync.receive(server, t) { contents ->
+                val jf = contents.jellyfin?.takeIf { it.auth == dev.arrhub.jellyfin.JellyfinAuth.USER && it.isReady }
+                    ?: return@receive "OK"
+                val own = jf.copy(token = "", deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())
+                val (code, secret) = dev.arrhub.jellyfin.JellyfinClient.quickConnectStart(own)
+                qc = own to secret
+                "QC:$code"
+            }
+            val pending = qc
+            val jellyfin = when {
+                pending != null -> {
+                    status = "Signing in to Jellyfin…"
+                    runCatching { dev.arrhub.jellyfin.JellyfinClient.quickConnectFinish(pending.first, pending.second, 60_000) }.getOrNull()
+                        ?: pending.first   // not approved: address only, sign in on the TV
+                }
+                // API keys aren't tied to a device; only the device ID is made this TV's own.
+                else -> received.jellyfin?.let {
+                    if (it.auth == dev.arrhub.jellyfin.JellyfinAuth.USER) it.copy(token = "", deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())
+                    else it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())
+                }
+            }
+            onReceived(received.copy(jellyfin = jellyfin))
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             error = "Lost the connection. Close this and try again."
@@ -223,7 +262,7 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
                         "Both need to be on the same network.",
                     textAlign = TextAlign.Center,
                 )
-                ticket?.let { QrCode(it.uri()) }
+                if (status != null) Text(status!!, textAlign = TextAlign.Center) else ticket?.let { QrCode(it.uri()) }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
             }
         },

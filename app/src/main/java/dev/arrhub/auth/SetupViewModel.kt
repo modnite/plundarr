@@ -219,11 +219,18 @@ class SetupViewModel(
     }
 
     /** Pre-fills the form from a backup. Nothing is saved until "Test and save". */
-    fun applyRestore(contents: BackupContents) {
+    /** [keepDeviceId]: the Jellyfin sign-in was made for this device already (Copy from phone does that). */
+    fun applyRestore(contents: BackupContents, keepDeviceId: Boolean = false) {
         val configs = contents.servers
         // Jellyfin is optional and separate: save it straight away. Without a token it's an address-only
         // draft that stays hidden until the user signs in from the Jellyfin row.
-        contents.jellyfin?.let { jf -> viewModelScope.launch { AppGraph.jellyfinStore.save(jf) } }
+        // Each device keeps its own Jellyfin device ID. Sharing one made Jellyfin treat phone and TV as the
+        // same device, so signing in on one cancelled the other's sign-in.
+        contents.jellyfin?.let { jf ->
+            viewModelScope.launch {
+                AppGraph.jellyfinStore.save(if (keepDeviceId) jf else jf.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId()))
+            }
+        }
         val byService = configs.associateBy { it.service }
         val missingKeys = configs.filter { it.apiKey.isBlank() }.map { it.service.displayName }
         _state.update { s ->
