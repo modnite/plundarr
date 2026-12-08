@@ -3,6 +3,7 @@ package dev.arrhub.auth
 import dev.arrhub.tv.tvTextInput
 import dev.arrhub.tv.isTv
 import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.readableWidth
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
 import android.net.Uri
@@ -85,7 +86,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
         TopAppBar(title = { Text("Back up") }, navigationIcon = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Back") } })
     }) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
+            Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text("Choose what to back up", style = MaterialTheme.typography.titleMedium)

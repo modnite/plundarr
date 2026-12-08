@@ -104,6 +104,7 @@ object Notifier {
             }
         }
         runCatching { checkUpcoming(ctx, prefs, configs) }
+        runCatching { checkAppUpdate(ctx, prefs) }
         if (jellyfin != null) runCatching { checkJellyfin(ctx, prefs, jellyfin) }
         Unit
     }
@@ -258,6 +259,22 @@ object Notifier {
         post(ctx, NotifyKind.UPCOMING, "today:$today", "Releasing today: ${lines.size}", lines.joinToString("\n"))
     }
 
+    // ---- New Plundarr release on GitHub (once a day, once per version) ----
+
+    private suspend fun checkAppUpdate(ctx: Context, prefs: NotifyPrefs) {
+        if (!prefs.isOn(NotifyKind.APP_UPDATE)) return
+        val today = LocalDate.now().toString()
+        if (prefs.string("update_day") == today) return
+        prefs.setString("update_day", today)
+        val release = dev.arrhub.update.Updater.check(ctx) ?: return
+        if (prefs.string("update_told") == release.version) return
+        prefs.setString("update_told", release.version)
+        post(ctx, NotifyKind.APP_UPDATE, "update", "Plundarr ${release.version} is out",
+            "Open Settings in Plundarr to update.", Intent(ctx, MainActivity::class.java).putExtra(EXTRA_OPEN_SETTINGS, true))
+    }
+
+    const val EXTRA_OPEN_SETTINGS = "open_settings"
+
     // ---- Jellyfin "ready to watch" ----
 
     private suspend fun checkJellyfin(ctx: Context, prefs: NotifyPrefs, jf: JellyfinConfig) {
@@ -286,20 +303,25 @@ object Notifier {
         }
     }
 
-    private fun jellyfinIntent(ctx: Context, jf: JellyfinConfig, itemId: String): Intent =
-        ctx.packageManager.getLaunchIntentForPackage(JELLYFIN_PACKAGE)
-            ?: Intent(Intent.ACTION_VIEW, Uri.parse("${jf.baseUrl}/web/#/details?id=$itemId"))
+    /** Plays it in Plundarr's own player when playback is on; otherwise just opens Plundarr. */
+    private fun jellyfinIntent(ctx: Context, jf: JellyfinConfig, itemId: String): Intent? =
+        if (jf.playbackEnabled) dev.arrhub.jellyfin.JellyfinPlayerActivity.intent(ctx, itemId) else null
 
     // ---- Posting ----
 
     @SuppressLint("MissingPermission")
     fun post(ctx: Context, kind: NotifyKind, key: String, title: String, body: String?, target: Intent? = null) {
         if (!canPost(ctx)) return
-        val intent = (target ?: Intent(ctx, MainActivity::class.java)).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        }
+        // Every tap opens Plundarr. A target screen (the player) sits on top of the app, so Back lands in Plundarr.
+        val main = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         val id = (kind.channelId + key).hashCode()
-        val pi = PendingIntent.getActivity(ctx, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val pi = when {
+            target == null -> PendingIntent.getActivity(ctx, id, main, flags)
+            target.component?.className == MainActivity::class.java.name ->
+                PendingIntent.getActivity(ctx, id, target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP), flags)
+            else -> PendingIntent.getActivities(ctx, id, arrayOf(main, target), flags)
+        }
         val n = NotificationCompat.Builder(ctx, kind.channelId)
             .setSmallIcon(R.drawable.ic_notification)
             .apply { appIcon(ctx)?.let { setLargeIcon(it) } }

@@ -53,6 +53,8 @@ private enum class Overlay { NONE, SETTINGS, EDIT_SERVERS, BACKUP, JELLYFIN_SETU
 fun AppRoot(store: CredentialStore) {
     val configs by store.configs.collectAsState(initial = null)
     var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
+    val openSettings by PendingSettings.open.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(openSettings) { if (openSettings) { PendingSettings.open.value = false; overlay = Overlay.SETTINGS } }
     // Optional Jellyfin remote: null (or no token) means the feature is off and hidden.
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     var jellyfinSetupReturn by rememberSaveable { mutableStateOf(Overlay.SETTINGS) }
@@ -184,11 +186,14 @@ private fun Home(
         Box(Modifier.padding(padding).fillMaxSize()) {
             // Keeps each tab's saved state (search text, scroll position) while you visit other tabs.
             tabStates.SaveableStateProvider(tab.name + selected.name) {
+                // The poster grid uses the whole width; lists keep a readable width on DeX and tablets.
+                Box(if (tab == Tab.LIBRARY) Modifier.fillMaxSize() else Modifier.fillMaxSize().readableWidth(960.dp)) {
                 when (tab) {
                     Tab.LIBRARY -> LibraryScreen(client)
                     Tab.SEARCH -> SearchScreen(client)
                     Tab.QUEUE -> QueueScreen(client)
                     Tab.CALENDAR -> CalendarScreen(client)
+                }
                 }
             }
         }
@@ -221,4 +226,9 @@ private fun NotificationsWhileOpen() {
             }
         }
     }
+}
+
+/** Set by a notification tap that should land in Settings (e.g. "Plundarr X is out"). */
+object PendingSettings {
+    val open = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

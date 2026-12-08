@@ -19,6 +19,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
@@ -180,11 +182,18 @@ private fun tvFocusOrNull(): androidx.compose.foundation.Indication? =
 data class NavItem(val label: String, val icon: @Composable (selected: Boolean) -> Unit)
 
 /** Floating pill navigation bar. The selected tab widens to show its label, so labels never squeeze or wrap. */
+/**
+ * Keeps forms and lists at a readable width on wide windows (tablets, Samsung DeX, desktop mode):
+ * full width up to [max], centred beyond it. Phones are unaffected.
+ */
+fun Modifier.readableWidth(max: androidx.compose.ui.unit.Dp = 840.dp): Modifier =
+    this.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = max)
+
 @Composable
 fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp, top = 4.dp)) {
-        Surface(shape = CircleShape, color = cs.surfaceContainer, tonalElevation = 0.dp, shadowElevation = 8.dp, modifier = Modifier.fillMaxWidth().height(64.dp)) {
+        Surface(shape = CircleShape, color = cs.surfaceContainer, tonalElevation = 0.dp, shadowElevation = 8.dp, modifier = Modifier.readableWidth(560.dp).height(64.dp)) {
             Row(Modifier.fillMaxSize().padding(6.dp)) {
                 items.forEachIndexed { i, item ->
                     val on = i == selected
@@ -248,4 +257,21 @@ fun AppSwitch(
             modifier = Modifier.focusProperties { canFocus = false },
         )
     }
+}
+
+/**
+ * True in Samsung DeX or Android's desktop windowing. DeX is read from Samsung's own configuration
+ * field (semDesktopModeEnabled); elsewhere a free-form window counts.
+ */
+fun isDesktopMode(context: android.content.Context): Boolean {
+    val config = context.resources.configuration
+    val dex = runCatching {
+        val c = config.javaClass
+        c.getField("semDesktopModeEnabled").getInt(config) == c.getField("SEM_DESKTOP_MODE_ENABLED").getInt(c)
+    }.getOrDefault(false)
+    if (dex) return true
+    val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+        .filterIsInstance<android.app.Activity>().firstOrNull()
+    return android.os.Build.VERSION.SDK_INT >= 24 && activity?.isInMultiWindowMode == true &&
+        context.packageManager.hasSystemFeature("android.software.freeform_window_management")
 }

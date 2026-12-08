@@ -53,6 +53,11 @@ class MainActivity : ComponentActivity() {
 
     /** "Search Plundarr for …" from the system/Assistant, or a voice search handed to the app. */
     private fun handleSearchIntent(intent: Intent?) {
+        // "Plundarr X is out" notification: go straight to Settings, where the update is.
+        if (intent?.getBooleanExtra(dev.arrhub.notify.Notifier.EXTRA_OPEN_SETTINGS, false) == true) {
+            intent.removeExtra(dev.arrhub.notify.Notifier.EXTRA_OPEN_SETTINGS)
+            dev.arrhub.ui.PendingSettings.open.value = true
+        }
         if (intent?.action != Intent.ACTION_SEARCH && intent?.action != "com.google.android.gms.actions.SEARCH_ACTION") return
         val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
         PendingSearch.post(if (q.isNotEmpty()) SearchRequest.Query(q) else SearchRequest.Listen)

@@ -77,7 +77,7 @@ private enum class TvSection(val label: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
-private enum class TvOverlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS, PROWLARR }
+private enum class TvOverlay { NONE, EDIT_SERVERS, COPY_FROM_PHONE, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS, PROWLARR }
 
 /**
  * The TV interface: a side menu, poster rows and full-screen details. Shares the servers, login,
@@ -128,11 +128,16 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
 
     // Remote search button / "search Plundarr for …" lands on Search.
     val pending by PendingSearch.request.collectAsState()
+    val openSettings by dev.arrhub.ui.PendingSettings.open.collectAsState()
+    LaunchedEffect(openSettings) {
+        if (openSettings) { dev.arrhub.ui.PendingSettings.open.value = false; open = null; overlay = TvOverlay.NONE; section = TvSection.SETTINGS }
+    }
     LaunchedEffect(pending) { if (pending != null) { open = null; overlay = TvOverlay.NONE; libraryFocus = true; section = TvSection.SEARCH } }
 
     // Settings sub-screens reuse the phone ones.
     when (overlay) {
         TvOverlay.EDIT_SERVERS -> { BackHandler { overlay = TvOverlay.NONE }; SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }); return }
+        TvOverlay.COPY_FROM_PHONE -> { BackHandler { overlay = TvOverlay.NONE }; SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }, startCopyFromPhone = true); return }
         TvOverlay.BACKUP -> { BackHandler { overlay = TvOverlay.NONE }; BackupScreen(store, onBack = { overlay = TvOverlay.NONE }); return }
         TvOverlay.JELLYFIN_SETUP -> {
             BackHandler { overlay = TvOverlay.NONE }
@@ -184,6 +189,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                     onBackup = { overlay = TvOverlay.BACKUP },
                     onNotifications = { overlay = TvOverlay.NOTIFICATIONS },
                     onProwlarr = { overlay = TvOverlay.PROWLARR },
+                    onCopyFromPhone = { overlay = TvOverlay.COPY_FROM_PHONE },
                     onLoggedOut = { section = home },
                     jellyfin = jellyfin,
                     onJellyfin = { overlay = TvOverlay.JELLYFIN_SETUP },

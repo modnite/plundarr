@@ -107,10 +107,19 @@ data class ServiceForm(
         private val HOST_REGEX = Regex("^[A-Za-z0-9.\\-:\\[\\]]+$")
         private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}$")
 
-        /** "r.example.com" yes; "192.168.1.5", "localhost", IPv6 no. */
+        /** Local-network names (nas.local, server.lan, box.home.arpa): reached on the app's own port, like an IP. */
+        private val LAN_SUFFIXES = listOf(
+            ".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa", ".intranet", ".corp", ".private", ".localhost",
+        )
+
+        /**
+         * A public domain, usually behind a reverse proxy on 80/443: "r.example.com" yes. An IP,
+         * "localhost", a single-word name, IPv6 or a LAN name like "nas.local" no.
+         */
         fun isDomain(host: String): Boolean {
-            val h = host.trim()
-            return h.contains('.') && !IPV4.matches(h) && !h.contains(':') && h.any { it.isLetter() }
+            val h = host.trim().trimEnd('.').lowercase()
+            return h.contains('.') && !IPV4.matches(h) && !h.contains(':') && h.any { it.isLetter() } &&
+                LAN_SUFFIXES.none { h.endsWith(it) }
         }
 
         fun from(c: ServerConfig) = ServiceForm(
@@ -199,9 +208,10 @@ class SetupViewModel(
             val wasDomain = ServiceForm.isDomain(it.host)
             var f = it.copy(host = input)
             val isDomain = ServiceForm.isDomain(input)
-            if (!f.portEdited && isDomain != wasDomain) {
+            if (!f.portEdited) {
                 // Only auto-switch HTTPS on the transition, so the user can still turn it off.
-                f = f.copy(useHttps = isDomain)
+                if (isDomain != wasDomain) f = f.copy(useHttps = isDomain)
+                // Until the user types a port: 443/80 for a public domain, the app's own port for an IP or LAN name.
                 f = f.copy(port = f.suggestedPort())
             }
             f
