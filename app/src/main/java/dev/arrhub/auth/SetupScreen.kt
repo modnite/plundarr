@@ -2,6 +2,7 @@ package dev.arrhub.auth
 
 import dev.arrhub.tv.tvTextInput
 import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.readableWidth
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
 import androidx.compose.animation.AnimatedVisibility
@@ -47,6 +48,8 @@ fun SetupScreen(
     store: CredentialStore,
     onDone: () -> Unit,
     onBack: (() -> Unit)? = null,
+    /** TV: open "Copy from phone" straight away (from the Settings row). */
+    startCopyFromPhone: Boolean = false,
 ) {
     val vm: SetupViewModel = viewModel(factory = object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -63,6 +66,20 @@ fun SetupScreen(
         return
     }
 
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val isTv = dev.arrhub.tv.LocalIsTv.current
+    var copyFromPhone by rememberSaveable { mutableStateOf(startCopyFromPhone && isTv) }
+    if (copyFromPhone) {
+        CopyFromPhoneDialog(
+            onReceived = { contents ->
+                contents.settings?.let { AppSettings.apply(context, it) }
+                vm.applyRestore(contents)
+                copyFromPhone = false
+            },
+            onDismiss = { copyFromPhone = false },
+        )
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -75,6 +92,7 @@ fun SetupScreen(
             Modifier
                 .padding(padding)
                 .fillMaxSize()
+                .readableWidth()
                 .verticalScroll(rememberScrollState())
                 .imePadding()
                 .padding(16.dp),
@@ -86,6 +104,10 @@ fun SetupScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (isTv) {
+                // TVs have no camera: the TV shows a QR code and the phone sends its setup.
+                Button(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Copy from phone") }
+            }
             RestoreFromBackupButton(onRestored = vm::applyRestore, modifier = Modifier.fillMaxWidth())
             state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
 

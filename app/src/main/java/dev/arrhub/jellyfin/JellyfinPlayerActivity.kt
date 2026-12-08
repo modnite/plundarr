@@ -46,6 +46,10 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         private const val CMD_TOGGLE = 2
         private const val CMD_FORWARD = 3
 
+        /** Intent that resumes [itemId] in Plundarr's player (used by "Ready to watch" notifications). */
+        fun intent(context: Context, itemId: String): Intent =
+            Intent(context, JellyfinPlayerActivity::class.java).putExtra(EXTRA_ITEM, itemId)
+
         /** [startTicks] null = resume from Jellyfin's saved position; 0 = from the beginning. */
         fun start(context: Context, itemId: String, startTicks: Long? = null) {
             context.startActivity(Intent(context, JellyfinPlayerActivity::class.java).apply {
@@ -72,10 +76,22 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         }
     }
 
+    /** True in Samsung DeX, Android desktop windowing, or when shown on an external display. */
+    private fun onDesktop(): Boolean {
+        val external = runCatching {
+            (if (Build.VERSION.SDK_INT >= 30) display else @Suppress("DEPRECATION") windowManager.defaultDisplay)
+                ?.displayId != android.view.Display.DEFAULT_DISPLAY
+        }.getOrDefault(false)
+        return external || dev.arrhub.ui.isDesktopMode(this)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.init(this)
         controller = PlayerController(this)
+        // Landscape on the phone's own screen. In Samsung DeX, desktop mode or on another display the
+        // window is left free, so it can be resized and maximised like any desktop app.
+        if (!isTv && !onDesktop()) requestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         hideSystemBars()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             window.attributes = window.attributes.apply {

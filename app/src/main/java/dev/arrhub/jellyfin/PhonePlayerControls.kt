@@ -62,7 +62,7 @@ internal fun PhonePlayerControls(
             SmallRound(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
             Spacer(Modifier.weight(1f))
             if (c.castAvailable) Box(Modifier.size(44.dp).clip(CircleShape).background(white.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                CastButton(Modifier.size(44.dp))
+                CastButton(Modifier.size(44.dp), connected = c.casting)
             }
             if (pipSupported) SmallRound(Icons.Filled.PictureInPictureAlt, "Picture in picture", onPip)
             val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }

@@ -2,6 +2,7 @@ package dev.arrhub.jellyfin
 
 import dev.arrhub.tv.tvTextInput
 import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.readableWidth
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
 import androidx.compose.foundation.layout.*
@@ -63,6 +64,12 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         if (c.auth == JellyfinAuth.API_KEY) apiKey = c.token else username = c.userName.orEmpty()
     }
 
+    fun defaultPort(isDomain: Boolean, https: Boolean) = when {
+        isDomain -> if (https) "443" else "80"
+        https -> "8920"
+        else -> "8096"
+    }
+
     fun onHost(input: String) {
         val trimmed = input.trim()
         // Accept a pasted full URL like https://jf.example.com:8920/jellyfin
@@ -76,8 +83,17 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 return
             }
         }
+        val wasDomain = dev.arrhub.auth.ServiceForm.isDomain(host)
         host = trimmed
+        if (!portEdited) {
+            // Same rule as Radarr and Sonarr: a public domain goes through a reverse proxy on 443 (or 80),
+            // an IP or LAN name (nas.local) uses Jellyfin's own port.
+            val isDomain = dev.arrhub.auth.ServiceForm.isDomain(trimmed)
+            if (isDomain != wasDomain) https = isDomain
+            port = defaultPort(isDomain, https)
+        }
     }
+
 
     val portNum = port.toIntOrNull()?.takeIf { it in 1..65535 }
     val secretOk = if (mode == JellyfinAuth.API_KEY) apiKey.isNotBlank() else username.isNotBlank()
@@ -158,7 +174,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         )
     }) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
+            Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Text(
@@ -189,7 +205,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     Text("HTTPS", Modifier.weight(1f))
                     dev.arrhub.ui.AppSwitch(checked = https, onCheckedChange = {
                         https = it
-                        if (!portEdited) port = if (it) "8920" else "8096"
+                        if (!portEdited) port = defaultPort(dev.arrhub.auth.ServiceForm.isDomain(host), it)
                     })
                 }
             }

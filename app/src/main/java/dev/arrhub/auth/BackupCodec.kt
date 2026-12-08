@@ -132,6 +132,42 @@ object BackupCodec {
         }.getOrElse { throw BackupException("That backup file is damaged.", it) }
     }
 
+    private val SYNC_AAD = "plundarr-sync-1".encodeToByteArray()
+
+    /**
+     * Phone-to-TV sync: the same contents as a backup, sealed with the one-time random key from the TV's
+     * QR code (AES-256-GCM, no passphrase). Output is iv (12 bytes) followed by the ciphertext.
+     */
+    fun seal(
+        key: ByteArray,
+        configs: List<ServerConfig>,
+        jellyfin: JellyfinConfig?,
+        settings: Map<String, Map<String, JsonElement>>?,
+    ): ByteArray {
+        val iv = ByteArray(12).also(random::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(SYNC_AAD)
+        val plain = json.encodeToString(BackupPayload.serializer(), BackupPayload(configs, jellyfin, settings)).encodeToByteArray()
+        return iv + cipher.doFinal(plain)
+    }
+
+    /** Opens what [seal] made. Throws [BackupException] if it was made with another key or changed on the way. */
+    fun open(key: ByteArray, sealed: ByteArray): BackupContents {
+        if (sealed.size < 12 + 16) throw BackupException("Nothing usable was received.")
+        val plain = try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, sealed, 0, 12))
+            cipher.updateAAD(SYNC_AAD)
+            cipher.doFinal(sealed, 12, sealed.size - 12)
+        } catch (e: Exception) {
+            throw BackupException("That didn't come from this code.", e)
+        }
+        return runCatching {
+            json.decodeFromString(BackupPayload.serializer(), plain.decodeToString()).let { BackupContents(it.servers, it.jellyfin, it.settings) }
+        }.getOrElse { throw BackupException("The data was damaged.", it) }
+    }
+
     private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int): SecretKeySpec {
         val spec = PBEKeySpec(passphrase, salt, iterations, 256)
         try {

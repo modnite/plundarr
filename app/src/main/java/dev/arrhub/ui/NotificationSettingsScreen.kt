@@ -47,7 +47,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
 
     Scaffold(topBar = { BackTopBar("Notifications", onBack) }) { padding ->
         @Suppress("UNUSED_EXPRESSION") tick
-        Column(Modifier.padding(padding).verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(padding).readableWidth().verticalScroll(rememberScrollState())) {
             if (!allowed) {
                 ListItem(
                     headlineContent = { Text("Notifications are blocked for Plundarr", color = MaterialTheme.colorScheme.error) },

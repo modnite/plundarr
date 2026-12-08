@@ -15,6 +15,7 @@ enum class NotifyKind(val channelId: String, val title: String, val description:
     NEEDS_ATTENTION("needs_attention", "Needs attention", "Import blocked, waiting on you, or a queue warning", true, important = true),
     UNREACHABLE("unreachable", "Server unreachable", "Radarr or Sonarr couldn't be reached for a while, and when it's back", true, important = true),
     UPCOMING("upcoming", "Releasing today", "Once a day: what's airing or releasing today", false),
+    APP_UPDATE("app_update", "Plundarr updates", "Once a day: a new version of Plundarr is out", true),
 }
 
 /** Something that finished downloading and should show up in Jellyfin soon. */

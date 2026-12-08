@@ -1,0 +1,267 @@
+package dev.arrhub.auth
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Uri
+import android.util.Base64
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCodeScanner
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.EncodeHintType
+import com.google.zxing.common.BitMatrix
+import com.google.zxing.qrcode.QRCodeWriter
+import dev.arrhub.AppGraph
+import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.TextButtonPadding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.first
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.InputStream
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.security.SecureRandom
+import java.util.concurrent.TimeUnit
+
+/**
+ * Copy servers, Jellyfin and app settings from the phone to a TV with a QR code.
+ *
+ * The TV opens a one-time listener on the local network and shows a QR code holding its address and a
+ * random 256-bit key. The phone scans it, seals the same contents a backup holds with that key
+ * (AES-GCM, see [BackupCodec.seal]) and posts them to the TV. Nothing leaves the local network, and
+ * the key only exists on the TV's screen, so anything not sealed with it is rejected.
+ */
+object QrSync {
+    data class Ticket(val host: String, val port: Int, val key: ByteArray) {
+        fun uri(): String = "plundarr://sync?h=$host&p=$port&k=" +
+            Base64.encodeToString(key, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+    }
+
+    fun parse(text: String?): Ticket? = runCatching {
+        val u = Uri.parse(text ?: return null)
+        if (u.scheme != "plundarr" || u.host != "sync") return null
+        val key = Base64.decode(u.getQueryParameter("k")!!, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        if (key.size != 32) return null
+        Ticket(u.getQueryParameter("h")!!, u.getQueryParameter("p")!!.toInt(), key)
+    }.getOrNull()
+
+    /** This device's IPv4 address on its current Wi-Fi or Ethernet network. */
+    fun lanAddress(context: Context): Inet4Address? {
+        val cm = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val props = cm.getLinkProperties(cm.activeNetwork) ?: return null
+        return props.linkAddresses.map { it.address }
+            .filterIsInstance<Inet4Address>()
+            .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
+    }
+
+    /** TV side: a listener on [address] and the ticket to show as a QR code. Close the socket to stop. */
+    fun open(address: InetAddress): Pair<ServerSocket, Ticket> {
+        val server = ServerSocket(0, 4, address)
+        val key = ByteArray(32).also(SecureRandom()::nextBytes)
+        return server to Ticket(address.hostAddress!!, server.localPort, key)
+    }
+
+    /**
+     * TV side: waits for the phone and returns what it sent. Requests that weren't sealed with the
+     * ticket's key are answered with an error and ignored, so a stray request can't end the wait.
+     */
+    suspend fun receive(server: ServerSocket, ticket: Ticket): BackupContents = withContext(Dispatchers.IO) {
+        while (isActive) {
+            val socket = server.accept()
+            val contents = socket.use { s ->
+                s.soTimeout = 15_000
+                val body = runCatching { readPost(s.getInputStream()) }.getOrNull()
+                val result = body?.let { runCatching { BackupCodec.open(ticket.key, it) }.getOrNull() }
+                val (status, text) = if (result != null) "200 OK" to "OK" else "400 Bad Request" to "Rejected"
+                runCatching {
+                    s.getOutputStream().apply {
+                        write("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nContent-Length: ${text.length}\r\nConnection: close\r\n\r\n$text".encodeToByteArray())
+                        flush()
+                    }
+                }
+                result
+            }
+            if (contents != null) return@withContext contents
+        }
+        throw kotlinx.coroutines.CancellationException()
+    }
+
+    /** Reads one small HTTP POST and returns its body. */
+    private fun readPost(input: InputStream): ByteArray {
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) {
+            val b = input.read()
+            require(b >= 0 && head.length < 8_192)
+            head.append(b.toChar())
+        }
+        val lines = head.lines()
+        require(lines.first().startsWith("POST /sync "))
+        val length = lines.firstNotNullOfOrNull { line ->
+            line.substringAfter(':', "").takeIf { line.substringBefore(':').trim().equals("Content-Length", ignoreCase = true) }?.trim()?.toIntOrNull()
+        } ?: error("no length")
+        require(length in 1..1_000_000)
+        val body = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val n = input.read(body, read, length - read)
+            require(n > 0)
+            read += n
+        }
+        return body
+    }
+
+    /** Phone side: seals this phone's servers, Jellyfin and settings for the TV in [ticket] and sends them. */
+    suspend fun send(context: Context, ticket: Ticket): String = withContext(Dispatchers.IO) {
+        val servers = AppGraph.credentialStore.allConfigs.first().values.toList()
+        val jellyfin = AppGraph.jellyfinStore.current()
+        val sealed = BackupCodec.seal(ticket.key, servers, jellyfin, AppSettings.snapshot(context))
+        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+        val host = if (':' in ticket.host) "[${ticket.host}]" else ticket.host
+        val request = Request.Builder()
+            .url("http://$host:${ticket.port}/sync")
+            .post(sealed.toRequestBody("application/octet-stream".toMediaType()))
+            .build()
+        client.newCall(request).execute().use { r ->
+            if (!r.isSuccessful) throw BackupException("The TV didn't accept it. Show a new code on the TV and scan again.")
+        }
+        (servers.map { it.service.displayName } + listOfNotNull(jellyfin?.let { "Jellyfin" }, "app settings")).joinToString(", ")
+    }
+}
+
+/** Draws [text] as a QR code: black modules on white with a quiet zone, so phones read it off a dark TV screen. */
+@Composable
+fun QrCode(text: String, modifier: Modifier = Modifier) {
+    val matrix: BitMatrix = remember(text) {
+        QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
+    }
+    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).padding(16.dp)) {
+        Canvas(Modifier.size(220.dp)) {
+            val cell = size.width / matrix.width
+            for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
+                if (matrix[x, y]) drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
+            }
+        }
+    }
+}
+
+/**
+ * TV: "Copy from phone". Shows the QR code and waits until the phone sends its servers, Jellyfin and
+ * settings, then hands them to [onReceived] (the same path as restoring a backup).
+ */
+@Composable
+fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var ticket by remember { mutableStateOf<QrSync.Ticket?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        val address = QrSync.lanAddress(context)
+        val opened = address?.let { runCatching { withContext(Dispatchers.IO) { QrSync.open(it) } }.getOrNull() }
+        if (opened == null) { error = "This TV isn't on a local network. Connect it to Wi-Fi or Ethernet and try again."; return@LaunchedEffect }
+        val (server, t) = opened
+        // accept() blocks, so closing the dialog closes the listener to end the wait.
+        kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { runCatching { server.close() } }
+        ticket = t
+        try {
+            onReceived(QrSync.receive(server, t))
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            error = "Lost the connection. Close this and try again."
+        } finally {
+            runCatching { server.close() }
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Copy from phone") },
+        text = {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text(
+                    "On your phone, open Plundarr, go to Settings > Send to TV and scan this code. " +
+                        "Both need to be on the same network.",
+                    textAlign = TextAlign.Center,
+                )
+                ticket?.let { QrCode(it.uri()) }
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+    )
+}
+
+/** Phone: Settings row that scans the TV's code and sends this phone's setup to it. */
+@Composable
+fun SendToTvRow() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun scan() {
+        if (busy) return
+        status = null
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(context, options).startScan()
+            .addOnSuccessListener { barcode ->
+                val ticket = QrSync.parse(barcode.rawValue)
+                if (ticket == null) { status = "That isn't a Plundarr code. On the TV, open Copy from phone."; return@addOnSuccessListener }
+                busy = true
+                status = "Sending…"
+                scope.launch {
+                    status = runCatching { "Sent ${QrSync.send(context, ticket)} to the TV." }
+                        .getOrElse { e -> (e as? BackupException)?.message ?: "Couldn't reach the TV. Check that both are on the same network." }
+                    busy = false
+                }
+            }
+            .addOnFailureListener { status = "The scanner couldn't start. Google Play services may still be downloading it; try again in a minute." }
+    }
+
+    ListItem(
+        modifier = Modifier.clickable(onClick = ::scan),
+        leadingContent = { Icon(Icons.Filled.QrCodeScanner, null) },
+        headlineContent = { Text("Send to TV") },
+        supportingContent = { Text(status ?: "Scan the code on your TV to copy servers, Jellyfin and app settings to it") },
+    )
+}
