@@ -16,11 +16,16 @@
 </p>
 
 <p align="center">
+  <img src="docs/screenshots/home.jpg" width="19%" alt="Home">
   <img src="docs/screenshots/movies.jpg" width="19%" alt="Movie library">
   <img src="docs/screenshots/shows.jpg" width="19%" alt="TV library">
   <img src="docs/screenshots/details.jpg" width="19%" alt="Movie details">
-  <img src="docs/screenshots/add.jpg" width="19%" alt="Adding a movie">
-  <img src="docs/screenshots/calendar.jpg" width="19%" alt="Calendar">
+  <img src="docs/screenshots/details-file.jpg" width="19%" alt="File details and cast">
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/tv-home.jpg" width="48%" alt="Android TV home">
+  <img src="docs/screenshots/tv-details.jpg" width="48%" alt="Android TV movie details">
 </p>
 
 If you run Radarr and Sonarr at home, you probably have a browser tab for each and another app for Jellyfin. Plundarr puts all of that in one app. Flip between movies and shows at the top, add something new, see what's downloading, and press play when it's ready.
