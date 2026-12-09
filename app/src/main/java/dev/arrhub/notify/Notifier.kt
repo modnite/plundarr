@@ -25,6 +25,7 @@ import dev.arrhub.api.ArrClient
 import dev.arrhub.api.ArrHttp
 import dev.arrhub.api.QueuePhase
 import dev.arrhub.api.int
+import dev.arrhub.api.long
 import dev.arrhub.api.obj
 import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
@@ -50,6 +51,7 @@ object Notifier {
     private const val JELLYFIN_PACKAGE = "org.jellyfin.mobile"
     private const val PENDING_TTL_MS = 48L * 3600 * 1000      // stop waiting for Jellyfin after 2 days
     private const val UNREACHABLE_AFTER = 2                    // failed checks in a row before we say so
+    private const val LOW_DISK_SHARE = 0.05                    // warn below 5% free
     private val lock = Mutex()
 
     fun createChannels(context: Context) {
@@ -62,7 +64,7 @@ object Notifier {
             ).apply { description = k.description }
             nm.createNotificationChannel(ch)
         }
-        // Server health alerts were removed (too noisy, and nothing in the app can fix them).
+        // The old single "health" channel; health alerts are now split into the HEALTH_* kinds.
         nm.deleteNotificationChannel("health")
     }
 
@@ -97,12 +99,15 @@ object Notifier {
                 checkHistory(ctx, prefs, service, cfg, jellyfin != null)
                 checkQueue(ctx, prefs, service, cfg)
                 markReachable(ctx, prefs, service, true)
+                runCatching { checkHealth(ctx, prefs, service, cfg) }
+                runCatching { checkDisk(ctx, prefs, service, cfg) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 markReachable(ctx, prefs, service, false, e.message)
             }
         }
+        AppGraph.credentialStore.prowlarr.first()?.let { cfg -> runCatching { checkHealth(ctx, prefs, ArrService.PROWLARR, cfg) } }
         runCatching { checkUpcoming(ctx, prefs, configs) }
         runCatching { checkAppUpdate(ctx, prefs) }
         if (jellyfin != null) runCatching { checkJellyfin(ctx, prefs, jellyfin) }
@@ -244,6 +249,74 @@ object Notifier {
         }
     }
 
+    // ---- Server health (System > Status) and disk space ----
+
+    /** Which switch a health check from Radarr/Sonarr/Prowlarr belongs to, by its source name. */
+    private fun healthKind(source: String, type: String): NotifyKind? {
+        val s = source.lowercase()
+        return when {
+            "update" in s -> NotifyKind.HEALTH_UPDATE
+            type == "notice" -> null                       // only warnings and errors from here on
+            "indexer" in s -> NotifyKind.HEALTH_INDEXERS
+            "downloadclient" in s || "importmechanism" in s || "remotepath" in s -> NotifyKind.HEALTH_DOWNLOAD_CLIENT
+            "rootfolder" in s || "mount" in s || "diskspace" in s || "recyclebin" in s -> NotifyKind.HEALTH_DISK
+            else -> NotifyKind.HEALTH_OTHER
+        }
+    }
+
+    /**
+     * Posts each new warning once. A warning that goes away is cleared from the shade, and is told
+     * again only if it comes back later, so the same problem doesn't repeat on every check.
+     */
+    private suspend fun checkHealth(ctx: Context, prefs: NotifyPrefs, service: ArrService, cfg: ServerConfig) {
+        val items = (ArrHttp.get(cfg, "health") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val now = mutableMapOf<String, Pair<NotifyKind, String>>()
+        for (o in items) {
+            val type = o.str("type")?.lowercase() ?: "warning"
+            if (type == "ok") continue
+            val msg = o.str("message")?.trim().orEmpty()
+            if (msg.isEmpty()) continue
+            val kind = healthKind(o.str("source").orEmpty(), type) ?: continue
+            now["h:${service.name}:${o.str("source").orEmpty()}:${msg.hashCode()}"] = kind to msg
+        }
+        reportOnce(ctx, prefs, "seen_health_${service.name}", now) { kind ->
+            when (kind) {
+                NotifyKind.HEALTH_INDEXERS -> "${service.displayName}: indexer problem"
+                NotifyKind.HEALTH_DOWNLOAD_CLIENT -> "${service.displayName}: download client problem"
+                NotifyKind.HEALTH_DISK -> "${service.displayName}: folder problem"
+                NotifyKind.HEALTH_UPDATE -> "${service.displayName} update available"
+                else -> "${service.displayName} warning"
+            }
+        }
+    }
+
+    /** Radarr's and Sonarr's own health page doesn't warn about a nearly full disk, so check it here. */
+    private suspend fun checkDisk(ctx: Context, prefs: NotifyPrefs, service: ArrService, cfg: ServerConfig) {
+        val disks = (ArrHttp.get(cfg, "diskspace") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        val now = mutableMapOf<String, Pair<NotifyKind, String>>()
+        for (d in disks) {
+            val free = d.long("freeSpace") ?: continue
+            val total = d.long("totalSpace")?.takeIf { it > 0 } ?: continue
+            val path = d.str("path") ?: d.str("label") ?: continue
+            if (free.toDouble() / total >= LOW_DISK_SHARE) continue
+            val pct = (free * 100.0 / total)
+            now["disk:${service.name}:$path"] = NotifyKind.HEALTH_DISK to
+                "Only ${dev.arrhub.api.formatBytes(free)} free (${"%.1f".format(pct)}%) on $path"
+        }
+        reportOnce(ctx, prefs, "seen_disk_${service.name}", now) { "${service.displayName}: disk almost full" }
+    }
+
+    private fun reportOnce(ctx: Context, prefs: NotifyPrefs, seenName: String, now: Map<String, Pair<NotifyKind, String>>, title: (NotifyKind) -> String) {
+        val seen = prefs.stringSet(seenName)
+        now.filterKeys { it !in seen }.forEach { (key, v) ->
+            val (kind, msg) = v
+            if (prefs.isOn(kind)) post(ctx, kind, key, title(kind), msg)
+        }
+        // Gone since last time: clear it, so the shade only shows what's still wrong.
+        (seen - now.keys).forEach { key -> NotifyKind.entries.forEach { cancel(ctx, it, key) } }
+        prefs.setStringSet(seenName, now.keys)
+    }
+
     // ---- Daily "releasing today" ----
 
     private suspend fun checkUpcoming(ctx: Context, prefs: NotifyPrefs, configs: Map<ArrService, ServerConfig>) {
@@ -342,7 +415,12 @@ object Notifier {
         // Adaptive icon art is 108dp with the visible 72dp in the middle: keep that centre square.
         val inset = src.width / 6
         val side = src.width - 2 * inset
-        val crop = android.graphics.Bitmap.createBitmap(src, inset, inset, side, side)
+        // The foreground is a white silhouette on transparent, so lay it on the icon's dark background.
+        val crop = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+        android.graphics.Canvas(crop).apply {
+            drawColor(ctx.getColor(R.color.ic_launcher_background))
+            drawBitmap(src, -inset.toFloat(), -inset.toFloat(), null)
+        }
         val px = (64 * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(64)
         android.graphics.Bitmap.createScaledBitmap(crop, px, px, true)
     }.getOrNull()?.also { cachedAppIcon = it }

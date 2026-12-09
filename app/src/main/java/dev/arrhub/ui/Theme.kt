@@ -35,7 +35,7 @@ fun ArrService.accent(): Color = when (this) {
 
 fun ArrService.label(): String = when (this) {
     ArrService.RADARR -> "Movies"
-    ArrService.SONARR -> "TV"
+    ArrService.SONARR -> "Shows"
     ArrService.PROWLARR -> "Indexers"
 }
 
@@ -49,9 +49,9 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
     fun tint(base: Color, amount: Float) = lerp(base, seed, amount)
     return if (dark) {
         val amoled = mode == ThemeMode.AMOLED
-        val bg = if (amoled) Color.Black else tint(Color(0xFF101115), 0.035f)
+        val bg = if (amoled) Color.Black else tint(Color(0xFF0B0B10), 0.02f)
         val step = if (amoled) 0.018f else 0.03f
-        fun s(i: Int) = if (amoled) lerp(Color.Black, tint(Color(0xFF1C1D22), 0.05f), i * 0.25f) else tint(lerp(bg, Color(0xFF2A2B31), i * 0.22f), step)
+        fun s(i: Int) = if (amoled) lerp(Color.Black, tint(Color(0xFF1C1D22), 0.05f), i * 0.25f) else tint(lerp(bg, Color(0xFF2C2C38), i * 0.22f), step)
         val primary = lerp(seed, Color.White, 0.08f)
         darkColorScheme(
             primary = primary, onPrimary = onColorFor(primary),
@@ -95,18 +95,24 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
 private val PlundarrShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),   // text fields, menus
     small = RoundedCornerShape(14.dp),        // chips
-    medium = RoundedCornerShape(18.dp),       // cards
+    medium = RoundedCornerShape(14.dp),       // cards
     large = RoundedCornerShape(24.dp),        // sheets
     extraLarge = RoundedCornerShape(30.dp),   // dialogs
 )
 
 private fun typography(): Typography {
     val t = Typography()
+    // Streaming-app type: heavy titles, plain body text.
     return t.copy(
-        headlineSmall = t.headlineSmall.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
-        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.SemiBold, letterSpacing = (-0.2).sp),
-        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+        displaySmall = t.displaySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
+        headlineLarge = t.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp),
+        headlineMedium = t.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp),
+        headlineSmall = t.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2).sp),
+        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
+        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.Bold),
+        titleSmall = t.titleSmall.copy(fontWeight = FontWeight.SemiBold),
         labelLarge = t.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+        labelMedium = t.labelMedium.copy(fontWeight = FontWeight.SemiBold),
     )
 }
 

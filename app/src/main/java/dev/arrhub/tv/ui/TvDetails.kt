@@ -1,6 +1,7 @@
 package dev.arrhub.tv.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -15,11 +16,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.MaterialTheme
@@ -34,8 +39,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
@@ -89,6 +96,8 @@ fun TvDetails(
     var adding by remember { mutableStateOf(false) }
     var buttonsFocused by remember { mutableStateOf(false) }
     var added by remember { mutableStateOf(false) }
+    var monitored by remember(item.id) { mutableStateOf(item.monitored) }
+    var searching by remember(item.id) { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -98,29 +107,42 @@ fun TvDetails(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 28.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(Modifier.padding(horizontal = TvDims.edge).width(600.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Kept compact so the buttons and the episode row fit on one TV screen.
-                Text(item.title, style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val meta = listOfNotNull(
-                    item.year?.toString(),
-                    f.runtimeMinutes?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
-                    f.certification, f.extra, f.studioOrNetwork,
-                    f.rating?.let { "★ %.1f".format(it) },
-                )
-                Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = metaColor(service.accent()))
-                if (f.genres.isNotEmpty()) Text(f.genres.take(4).joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = softText())
-                if (item.inLibrary && item.status.isNotBlank()) Text(item.status, style = MaterialTheme.typography.bodyMedium)
-                Text(
-                    item.overview?.ifBlank { null } ?: "No summary available.",
-                    style = MaterialTheme.typography.bodyLarge, color = softText(),
-                    maxLines = 3, overflow = TextOverflow.Ellipsis,
-                )
+            Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
+                dev.arrhub.ui.PosterImage(item, Modifier.width(132.dp).height(198.dp))
+                Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    // Kept compact so the buttons and the episode row fit on one TV screen.
+                    Text(item.title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val meta = listOfNotNull(
+                        item.year?.toString(),
+                        f.runtimeMinutes?.let { dev.arrhub.ui.runtimeText(it) },
+                        f.certification, f.extra, f.studioOrNetwork,
+                    )
+                    Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = softText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (item.inLibrary) {
+                            when {
+                                service == ArrService.RADARR && !item.missing -> dev.arrhub.ui.StatusChip("Downloaded", dev.arrhub.ui.StatusColors.good)
+                                service == ArrService.RADARR && item.monitored -> dev.arrhub.ui.StatusChip("Missing", dev.arrhub.ui.StatusColors.bad)
+                                service == ArrService.SONARR && item.status.isNotBlank() -> dev.arrhub.ui.StatusChip(item.status.substringBefore(" ·"), if (item.missing) dev.arrhub.ui.StatusColors.warn else dev.arrhub.ui.StatusColors.good)
+                            }
+                            if (!monitored) dev.arrhub.ui.StatusChip("Unmonitored", dev.arrhub.ui.StatusColors.idle)
+                        }
+                        dev.arrhub.ui.qualityName(item)?.let { dev.arrhub.ui.StatusChip(it, MaterialTheme.colorScheme.onSurface) }
+                        f.rating?.let { dev.arrhub.ui.StatusChip("★ %.1f".format(it), dev.arrhub.ui.StatusColors.warn) }
+                    }
+                    if (f.genres.isNotEmpty()) Text(f.genres.take(4).joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = softText())
+                    Text(
+                        item.overview?.ifBlank { null } ?: "No summary available.",
+                        style = MaterialTheme.typography.bodyLarge, color = softText(),
+                        maxLines = 3, overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Spacer(Modifier.height(4.dp))
             // Buttons
             Row(Modifier.padding(horizontal = TvDims.edge).onFocusChanged { buttonsFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 when {
-                    !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, Modifier.focusRequester(first), icon = Icons.Filled.Add)
+                    !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, Modifier.focusRequester(first), icon = Icons.Filled.Add, primary = true)
                     !item.inLibrary -> TvButton("Added", {}, Modifier.focusRequester(first))
                     jf != null && service == ArrService.RADARR -> MoviePlay(jf, first)
                     jf != null && matches != null -> NextUpButton(matches, jf, first)
@@ -131,6 +153,31 @@ fun TvDetails(
                     service == ArrService.SONARR -> TvButton("Episodes", { runCatching { tabs.requestFocus() } }, Modifier.focusRequester(first))
                     service == ArrService.RADARR && item.missing -> TvButton("Not downloaded yet", {}, Modifier.focusRequester(first))
                     else -> TvButton("Not in Jellyfin yet", {}, Modifier.focusRequester(first))
+                }
+                if (item.inLibrary && item.id != null) {
+                    TvButton(if (searching) "Searching…" else "Search", {
+                        if (!searching) {
+                            searching = true
+                            scope.launch {
+                                val msg = try {
+                                    if (client.searchNow(item) != null) "Search started. It shows in the Queue if a release is found." else "Couldn't start a search."
+                                } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
+                                searching = false
+                                snackbar.showSnackbar(msg)
+                            }
+                        }
+                    }, icon = Icons.Filled.Search)
+                    TvButton(if (monitored) "Monitored" else "Monitor", {
+                        val want = !monitored
+                        monitored = want
+                        scope.launch {
+                            val msg = try {
+                                client.setMonitored(item, want)
+                                if (want) "Monitoring on." else "Monitoring off."
+                            } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
+                            snackbar.showSnackbar(msg)
+                        }
+                    }, icon = if (monitored) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder)
                 }
                 if (item.inLibrary && jf == null && !(service == ArrService.RADARR && item.missing)) {
                     Text(
@@ -177,10 +224,10 @@ private fun MoviePlay(jf: JfItem, first: FocusRequester) {
     TvButton(
         if (jf.canResume) "Resume ${clock(jf.positionTicks)}" else if (jf.played) "Play again" else "Play",
         { playJellyfin(ctx, jf, resume = jf.canResume) }, Modifier.focusRequester(first),
-        icon = Icons.Filled.PlayArrow, color = JellyfinAccent,
+        icon = Icons.Filled.PlayArrow, primary = true,
     )
     if (jf.canResume) TvButton("Restart", { playJellyfin(ctx, jf, resume = false) }, icon = Icons.Filled.Replay)
-    jf.progress?.let { ProgressBar(progress = { it }, color = JellyfinAccent, modifier = Modifier.width(160.dp)) }
+    jf.progress?.let { dev.arrhub.ui.ThinProgress(it, MaterialTheme.colorScheme.onSurface, Modifier.width(160.dp), height = 4.dp) }
 }
 
 @Composable
@@ -192,9 +239,8 @@ private fun NextUpButton(matches: JellyfinMatches, series: JfItem, first: FocusR
         TvButton(
             (if (ep.canResume) "Resume " else "Play ") + (ep.episodeLabel ?: "next"),
             { playJellyfin(ctx, ep, resume = true) }, Modifier.focusRequester(first),
-            icon = Icons.Filled.PlayArrow, color = JellyfinAccent,
+            icon = Icons.Filled.PlayArrow, primary = true,
         )
-        Text(ep.name, style = MaterialTheme.typography.bodyMedium, color = softText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
     } else {
         // Keep something focusable while loading, or when everything is watched.
         TvButton(if (next.state is Load.Ok<*>) "All watched" else "Loading…", {}, Modifier.focusRequester(first))
@@ -252,17 +298,24 @@ private fun SonarrSeasons(client: ArrClient, seriesId: Int, tabs: FocusRequester
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 private fun SeasonTabs(names: List<String>, selected: Int, tabs: FocusRequester, onSelect: (Int) -> Unit) {
-    LazyRow(contentPadding = PaddingValues(horizontal = TvDims.edge, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(names.size) { i ->
+    // Moving up or down into the tabs lands on the open season, so passing through doesn't switch seasons.
+    // A plain scrolling Row (not lazy) keeps every tab composed, so the open one can always take focus.
+    Row(
+        Modifier.focusProperties { enter = { tabs } }.focusGroup()
+            .horizontalScroll(rememberScrollState()).padding(horizontal = TvDims.edge, vertical = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        names.indices.forEach { i ->
             val on = i == selected
             FocusBox(onClick = { onSelect(i) }, modifier = if (on) Modifier.focusRequester(tabs) else Modifier, shape = CircleShape, focusedScale = 1.05f, onFocused = { onSelect(i) }) {
                 Text(
                     names[i], maxLines = 1, softWrap = false,
-                    color = if (on) Color(0xFF15120A) else MaterialTheme.colorScheme.onSurface,
+                    color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.background(if (on) ArrService.SONARR.accent() else MaterialTheme.colorScheme.surfaceContainerHigh)
+                    modifier = Modifier.background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f))
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                 )
             }

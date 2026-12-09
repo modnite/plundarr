@@ -37,14 +37,15 @@ Plundarr is a client. It doesn't download, store or stream anything on its own, 
 
 - **Stays signed in.** Enter each server once. Plundarr tests the connection, then keeps the details encrypted on the device until you log out.
 - **Movies and shows side by side.** A switch at the top moves between Radarr and Sonarr. If you only use one, you only see one.
+- **Home.** Opens on a big poster for whatever you were last watching, then rows for continue watching, recently added, what's downloading and what's coming up.
 - **Library.** Search, filter by unwatched, missing or on disk, and open any title for details, cast and collections. Start a search for anything missing. Long-press to select and delete several at once.
 - **Add.** Search for a movie or show, pick a quality profile and folder, and start the search right away if you like. On Android TV you can search by voice from the remote.
 - **Queue.** Live progress for everything downloading, with remove, blocklist and manual import when something gets stuck.
 - **Calendar.** Two weeks of upcoming movie releases and episode airings.
-- **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and new things ready to watch in Jellyfin. Each kind can be turned off.
+- **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and new things ready to watch in Jellyfin. Server health alerts too: a server you can't reach, failing indexers, download client trouble, and missing or full media folders. Each kind can be turned off.
 - **Prowlarr.** Optional, under Settings. Add and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
-- **Android TV.** The same APK has a TV layout with poster rows, a side menu and voice search from the remote.
-- **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast.
+- **Android TV.** The same APK has a TV layout with a home screen, poster rows, a side menu and voice search from the remote.
+- **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast. On a phone, hold the video for 2x speed and double-tap either side to skip. Each phone and TV signs in to Jellyfin on its own, so signing in on one no longer signs the other out.
 - **Backup.** Save your servers and app settings to a passphrase-protected file and restore them on another phone or TV.
 - **Themes.** Light, dark or pure black, with a choice of accent colours.
 

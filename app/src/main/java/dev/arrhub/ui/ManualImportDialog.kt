@@ -266,7 +266,7 @@ private fun MatchPicker(client: ArrClient, current: ImportCandidate, onDismiss: 
                         LazyColumn {
                             items(shown, key = { it.id ?: it.title.hashCode() }) { m ->
                                 Text(
-                                    m.title + (m.year?.let { " ($it)" } ?: ""),
+                                    titleWithYear(m.title, m.year),
                                     Modifier.fillMaxWidth().clickable {
                                         if (client.service == ArrService.RADARR) {
                                             onPicked(current.copy(movieId = m.id, movieTitle = m.title))

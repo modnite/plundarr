@@ -1,5 +1,7 @@
 package dev.arrhub.ui
 
+import androidx.compose.material.icons.filled.CollectionsBookmark
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -61,7 +63,7 @@ fun CollectionsView(client: RadarrClient, query: String) {
         LoadContent(loader) { all ->
             val shown = all.filter { query.isBlank() || it.title.contains(query, true) }
             if (shown.isEmpty()) {
-                EmptyBox(if (all.isEmpty()) "No collections yet. Radarr lists a collection once a movie from it is in your library (Radarr v4.3 or newer)." else "No matches.")
+                EmptyBox(if (all.isEmpty()) "No collections yet. Radarr lists a collection once a movie from it is in your library (Radarr v4.3 or newer)." else "No matches.", if (all.isEmpty()) androidx.compose.material.icons.Icons.Filled.CollectionsBookmark else androidx.compose.material.icons.Icons.Filled.SearchOff)
             } else {
                 LazyColumn {
                     items(shown, key = { it.id }) { c ->
@@ -110,7 +112,7 @@ private fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(c.title) },
+        title = { Text(c.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 c.overview?.takeIf { it.isNotBlank() }?.let {
@@ -143,21 +145,22 @@ private fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss
                                 if (m.inLibrary) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
                                 tint = if (m.inLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                            Text(m.title + (m.year?.let { " ($it)" } ?: ""), style = MaterialTheme.typography.bodyMedium)
+                            Text(titleWithYear(m.title, m.year), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             }
         },
+        // Nothing missing: just Close (the list above already shows everything ticked).
         confirmButton = {
             if (c.missing.isNotEmpty()) {
                 Button(onClick = { addingMissing = true }, enabled = !busy, contentPadding = ButtonPadding) { ButtonLabel("Add ${c.missing.size} missing") }
             } else {
-                OutlinedButton(onClick = onDismiss, contentPadding = ButtonPadding) { ButtonLabel("All in library") }
+                TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Close") }
             }
         },
-        dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Close") } },
+        dismissButton = if (c.missing.isNotEmpty()) ({ TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Close") } }) else null,
     )
 
     if (addingMissing) {

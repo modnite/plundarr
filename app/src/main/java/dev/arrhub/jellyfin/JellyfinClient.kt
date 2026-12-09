@@ -111,7 +111,7 @@ class JellyfinClient(val config: JellyfinConfig) {
         }
         val now = System.currentTimeMillis()
         return get("Sessions", query).objects()
-            .filter { it.str("DeviceId") != config.deviceId } // hide Plundarr itself
+            .filter { it.str("DeviceId") != JellyfinDevice.id } // hide Plundarr itself
             .mapNotNull { parseSession(it, now) }
             .sortedWith(compareByDescending<JfSession> { it.controllable }.thenByDescending { it.nowPlaying != null })
     }
@@ -168,7 +168,7 @@ class JellyfinClient(val config: JellyfinConfig) {
         call(Request.Builder().url(url(path, query)).post((body?.toString() ?: "").toRequestBody(JSON_TYPE)))
 
     private suspend fun call(builder: Request.Builder): JsonElement =
-        execute(builder.header("Authorization", authorization))
+        execute(builder.header("Authorization", authorization), config.token)
 
     /** Approves another device's Quick Connect [code] for this signed-in user (Copy from phone). */
     suspend fun authorizeQuickConnect(code: String) {
@@ -177,7 +177,7 @@ class JellyfinClient(val config: JellyfinConfig) {
     }
 
     /** Header value for every authenticated request, also used by the video player. */
-    val authorization: String get() = authHeader(config.deviceId, config.token)
+    val authorization: String get() = authHeader(config.token)
 
     companion object {
         private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
@@ -197,8 +197,12 @@ class JellyfinClient(val config: JellyfinConfig) {
             return builder.build()
         }
 
-        /** Jellyfin's standard client header. Token is left out when signing in. */
-        private fun authHeader(deviceId: String, token: String?): String {
+        /**
+         * Jellyfin's standard client header. Token is left out when signing in. The DeviceId is always this
+         * install's own ([JellyfinDevice]), never one from a config, backup or another device.
+         */
+        private fun authHeader(token: String?): String {
+            val deviceId = JellyfinDevice.id
             fun clean(s: String) = s.replace("\"", "").replace(",", " ")
             val device = clean(listOfNotNull(Build.MANUFACTURER, Build.MODEL).joinToString(" ").ifBlank { "Android" })
             return buildString {
@@ -207,13 +211,15 @@ class JellyfinClient(val config: JellyfinConfig) {
             }
         }
 
-        private suspend fun execute(builder: Request.Builder): JsonElement = withContext(Dispatchers.IO) {
+        /** [token]: the saved token this request carries, so a 401 can flag it as needing sign-in (UI only). */
+        private suspend fun execute(builder: Request.Builder, token: String? = null): JsonElement = withContext(Dispatchers.IO) {
             val request = builder.header("Accept", "application/json").build()
             try {
                 http.newCall(request).execute().use { resp ->
                     val text = resp.body?.string().orEmpty()
                     if (!resp.isSuccessful) {
                         Log.w(LOG_TAG, "${request.method} ${request.url.encodedPath} -> HTTP ${resp.code}")
+                        if (resp.code == 401 && !token.isNullOrBlank()) JellyfinAuthState.rejected(token)
                         throw JellyfinException(
                             when (resp.code) {
                                 401 -> "Jellyfin rejected the sign-in. Check the API key, or sign in again."
@@ -224,6 +230,7 @@ class JellyfinClient(val config: JellyfinConfig) {
                             resp.code,
                         )
                     }
+                    if (!token.isNullOrBlank()) JellyfinAuthState.accepted(token)
                     if (text.isBlank()) JsonNull
                     else runCatching { json.parseToJsonElement(text) }
                         .getOrElse { throw JellyfinException("Got a page that isn't Jellyfin. A login page or proxy may be in the way.") }
@@ -260,7 +267,7 @@ class JellyfinClient(val config: JellyfinConfig) {
             val name = publicInfo(config)
             // /Sessions needs a valid token, so it proves the key works.
             execute(Request.Builder().url(urlFor(config, "Sessions", mapOf("ActiveWithinSeconds" to "60"))).get()
-                .header("Authorization", authHeader(config.deviceId, config.token)))
+                .header("Authorization", authHeader(config.token)), config.token)
             return config.copy(auth = JellyfinAuth.API_KEY, userId = null, userName = null, serverName = name)
         }
 
@@ -272,7 +279,7 @@ class JellyfinClient(val config: JellyfinConfig) {
                 execute(
                     Request.Builder().url(urlFor(config, "Users/AuthenticateByName"))
                         .post(body.toString().toRequestBody(JSON_TYPE))
-                        .header("Authorization", authHeader(config.deviceId, null))
+                        .header("Authorization", authHeader(null))
                 )
             } catch (e: JellyfinException) {
                 if (e.code == 401) throw JellyfinException("Wrong username or password.", 401, e) else throw e
@@ -294,7 +301,7 @@ class JellyfinClient(val config: JellyfinConfig) {
             publicInfo(config)
             val o = try {
                 execute(Request.Builder().url(urlFor(config, "QuickConnect/Initiate"))
-                    .post("".toRequestBody(JSON_TYPE)).header("Authorization", authHeader(config.deviceId, null))) as? JsonObject
+                    .post("".toRequestBody(JSON_TYPE)).header("Authorization", authHeader(null))) as? JsonObject
             } catch (e: JellyfinException) {
                 if (e.code == 401 || e.code == 403) throw JellyfinException("Quick Connect is off on this server (Dashboard > General).", e.code, e)
                 throw e
@@ -313,13 +320,13 @@ class JellyfinClient(val config: JellyfinConfig) {
             while (System.currentTimeMillis() < until) {
                 val state = runCatching {
                     execute(Request.Builder().url(urlFor(config, "QuickConnect/Connect", mapOf("secret" to secret))).get()
-                        .header("Authorization", authHeader(config.deviceId, null))) as? JsonObject
+                        .header("Authorization", authHeader(null))) as? JsonObject
                 }.getOrNull()
                 if (state?.bool("Authenticated") == true) {
                     val body = buildJsonObject { put("Secret", secret) }
                     val obj = execute(Request.Builder().url(urlFor(config, "Users/AuthenticateWithQuickConnect"))
                         .post(body.toString().toRequestBody(JSON_TYPE))
-                        .header("Authorization", authHeader(config.deviceId, null))) as? JsonObject
+                        .header("Authorization", authHeader(null))) as? JsonObject
                         ?: throw JellyfinException("Jellyfin sent an unexpected answer when signing in.")
                     val user = obj.obj("User")
                     return config.copy(
@@ -343,7 +350,7 @@ class JellyfinClient(val config: JellyfinConfig) {
             val path = if (config.auth == JellyfinAuth.USER) "Users/Me" else "Sessions"
             val query = if (config.auth == JellyfinAuth.USER) emptyMap() else mapOf("ActiveWithinSeconds" to "60")
             execute(Request.Builder().url(urlFor(config, path, query)).get()
-                .header("Authorization", authHeader(config.deviceId, config.token)))
+                .header("Authorization", authHeader(config.token)), config.token)
             return config.copy(serverName = name ?: config.serverName)
         }
 
@@ -410,4 +417,18 @@ class JellyfinClient(val config: JellyfinConfig) {
             )
         }
     }
+}
+
+/**
+ * Which saved token Jellyfin has turned away (401). Kept in memory only: a 401 never clears or changes the
+ * saved sign-in. The UI shows "sign in again" while [rejectedToken] equals the saved token.
+ */
+object JellyfinAuthState {
+    private val _rejected = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    val rejectedToken: kotlinx.coroutines.flow.StateFlow<String?> = _rejected
+
+    fun rejected(token: String) { _rejected.value = token }
+    fun accepted(token: String) { _rejected.compareAndSet(token, null) }
+    fun needsSignIn(config: JellyfinConfig?, rejected: String?): Boolean =
+        config != null && config.isReady && rejected != null && rejected == config.token
 }

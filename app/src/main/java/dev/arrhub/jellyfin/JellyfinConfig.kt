@@ -25,7 +25,8 @@ data class JellyfinConfig(
     /** Set when signed in as a user: limits the remote to that user's controllable sessions. */
     val userId: String? = null,
     val userName: String? = null,
-    /** Stable id Jellyfin uses to tell this phone apart from other clients. */
+    /** Legacy: older builds sent this as the DeviceId and copied it between devices. Kept only so old data
+     *  still reads; the DeviceId actually sent is [JellyfinDevice.id], which never leaves this install. */
     val deviceId: String = newDeviceId(),
     val serverName: String? = null,
     /** Watch movies and shows inside Plundarr. On by default once Jellyfin is set up; can be turned off. */

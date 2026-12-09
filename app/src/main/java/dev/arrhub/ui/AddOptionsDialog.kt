@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import dev.arrhub.api.AddOptions
 import dev.arrhub.api.ArrClient
@@ -56,16 +57,18 @@ fun AddOptionsDialog(
         title = { Text(title) },
         text = {
             when (val s = options.state) {
-                Load.Loading -> CircularProgressIndicator()
-                is Load.Failed -> Text(s.message)
+                Load.Loading -> androidx.compose.foundation.layout.Box(
+                    Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center,
+                ) { CircularProgressIndicator() }
+                is Load.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val (profiles, folders) = s.value
                     if (profile == null) profile = profiles.firstOrNull()
                     if (folder == null) folder = folders.firstOrNull()
                     LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        item { Text("Quality profile", style = MaterialTheme.typography.labelLarge) }
+                        item { Text("Quality profile", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         itemsIndexed(profiles) { _, p -> Choice(p.name, profile == p) { profile = p } }
-                        item { Text("Folder", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(top = 8.dp)) }
+                        item { Text("Folder", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
                         if (folders.isEmpty()) item { Text("No root folders are set up on the server. Add one in its web UI first.") }
                         itemsIndexed(folders) { _, f -> Choice(f.path, folder == f) { folder = f } }
                         item { CheckRow("Start searching now", searchNow) { searchNow = it } }
@@ -97,8 +100,8 @@ fun AddOptionsDialog(
 
 @Composable
 private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
         RadioButton(selected, onClick)
-        Text(label)
+        Text(label, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
     }
 }

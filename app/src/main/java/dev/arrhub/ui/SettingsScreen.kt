@@ -31,6 +31,7 @@ import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -62,10 +63,15 @@ fun SettingsScreen(
     onJellyfin: () -> Unit = {},
     /** TV only: opens "Copy from phone" (QR code). */
     onCopyFromPhone: () -> Unit = {},
+    /** False when Settings is a tab of its own (phone): a plain title, no back arrow. */
+    showBack: Boolean = true,
 ) {
     var confirmLogout by remember { mutableStateOf(false) }
     val all by store.allConfigs.collectAsState(initial = configs)
-    Scaffold(topBar = { BackTopBar("Settings", onBack) }) { padding ->
+    Scaffold(topBar = {
+        if (showBack) BackTopBar("Settings", onBack)
+        else AppHeader(leading = { Text("Settings", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 4.dp)) })
+    }) { padding ->
         Column(Modifier.padding(padding).readableWidth().verticalScroll(rememberScrollState())) {
             AppearanceSection()
             HorizontalDivider(Modifier.padding(vertical = 8.dp))
@@ -91,6 +97,9 @@ fun SettingsScreen(
                     },
                 )
             }
+            // A 401 never deletes the saved sign-in; it only shows here until the user signs in again.
+            val rejectedToken by dev.arrhub.jellyfin.JellyfinAuthState.rejectedToken.collectAsState()
+            val jellyfinSignedOut = dev.arrhub.jellyfin.JellyfinAuthState.needsSignIn(jellyfin, rejectedToken)
             ListItem(
                 modifier = Modifier.clickable(onClick = onJellyfin),
                 leadingContent = { Icon(Icons.Filled.Dns, null, tint = dev.arrhub.jellyfin.JellyfinAccent) },
@@ -100,10 +109,15 @@ fun SettingsScreen(
                         when {
                             jellyfin == null -> "Optional. Watch your library and control Jellyfin players"
                             !jellyfin.isReady -> "${jellyfin.baseUrl} · sign in to turn on"
+                            jellyfinSignedOut -> "Jellyfin signed this device out" + (jellyfin.userName?.let { " ($it)" } ?: "")
                             else -> jellyfin.baseUrl + (jellyfin.userName?.let { " · $it" } ?: "")
-                        }
+                        },
+                        color = if (jellyfinSignedOut) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
                     )
                 },
+                trailingContent = if (jellyfinSignedOut) ({
+                    TextButton(onClick = onJellyfin, contentPadding = dev.arrhub.ui.TextButtonPadding) { dev.arrhub.ui.ButtonLabel("Sign in") }
+                }) else null,
             )
             ListItem(
                 modifier = Modifier.clickable(onClick = onNotifications),
@@ -206,7 +220,8 @@ private fun AboutSection() {
     val version = remember {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
     }
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+    // Focusable on TV so the remote can scroll down to it (nothing else below it takes focus).
+    Column(Modifier.fillMaxWidth().tvFocusable().padding(horizontal = 16.dp, vertical = 8.dp)) {
         Text("About", style = MaterialTheme.typography.titleMedium)
         androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
         Text(

@@ -1,5 +1,8 @@
 package dev.arrhub.auth
 
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.draw.clip
+
 import dev.arrhub.tv.tvTextInput
 import dev.arrhub.tv.isTv
 import dev.arrhub.ui.ButtonLabel
@@ -82,9 +85,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(title = { Text("Back up") }, navigationIcon = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Back") } })
-    }) { padding ->
+    Scaffold(topBar = { dev.arrhub.ui.BackHeader("Back up", onBack) }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -93,12 +94,13 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
             if (saved.isEmpty() && jellyfin == null) Text("No servers are set up yet.")
             ArrService.entries.filter { it in saved }.forEach { svc ->
                 val cfg = saved.getValue(svc)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = svc in selected,
-                        onCheckedChange = { on -> selected = if (on) selected + svc else selected - svc },
-                    )
-                    Column {
+                Row(
+                        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                            .toggleable(value = svc in selected, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { on -> selected = if (on) selected + svc else selected - svc }).padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = svc in selected, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+                    Column(Modifier.weight(1f)) {
                         Text(svc.displayName)
                         Text(cfg.baseUrl, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -106,27 +108,39 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
                 }
             }
             jellyfin?.let { jf ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = includeJellyfin, onCheckedChange = { includeJellyfin = it })
-                    Column {
+                Row(
+                        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                            .toggleable(value = includeJellyfin, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { includeJellyfin = it }).padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Checkbox(checked = includeJellyfin, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+                    Column(Modifier.weight(1f)) {
                         Text("Jellyfin")
                         Text(jf.baseUrl, style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = includeSettings, onCheckedChange = { includeSettings = it })
-                Column {
+            Row(
+                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .toggleable(value = includeSettings, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { includeSettings = it }).padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = includeSettings, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+                Column(Modifier.weight(1f)) {
                     Text("App settings")
                     Text("Theme, accent colour, library layout and notification choices",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(checked = includeKeys, onCheckedChange = { includeKeys = it })
-                Column {
+            Row(
+                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
+                        .toggleable(value = includeKeys, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { includeKeys = it }).padding(vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(checked = includeKeys, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
+                Column(Modifier.weight(1f)) {
                     Text(if (jellyfinChosen) "Include API keys and Jellyfin sign-in" else "Include API keys")
                     Text(
                         if (includeKeys) "Restoring signs you straight back in."

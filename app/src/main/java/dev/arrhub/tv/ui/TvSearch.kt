@@ -1,11 +1,13 @@
 package dev.arrhub.tv.ui
 
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +23,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,69 +42,111 @@ import dev.arrhub.ui.LoadContent
 import dev.arrhub.ui.PillSearchField
 import dev.arrhub.ui.rememberLoader
 
+/**
+ * What the Search page was showing. Kept by TvHome, not inside TvSearch: opening a result replaces the
+ * page with the details screen, and coming back must show the same results with the remote on the
+ * poster that was opened (rememberSaveable alone is dropped when the page leaves the screen).
+ */
+class TvSearchState {
+    var service by mutableStateOf<ArrService?>(null)
+    var term by mutableStateOf("")
+    var submitted by mutableStateOf("")
+    /** Key of the result last opened; focus returns there. Plain field: only read when the page opens. */
+    var openedKey: String? = null
+    private var cache: Triple<ArrService, String, List<MediaItem>>? = null
+    fun cached(s: ArrService, q: String) = cache?.takeIf { it.first == s && it.second == q }?.third
+    fun store(s: ArrService, q: String, list: List<MediaItem>) { cache = Triple(s, q, list) }
+}
+
+private fun resultKey(m: MediaItem) = "${m.id ?: 0}:${m.title}:${m.year ?: 0}"
+
 /** Search to add: voice first (big mic button), or type with the on-screen keyboard. */
 @Composable
-fun TvSearch(clients: Map<ArrService, ArrClient>, takeFocus: Boolean = true, onOpen: (ArrClient, MediaItem) -> Unit) {
-    var serviceName by rememberSaveable { mutableStateOf(clients.keys.first().name) }
-    val service = ArrService.valueOf(serviceName).takeIf { it in clients } ?: clients.keys.first()
+fun TvSearch(
+    clients: Map<ArrService, ArrClient>,
+    state: TvSearchState = remember { TvSearchState() },
+    takeFocus: Boolean = true,
+    onOpen: (ArrClient, MediaItem) -> Unit,
+) {
+    val service = state.service?.takeIf { it in clients } ?: clients.keys.first()
     val client = clients.getValue(service)
-    var term by rememberSaveable { mutableStateOf("") }
-    var submitted by rememberSaveable { mutableStateOf("") }
     val focus = LocalFocusManager.current
     val micFocus = remember { FocusRequester() }
+    val restore = remember { FocusRequester() }
     val isMovies = service == ArrService.RADARR
 
     val voice = rememberVoiceInput(if (isMovies) "Say a movie name" else "Say a show name") { text ->
-        term = text; submitted = text.trim(); focus.clearFocus()
+        state.term = text; state.submitted = text.trim(); state.openedKey = null; focus.clearFocus()
     }
     val pending by PendingSearch.request.collectAsState()
     LaunchedEffect(pending) {
         when (val r = pending) {
-            is SearchRequest.Query -> { PendingSearch.consume(); term = r.text; submitted = r.text.trim() }
+            is SearchRequest.Query -> { PendingSearch.consume(); state.term = r.text; state.submitted = r.text.trim(); state.openedKey = null }
             SearchRequest.Listen -> { PendingSearch.consume(); voice.start?.invoke() }
             null -> {}
         }
     }
     VoiceListeningDialog(voice)
 
-    Column(Modifier.fillMaxSize().padding(top = 28.dp)) {
+    // Top and sides inside the TV-safe area (about 5% of the screen).
+    Column(Modifier.fillMaxSize().padding(top = 27.dp)) {
         Row(
-            Modifier.padding(horizontal = TvDims.edge),
+            Modifier.fillMaxWidth().padding(horizontal = TvDims.edge),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
             voice.start?.let { start -> TvButton("Speak", start, Modifier.focusRequester(micFocus), icon = Icons.Filled.Mic) }
             PillSearchField(
-                value = term, onValueChange = { term = it },
+                value = state.term, onValueChange = { state.term = it },
                 placeholder = if (isMovies) "Type a movie name" else "Type a show name",
-                modifier = Modifier.width(420.dp),
-                onSearch = { submitted = term.trim(); focus.clearFocus() },
+                // Takes the room left over, so the Movies and Shows buttons always fit beside it.
+                modifier = Modifier.weight(1f),
+                onSearch = { state.submitted = state.term.trim(); state.openedKey = null; focus.clearFocus() },
             )
             if (clients.size > 1) {
                 // The one being searched shows a tick.
-                TvButton("Movies", { serviceName = ArrService.RADARR.name }, icon = if (isMovies) Icons.Filled.Check else Icons.Filled.Movie)
-                TvButton("Shows", { serviceName = ArrService.SONARR.name }, icon = if (!isMovies) Icons.Filled.Check else Icons.Filled.Tv)
+                TvButton("Movies", { state.service = ArrService.RADARR; state.openedKey = null }, icon = if (isMovies) Icons.Filled.Check else Icons.Filled.Movie)
+                TvButton("Shows", { state.service = ArrService.SONARR; state.openedKey = null }, icon = if (!isMovies) Icons.Filled.Check else Icons.Filled.Tv)
             }
         }
         val where = if (isMovies) "movies" else "shows"
+        val submitted = state.submitted
         if (submitted.isBlank()) {
-            EmptyBox("Press Speak and say a title, or type one. Searching $where.")
+            EmptyBox("Press Speak and say a title, or type one. Searching $where.", androidx.compose.material.icons.Icons.Filled.Mic)
         } else {
-            val loader = rememberLoader(client, submitted) { client.lookup(submitted) }
+            val loader = rememberLoader(client, submitted) {
+                state.cached(service, submitted) ?: client.lookup(submitted).also { state.store(service, submitted, it) }
+            }
             LoadContent(loader) { results ->
-                if (results.isEmpty()) EmptyBox("No $where found for \"$submitted\".")
+                if (results.isEmpty()) EmptyBox("No $where found for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
                 else BoxWithConstraints(Modifier.fillMaxSize()) {
                     val perRow = ((maxWidth - TvDims.edge * 2 + TvDims.rowGap) / (TvDims.posterW + TvDims.rowGap)).toInt().coerceAtLeast(3)
-                    LazyColumn(contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        itemsIndexed(results.chunked(perRow)) { _, row ->
+                    val rows = results.chunked(perRow)
+                    val back = state.openedKey
+                    val list = androidx.compose.foundation.lazy.rememberLazyListState(
+                        initialFirstVisibleItemIndex = back?.let { k -> rows.indexOfFirst { r -> r.any { resultKey(it) == k } } }?.coerceAtLeast(0) ?: 0,
+                    )
+                    LazyColumn(state = list, contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                        itemsIndexed(rows) { _, row ->
                             Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = TvRowArrangement) {
-                                row.forEach { m -> PosterCard(m, onClick = { onOpen(client, m) }) }
+                                row.forEach { m ->
+                                    val key = resultKey(m)
+                                    PosterCard(
+                                        m,
+                                        onClick = { state.openedKey = key; onOpen(client, m) },
+                                        modifier = if (key == back) Modifier.focusRequester(restore) else Modifier,
+                                    )
+                                }
                             }
                         }
+                    }
+                    // Back from a title: the remote lands on the poster that was opened.
+                    LaunchedEffect(Unit) {
+                        if (takeFocus && back != null) { kotlinx.coroutines.delay(80); runCatching { restore.requestFocus() } }
                     }
                 }
             }
         }
     }
-    // Only when opened by the remote's search button or coming back from a title, not while browsing the menu.
-    LaunchedEffect(Unit) { if (takeFocus) runCatching { micFocus.requestFocus() } }
+    // Only when opened by the remote's search button, not while browsing the menu or when coming back to a result.
+    LaunchedEffect(Unit) { if (takeFocus && state.openedKey == null) runCatching { micFocus.requestFocus() } }
 }

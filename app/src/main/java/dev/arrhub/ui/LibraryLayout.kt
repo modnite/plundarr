@@ -121,9 +121,9 @@ fun MediaTile(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp))
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
-                .let { if (selected == true) it.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(14.dp)) else it },
+                .let { if (selected == true) it.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else it },
             contentAlignment = Alignment.Center,
         ) {
             if (selected != null) SelectBadge(selected, Modifier.align(Alignment.TopStart).padding(6.dp).zIndex(2f))
@@ -149,7 +149,7 @@ fun MediaTile(
                         onClick = onPlay,
                         modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).size(if (size == ItemSize.LARGE) 40.dp else 32.dp),
                         colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                            containerColor = dev.arrhub.jellyfin.JellyfinAccent, contentColor = Color.White,
+                            containerColor = Color.White, contentColor = Color(0xFF0B0B10),
                         ),
                     ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Play") }
                 }

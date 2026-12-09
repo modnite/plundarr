@@ -1,11 +1,13 @@
 package dev.arrhub.ui
 
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardActions
@@ -98,16 +100,19 @@ fun SearchScreen(client: ArrClient) {
         )
         SnackbarHost(snackbar)
         if (submitted.isBlank()) {
-            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).")
+            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).", androidx.compose.material.icons.Icons.Filled.Search)
         } else {
             LoadContent(results) { list ->
-                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".")
+                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
                 else LazyColumn {
                     itemsIndexed(list) { _, item ->
                         val already = item.inLibrary || item.title + item.year in added
                         MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }) {
                             if (already) {
-                                Icon(Icons.Filled.CheckCircle, "In library", tint = MaterialTheme.colorScheme.primary)
+                                // Same 48dp slot as the Add button, so rows line up whichever they show.
+                                androidx.compose.foundation.layout.Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.CheckCircle, "In library", tint = MaterialTheme.colorScheme.primary)
+                                }
                             } else {
                                 IconButton(onClick = { adding = item }) { Icon(Icons.Filled.Add, "Add") }
                             }
