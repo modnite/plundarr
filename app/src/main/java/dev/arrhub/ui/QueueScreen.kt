@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
@@ -224,11 +225,11 @@ fun QueueScreen(client: ArrClient) {
         Column {
             val list = entries
             val attention = list?.count { it.phase.needsAttention } ?: 0
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (list == null) "Queue" else "${list.size} in queue" + if (attention > 0) " · $attention need attention" else "",
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     UpdatedLabel(updatedAt, error)
                 }
@@ -250,9 +251,9 @@ fun QueueScreen(client: ArrClient) {
                     IconButton(onClick = ::refreshNow) { Icon(Icons.Filled.Refresh, "Refresh now") }
                 }
             }
-            Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QueueFilter.entries.forEach { f ->
-                    FilterChip(selected = filter == f, onClick = { filter = f }, label = { ButtonLabel(f.label) })
+                    PillChip(f.label, filter == f, { filter = f })
                 }
             }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshNow, modifier = Modifier.fillMaxSize()) {
@@ -264,10 +265,17 @@ fun QueueScreen(client: ArrClient) {
                         if (shown.isEmpty()) {
                             // Still scrollable so pull-to-refresh works on an empty queue.
                             LazyColumn(Modifier.fillMaxSize()) {
-                                item { Box(Modifier.fillMaxWidth().padding(top = 80.dp)) { EmptyBox(if (list.isEmpty()) "The queue is empty." else "Nothing here.") } }
+                                item {
+                                    Box(Modifier.fillParentMaxSize()) {
+                                        EmptyBox(
+                                            if (list.isEmpty()) "The queue is empty." else "Nothing ${filter.label.lowercase()} right now.",
+                                            androidx.compose.material.icons.Icons.Filled.DownloadDone,
+                                        )
+                                    }
+                                }
                             }
                         } else {
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = if (selecting) 140.dp else 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (selecting) 140.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 items(shown, key = { it.id }) { e ->
                                     QueueCard(
                                         e,
@@ -446,8 +454,10 @@ private fun QueueDetails(
     onRemove: () -> Unit,
     onBlocklistSearch: () -> Unit,
 ) {
-    Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding()) {
-        Text(e.title, style = MaterialTheme.typography.titleLarge)
+    // Text lines up with the action icons below (ListItem has its own 16dp inset).
+    Column(Modifier.navigationBarsPadding()) {
+        Column(Modifier.padding(horizontal = 16.dp)) {
+        Text(e.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodyMedium)
         Text(e.phase.label, color = phaseColor(e.phase), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 4.dp))
         e.messages.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
@@ -463,9 +473,10 @@ private fun QueueDetails(
             "State" to listOfNotNull(e.rawStatus.ifBlank { null }, e.trackedState, e.trackedStatus).joinToString(" / "),
         ).forEach { (k, v) ->
             if (!v.isNullOrBlank()) Row(Modifier.padding(vertical = 2.dp)) {
-                Text(k, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(72.dp))
+                Text(k, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(80.dp))
                 Text(v, style = MaterialTheme.typography.bodySmall)
             }
+        }
         }
         HorizontalDivider(Modifier.padding(vertical = 8.dp))
         if (e.canManualImport) {

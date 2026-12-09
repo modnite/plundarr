@@ -33,17 +33,22 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.arrhub.api.MediaItem
 import dev.arrhub.ui.ButtonLabel
@@ -57,7 +62,8 @@ object TvDims {
 }
 
 /**
- * Something the remote can land on: grows a little and gets an accent outline while focused.
+ * Something the remote can land on: grows a little and gets the app's focus ring while focused (the
+ * text colour, like every other focusable item on TV, so it shows on any poster or accent fill).
  * Built on plain clickable so it works with the D-pad centre button and Enter.
  */
 @Composable
@@ -75,17 +81,37 @@ fun FocusBox(
     var focused by remember { mutableStateOf(false) }
     val scale by animateFloatAsState(if (focused) focusedScale else 1f, label = "tvscale")
     LaunchedEffect(focused) { if (focused) onFocused?.invoke() }
+    // This draws its own ring, so tvFocusRing() on a surrounding page must not add another.
+    val rings = dev.arrhub.tv.LocalTvRingCount.current
+    androidx.compose.runtime.DisposableEffect(focused) {
+        val counted = focused // a copy: `focused` itself is state and has already changed by onDispose
+        if (counted) rings.count.intValue++
+        onDispose { if (counted) rings.count.intValue-- }
+    }
     Box(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
-            .then(if (focused) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, shape) else Modifier)
+            // Ring drawn just outside, with a small gap, so it shows on white pills and bright posters alike.
+            .then(if (focused) {
+                val ring = MaterialTheme.colorScheme.onSurface
+                Modifier.drawBehind {
+                    val gap = 4.dp.toPx(); val w = 3.dp.toPx()
+                    val o = gap + w / 2
+                    val outline = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + o * 2, size.height + o * 2), layoutDirection, this)
+                    translate(-o, -o) { drawOutline(outline, ring, style = androidx.compose.ui.graphics.drawscope.Stroke(w)) }
+                }
+            } else Modifier)
             .clip(shape)
             .onFocusChanged { focused = it.isFocused }
             .clickable(source, indication = null, onClick = onClick),
     ) { content(focused) }
 }
 
-/** Pill button for TV: tonal at rest, filled with the accent (or [color]) when focused. */
+/**
+ * Pill button for TV: tonal (or filled with [color], e.g. Jellyfin's purple Play) and the same at rest
+ * and in focus; focus adds the app's ring and a slight grow, never a fill, so the colours keep meaning
+ * the same thing wherever the remote is.
+ */
 @Composable
 fun TvButton(
     label: String,
@@ -93,14 +119,25 @@ fun TvButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     color: Color? = null,
+    /** The white Play/Resume pill of the streaming look. */
+    primary: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     FocusBox(onClick, modifier, shape = CircleShape, focusedScale = 1.06f) { focused ->
-        val bg = if (focused) (color ?: cs.primary) else cs.surfaceContainerHigh.copy(alpha = 0.92f)
-        val fg = if (focused) (if (bg.luminance() > 0.45f) Color(0xFF15120A) else Color.White) else cs.onSurface
+        val bg = when {
+            primary -> cs.onSurface
+            color != null -> color
+            focused -> cs.onSurface.copy(alpha = 0.22f).compositeOver(cs.background)
+            else -> cs.onSurface.copy(alpha = 0.13f).compositeOver(cs.background)
+        }
+        val fg = when {
+            primary -> cs.surface
+            color != null -> if (bg.luminance() > 0.45f) Color(0xFF15120A) else Color.White
+            else -> cs.onSurface
+        }
         CompositionLocalProvider(LocalContentColor provides fg) {
             Row(
-                Modifier.background(bg).padding(horizontal = 24.dp, vertical = 11.dp),
+                Modifier.background(bg).padding(horizontal = 26.dp, vertical = 13.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
@@ -120,7 +157,7 @@ fun PosterCard(
     badge: (@Composable () -> Unit)? = null,
 ) {
     Column(modifier.width(TvDims.posterW)) {
-        FocusBox(onClick, Modifier.width(TvDims.posterW).height(TvDims.posterH), onFocused = onFocused) {
+        FocusBox(onClick, Modifier.width(TvDims.posterW).height(TvDims.posterH), shape = RoundedCornerShape(10.dp), onFocused = onFocused) {
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
                 if (item.posterUrl != null) {
                     AsyncImage(item.posterUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
@@ -130,7 +167,7 @@ fun PosterCard(
                 badge?.let { Box(Modifier.fillMaxSize()) { it() } }
             }
         }
-        Spacer(Modifier.height(6.dp))
+        Spacer(Modifier.height(14.dp))
         Text(item.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
@@ -165,7 +202,7 @@ fun softText(): Color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.82
 /** Section heading above a row. */
 @Composable
 fun RowTitle(text: String, modifier: Modifier = Modifier) =
-    Text(text, modifier.padding(start = TvDims.edge, bottom = 10.dp), style = MaterialTheme.typography.titleMedium)
+    Text(text, modifier.padding(start = TvDims.edge, bottom = 10.dp), style = MaterialTheme.typography.titleLarge.copy(fontSize = 18.sp))
 
 /** Small coloured dot: green on disk, red missing, grey unmonitored. */
 @Composable

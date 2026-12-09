@@ -4,15 +4,16 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SettingsRemote
-import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,38 +41,43 @@ import dev.arrhub.jellyfin.JellyfinRemoteScreen
 import dev.arrhub.jellyfin.JellyfinSetupScreen
 
 enum class Tab(val title: String, val icon: ImageVector) {
-    LIBRARY("Library", Icons.Filled.Movie),
-    SEARCH("Add", Icons.Filled.Search),
+    HOME("Home", Icons.Filled.Home),
+    LIBRARY("Library", Icons.Filled.VideoLibrary),
     QUEUE("Queue", Icons.Filled.Download),
     CALENDAR("Calendar", Icons.Filled.CalendarMonth),
+    SETTINGS("Settings", Icons.Filled.Settings),
 }
 
-private enum class Overlay { NONE, SETTINGS, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR }
+private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
 fun AppRoot(store: CredentialStore) {
     val configs by store.configs.collectAsState(initial = null)
     var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
+    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
     val openSettings by PendingSettings.open.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(openSettings) { if (openSettings) { PendingSettings.open.value = false; overlay = Overlay.SETTINGS } }
+    androidx.compose.runtime.LaunchedEffect(openSettings) { if (openSettings) { PendingSettings.open.value = false; overlay = Overlay.NONE; tab = Tab.SETTINGS } }
     // Optional Jellyfin remote: null (or no token) means the feature is off and hidden.
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
-    var jellyfinSetupReturn by rememberSaveable { mutableStateOf(Overlay.SETTINGS) }
+    var jellyfinSetupReturn by rememberSaveable { mutableStateOf(Overlay.NONE) }
     // Optional Prowlarr: no button unless it's set up.
     val prowlarr by store.prowlarr.collectAsState(initial = null)
+    // Details pages open over everything (tabs and nav bar included), whichever screen asked.
+    val details = remember { DetailsHost() }
 
     val current = configs
+    androidx.compose.runtime.CompositionLocalProvider(LocalDetailsHost provides details) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         current.isEmpty() -> SetupScreen(store = store, onDone = { overlay = Overlay.NONE })
         overlay == Overlay.EDIT_SERVERS -> {
-            BackHandler { overlay = Overlay.SETTINGS }
-            SetupScreen(store = store, onDone = { overlay = Overlay.NONE }, onBack = { overlay = Overlay.SETTINGS })
+            BackHandler { overlay = Overlay.NONE }
+            SetupScreen(store = store, onDone = { overlay = Overlay.NONE }, onBack = { overlay = Overlay.NONE })
         }
         overlay == Overlay.BACKUP -> {
-            BackHandler { overlay = Overlay.SETTINGS }
-            BackupScreen(store = store, onBack = { overlay = Overlay.SETTINGS })
+            BackHandler { overlay = Overlay.NONE }
+            BackupScreen(store = store, onBack = { overlay = Overlay.NONE })
         }
         overlay == Overlay.JELLYFIN_SETUP -> {
             BackHandler { overlay = jellyfinSetupReturn }
@@ -90,33 +96,38 @@ fun AppRoot(store: CredentialStore) {
             )
         }
         overlay == Overlay.PROWLARR && prowlarr != null -> {
-            BackHandler { overlay = Overlay.SETTINGS }
-            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.SETTINGS })
+            BackHandler { overlay = Overlay.NONE }
+            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.NONE })
         }
         overlay == Overlay.NOTIFICATIONS -> {
-            BackHandler { overlay = Overlay.SETTINGS }
-            NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = Overlay.SETTINGS })
-        }
-        overlay == Overlay.SETTINGS -> {
             BackHandler { overlay = Overlay.NONE }
-            SettingsScreen(
-                store = store,
-                configs = current,
-                onBack = { overlay = Overlay.NONE },
-                onEditServers = { overlay = Overlay.EDIT_SERVERS },
-                onBackup = { overlay = Overlay.BACKUP },
-                onNotifications = { overlay = Overlay.NOTIFICATIONS },
-                onProwlarr = { overlay = Overlay.PROWLARR },
-                jellyfin = jellyfin,
-                onJellyfin = { jellyfinSetupReturn = Overlay.SETTINGS; overlay = Overlay.JELLYFIN_SETUP },
-                onLoggedOut = { overlay = Overlay.NONE },
-            )
+            NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = Overlay.NONE })
         }
-        else -> Home(
-            configs = current,
-            onOpenSettings = { overlay = Overlay.SETTINGS },
-            onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
-        )
+        else -> Box(Modifier.fillMaxSize()) {
+            Home(
+                configs = current,
+                tab = tab,
+                onTab = { tab = it },
+                onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
+                settings = {
+                    SettingsScreen(
+                        store = store,
+                        configs = current,
+                        onBack = { tab = Tab.HOME },
+                        onEditServers = { overlay = Overlay.EDIT_SERVERS },
+                        onBackup = { overlay = Overlay.BACKUP },
+                        onNotifications = { overlay = Overlay.NOTIFICATIONS },
+                        onProwlarr = { overlay = Overlay.PROWLARR },
+                        jellyfin = jellyfin,
+                        onJellyfin = { jellyfinSetupReturn = Overlay.NONE; overlay = Overlay.JELLYFIN_SETUP },
+                        onLoggedOut = { overlay = Overlay.NONE; tab = Tab.HOME },
+                        showBack = false,
+                    )
+                },
+            )
+            DetailsHostOverlay(details)
+        }
+    }
     }
 }
 
@@ -124,75 +135,107 @@ fun AppRoot(store: CredentialStore) {
 @Composable
 private fun Home(
     configs: Map<ArrService, dev.arrhub.auth.ServerConfig>,
-    onOpenSettings: () -> Unit,
+    tab: Tab,
+    onTab: (Tab) -> Unit,
     onOpenRemote: (() -> Unit)? = null,
+    settings: @Composable () -> Unit,
 ) {
-    val available = ArrService.entries.filter { it in configs }
+    val available = ArrService.entries.filter { it in configs && it != ArrService.PROWLARR }
     var selected by rememberSaveable { mutableStateOf(available.first()) }
     if (selected !in configs) selected = available.first()
-    var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
-    // TV remote search button or a voice "search Plundarr for …" opens the Add tab, which then handles it.
+    // Search and add opens over the tabs; the TV remote's search button or a voice "search Plundarr for …" opens it too.
+    var searching by rememberSaveable { mutableStateOf(false) }
     val pendingSearch by dev.arrhub.tv.PendingSearch.request.collectAsState()
-    androidx.compose.runtime.LaunchedEffect(pendingSearch) { if (pendingSearch != null) tab = Tab.SEARCH }
+    androidx.compose.runtime.LaunchedEffect(pendingSearch) { if (pendingSearch != null) searching = true }
 
-    val config = configs.getValue(selected)
-    val client = remember(config) { ArrClient.forConfig(config) }
+    // One client and library per server, loaded once and shared by Home and Library.
+    val clients = remember(configs) { available.associateWith { ArrClient.forConfig(configs.getValue(it)) } }
+    val radarrClient = clients[ArrService.RADARR]
+    val sonarrClient = clients[ArrService.SONARR]
+    val radarrLib = radarrClient?.let { c -> rememberLoader(c) { c.library() } }
+    val sonarrLib = sonarrClient?.let { c -> rememberLoader(c) { c.library() } }
+    val client = clients.getValue(selected)
+    val library = (if (selected == ArrService.RADARR) radarrLib else sonarrLib)!!
     // One background summary per configured server, so both counts show whichever is selected.
-    val radarrCfg = configs[ArrService.RADARR]
-    val sonarrCfg = configs[ArrService.SONARR]
-    val radarrSummary = radarrCfg?.let { c -> rememberQueueSummary(remember(c) { ArrClient.forConfig(c) }) }
-    val sonarrSummary = sonarrCfg?.let { c -> rememberQueueSummary(remember(c) { ArrClient.forConfig(c) }) }
+    val radarrSummary = radarrClient?.let { rememberQueueSummary(it) }
+    val sonarrSummary = sonarrClient?.let { rememberQueueSummary(it) }
     NotificationsWhileOpen()
     val queueBadges = listOfNotNull(
         radarrSummary?.let { ArrService.RADARR.accent() to it },
         sonarrSummary?.let { ArrService.SONARR.accent() to it },
     )
+    val switcher: @Composable (Boolean) -> Unit = { overImage ->
+        if (available.size > 1) {
+            ServiceSwitcher(available, selected, { selected = it }, overImage = overImage)
+        } else {
+            Text(
+                if (selected == ArrService.RADARR) "Movies" else "Shows",
+                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
+                modifier = Modifier.padding(start = 4.dp),
+            )
+        }
+    }
+
+    if (searching) {
+        BackHandler { searching = false }
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            BackHeader(if (selected == ArrService.RADARR) "Add movies" else "Add shows", { searching = false })
+            Box(Modifier.weight(1f).readableWidth(960.dp)) {
+                tabStates.SaveableStateProvider("search" + selected.name) { SearchScreen(client) }
+            }
+        }
+        return
+    }
+    // Back from another tab goes Home first, then leaves the app.
+    BackHandler(enabled = tab != Tab.HOME) { onTab(Tab.HOME) }
 
     Scaffold(
         topBar = {
-            AppHeader(
-                leading = {
-                    if (available.size > 1) {
-                        ServiceSwitcher(available, selected, { selected = it })
-                    } else {
-                        Text(
-                            selected.displayName,
-                            style = androidx.compose.material3.MaterialTheme.typography.titleLarge,
-                            modifier = Modifier.padding(start = 4.dp),
-                        )
-                    }
-                },
+            if (tab == Tab.LIBRARY || tab == Tab.QUEUE || tab == Tab.CALENDAR) AppHeader(
+                leading = { switcher(false) },
                 actions = {
                     if (onOpenRemote != null) HeaderIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote)
-                    HeaderIconButton(Icons.Filled.Settings, "Settings", onOpenSettings)
+                    HeaderIconButton(Icons.Filled.Search, "Search and add", { searching = true })
                 },
             )
         },
         bottomBar = {
             FloatingNavBar(
                 items = Tab.entries.map { t ->
-                    val icon = if (t == Tab.LIBRARY && selected == ArrService.SONARR) Icons.Filled.Tv else t.icon
                     NavItem(t.title) { _ ->
-                        if (t == Tab.QUEUE) QueueTabIcon(icon, queueBadges)
-                        else Icon(icon, contentDescription = null)
+                        if (t == Tab.QUEUE) QueueTabIcon(t.icon, queueBadges)
+                        else Icon(t.icon, contentDescription = null)
                     }
                 },
                 selected = tab.ordinal,
-                onSelect = { tab = Tab.entries[it] },
+                onSelect = { onTab(Tab.entries[it]) },
             )
         },
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
+        // Home runs edge to edge under the status bar and behind the floating nav bar; the others sit between the bars.
+        // consumeWindowInsets: the bars are already accounted for, so inner navigationBarsPadding() adds nothing twice.
+        val box = if (tab == Tab.HOME) Modifier.fillMaxSize() else Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
+        Box(box) {
             // Keeps each tab's saved state (search text, scroll position) while you visit other tabs.
             tabStates.SaveableStateProvider(tab.name + selected.name) {
                 // The poster grid uses the whole width; lists keep a readable width on DeX and tablets.
-                Box(if (tab == Tab.LIBRARY) Modifier.fillMaxSize() else Modifier.fillMaxSize().readableWidth(960.dp)) {
+                Box(if (tab == Tab.LIBRARY || tab == Tab.HOME) Modifier.fillMaxSize() else Modifier.fillMaxSize().readableWidth(960.dp)) {
                 when (tab) {
-                    Tab.LIBRARY -> LibraryScreen(client)
-                    Tab.SEARCH -> SearchScreen(client)
+                    Tab.HOME -> HomeScreen(
+                        client, library,
+                        switcher = { switcher(true) },
+                        onSearch = { searching = true },
+                        onOpenRemote = onOpenRemote,
+                        onSeeAll = { onTab(Tab.LIBRARY) },
+                        onQueue = { onTab(Tab.QUEUE) },
+                        onCalendar = { onTab(Tab.CALENDAR) },
+                        bottomPadding = padding.calculateBottomPadding(),
+                    )
+                    Tab.LIBRARY -> LibraryScreen(client, library)
                     Tab.QUEUE -> QueueScreen(client)
                     Tab.CALENDAR -> CalendarScreen(client)
+                    Tab.SETTINGS -> settings()
                 }
                 }
             }

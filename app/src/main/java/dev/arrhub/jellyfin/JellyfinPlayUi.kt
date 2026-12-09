@@ -1,5 +1,7 @@
 package dev.arrhub.jellyfin
 
+import androidx.compose.runtime.LaunchedEffect
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -66,43 +68,44 @@ fun JellyfinPosterBadge(jf: JfItem, modifier: Modifier = Modifier) {
 }
 
 /**
- * Play controls for the details dialog. Movies: Resume / Play / From start / Play on another device.
- * Shows: Next up, plus a season and episode picker.
+ * Play controls for the details page. Movies: Resume / Play, Restart, Play on another device.
+ * Shows: Next up (the episode list is shown by the page itself when [episodesInline] is false).
+ * [accent] colours the progress line (the server's colour: status, not decoration).
  */
 @Composable
-fun JellyfinPlaySection(service: ArrService, item: MediaItem, jf: JfItem) {
+fun JellyfinPlaySection(service: ArrService, item: MediaItem, jf: JfItem, accent: Color = JellyfinAccent, episodesToggle: Boolean = true) {
     val matches = rememberJellyfinMatches() ?: return
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (service == ArrService.SONARR || jf.isSeries) SeriesPlay(matches, jf) else ItemPlay(matches, jf)
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (service == ArrService.SONARR || jf.isSeries) SeriesPlay(matches, jf, episodesToggle) else ItemPlay(matches, jf, accent)
     }
 }
 
+/** The season picker and playable episode list for a show that Jellyfin has. */
 @Composable
-private fun ItemPlay(matches: JellyfinMatches, jf: JfItem) {
+fun JellyfinEpisodes(series: JfItem) {
+    val matches = rememberJellyfinMatches() ?: return
+    EpisodePicker(matches, series)
+}
+
+@Composable
+private fun ItemPlay(matches: JellyfinMatches, jf: JfItem, accent: Color) {
     val context = LocalContext.current
-    // Main button gets the full width; secondary actions sit on their own row so nothing wraps on narrow cards.
-    Button(
-        onClick = { playJellyfin(context, jf, resume = jf.canResume) },
-        colors = ButtonDefaults.buttonColors(containerColor = JellyfinAccent, contentColor = Color.White),
-        contentPadding = ButtonPadding,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-        ButtonLabel(if (jf.canResume) "Resume ${clock(jf.positionTicks)}" else if (jf.played) "Play again" else "Play")
-    }
-    jf.progress?.let { dev.arrhub.ui.ProgressBar(progress = { it }, color = JellyfinAccent, modifier = Modifier.fillMaxWidth()) }
+    // Main button takes the row, with "play on another device" beside it (no row of its own for one icon).
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (jf.canResume) OutlinedButton(onClick = { playJellyfin(context, jf, resume = false) }, contentPadding = ButtonPadding) {
-            Icon(Icons.Filled.Replay, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp))
-            ButtonLabel("Restart")
-        }
-        Spacer(Modifier.weight(1f))
+        dev.arrhub.ui.PrimaryPill(
+            if (jf.canResume) "Resume ${clock(jf.positionTicks)}" else if (jf.played) "Play again" else "Play",
+            onClick = { playJellyfin(context, jf, resume = jf.canResume) },
+            icon = Icons.Filled.PlayArrow, height = 48.dp, modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(10.dp))
         PlayOnDevice(matches, jf)
     }
+    jf.progress?.let { dev.arrhub.ui.ThinProgress(it, accent, height = 4.dp) }
+    if (jf.canResume) dev.arrhub.ui.SecondaryPill("Restart", onClick = { playJellyfin(context, jf, resume = false) }, icon = Icons.Filled.Replay, height = 40.dp)
 }
 
 @Composable
-private fun SeriesPlay(matches: JellyfinMatches, series: JfItem) {
+private fun SeriesPlay(matches: JellyfinMatches, series: JfItem, episodesToggle: Boolean) {
     val context = LocalContext.current
     val client = matches.client
     val userId = matches.userId
@@ -114,15 +117,12 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem) {
     next?.let { ep ->
         // Short button label ("Play S01E02"); the episode title goes in a caption underneath.
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Button(
+            dev.arrhub.ui.PrimaryPill(
+                (if (ep.canResume) "Resume " else "Play ") + (ep.episodeLabel ?: "next"),
                 onClick = { playJellyfin(context, ep, resume = true) },
-                colors = ButtonDefaults.buttonColors(containerColor = JellyfinAccent, contentColor = Color.White),
-                contentPadding = ButtonPadding,
-            ) {
-                Icon(Icons.Filled.PlayArrow, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-                ButtonLabel((if (ep.canResume) "Resume " else "Play ") + (ep.episodeLabel ?: "next"))
-            }
-            Spacer(Modifier.weight(1f))
+                icon = Icons.Filled.PlayArrow, height = 48.dp, modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(10.dp))
             PlayOnDevice(matches, ep)
         }
         Text(
@@ -133,6 +133,7 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem) {
     if (nextUp.state is Load.Ok<*> && next == null && series.played) {
         Text("All watched in Jellyfin.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
+    if (!episodesToggle) return
     TextButton(onClick = { showEpisodes = !showEpisodes }, contentPadding = TextButtonPadding) {
         Icon(if (showEpisodes) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp)); ButtonLabel(if (showEpisodes) "Hide episodes" else "Episodes")
@@ -156,7 +157,7 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
             var selected by remember(list) { mutableIntStateOf(list.indexOfFirst { (it.unplayed ?: 0) > 0 }.coerceAtLeast(0)) }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 list.forEachIndexed { i, s ->
-                    FilterChip(selected = i == selected, onClick = { selected = i }, label = { ButtonLabel(s.name) })
+                    dev.arrhub.ui.PillChip(s.name, i == selected, { selected = i })
                 }
             }
             val season = list[selected.coerceIn(0, list.lastIndex)]
@@ -167,10 +168,10 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
                 is Load.Ok -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     st.value.forEach { ep ->
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { playJellyfin(context, ep, resume = true) },
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { playJellyfin(context, ep, resume = true) },
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.width(120.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+                            Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
                                 AsyncImage(
                                     model = client.imageUrl(ep.id, 240), contentDescription = null,
                                     contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
@@ -204,10 +205,10 @@ private fun PlayOnDevice(matches: JellyfinMatches, jf: JfItem) {
     var players by remember { mutableStateOf<List<JfSession>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     Box {
-        IconButton(onClick = {
+        dev.arrhub.ui.RoundIconButton(Icons.Filled.Cast, "Play on another device", onClick = {
             open = true; players = null; message = null
             scope.launch { players = runCatching { matches.client.sessions().filter { it.controllable } }.getOrDefault(emptyList()) }
-        }) { Icon(Icons.Filled.Cast, "Play on another device") }
+        }, size = 48.dp)
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
             val list = players
             when {
@@ -230,7 +231,9 @@ private fun PlayOnDevice(matches: JellyfinMatches, jf: JfItem) {
             }
         }
     }
-    message?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+    // A short toast: the icon sits beside the Play button, so a text line here would squeeze it.
+    val ctx = LocalContext.current
+    LaunchedEffect(message) { message?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show() } }
 }
 
 internal fun minutes(ticks: Long): String {

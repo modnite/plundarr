@@ -1,5 +1,6 @@
 package dev.arrhub.tv.ui
 
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
@@ -59,7 +60,7 @@ class LibraryPlace {
 
 /** The list scrolls itself to whole rows (see TvLibrary), so it skips the default nudge scrolling. */
 @OptIn(ExperimentalFoundationApi::class)
-private object NoAutoScroll : BringIntoViewSpec {
+internal object NoAutoScroll : BringIntoViewSpec {
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = 0f
 }
 
@@ -80,7 +81,7 @@ fun TvLibrary(
     onOpen: (MediaItem) -> Unit,
 ) {
     LoadContent(loader) { all ->
-        if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some."); return@LoadContent }
+        if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some.", androidx.compose.material.icons.Icons.Filled.VideoLibrary); return@LoadContent }
         val byKey = remember(all) { all.associateBy { keyOf(it) } }
         // Performance: these states are only written from focus callbacks and read inside the small
         // hero/backdrop composables, so moving between posters doesn't recompose the rows.
@@ -157,7 +158,7 @@ private fun Card(
     )
 }
 
-private fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
+internal fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
 
 private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int): List<Shelf> {
     val out = mutableListOf<Shelf>()
@@ -189,7 +190,7 @@ private fun Hero(service: ArrService, shown: State<MediaItem>, modifier: Modifie
     val item = shown.value
     val f = remember(item) { item.facts() }
     Column(modifier.fillMaxWidth().padding(start = TvDims.edge, top = 28.dp, end = TvDims.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(item.title, style = MaterialTheme.typography.headlineMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(item.title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         val meta = listOfNotNull(
             item.year?.toString(),
             f.runtimeMinutes?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
@@ -197,7 +198,7 @@ private fun Hero(service: ArrService, shown: State<MediaItem>, modifier: Modifie
             f.rating?.let { "★ %.1f".format(it) },
             item.status.takeIf { it.isNotBlank() },
         )
-        Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = metaColor(service.accent()), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = softText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             item.overview?.ifBlank { null } ?: "No summary available.",
             style = MaterialTheme.typography.bodyMedium, color = softText(),

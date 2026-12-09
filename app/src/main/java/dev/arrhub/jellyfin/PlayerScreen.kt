@@ -204,7 +204,7 @@ fun PlayerScreen(
 
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
-            modifier = Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) (if (isTv) 230.dp else 200.dp) else 8.dp),
+            modifier = Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) (if (isTv) 230.dp else 96.dp) else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
                 v.setCues(c.cues)
@@ -455,13 +455,23 @@ internal fun PlainSlider(
     onValueChangeFinished: (() -> Unit)? = null,
     valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
     colors: SliderColors = SliderDefaults.colors(),
+    // Optional slimmer look (phone player): a small round thumb and a thin track. Null keeps Material's defaults.
+    thumbSize: androidx.compose.ui.unit.Dp? = null,
+    trackHeight: androidx.compose.ui.unit.Dp? = null,
 ) {
-    Slider(
+    val track: @Composable (SliderState) -> Unit = { state ->
+        SliderDefaults.Track(
+            sliderState = state, colors = colors, enabled = enabled, drawStopIndicator = null, thumbTrackGapSize = 0.dp,
+            modifier = if (trackHeight != null) Modifier.height(trackHeight) else Modifier,
+        )
+    }
+    if (thumbSize == null) Slider(
         value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
-        onValueChangeFinished = onValueChangeFinished, valueRange = valueRange, colors = colors,
-        track = { state ->
-            SliderDefaults.Track(sliderState = state, colors = colors, enabled = enabled, drawStopIndicator = null, thumbTrackGapSize = 0.dp)
-        },
+        onValueChangeFinished = onValueChangeFinished, valueRange = valueRange, colors = colors, track = track,
+    ) else Slider(
+        value = value, onValueChange = onValueChange, modifier = modifier, enabled = enabled,
+        onValueChangeFinished = onValueChangeFinished, valueRange = valueRange, colors = colors, track = track,
+        thumb = { Box(Modifier.size(thumbSize).clip(CircleShape).background(colors.thumbColor)) },
     )
 }
 

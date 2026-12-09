@@ -63,7 +63,7 @@ fun MediaRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                item.title + (item.year?.let { " ($it)" } ?: ""),
+                titleWithYear(item.title, item.year),
                 style = if (size == ItemSize.LARGE) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
                 maxLines = if (size == ItemSize.SMALL) 1 else 2, overflow = TextOverflow.Ellipsis,
             )
@@ -74,7 +74,8 @@ fun MediaRow(
                     jf.canResume -> "In progress"
                     else -> "Ready to watch"
                 }
-                Text(state, style = MaterialTheme.typography.labelMedium, color = dev.arrhub.jellyfin.JellyfinAccent)
+                // Jellyfin purple is a little light for small text on the light theme: a deeper shade there.
+                Text(state, style = MaterialTheme.typography.labelMedium, color = if (LocalIsDark.current) dev.arrhub.jellyfin.JellyfinAccent else androidx.compose.ui.graphics.Color(0xFF7E3F96))
             }
             if (item.status.isNotBlank()) {
                 Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -86,3 +87,7 @@ fun MediaRow(
         trailing()
     }
 }
+
+/** "Title (2021)", unless the title already ends with its year, as Sonarr names some shows ("A Different World (2026)"). */
+fun titleWithYear(title: String, year: Int?): String =
+    if (year == null || year <= 0 || title.trimEnd().endsWith("($year)")) title else "$title ($year)"

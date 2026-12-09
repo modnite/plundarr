@@ -29,7 +29,7 @@ fun LogoutDialog(store: CredentialStore, onDismiss: () -> Unit, onLoggedOut: () 
                     AppGraph.jellyfinStore.clear()
                     store.clearAll()
                     onLoggedOut()
-                } }, contentPadding = TextButtonPadding) { ButtonLabel("Log out") }
+                } }, contentPadding = TextButtonPadding) { ButtonLabel("Log out", color = androidx.compose.material3.MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
     )

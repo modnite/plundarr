@@ -1,5 +1,6 @@
 package dev.arrhub.jellyfin
 
+import androidx.compose.material.icons.filled.Cast
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
@@ -34,6 +35,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
 import dev.arrhub.ui.EmptyBox
 import dev.arrhub.ui.ErrorBox
+import dev.arrhub.ui.readableWidth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -93,16 +95,10 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text(selected?.deviceName ?: "Jellyfin remote", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = {
-                    IconButton(onClick = { if (selectedId != null) selectedId = null else onBack() }) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back")
-                    }
-                },
-                actions = {
-                    IconButton(onClick = onEditSetup) { Icon(Icons.Filled.Settings, "Jellyfin settings") }
-                },
+            dev.arrhub.ui.BackHeader(
+                selected?.deviceName ?: "Jellyfin remote",
+                onBack = { if (selectedId != null) selectedId = null else onBack() },
+                actions = { dev.arrhub.ui.HeaderIconButton(Icons.Filled.Settings, "Jellyfin settings", onEditSetup) },
             )
         },
         snackbarHost = {
@@ -136,10 +132,10 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
 @Composable
 private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: (JfSession) -> Unit) {
     if (sessions.isEmpty()) {
-        EmptyBox("No Jellyfin players are active right now. Open Jellyfin on your TV or computer and it will show up here.")
+        EmptyBox("No Jellyfin players are active right now. Open Jellyfin on your TV or computer and it will show up here.", androidx.compose.material.icons.Icons.Filled.Cast)
         return
     }
-    LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LazyColumn(Modifier.fillMaxSize().readableWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (staleError != null) item { Text(staleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         items(sessions, key = { it.id }) { s ->
             ElevatedCard(
@@ -199,7 +195,7 @@ private fun PlayerControls(
     val pos = s.positionAt(now)
 
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
+        Modifier.fillMaxSize().readableWidth(560.dp).verticalScroll(rememberScrollState()).padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -303,7 +299,12 @@ private fun TrackPickers(s: JfSession, np: JfNowPlaying, send: (suspend Jellyfin
     val showAudio = np.audio.size > 1 && s.supports("SetAudioStreamIndex")
     val showSubs = np.subtitles.isNotEmpty() && s.supports("SetSubtitleStreamIndex")
     if (!showAudio && !showSubs) return
-    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    // Track names can be long ("English - Dolby Digital+ 5.1"): let the second chip move to its own line.
+    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         if (showAudio) StreamMenu(
             icon = Icons.Filled.Audiotrack, label = np.audio.firstOrNull { it.index == s.audioIndex }?.title ?: "Audio",
             options = np.audio, selected = s.audioIndex, includeOff = false,

@@ -43,6 +43,17 @@ interface ArrClient {
         }
     }
 
+    /** Turns monitoring on or off for a library movie or series (the server's own object, with one field changed). */
+    suspend fun setMonitored(item: MediaItem, monitored: Boolean) {
+        val id = item.id ?: return
+        val path = when (service) {
+            ArrService.RADARR -> "movie/$id"
+            ArrService.SONARR -> "series/$id"
+            ArrService.PROWLARR -> return
+        }
+        ArrHttp.put(config, path, kotlinx.serialization.json.JsonObject(item.raw + ("monitored" to kotlinx.serialization.json.JsonPrimitive(monitored))))
+    }
+
     companion object {
         fun forConfig(config: ServerConfig): ArrClient = when (config.service) {
             ArrService.RADARR -> RadarrClient(config)

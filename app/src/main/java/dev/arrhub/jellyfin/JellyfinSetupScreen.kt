@@ -19,6 +19,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,6 +54,11 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
+    // Jellyfin turned the saved token away (401). Nothing was deleted: the address and username stay, and
+    // only the password is needed to sign in again.
+    val rejectedToken by JellyfinAuthState.rejectedToken.collectAsState()
+    val signedOut = JellyfinAuthState.needsSignIn(existing, rejectedToken)
+    val passwordFocus = remember { androidx.compose.ui.focus.FocusRequester() }
 
     // Pre-fill once from what's saved (including an address-only draft from a backup).
     LaunchedEffect(existing) {
@@ -99,7 +105,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
     val secretOk = if (mode == JellyfinAuth.API_KEY) apiKey.isNotBlank() else username.isNotBlank()
     // A saved user token is re-used when the password is left empty and the user is the same, even if the
     // address changed (it's checked against the new address before saving).
-    val reuseToken = mode == JellyfinAuth.USER && password.isEmpty() && existing?.let {
+    val reuseToken = mode == JellyfinAuth.USER && password.isEmpty() && !signedOut && existing?.let {
         it.isReady && it.auth == JellyfinAuth.USER && it.userName == username.trim()
     } == true
     val canSave = !busy && host.isNotBlank() && portNum != null && secretOk &&
@@ -199,12 +205,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         }
     }
 
-    Scaffold(topBar = {
-        TopAppBar(
-            title = { Text("Jellyfin") },
-            navigationIcon = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-        )
-    }) { padding ->
+    Scaffold(topBar = { dev.arrhub.ui.BackHeader("Jellyfin", onBack) }) { padding ->
         Column(
             Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -301,10 +302,24 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     },
                     singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
                     keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                    modifier = Modifier.fillMaxWidth().focusRequester(passwordFocus).tvTextInput(tvSrc), interactionSource = tvSrc
                 ) }
+                // Signed out by the server: server and username are already filled in, so go straight to the password.
+                LaunchedEffect(signedOut, loaded) {
+                    if (signedOut && loaded) runCatching { passwordFocus.requestFocus() }
+                }
             }
 
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+
+            Button(onClick = ::save, enabled = canSave, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) {
+                if (busy) {
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    Spacer(Modifier.width(8.dp))
+                    ButtonLabel("Connecting…")
+                } else ButtonLabel(if (signedOut && mode == JellyfinAuth.USER) "Sign in" else "Test and save")
+            }
+            // Password first; Quick Connect is the fallback.
             if (mode == JellyfinAuth.USER) {
                 val code = qcCode
                 if (code != null) {
@@ -324,15 +339,6 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 }
             }
 
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-
-            Button(onClick = ::save, enabled = canSave, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    ButtonLabel("Connecting…")
-                } else ButtonLabel("Test and save")
-            }
             existing?.takeIf { it.isReady }?.let { saved ->
                 HorizontalDivider()
                 PlaybackSettings(saved, onChange = { scope.launch { store.save(it) } })
@@ -361,7 +367,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                         store.clear()
                         onDone()
                     }
-                }, contentPadding = TextButtonPadding) { ButtonLabel("Remove") }
+                }, contentPadding = TextButtonPadding) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { TextButton(onClick = { confirmRemove = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
         )
@@ -440,7 +446,7 @@ private fun <T> Picker(label: String, value: String, options: List<Pair<T, Strin
 private sealed interface LinkState {
     data object Checking : LinkState
     data class Ok(val serverName: String?) : LinkState
-    data class Failed(val reason: String) : LinkState
+    data class Failed(val reason: String, val signedOut: Boolean = false) : LinkState
 }
 
 /** Checks the saved connection each time the screen opens, instead of trusting that it worked once. */
@@ -454,7 +460,7 @@ private fun LiveStatus(saved: JellyfinConfig) {
             throw e
         } catch (e: Exception) {
             android.util.Log.w(LOG_TAG, "saved connection check failed: ${e.javaClass.simpleName}: ${e.message}")
-            LinkState.Failed(e.message ?: "Couldn't reach Jellyfin.")
+            LinkState.Failed(e.message ?: "Couldn't reach Jellyfin.", signedOut = (e as? JellyfinException)?.code == 401)
         }
     }
     val who = saved.userName?.let { " as $it" } ?: " with an API key"
@@ -469,7 +475,11 @@ private fun LiveStatus(saved: JellyfinConfig) {
             when (val s = state) {
                 LinkState.Checking -> "Checking ${saved.serverName ?: saved.baseUrl}..."
                 is LinkState.Ok -> "Connected to ${s.serverName ?: saved.baseUrl}$who"
-                is LinkState.Failed -> "Saved, but Jellyfin isn't reachable right now. ${s.reason}"
+                is LinkState.Failed -> when {
+                    !s.signedOut -> "Saved, but Jellyfin isn't reachable right now. ${s.reason}"
+                    saved.auth == JellyfinAuth.USER -> "Jellyfin signed this device out. Enter your password to sign in again."
+                    else -> "Jellyfin no longer accepts this API key. Enter a new one."
+                }
             },
             style = MaterialTheme.typography.bodySmall,
             color = if (state is LinkState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,

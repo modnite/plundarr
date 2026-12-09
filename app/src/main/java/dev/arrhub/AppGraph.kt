@@ -22,5 +22,6 @@ object AppGraph {
         if (!::jellyfinStore.isInitialized) {
             jellyfinStore = EncryptedJellyfinStore(context.applicationContext)
         }
+        dev.arrhub.jellyfin.JellyfinDevice.init(context)
     }
 }

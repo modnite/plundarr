@@ -1,5 +1,7 @@
 package dev.arrhub.tv.ui
 
+import dev.arrhub.tv.tvFocusRing
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -16,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
@@ -23,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -47,6 +51,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import dev.arrhub.AppGraph
@@ -70,6 +75,7 @@ import dev.arrhub.ui.rememberLoader
 /** Same icons as the phone's tabs. */
 private enum class TvSection(val label: String, val icon: ImageVector) {
     SEARCH("Search", Icons.Filled.Search),
+    HOME("Home", Icons.Filled.Home),
     MOVIES("Movies", Icons.Filled.Movie),
     SHOWS("Shows", Icons.Filled.Tv),
     QUEUE("Queue", Icons.Filled.Download),
@@ -108,7 +114,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
             else -> true
         }
     }
-    val home = if (ArrService.RADARR in clients) TvSection.MOVIES else TvSection.SHOWS
+    val home = TvSection.HOME
     var section by rememberSaveable { mutableStateOf(home) }
     if (section !in sections) section = home
     var open by remember { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
@@ -125,6 +131,10 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     val shows = sonarr?.let { c -> rememberLoader(c) { c.library() } }
     val moviePlace = remember(radarr) { LibraryPlace() }
     val showPlace = remember(sonarr) { LibraryPlace() }
+    val homePlace = remember(radarr, sonarr) { LibraryPlace() }
+    // Search results and the Queue/Calendar server choice survive opening a title and switching sections.
+    val searchState = remember { TvSearchState() }
+    var perServer by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Remote search button / "search Plundarr for …" lands on Search.
     val pending by PendingSearch.request.collectAsState()
@@ -136,22 +146,22 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
 
     // Settings sub-screens reuse the phone ones.
     when (overlay) {
-        TvOverlay.EDIT_SERVERS -> { BackHandler { overlay = TvOverlay.NONE }; SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }); return }
-        TvOverlay.COPY_FROM_PHONE -> { BackHandler { overlay = TvOverlay.NONE }; SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }, startCopyFromPhone = true); return }
-        TvOverlay.BACKUP -> { BackHandler { overlay = TvOverlay.NONE }; BackupScreen(store, onBack = { overlay = TvOverlay.NONE }); return }
+        TvOverlay.EDIT_SERVERS -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }) }; return }
+        TvOverlay.COPY_FROM_PHONE -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }, startCopyFromPhone = true) }; return }
+        TvOverlay.BACKUP -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { BackupScreen(store, onBack = { overlay = TvOverlay.NONE }) }; return }
         TvOverlay.JELLYFIN_SETUP -> {
             BackHandler { overlay = TvOverlay.NONE }
-            JellyfinSetupScreen(AppGraph.jellyfinStore, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }); return
+            TvPhoneFrame(fullScreen = true) { JellyfinSetupScreen(AppGraph.jellyfinStore, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }) }; return
         }
         TvOverlay.NOTIFICATIONS -> {
             BackHandler { overlay = TvOverlay.NONE }
-            NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = TvOverlay.NONE }); return
+            TvPhoneFrame(fullScreen = true) { NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = TvOverlay.NONE }) }; return
         }
         TvOverlay.PROWLARR -> {
             val p = prowlarr
             if (p != null) {
                 BackHandler { overlay = TvOverlay.NONE }
-                dev.arrhub.ui.ProwlarrScreen(p, onBack = { overlay = TvOverlay.NONE }); return
+                TvPhoneFrame(fullScreen = true) { dev.arrhub.ui.ProwlarrScreen(p, onBack = { overlay = TvOverlay.NONE }) }; return
             }
         }
         TvOverlay.NONE -> {}
@@ -177,12 +187,13 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
         SideMenu(sections, section) { libraryFocus = false; section = it }
         Box(Modifier.weight(1f).fillMaxHeight()) {
             when (section) {
+                TvSection.HOME -> TvHomeScreen(clients, movies, shows, matches, homePlace, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
                 TvSection.MOVIES -> if (radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus) { libraryFocus = true; open = radarr to it }
                 TvSection.SHOWS -> if (sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus) { libraryFocus = true; open = sonarr to it }
-                TvSection.SEARCH -> TvSearch(clients, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
-                TvSection.QUEUE -> PerServer(clients) { QueueScreen(it) }
-                TvSection.CALENDAR -> PerServer(clients) { CalendarScreen(it) }
-                TvSection.SETTINGS -> SettingsScreen(
+                TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
+                TvSection.QUEUE -> PerServer(clients, perServer, { perServer = it }) { QueueScreen(it) }
+                TvSection.CALENDAR -> PerServer(clients, perServer, { perServer = it }) { CalendarScreen(it) }
+                TvSection.SETTINGS -> TvPhoneFrame { SettingsScreen(
                     store = store, configs = configs,
                     onBack = { section = home },
                     onEditServers = { overlay = TvOverlay.EDIT_SERVERS },
@@ -193,7 +204,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                     onLoggedOut = { section = home },
                     jellyfin = jellyfin,
                     onJellyfin = { overlay = TvOverlay.JELLYFIN_SETUP },
-                )
+                ) }
             }
         }
     }
@@ -201,21 +212,50 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
 
 /** Queue and Calendar are per server: a Movies/Shows switch on top, then the phone screen. */
 @Composable
-private fun PerServer(clients: Map<ArrService, ArrClient>, content: @Composable (ArrClient) -> Unit) {
-    var name by rememberSaveable { mutableStateOf(clients.keys.first().name) }
-    val service = ArrService.valueOf(name).takeIf { it in clients } ?: clients.keys.first()
-    Column(Modifier.fillMaxSize()) {
-        if (clients.size > 1) {
-            Row(Modifier.padding(start = TvDims.edge, top = 20.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                clients.keys.forEach { s ->
-                    TvButton(
-                        if (s == ArrService.RADARR) "Movies" else "Shows", { name = s.name },
-                        icon = if (s == service) Icons.Filled.Check else if (s == ArrService.RADARR) Icons.Filled.Movie else Icons.Filled.Tv,
-                    )
+private fun PerServer(
+    clients: Map<ArrService, ArrClient>,
+    chosen: String?,
+    onChoose: (String) -> Unit,
+    content: @Composable (ArrClient) -> Unit,
+) {
+    val service = chosen?.let { runCatching { ArrService.valueOf(it) }.getOrNull() }?.takeIf { it in clients } ?: clients.keys.first()
+    TvPhoneFrame {
+        Column(Modifier.fillMaxSize()) {
+            if (clients.size > 1) {
+                // Lines up with the phone screen's own 16dp edge underneath.
+                Row(Modifier.padding(start = 16.dp, top = 4.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    clients.keys.forEach { s ->
+                        TvButton(
+                            if (s == ArrService.RADARR) "Movies" else "Shows", { onChoose(s.name) },
+                            icon = if (s == service) Icons.Filled.Check else if (s == ArrService.RADARR) Icons.Filled.Movie else Icons.Filled.Tv,
+                        )
+                    }
                 }
             }
+            Box(Modifier.weight(1f)) { content(clients.getValue(service)) }
         }
-        Box(Modifier.weight(1f)) { content(clients.getValue(service)) }
+    }
+}
+
+/**
+ * Phone screens shown on a TV (Queue, Calendar, Settings and its sub-screens): kept inside the TV-safe
+ * area (48dp sides, 27dp top and bottom, counting the screens' own 16dp edge), at a readable width
+ * instead of stretched across the set, with text one step larger for viewing from the sofa.
+ */
+@Composable
+private fun TvPhoneFrame(fullScreen: Boolean = false, content: @Composable () -> Unit) {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    val bigger = remember(d) { androidx.compose.ui.unit.Density(d.density, d.fontScale * 1.12f) }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides bigger) {
+        Box(
+            Modifier.fillMaxSize()
+                .padding(start = if (fullScreen) TvDims.edge - 16.dp else 8.dp, end = TvDims.edge - 16.dp, top = 17.dp, bottom = 27.dp),
+            // Next to the side menu the page starts at the left; full-screen forms sit in the middle.
+            contentAlignment = if (fullScreen) Alignment.TopCenter else Alignment.TopStart,
+        ) {
+            // tvFocusRing: Material buttons and chips on these phone screens get the TV focus ring too.
+            Box(Modifier.fillMaxHeight().widthIn(max = 900.dp).tvFocusRing()) { content() }
+        }
     }
 }
 
@@ -227,13 +267,13 @@ private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (
     val cs = MaterialTheme.colorScheme
     val requesters = remember { TvSection.entries.associateWith { FocusRequester() } }
     Column(
-        Modifier.fillMaxHeight().background(cs.surfaceContainerLowest.copy(alpha = 0.9f))
+        Modifier.fillMaxHeight().background(if (inside) cs.surfaceContainerLowest.copy(alpha = 0.94f) else Color.Transparent)
             // Coming back with Left always lands on the open section, so it doesn't switch by accident.
             .focusProperties { enter = { requesters[selected] ?: FocusRequester.Default } }
             .onFocusChanged { inside = it.hasFocus }.focusGroup()
             .animateContentSize()
-            .padding(horizontal = 12.dp, vertical = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically),
+            .padding(horizontal = 14.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
     ) {
         sections.forEach { s ->
             val source = remember { MutableInteractionSource() }
@@ -241,19 +281,17 @@ private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (
             val on = s == selected
             // Like the TV home screen: moving onto a menu entry opens it, Right goes into it.
             LaunchedEffect(focused) { if (focused && !on) onSelect(s) }
-            val bg = when {
-                focused -> cs.primary
-                on -> cs.primaryContainer
-                else -> Color.Transparent
-            }
+            // The open section keeps its tint; the remote's position is the app-wide ring (text colour, no fill).
+            val bg = if (on) cs.onSurface.copy(alpha = 0.14f) else Color.Transparent
             val fg = when {
-                focused -> if (cs.primary.luminance() > 0.45f) Color(0xFF15120A) else Color.White
-                on -> cs.onPrimaryContainer
+                on -> cs.onSurface
+                focused -> cs.onSurface
                 else -> cs.onSurfaceVariant
             }
             Row(
                 Modifier.focusRequester(requesters.getValue(s)).height(48.dp).let { if (inside) it.width(170.dp) else it.width(48.dp) }
                     .background(bg, CircleShape)
+                    .then(if (focused) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
                     .clickable(source, indication = null) { onSelect(s) }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

@@ -31,15 +31,19 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import java.text.DateFormat
 import java.util.Date
 
 /**
- * Touch-first player controls for phones and tablets, styled like the TV controls: a top bar with back,
- * cast, picture-in-picture and the clock, and one bottom panel with the title, a draggable seek bar,
- * "Ends at" and a row of round labelled buttons. On narrow (portrait) screens the buttons split into two rows.
+ * Touch-first player controls for phones, laid out like a phone player rather than the TV one:
+ * - a slim top bar: back, the title, then cast, picture-in-picture and the clock;
+ * - play/pause and the skip buttons in the middle of the picture, where thumbs reach them;
+ * - a compact bottom strip: position, seek bar and time left on one line, then small pill buttons
+ *   for subtitles, audio, speed and watch together, with "Ends at" on the right.
+ * Together the top and bottom take about a third of a landscape phone screen, leaving the picture clear.
  */
 @Composable
 internal fun PhonePlayerControls(
@@ -51,130 +55,141 @@ internal fun PhonePlayerControls(
     val white = Color.White
     Box(
         Modifier.fillMaxSize().onFocusChanged { onFocusState(it.hasFocus) }.background(
-            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.55f), 0.2f to Color.Transparent, 0.45f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))
+            Brush.verticalGradient(
+                0f to Color.Black.copy(alpha = 0.6f), 0.22f to Color.Black.copy(alpha = 0.18f),
+                0.7f to Color.Black.copy(alpha = 0.18f), 1f to Color.Black.copy(alpha = 0.8f),
+            )
         ),
     ) {
-        // Top: back on the left; cast, picture-in-picture and the clock on the right.
+        // Top: back and title on the left; cast, picture-in-picture and the clock on the right.
         Row(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            SmallRound(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
-            Spacer(Modifier.weight(1f))
-            if (c.castAvailable) Box(Modifier.size(44.dp).clip(CircleShape).background(white.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
-                CastButton(Modifier.size(44.dp), connected = c.casting)
+            BareIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack)
+            Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
+                Text(
+                    c.title(), color = white, style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                c.subtitleLine()?.let {
+                    Text(it, color = white.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
-            if (pipSupported) SmallRound(Icons.Filled.PictureInPictureAlt, "Picture in picture", onPip)
+            if (c.castAvailable) CastButton(Modifier.size(40.dp), connected = c.casting)
+            if (pipSupported) BareIcon(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onPip)
             val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }
             Text(
                 DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(now)),
-                Modifier.padding(start = 4.dp), color = white.copy(alpha = 0.9f), style = MaterialTheme.typography.titleSmall, maxLines = 1, softWrap = false,
+                Modifier.padding(start = 6.dp, end = 8.dp), color = white.copy(alpha = 0.85f),
+                style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
             )
         }
 
-        // Bottom panel: title, seek bar, times, buttons.
-        BoxWithConstraints(Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding()) {
-            val narrow = maxWidth < 600.dp
-            Column(Modifier.fillMaxWidth().padding(horizontal = if (narrow) 16.dp else 28.dp).padding(bottom = 12.dp)) {
-                c.subtitleLine()?.let {
-                    Text(it, color = white.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(
-                    c.title(), color = white, style = if (narrow) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
+        // Middle: back, play/pause, forward (and next episode when there is one).
+        Row(
+            Modifier.align(Alignment.Center),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            CenterButton(skipIcon(back = true, c.skipBackMs), "Back ${c.skipBackMs / 1000} s", 48.dp, 30.dp) { c.skipBack(); onInteract() }
+            CenterButton(
+                if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play",
+                64.dp, 40.dp, Modifier.focusRequester(playFocus), filled = true,
+            ) { c.togglePlay(); onInteract() }
+            CenterButton(skipIcon(back = false, c.skipForwardMs), "Forward ${c.skipForwardMs / 1000} s", 48.dp, 30.dp) { c.skipForward(); onInteract() }
+        }
+        if (c.hasNext) {
+            // Kept apart from the transport so it is not hit by accident.
+            Pill(Icons.Filled.SkipNext, "Next", Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp)) { c.nextEpisode(); onInteract() }
+        }
 
-                val fraction = dragging ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-                val shown = (fraction * duration).toLong()
+        // Bottom: seek line, then the menu pills and "Ends at".
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(start = 16.dp, end = 16.dp, bottom = 6.dp),
+        ) {
+            val fraction = dragging ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
+            val shown = (fraction * duration).toLong()
+            val remaining = (duration - shown).coerceAtLeast(0)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    clockMs(shown), color = if (dragging != null) JellyfinAccent else white.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+                )
                 PlainSlider(
                     value = fraction, onValueChange = onDrag, onValueChangeFinished = onDragEnd, enabled = duration > 0,
-                    // Keyboard / D-pad on a phone: Left/Right skip back 10 s / forward 30 s.
-                    modifier = Modifier.fillMaxWidth().focusRing(RoundedCornerShape(12.dp)).onPreviewKeyEvent { e ->
-                        if (e.type != KeyEventType.KeyDown) false
-                        else when (e.key) {
-                            Key.DirectionLeft -> { c.skipBack(); onInteract(); true }
-                            Key.DirectionRight -> { c.skipForward(); onInteract(); true }
-                            else -> false
-                        }
-                    },
+                    // Keyboard / D-pad on a phone: Left/Right skip back / forward.
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp).height(32.dp).focusRing(RoundedCornerShape(12.dp))
+                        .onPreviewKeyEvent { e ->
+                            if (e.type != KeyEventType.KeyDown) false
+                            else when (e.key) {
+                                Key.DirectionLeft -> { c.skipBack(); onInteract(); true }
+                                Key.DirectionRight -> { c.skipForward(); onInteract(); true }
+                                else -> false
+                            }
+                        },
                     colors = SliderDefaults.colors(thumbColor = white, activeTrackColor = JellyfinAccent, inactiveTrackColor = white.copy(alpha = 0.28f)),
+                    thumbSize = 14.dp, trackHeight = 4.dp,
                 )
-                Row(Modifier.fillMaxWidth()) {
-                    Text(
-                        clockMs(shown), color = if (dragging != null) JellyfinAccent else white.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    val remaining = (duration - shown).coerceAtLeast(0)
-                    val ends = DateFormat.getTimeInstance(DateFormat.SHORT)
-                        .format(Date(System.currentTimeMillis() + (remaining / c.speed.coerceAtLeast(0.1f)).toLong()))
-                    Text(
-                        "-${clockMs(remaining)}  ·  Ends at $ends", color = white.copy(alpha = 0.85f),
-                        style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
-                    )
+                Text(
+                    "-${clockMs(remaining)}", color = white.copy(alpha = 0.9f),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+                )
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Pill(Icons.Filled.Subtitles, "Subtitles") { onMenu(Menu.SUBTITLES) }
+                    Pill(Icons.Filled.Audiotrack, "Audio") { onMenu(Menu.AUDIO) }
+                    Pill(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
+                    Pill(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) JellyfinAccent else null) { onMenu(Menu.TOGETHER) }
                 }
-                Spacer(Modifier.height(10.dp))
-
-                val transport: @Composable () -> Unit = {
-                    RoundButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", Modifier.focusRequester(playFocus), big = true) {
-                        c.togglePlay(); onInteract()
-                    }
-                    RoundButton(skipIcon(back = true, c.skipBackMs), "Back ${c.skipBackMs / 1000} s") { c.skipBack(); onInteract() }
-                    RoundButton(skipIcon(back = false, c.skipForwardMs), "Fwd ${c.skipForwardMs / 1000} s") { c.skipForward(); onInteract() }
-                    if (c.hasNext) RoundButton(Icons.Filled.SkipNext, "Next") { c.nextEpisode(); onInteract() }
-                }
-                val menus: @Composable () -> Unit = {
-                    RoundButton(Icons.Filled.Subtitles, "Subtitles") { onMenu(Menu.SUBTITLES) }
-                    RoundButton(Icons.Filled.Audiotrack, "Audio") { onMenu(Menu.AUDIO) }
-                    RoundButton(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
-                    RoundButton(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) JellyfinAccent else null) { onMenu(Menu.TOGETHER) }
-                }
-                if (narrow) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) { transport() }
-                    Spacer(Modifier.height(6.dp))
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.Bottom) { menus() }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom,
-                    ) {
-                        transport()
-                        Spacer(Modifier.width(24.dp))
-                        menus()
-                    }
-                }
+                val ends = DateFormat.getTimeInstance(DateFormat.SHORT)
+                    .format(Date(System.currentTimeMillis() + (remaining / c.speed.coerceAtLeast(0.1f)).toLong()))
+                Text(
+                    "Ends at $ends", Modifier.padding(start = 8.dp), color = white.copy(alpha = 0.75f),
+                    style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
+                )
             }
         }
     }
 }
 
-/** Translucent round icon button with its label always shown underneath (touch has no focus to reveal it). */
+/** Round transport button for the middle of the picture. The icon carries the meaning; no label. */
 @Composable
-private fun RoundButton(
-    icon: ImageVector, label: String, modifier: Modifier = Modifier, big: Boolean = false, tint: Color? = null, onClick: () -> Unit,
+private fun CenterButton(
+    icon: ImageVector, label: String, size: Dp, iconSize: Dp, modifier: Modifier = Modifier, filled: Boolean = false, onClick: () -> Unit,
 ) {
-    val size = if (big) 60.dp else 48.dp
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier.widthIn(min = if (big) 76.dp else 68.dp).focusRing(RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick).padding(vertical = 4.dp),
+    Box(
+        modifier.size(size).focusRing().clip(CircleShape)
+            .background(if (filled) Color.White.copy(alpha = 0.92f) else Color.Black.copy(alpha = 0.35f))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier.size(size).clip(CircleShape).background(if (big) Color.White else Color.White.copy(alpha = 0.14f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, label, Modifier.size(if (big) 36.dp else 26.dp), tint = if (big) Color(0xFF101014) else (tint ?: Color.White))
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(label, color = Color.White.copy(alpha = 0.9f), style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+        Icon(icon, label, Modifier.size(iconSize), tint = if (filled) Color(0xFF101014) else Color.White)
     }
 }
 
+/** Small pill with an icon and a one-line label, for the menus along the bottom. */
 @Composable
-private fun SmallRound(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun Pill(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color? = null, onClick: () -> Unit) {
+    Row(
+        modifier.height(34.dp).focusRing(CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))
+            .clickable(onClick = onClick).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(18.dp), tint = tint ?: Color.White)
+        Spacer(Modifier.width(6.dp))
+        Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+    }
+}
+
+/** Icon-only button with no background, for the top bar. */
+@Composable
+private fun BareIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp).focusRing().clip(CircleShape).background(Color.White.copy(alpha = 0.14f)).clickable(onClick = onClick),
+        Modifier.size(40.dp).focusRing().clip(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(24.dp), tint = Color.White) }
+    ) { Icon(icon, label, Modifier.size(22.dp), tint = Color.White) }
 }

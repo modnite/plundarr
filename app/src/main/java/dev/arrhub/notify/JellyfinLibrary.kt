@@ -55,7 +55,9 @@ class JellyfinLibrary(private val config: JellyfinConfig) {
         val url = "${config.baseUrl}/$path".toHttpUrl().newBuilder().apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build()
         val req = Request.Builder().url(url).header("Accept", "application/json").header("Authorization", authHeader()).build()
         ArrHttp.client.newCall(req).execute().use { resp ->
+            if (resp.code == 401 && config.isReady) dev.arrhub.jellyfin.JellyfinAuthState.rejected(config.token)
             if (!resp.isSuccessful) throw java.io.IOException("Jellyfin answered ${resp.code}")
+            if (config.isReady) dev.arrhub.jellyfin.JellyfinAuthState.accepted(config.token)
             ArrJson.parseToJsonElement(resp.body?.string().orEmpty())
         }
     }
@@ -63,7 +65,7 @@ class JellyfinLibrary(private val config: JellyfinConfig) {
     private fun authHeader(): String {
         fun clean(s: String) = s.replace("\"", "").replace(",", " ")
         val device = clean(listOfNotNull(Build.MANUFACTURER, Build.MODEL).joinToString(" ").ifBlank { "Android" })
-        return "MediaBrowser Client=\"Plundarr\", Device=\"$device\", DeviceId=\"${clean(config.deviceId)}\", Version=\"0.1.0\", Token=\"${clean(config.token.trim())}\""
+        return "MediaBrowser Client=\"Plundarr\", Device=\"$device\", DeviceId=\"${clean(dev.arrhub.jellyfin.JellyfinDevice.id)}\", Version=\"0.1.0\", Token=\"${clean(config.token.trim())}\""
     }
 
     private fun JsonElement?.objOrNull() = this as? JsonObject

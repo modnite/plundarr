@@ -189,7 +189,7 @@ suspend fun JellyfinClient.playbackInfo(
     val (streamUrl, method) = when {
         directPlay || (directStream && transcodingUrl == null) -> {
             val u = url("Videos/$itemId/stream", buildMap {
-                put("static", "true"); put("mediaSourceId", sourceId); put("deviceId", config.deviceId)
+                put("static", "true"); put("mediaSourceId", sourceId); put("deviceId", JellyfinDevice.id)
                 playSessionId?.let { put("playSessionId", it) }
                 source.str("Container")?.let { put("container", it) }
                 if (withToken) put("api_key", config.token)

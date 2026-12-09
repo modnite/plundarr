@@ -1,10 +1,16 @@
 package dev.arrhub.ui
 
+import androidx.compose.material.icons.filled.CloudOff
+import androidx.compose.material.icons.filled.Inbox
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -60,19 +66,46 @@ fun <T> LoadContent(loader: Loader<T>, content: @Composable (T) -> Unit) {
 @Composable
 fun ErrorBox(message: String, retry: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(24.dp),
+        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text("Couldn't reach the server", style = MaterialTheme.typography.titleMedium)
-        Text(message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
+        StateIcon(androidx.compose.material.icons.Icons.Filled.CloudOff, MaterialTheme.colorScheme.error)
+        Text("Couldn't reach the server", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+        Text(
+            message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(max = 420.dp),
+        )
         Button(onClick = retry, contentPadding = ButtonPadding) { ButtonLabel("Try again") }
     }
 }
 
+/**
+ * Empty state: a soft round icon over a short line of text, centred. The same look on every screen,
+ * so "nothing here" never reads as "still loading" or "broken".
+ */
 @Composable
-fun EmptyBox(text: String) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Text(text, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
+fun EmptyBox(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector = androidx.compose.material.icons.Icons.Filled.Inbox) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        StateIcon(icon, MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(
+            text, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.widthIn(max = 420.dp),
+        )
     }
+}
+
+@Composable
+private fun StateIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color) {
+    Box(
+        Modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        contentAlignment = Alignment.Center,
+    ) { androidx.compose.material3.Icon(icon, null, Modifier.size(30.dp), tint = tint) }
 }

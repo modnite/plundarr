@@ -10,6 +10,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -48,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -59,34 +62,33 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.arrhub.auth.ArrService
 
-/** Pill-shaped Radarr/Sonarr switcher with a sliding highlight in the service's own colour. */
+/**
+ * Movies/Shows switch: a white pill slides under the open one. [overImage] makes the track
+ * translucent so it sits on a backdrop.
+ */
 @Composable
-fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect: (ArrService) -> Unit, modifier: Modifier = Modifier) {
-    // Wide enough for icon + label with even room on both sides; the header keeps it unsqueezed.
-    val segW = 112.dp
+fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect: (ArrService) -> Unit, modifier: Modifier = Modifier, overImage: Boolean = false) {
+    val segW = 88.dp
+    val cs = MaterialTheme.colorScheme
     val index = available.indexOf(selected).coerceAtLeast(0)
     val offset by animateDpAsState(segW * index, spring(dampingRatio = 0.8f, stiffness = 500f), label = "switch")
-    val pill by animateColorAsState(selected.accent(), label = "pill")
     Box(
         modifier
             .height(44.dp).width(segW * available.size + 8.dp)
-            .clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(CircleShape).background(if (overImage) cs.background.copy(alpha = 0.55f) else cs.surfaceContainerHigh)
             .padding(4.dp),
     ) {
-        Box(Modifier.offset(x = offset).width(segW).fillMaxHeight().clip(CircleShape).background(pill))
+        Box(Modifier.offset(x = offset).width(segW).fillMaxHeight().clip(CircleShape).background(cs.onSurface))
         Row(Modifier.fillMaxHeight()) {
             available.forEach { s ->
                 val on = s == selected
-                val fg = if (on) (if (s.accent().luminance() > 0.45f) Color(0xFF17130A) else Color.White) else MaterialTheme.colorScheme.onSurfaceVariant
-                val fgAnim by animateColorAsState(fg, label = "fg")
-                Row(
+                val fgAnim by animateColorAsState(if (on) cs.surface else cs.onSurface, label = "fg")
+                Box(
                     Modifier.width(segW).fillMaxHeight().clip(CircleShape)
                         .clickable(remember { MutableInteractionSource() }, indication = tvFocusOrNull()) { onSelect(s) },
-                    horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (s == ArrService.RADARR) Icons.Filled.Movie else Icons.Filled.Tv, null, Modifier.size(18.dp), tint = if (on) fgAnim else s.accent())
-                    Spacer(Modifier.width(6.dp))
-                    ButtonLabel(s.displayName, color = fgAnim, style = MaterialTheme.typography.labelLarge)
+                    ButtonLabel(if (s == ArrService.RADARR) "Movies" else "Shows", color = fgAnim, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -193,26 +195,23 @@ fun Modifier.readableWidth(max: androidx.compose.ui.unit.Dp = 840.dp): Modifier 
 fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp, top = 4.dp)) {
-        Surface(shape = CircleShape, color = cs.surfaceContainer, tonalElevation = 0.dp, shadowElevation = 8.dp, modifier = Modifier.readableWidth(560.dp).height(64.dp)) {
-            Row(Modifier.fillMaxSize().padding(6.dp)) {
+        Surface(
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp), color = cs.surfaceContainerHigh.copy(alpha = 0.96f),
+            tonalElevation = 0.dp, shadowElevation = 10.dp, modifier = Modifier.readableWidth(560.dp).height(64.dp),
+        ) {
+            Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
                 items.forEachIndexed { i, item ->
                     val on = i == selected
-                    val weight by androidx.compose.animation.core.animateFloatAsState(if (on) 2.2f else 1f, spring(dampingRatio = 0.85f, stiffness = 500f), label = "navw")
-                    val bg by animateColorAsState(if (on) cs.primaryContainer else Color.Transparent, label = "navbg")
-                    val tint by animateColorAsState(if (on) cs.onPrimaryContainer else cs.onSurfaceVariant, label = "navtint")
-                    Row(
-                        Modifier.weight(weight).fillMaxHeight().clip(CircleShape).background(bg)
+                    val tint by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.75f), label = "navtint")
+                    androidx.compose.foundation.layout.Column(
+                        Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
                             .clickable(remember { MutableInteractionSource() }, indication = tvFocusOrNull()) { onSelect(i) },
-                        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
                     ) {
                         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides tint) {
                             item.icon(on)
-                            androidx.compose.animation.AnimatedVisibility(on) {
-                                Row {
-                                    Spacer(Modifier.width(8.dp))
-                                    ButtonLabel(item.label, color = tint, style = MaterialTheme.typography.labelLarge)
-                                }
-                            }
+                            ButtonLabel(item.label, color = tint, style = MaterialTheme.typography.labelSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
                         }
                     }
                 }
@@ -274,4 +273,15 @@ fun isDesktopMode(context: android.content.Context): Boolean {
         .filterIsInstance<android.app.Activity>().firstOrNull()
     return android.os.Build.VERSION.SDK_INT >= 24 && activity?.isInMultiWindowMode == true &&
         context.packageManager.hasSystemFeature("android.software.freeform_window_management")
+}
+
+/**
+ * On a TV, lets the remote land on a row that has no action of its own (calendar entries, an About
+ * block), so the D-pad can scroll a list all the way down and the usual focus ring shows where it is.
+ * Does nothing on phones and tablets.
+ */
+fun Modifier.tvFocusable(): Modifier = composed {
+    if (!dev.arrhub.tv.LocalIsTv.current) return@composed this
+    val src = remember { MutableInteractionSource() }
+    this.indication(src, androidx.compose.foundation.LocalIndication.current).focusable(interactionSource = src)
 }

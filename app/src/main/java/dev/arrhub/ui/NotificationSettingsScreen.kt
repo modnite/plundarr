@@ -79,6 +79,13 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
             )
             HorizontalDivider()
             NotifyKind.entries.forEach { k ->
+                if (k == NotifyKind.UNREACHABLE) {
+                    HorizontalDivider()
+                    Text(
+                        "Server health", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
+                    )
+                }
                 val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
                 ListItem(
                     headlineContent = { Text(k.title) },

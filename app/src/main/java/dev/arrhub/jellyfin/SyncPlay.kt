@@ -123,7 +123,7 @@ class SyncPlay(private val client: JellyfinClient, private val listener: SyncPla
         val base = client.config.baseUrl.replaceFirst("http", "ws")
         val request = Request.Builder()
             // Header auth plus api_key in the query, which is what Jellyfin's own web client uses for its socket.
-            .url("$base/socket?api_key=${client.config.token}&deviceId=${client.config.deviceId}")
+            .url("$base/socket?api_key=${client.config.token}&deviceId=${JellyfinDevice.id}")
             .header("Authorization", client.authorization)
             .build()
         val ws = ArrHttp.client.newBuilder().pingInterval(30, TimeUnit.SECONDS).build()

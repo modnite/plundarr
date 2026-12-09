@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,7 +113,7 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
         snackbarHost = { SnackbarHost(snackbar) },
         containerColor = MaterialTheme.colorScheme.background,
     ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) { IndexerList(client, version, snackbar) }
+        Box(Modifier.padding(padding).fillMaxSize().readableWidth()) { IndexerList(client, version, snackbar) }
     }
 }
 
@@ -185,7 +186,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                     }
                 }
             }
-            if (list.isEmpty()) item { Text("No indexers yet. Use + to add one.", Modifier.padding(16.dp)) }
+            if (list.isEmpty()) item { Text("No indexers yet. Use + to add one.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
             items(list, key = { it.id }) { ix ->
                 IndexerRow(
                     ix, tests[ix.id], busy = busyIds[ix.id] == true,
@@ -320,7 +321,7 @@ private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded
         return
     }
     Scaffold(topBar = { BackHeader("Add indexer", onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
+        Column(Modifier.padding(padding).fillMaxSize().readableWidth()) {
             PillSearchField(
                 value = filter, onValueChange = { filter = it }, placeholder = "Find an indexer",
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
@@ -328,7 +329,7 @@ private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded
             LoadContent(templates) { all ->
                 val q = filter.trim()
                 val shown = if (q.isEmpty()) all else all.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true }
-                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".")
+                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
                 else LazyColumn {
                     items(shown) { t ->
                         Column(Modifier.fillMaxWidth().clickable { picked = t }.padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -368,7 +369,7 @@ private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBac
 
     Scaffold(topBar = { BackHeader(template.name, onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(
-            Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
+            Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             template.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }

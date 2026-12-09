@@ -82,10 +82,11 @@ fun SetupScreen(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("Connect your servers") },
-                navigationIcon = { if (onBack != null) TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-            )
+            // Same header as the other secondary screens; first-run setup has nowhere to go back to.
+            if (onBack != null) dev.arrhub.ui.BackHeader("Connect your servers", onBack)
+            else dev.arrhub.ui.AppHeader(leading = {
+                Text("Connect your servers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp))
+            })
         },
     ) { padding ->
         Column(
@@ -123,8 +124,10 @@ fun SetupScreen(
                 )
             }
 
-            OutlinedCard(Modifier.fillMaxWidth().clickable { showJellyfin = true }) {
+            // Same card style as the server cards above it.
+            ElevatedCard(Modifier.fillMaxWidth().clickable { showJellyfin = true }) {
                 ListItem(
+                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                     leadingContent = { Icon(Icons.Filled.Dns, null, tint = dev.arrhub.jellyfin.JellyfinAccent) },
                     headlineContent = { Text("Jellyfin (optional)") },
                     supportingContent = {

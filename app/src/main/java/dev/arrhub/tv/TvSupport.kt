@@ -35,6 +35,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.composed
+import androidx.compose.foundation.onFocusedBoundsChanged
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
@@ -56,6 +59,48 @@ import kotlinx.coroutines.launch
 
 /** True on Android TV / Google TV, where the app is driven by a D-pad remote instead of touch. */
 val LocalIsTv = staticCompositionLocalOf { false }
+
+/** How many items are drawing TvFocusIndication's ring right now (0 or 1 in practice). */
+class TvRingCount { val count = androidx.compose.runtime.mutableIntStateOf(0) }
+val LocalTvRingCount = staticCompositionLocalOf { TvRingCount() }
+
+/**
+ * Material buttons, chips and icon buttons show focus only as a faint ripple tint, which is hard to see
+ * from the sofa. Put this on a container: it draws the same white ring around whichever child has
+ * focus, unless that child already draws TvFocusIndication's ring itself.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+fun Modifier.tvFocusRing(): Modifier = composed {
+    if (!LocalIsTv.current) return@composed this
+    val ring = MaterialTheme.colorScheme.onSurface
+    val others = LocalTvRingCount.current
+    var self by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var target by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
+    var moves by remember { mutableStateOf(0) }
+    this.onGloballyPositioned { self = it }
+        .onFocusedBoundsChanged { target = it; moves++ }
+        .drawWithContent {
+            drawContent()
+            moves // re-draw when the focused item moves (scrolling)
+            val s = self ?: return@drawWithContent
+            val t = target ?: return@drawWithContent
+            if (others.count.intValue > 0 || !s.isAttached || !t.isAttached) return@drawWithContent
+            val b = s.localBoundingBoxOf(t, clipBounds = false)
+            if (b.width <= 0f || b.height <= 0f) return@drawWithContent
+            val w = 3.dp.toPx()
+            val gap = 2.dp.toPx()
+            // Drawn just outside the item, so it clears rounded corners of any shape.
+            val left = b.left - gap - w / 2; val top = b.top - gap - w / 2
+            val width = b.width + 2 * gap + w; val height = b.height + 2 * gap + w
+            val round = kotlin.math.abs(b.width - b.height) < 2f || (b.height <= 56.dp.toPx() && b.width <= 420.dp.toPx())
+            val r = if (round) height / 2 else 14.dp.toPx()
+            drawRoundRect(
+                ring, topLeft = androidx.compose.ui.geometry.Offset(left, top),
+                size = androidx.compose.ui.geometry.Size(width, height),
+                cornerRadius = CornerRadius(r, r), style = Stroke(w),
+            )
+        }
+}
 
 fun Context.isTv(): Boolean {
     val ui = getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
@@ -80,7 +125,8 @@ fun TvProviders(content: @Composable () -> Unit) {
     // The focus ring uses the text colour (white on dark themes), not the accent: it then shows up on
     // every surface, including accent-filled buttons, selected pills and colour swatches.
     val ring = MaterialTheme.colorScheme.onSurface
-    val indication = remember(ring) { TvFocusIndication(ring) }
+    val active = remember { TvRingCount() }
+    val indication = remember(ring) { TvFocusIndication(ring, active) }
     val ripple = remember(ring) {
         RippleConfiguration(
             color = ring,
@@ -91,6 +137,7 @@ fun TvProviders(content: @Composable () -> Unit) {
         LocalIsTv provides true,
         LocalIndication provides indication,
         LocalRippleConfiguration provides ripple,
+        LocalTvRingCount provides active,
         content = content,
     )
 }
@@ -99,12 +146,13 @@ fun TvProviders(content: @Composable () -> Unit) {
  * Ring while focused (no fill, so colours like theme swatches stay true), a light fill while pressed.
  * The ring follows the item's shape: circles and short pills get round ends, wide rows 12dp corners.
  */
-data class TvFocusIndication(val color: Color) : IndicationNodeFactory {
-    override fun create(interactionSource: InteractionSource): DelegatableNode = Node(interactionSource, color)
+data class TvFocusIndication(val color: Color, val active: TvRingCount = TvRingCount()) : IndicationNodeFactory {
+    override fun create(interactionSource: InteractionSource): DelegatableNode = Node(interactionSource, color, active)
 
-    private class Node(private val source: InteractionSource, private val color: Color) : Modifier.Node(), DrawModifierNode {
+    private class Node(private val source: InteractionSource, private val color: Color, private val active: TvRingCount) : Modifier.Node(), DrawModifierNode {
         private val focuses = mutableSetOf<FocusInteraction.Focus>()
         private val presses = mutableSetOf<PressInteraction.Press>()
+        private var counted = false
 
         override fun onAttach() {
             coroutineScope.launch {
@@ -116,9 +164,19 @@ data class TvFocusIndication(val color: Color) : IndicationNodeFactory {
                         is PressInteraction.Release -> presses -= i.press
                         is PressInteraction.Cancel -> presses -= i.press
                     }
+                    setCounted(focuses.isNotEmpty())
                     invalidateDraw()
                 }
             }
+        }
+
+        override fun onDetach() = setCounted(false)
+
+        // Tells tvFocusRing() that this item draws its own ring, so it doesn't add a second one.
+        private fun setCounted(on: Boolean) {
+            if (on == counted) return
+            counted = on
+            active.count.intValue += if (on) 1 else -1
         }
 
         override fun ContentDrawScope.draw() {
