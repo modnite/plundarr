@@ -17,9 +17,9 @@
 
 <p align="center">
   <img src="docs/screenshots/home.jpg" width="19%" alt="Home">
-  <img src="docs/screenshots/movies.jpg" width="19%" alt="Movie library">
-  <img src="docs/screenshots/shows.jpg" width="19%" alt="TV library">
-  <img src="docs/screenshots/details.jpg" width="19%" alt="Movie details">
+  <img src="docs/screenshots/library-movies.jpg" width="19%" alt="Movie library">
+  <img src="docs/screenshots/library-shows.jpg" width="19%" alt="TV library">
+  <img src="docs/screenshots/movie-details.jpg" width="19%" alt="Movie details">
   <img src="docs/screenshots/details-file.jpg" width="19%" alt="File details and cast">
 </p>
 
