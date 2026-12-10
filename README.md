@@ -58,7 +58,27 @@ Plundarr only talks to your own servers, plus public lookups for cast details. N
 
 ## Install
 
-Download the APK from [Releases](https://github.com/modnite/plundarr/releases) and open it on your phone or Android TV. One APK covers both, on 32-bit and 64-bit ARM. You may need to allow installs from your browser or file manager first.
+One APK covers phones, tablets and Android TV, on 32-bit and 64-bit ARM. After the first install, Plundarr checks this page for new versions and updates itself, so you only do this once.
+
+### Phone or tablet
+
+Open [is.gd/plundarr](https://is.gd/plundarr) on the phone, or download the APK from [Releases](https://github.com/modnite/plundarr/releases), then open the file. If Android asks, allow your browser to install apps.
+
+### Android TV and Google TV
+
+TVs have no normal browser, so use the free Downloader app by AFTVnews to fetch the file. Nothing else is needed: no computer, no cables.
+
+1. On the TV, open the Play Store, search for **Downloader** and install it.
+2. Let Downloader install apps:
+   - On Google TV (Chromecast with Google TV, TCL, Hisense, Sony and others), go to Settings > System > About, scroll to **Android TV OS build** and press OK on it seven times until it says you're a developer. Then go to Settings > Apps > Security & restrictions > Unknown sources and switch on Downloader.
+   - On older Android TV boxes, go to Settings > Device Preferences > Security & restrictions > Unknown sources and switch on Downloader.
+   - Menu names differ a little between brands. If you can't find the setting, just carry on: Downloader will offer to open it for you when it needs it.
+3. Open Downloader. In the address box, type `is.gd/plundarr` and press Go.
+4. When the download finishes, choose **Install**, then **Open**. Downloader then offers to delete the file it saved. Choose **Delete**, Plundarr no longer needs it.
+
+If Plundarr is already set up on your phone, you don't have to type the servers in again on the TV. Choose **Copy from phone** on the TV's first screen, then on the phone go to Settings > Send to TV and scan the code the TV shows. Both need to be on the same network.
+
+`is.gd/plundarr` always points at the newest release. The full address, if you'd rather type that, is `https://github.com/modnite/plundarr/releases/latest/download/plundarr.apk`.
 
 ## Build
 Requires JDK 17 and the Android SDK (API 35).
