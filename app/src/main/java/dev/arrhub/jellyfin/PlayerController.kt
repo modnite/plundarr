@@ -125,6 +125,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private var userId: String? = null
     private var subtitleTrack: SubtitleTrack? = null
     private var triedTranscode = false
+    /** Send HEVC to the cast device as-is; turned off for the session if the receiver can't play it. */
+    private var castHevc = true
     private var started = false
     private var progressJob: Job? = null
     private val castContext = castContextOrNull(activity)
@@ -296,7 +298,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val c = client ?: throw JellyfinException("Jellyfin isn't set up.")
         val uid = userId ?: throw JellyfinException("No Jellyfin user chosen.")
         val profile = withContext(Dispatchers.Default) {
-            if (casting) DeviceProfile.buildCast(c.config.maxBitrate) else DeviceProfile.build(c.config.maxBitrate)
+            if (casting) DeviceProfile.buildCast(c.config.maxBitrate, castHevc) else DeviceProfile.build(c.config.maxBitrate)
         }
         val p = c.playbackInfo(uid, itemId, profile, forceTranscode, audio, subtitle, withToken = casting)
         val onlySubtitles = p.transcodeReasons.isNotEmpty() && p.transcodeReasons.all { it.startsWith("Subtitle", ignoreCase = true) }
@@ -391,7 +393,12 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             val target = item ?: return
             // The phone couldn't play the original file: ask Jellyfin to convert it, from the same spot.
             Log.w(TAG, "playback error ${error.errorCodeName} via ${playback?.playMethod}", error)
-            if (!triedTranscode && !casting && playback?.playMethod != "Transcode") {
+            if (casting && castHevc) {
+                // An older Chromecast without HEVC: have Jellyfin convert to H.264 instead, from the same spot.
+                castHevc = false
+                val at = ticks()
+                scope.launch { safely { load(target, at, audio = playback?.audioIndex, subtitle = subtitleIndex) } }
+            } else if (!triedTranscode && !casting && playback?.playMethod != "Transcode") {
                 triedTranscode = true
                 val at = ticks()
                 scope.launch { safely { load(target, at, forceTranscode = true, audio = playback?.audioIndex, subtitle = subtitleIndex) } }
