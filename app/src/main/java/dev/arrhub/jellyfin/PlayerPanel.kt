@@ -168,7 +168,7 @@ private fun SubtitlesPanel(c: PlayerController, first: FocusRequester) {
 
     // The TV draws cast subtitles itself, so delay, size and style only apply on this device.
     if (c.casting) { Spacer(Modifier.height(4.dp)); return }
-    Header("Delay", action = if (c.subtitleDelayMs != 0L) "Reset" else null) { c.subtitleDelayMs = 0 }
+    Header("Delay", action = if (c.subtitleDelayMs != 0L) "Reset" else null) { c.setSubtitleDelay(0) }
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         SmallButton("−1 s") { c.nudgeSubtitleDelay(-1_000) }
         SmallButton("−0.1") { c.nudgeSubtitleDelay(-100) }

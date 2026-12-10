@@ -141,6 +141,11 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     /** Items already searched automatically, so a failed search isn't repeated on every reload. */
     private val autoSearched = HashSet<String>()
     private var onlineJob: Job? = null
+    /**
+     * Remembered per video: the subtitle delay set for each track, which Open Subtitles file each download
+     * came from, and downloads the viewer deleted as out of sync (never downloaded again by themselves).
+     */
+    private val subMemory = activity.getSharedPreferences("subtitle_memory", android.content.Context.MODE_PRIVATE)
     /** Audio language to start in (Settings > Jellyfin; follows the last track picked). Null = the file's default. */
     private var audioLang: SubLanguage? = SubtitleLanguages.all.first()
     /** Direct play: the Jellyfin audio index to switch to once the player has read the file's tracks. */
@@ -533,11 +538,18 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         }
     }
 
+    private fun delayKey(stream: JfMediaStream): String? =
+        item?.id?.let { "delay:$it:" + (stream.path?.substringAfterLast('/')?.substringAfterLast('\\') ?: "#${stream.index}") }
+
+    private fun currentStream(): JfMediaStream? = playback?.subtitleStreams?.firstOrNull { it.index == subtitleIndex }
+
     private suspend fun loadSubtitleTrack() {
         subtitleTrack = null; cues = emptyList()
         val p = playback ?: return
         val c = client ?: return
         val stream = p.subtitleStreams.firstOrNull { it.index == subtitleIndex } ?: return
+        // A delay set earlier for this video's track comes back, so an out-of-sync file only needs fixing once.
+        subtitleDelayMs = delayKey(stream)?.let { subMemory.getLong(it, 0L) } ?: 0L
         if (!stream.isText || casting) return
         subtitleTrack = try {
             SubtitleTrack.load(c.subtitleUrl(p, stream.index), c.authorization)
@@ -568,7 +580,15 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val target = item ?: return
         scope.launch {
             try {
+                val gone = playback?.subtitleStreams?.firstOrNull { it.index == index }
                 c.deleteSubtitle(target.id, index)
+                gone?.path?.let { path ->
+                    // A download the viewer threw away is never picked again automatically.
+                    subMemory.getString("dl:${target.id}:$path", null)?.let { remoteId ->
+                        val blocked = subMemory.getStringSet("blocked:${target.id}", emptySet()).orEmpty() + remoteId
+                        subMemory.edit().putStringSet("blocked:${target.id}", blocked).remove("dl:${target.id}:$path").apply()
+                    }
+                }
                 val p = playback ?: return@launch
                 val now = runCatching { c.subtitleStreams(uid, target.id, p.mediaSourceId) }.getOrNull()
                     ?: p.subtitleStreams.filter { it.index != index }
@@ -610,7 +630,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         online = OnlineSubs.Searching
         try {
             // Always search: the plugin list is only used to explain an empty result, never to skip the search.
-            val results = c.searchRemoteSubtitles(target.id, subLanguage.code, playback?.fileName)
+            val blocked = subMemory.getStringSet("blocked:${target.id}", emptySet()).orEmpty()
+            val results = c.searchRemoteSubtitles(target.id, subLanguage.code, playback?.fileName).filter { !auto || it.id !in blocked }
             if (item?.id != target.id) return
             when {
                 results.isEmpty() -> online = if (c.subtitleProviders()?.isEmpty() == true) OnlineSubs.NoProvider else OnlineSubs.NoneFound
@@ -640,7 +661,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val c = client ?: return
         val target = item ?: return
         try {
-            val results = c.searchRemoteSubtitles(target.id, lang.code, playback?.fileName)
+            val blocked = subMemory.getStringSet("blocked:${target.id}", emptySet()).orEmpty()
+            val results = c.searchRemoteSubtitles(target.id, lang.code, playback?.fileName).filter { it.id !in blocked }
             if (item?.id != target.id) return
             val pick = results.firstOrNull { it.goodMatch && (it.forced || "forced" in it.name.lowercase() || "foreign" in it.name.lowercase()) }
                 ?: return
@@ -677,6 +699,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 }
                 if (fresh.isNotEmpty()) {
                     val pick = fresh.firstOrNull { forced || subLanguage.matches(it.language) } ?: fresh.first()
+                    pick.path?.let { subMemory.edit().putString("dl:${target.id}:$it", r.id).apply() }
                     playback = p.copy(subtitleStreams = now)
                     online = OnlineSubs.Idle
                     if (forced) {
@@ -702,7 +725,13 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         }
     }
 
-    fun nudgeSubtitleDelay(deltaMs: Long) { subtitleDelayMs = (subtitleDelayMs + deltaMs).coerceIn(-60_000, 60_000) }
+    fun nudgeSubtitleDelay(deltaMs: Long) = setSubtitleDelay(subtitleDelayMs + deltaMs)
+
+    fun setSubtitleDelay(ms: Long) {
+        subtitleDelayMs = ms.coerceIn(-60_000, 60_000)
+        val key = currentStream()?.let { delayKey(it) } ?: return
+        subMemory.edit().apply { if (subtitleDelayMs == 0L) remove(key) else putLong(key, subtitleDelayMs) }.apply()
+    }
 
     // ---- Audio ----
 
