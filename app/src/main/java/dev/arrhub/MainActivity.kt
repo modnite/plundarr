@@ -1,5 +1,6 @@
 package dev.arrhub
 
+import dev.arrhub.tv.isTv
 import android.app.SearchManager
 import android.content.Intent
 import android.graphics.Color
@@ -26,6 +27,9 @@ class MainActivity : ComponentActivity() {
         dev.arrhub.notify.Notifier.schedule(this)
         handleSearchIntent(intent)
         enableEdgeToEdge()
+        // On a TV the Compose page paints its own background edge to edge, so the window's background
+        // would only be painted over: one full-screen fill less per frame for a slow TV's GPU.
+        if (isTv()) window.setBackgroundDrawable(null)
         setContent {
             ArrTheme {
                 // Status/navigation bar icons follow the app's own light/dark choice, not just the system's.

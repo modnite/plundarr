@@ -36,8 +36,24 @@ data class JellyfinConfig(
     /** Double-tap and skip-button amounts in seconds, 5 to 30. */
     val skipBackSec: Int = 10,
     val skipForwardSec: Int = 30,
+    /** Turn on subtitles in [subtitleLanguage] when a video has them. */
+    val autoSubtitles: Boolean = true,
+    /** ISO 639-2 code, as Jellyfin labels subtitle streams (eng, spa, fre...). */
+    val subtitleLanguage: String = "eng",
+    /** When a video has none in [subtitleLanguage], fetch them through Jellyfin's subtitle downloader plugin. */
+    val downloadSubtitles: Boolean = true,
+    /** ISO 639-2 code of the audio track to start with; blank = the file's own default track. */
+    val audioLanguage: String = "eng",
 ) {
     val isReady: Boolean get() = token.isNotBlank()
+
+    /** Keeps this device's playback choices when the sign-in is replaced (new token, user or address). */
+    fun withPlaybackPrefsFrom(old: JellyfinConfig?): JellyfinConfig = if (old == null) copy(playbackEnabled = true) else copy(
+        playbackEnabled = old.playbackEnabled, maxBitrate = old.maxBitrate,
+        skipBackSec = old.skipBackSec, skipForwardSec = old.skipForwardSec,
+        autoSubtitles = old.autoSubtitles, subtitleLanguage = old.subtitleLanguage, downloadSubtitles = old.downloadSubtitles,
+        audioLanguage = old.audioLanguage,
+    )
 
     /** e.g. https://jf.example.com:8920/jellyfin (no trailing slash). */
     val baseUrl: String

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
@@ -95,7 +96,7 @@ private enum class QueueFilter(val label: String) {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QueueScreen(client: ArrClient) {
+fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()) {
     var entries by remember(client) { mutableStateOf<List<QueueEntry>?>(null) }
     var error by remember(client) { mutableStateOf<String?>(null) }
     var updatedAt by remember(client) { mutableLongStateOf(0L) }
@@ -256,6 +257,7 @@ fun QueueScreen(client: ArrClient) {
                     PillChip(f.label, filter == f, { filter = f })
                 }
             }
+            elsewhere.forEach { ElsewhereBanner(it) }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshNow, modifier = Modifier.fillMaxSize()) {
                 when {
                     list == null && error != null -> ErrorBox(error!!) { pollNow++ }
@@ -383,6 +385,28 @@ private fun UpdatedLabel(updatedAt: Long, error: String?) {
         text, style = MaterialTheme.typography.bodySmall,
         color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
     )
+}
+
+/** Items needing attention on the server that isn't selected, which the tab badge also counts. */
+data class QueueElsewhere(val label: String, val summary: QueueSummary, val onShow: () -> Unit)
+
+@Composable
+private fun ElsewhereBanner(e: QueueElsewhere) {
+    val tint = if (e.summary.serious) MaterialTheme.colorScheme.error else Color(0xFFE69500)
+    Card(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+    ) {
+        Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = tint)
+            Text(
+                "${e.label}: ${e.summary.reason.ifBlank { "${e.summary.attention} need attention" }}",
+                style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            )
+            TextButton(onClick = e.onShow, contentPadding = TextButtonPadding) { ButtonLabel("View") }
+        }
+    }
 }
 
 @Composable

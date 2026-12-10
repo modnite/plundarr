@@ -67,6 +67,7 @@ import dev.arrhub.jellyfin.JfItem
 import dev.arrhub.jellyfin.clock
 import dev.arrhub.jellyfin.episodes
 import dev.arrhub.jellyfin.nextUpFor
+import dev.arrhub.jellyfin.TICKS_PER_MS
 import dev.arrhub.jellyfin.playJellyfin
 import dev.arrhub.jellyfin.seasons
 import dev.arrhub.ui.AddOptionsDialog
@@ -227,7 +228,15 @@ private fun MoviePlay(jf: JfItem, first: FocusRequester) {
         icon = Icons.Filled.PlayArrow, primary = true,
     )
     if (jf.canResume) TvButton("Restart", { playJellyfin(ctx, jf, resume = false) }, icon = Icons.Filled.Replay)
-    jf.progress?.let { dev.arrhub.ui.ThinProgress(it, MaterialTheme.colorScheme.onSurface, Modifier.width(160.dp), height = 4.dp) }
+    // Time left reads better from the sofa than a loose progress line between the buttons.
+    if (jf.canResume) jf.runTimeTicks?.let { run ->
+        val leftMin = ((run - jf.positionTicks).coerceAtLeast(0) / TICKS_PER_MS / 60_000).toInt()
+        Text(
+            if (leftMin >= 60) "${leftMin / 60} h ${leftMin % 60} min left" else "$leftMin min left",
+            style = MaterialTheme.typography.bodyMedium, color = softText(), maxLines = 1, softWrap = false,
+            modifier = Modifier.padding(horizontal = 4.dp),
+        )
+    }
 }
 
 @Composable
@@ -315,7 +324,7 @@ private fun SeasonTabs(names: List<String>, selected: Int, tabs: FocusRequester,
                     names[i], maxLines = 1, softWrap = false,
                     color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.13f))
+                    modifier = Modifier.background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.secondaryContainer)
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                 )
             }

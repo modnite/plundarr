@@ -30,8 +30,18 @@ import dev.arrhub.api.QueuePhase
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
-/** What the Queue tab's badge shows. [serious] = failed or import blocked (red), otherwise amber. */
-data class QueueSummary(val downloading: Int = 0, val attention: Int = 0, val serious: Boolean = false)
+/**
+ * What the Queue tab's badge shows. [serious] = failed or import blocked (red), otherwise amber.
+ * [reason] says what needs attention, e.g. "2 import blocked", so the Queue screen can explain a badge
+ * raised by the server that isn't selected.
+ */
+data class QueueSummary(val downloading: Int = 0, val attention: Int = 0, val serious: Boolean = false, val reason: String = "")
+
+/** "2 import blocked · 1 failed", most common first. */
+internal fun attentionReason(phases: List<QueuePhase>): String =
+    phases.filter { it.needsAttention }.groupingBy { it }.eachCount().entries
+        .sortedByDescending { it.value }
+        .joinToString(" · ") { (p, n) -> "$n ${p.label.lowercase()}" }
 
 private val SERIOUS = setOf(QueuePhase.FAILED, QueuePhase.FAILED_PENDING, QueuePhase.IMPORT_BLOCKED)
 
@@ -49,6 +59,7 @@ fun rememberQueueSummary(client: ArrClient): QueueSummary {
                         downloading = q.count { it.phase == QueuePhase.DOWNLOADING },
                         attention = q.count { it.phase.needsAttention },
                         serious = q.any { it.phase in SERIOUS },
+                        reason = attentionReason(q.map { it.phase }),
                     )
                 } catch (e: CancellationException) {
                     throw e

@@ -1,0 +1,24 @@
+# Startup/browsing profile: tells Android to compile these ahead of time instead of interpreting them.
+# On a Chromecast with Google TV the uncompiled app missed most frames while moving between poster rows
+# (measured 2026-12-10: janky frames 35% -> 12%, median frame 35 ms -> 24 ms once compiled).
+# profileinstaller hands this to the system on sideloaded installs; the TV compiles it while idle.
+# Material icons are left out on purpose (tens of thousands of tiny methods, rarely hot).
+
+HSPLdev/arrhub/**;->**(**)**
+Ldev/arrhub/**;
+
+HSPLandroidx/compose/runtime/**;->**(**)**
+HSPLandroidx/compose/ui/**;->**(**)**
+HSPLandroidx/compose/foundation/**;->**(**)**
+HSPLandroidx/compose/animation/**;->**(**)**
+HSPLandroidx/compose/material3/**;->**(**)**
+HSPLandroidx/compose/material/ripple/**;->**(**)**
+Landroidx/compose/runtime/**;
+Landroidx/compose/ui/**;
+Landroidx/compose/foundation/**;
+
+HSPLcoil3/**;->**(**)**
+Lcoil3/**;
+HSPLkotlinx/coroutines/**;->**(**)**
+HSPLokhttp3/**;->**(**)**
+HSPLokio/**;->**(**)**

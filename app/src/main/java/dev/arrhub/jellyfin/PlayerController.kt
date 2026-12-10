@@ -64,6 +64,20 @@ data class SyncUi(
     val people: List<String> = emptyList(),
 )
 
+/** Where the "find subtitles online" search stands, for the subtitles menu. */
+sealed interface OnlineSubs {
+    data object Idle : OnlineSubs
+    data object Searching : OnlineSubs
+    data class Results(val list: List<RemoteSubtitle>) : OnlineSubs
+    data class Downloading(val id: String) : OnlineSubs
+    data object NoneFound : OnlineSubs
+    /** The server has no subtitle downloader plugin, so nothing can ever be found. */
+    data object NoProvider : OnlineSubs
+    /** The Jellyfin user lacks the "Allow subtitle management" permission. */
+    data object NotAllowed : OnlineSubs
+    data class Failed(val message: String) : OnlineSubs
+}
+
 /** One choice in the audio menu. [jfIndex] for Jellyfin streams, [exoGroup] when switched inside the player. */
 data class AudioOption(val label: String, val selected: Boolean, val jfIndex: Int?, val exoGroup: Int?)
 
@@ -91,6 +105,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var subtitleDelayMs by mutableLongStateOf(0L)
     var subtitleScale by mutableFloatStateOf(1f)
     var subtitleStyle by mutableStateOf(SubStyle.WHITE)
+    /** Language for automatic and downloaded subtitles (Settings > Jellyfin; follows the last track picked). */
+    var subLanguage by mutableStateOf(SubtitleLanguages.all.first()); private set
+    var online by mutableStateOf<OnlineSubs>(OnlineSubs.Idle); private set
     var speed by mutableFloatStateOf(1f); private set
     /** Skip amounts from Settings > Jellyfin (5 to 30 s), used by double-tap, skip buttons and the remote. */
     var skipBackMs by mutableLongStateOf(10_000L); private set
@@ -117,6 +134,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private var queueOnJoin = false
     private var subtitleJob: Job? = null
     private var loadStartedAt = 0L
+    private var autoSubs = true
+    private var autoDownload = true
+    /** The viewer turned subtitles off in this session: later episodes stay off too. */
+    private var subsOff = false
+    /** Items already searched automatically, so a failed search isn't repeated on every reload. */
+    private val autoSearched = HashSet<String>()
+    private var onlineJob: Job? = null
+    /** Audio language to start in (Settings > Jellyfin; follows the last track picked). Null = the file's default. */
+    private var audioLang: SubLanguage? = SubtitleLanguages.all.first()
+    /** Direct play: the Jellyfin audio index to switch to once the player has read the file's tracks. */
+    private var pendingAudio: Int? = null
 
     val activePlayer: Player? get() = if (casting) castPlayer else exo
 
@@ -132,12 +160,16 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 client = c; userId = uid
                 skipBackMs = config.skipBackSec.coerceIn(5, 30) * 1000L
                 skipForwardMs = config.skipForwardSec.coerceIn(5, 30) * 1000L
+                autoSubs = config.autoSubtitles
+                autoDownload = config.downloadSubtitles
+                subLanguage = SubtitleLanguages.byCode(config.subtitleLanguage)
+                audioLang = config.audioLanguage.takeIf { it.isNotBlank() }?.let { SubtitleLanguages.byCode(it) }
                 if (exo == null) exo = createExo(c)
                 if (config.auth != JellyfinAuth.USER) {
                     sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Jellyfin.")
                 }
                 if (castPlayer == null) castContext?.let { ctx ->
-                    castPlayer = CastPlayer(ctx).apply {
+                    castPlayer = CastPlayer(ctx, CastSubtitleConverter()).apply {
                         addListener(listener)
                         setSessionAvailabilityListener(castListener)
                     }
@@ -171,11 +203,42 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val c = client ?: return
         stopReport()
         loading = true; error = null
+        if (target.id != item?.id) { onlineJob?.cancel(); online = OnlineSubs.Idle }
         item = target
-        val p = prefetched ?: fetchPlan(target.id, forceTranscode, audio, subtitle)
+        var p = prefetched ?: fetchPlan(target.id, forceTranscode, audio, subtitle)
+        // Audio in the chosen language: on a fresh start only (a reload for subtitles or casting keeps the track).
+        pendingAudio = null
+        if (audio == null) preferredAudio(p)?.takeIf { it != p.audioIndex }?.let { want ->
+            if (casting || p.playMethod == "Transcode") {
+                // Jellyfin builds the stream with one audio track, so ask again for the right one.
+                p = fetchPlan(target.id, forceTranscode, want, subtitle)
+            } else {
+                pendingAudio = want
+                p = p.copy(audioIndex = want)
+            }
+        }
+        // Automatic subtitles: only on a fresh start (a reload for audio or casting keeps the current choice).
+        var searchOnline = false
+        if (subtitle == null && !casting) {
+            autoPick(p)?.let { idx ->
+                val picture = p.subtitleStreams.firstOrNull { it.index == idx }?.isText == false
+                p = if (picture && idx != p.subtitleIndex) {
+                    // Picture subtitles are burned in, so Jellyfin has to build the stream with them.
+                    pendingAudio = null
+                    fetchPlan(target.id, forceTranscode, p.audioIndex, idx)
+                } else p.copy(subtitleIndex = idx)
+            }
+            if ((p.subtitleIndex ?: -1) >= 0 && toast?.startsWith("Picture subtitles are off") == true) toast = null
+            searchOnline = autoSubs && autoDownload && !subsOff && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
+        }
         playback = p
         hasNext = target.isEpisode && target.seriesId != null
         subtitleIndex = p.subtitleIndex ?: -1
+        if (searchOnline) {
+            autoSearched += target.id
+            onlineJob?.cancel()
+            onlineJob = scope.launch { findOnline(auto = true) }
+        }
         // Subtitles load alongside the video instead of before it: Jellyfin may need several seconds
         // to pull a subtitle out of a large MKV, and the video shouldn't wait for that.
         subtitleJob?.cancel()
@@ -184,8 +247,20 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         loadStartedAt = System.currentTimeMillis()
         Log.i(TAG, "playing via ${p.playMethod}" + (if (p.transcodeReasons.isNotEmpty()) " because ${p.transcodeReasons}" else ""))
 
+        // Casting: text subtitles go to the TV as their own track (see CastSubtitleConverter), not burned in.
+        val castSub = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.takeIf { casting && it.isText }
         val media = MediaItem.Builder()
             .setUri(p.url)
+            .apply {
+                if (castSub != null) setSubtitleConfigurations(listOf(
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(c.subtitleUrl(p, castSub.index, withToken = true)))
+                        .setMimeType(MimeTypes.TEXT_VTT)
+                        .setLanguage(castSub.language)
+                        .setLabel(castSub.title)
+                        .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                        .build()
+                ))
+            }
             .setMediaId(target.id)
             .setMimeType(if (p.isHls) MimeTypes.APPLICATION_M3U8 else if (casting) MimeTypes.VIDEO_MP4 else null)
             .setMediaMetadata(
@@ -198,6 +273,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val player = activePlayer ?: return
         player.setMediaItem(media, startTicks / TICKS_PER_MS)
         player.prepare()
+        if (castSub != null) scope.launch { delay(2_500); applyCastSubtitleStyle(castContext) }
         player.playWhenReady = playWhenReady && !(sync.inGroup && syncWaitingReady)
         player.setPlaybackSpeed(speed)
     }
@@ -300,7 +376,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             if (started) { val pos = ticks(); report { c, pb -> c.reportProgress(pb, pos, !playing) } }
         }
 
-        override fun onTracksChanged(tracks: Tracks) = refreshAudioOptions()
+        override fun onTracksChanged(tracks: Tracks) { applyPendingAudio(); refreshAudioOptions() }
 
         override fun onPlayerError(error: PlaybackException) {
             val target = item ?: return
@@ -370,11 +446,31 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     // ---- Subtitles ----
 
+    /**
+     * The subtitle to turn on by itself: a text track in the chosen language (full ones before forced or SDH).
+     * Null keeps Jellyfin's choice. Picture subtitles Jellyfin is already burning in are left alone.
+     */
+    private fun autoPick(p: JfPlayback): Int? {
+        val current = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }
+        if (current != null && !current.isText) return null
+        if (subsOff) return -1
+        if (!autoSubs) return null
+        if (current != null && subLanguage.matches(current.language) && !current.isForced) return null
+        val order = compareBy<JfMediaStream> { it.isForced }.thenBy { it.isHearingImpaired }.thenByDescending { it.isDefault }.thenBy { it.isExternal }.thenByDescending { it.index }
+        val inLanguage = p.subtitleStreams.filter { subLanguage.matches(it.language) }
+        // Text first (instant, no re-encode). Blu-ray rips often only carry picture (PGS) subtitles:
+        // then use the full (not forced) picture track, which Jellyfin burns in.
+        return inLanguage.filter { it.isText }.sortedWith(order).firstOrNull()?.index
+            ?: inLanguage.filter { !it.isText && !it.isForced }.sortedWith(order).firstOrNull()?.index
+    }
+
     /** -1 turns subtitles off. Text subtitles switch instantly; image ones are burned in by Jellyfin. */
     fun selectSubtitle(index: Int) {
         val p = playback ?: return
         val target = item ?: return
         val stream = p.subtitleStreams.firstOrNull { it.index == index }
+        subsOff = index < 0
+        stream?.language?.let { tag -> SubtitleLanguages.all.firstOrNull { it.matches(tag) }?.let { subLanguage = it } }
         val burnedIn = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.let { !it.isText } == true
         val needsReload = casting || burnedIn || (stream != null && !stream.isText)
         subtitleIndex = index
@@ -416,9 +512,158 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         }
     }
 
+    /** Removes the chosen downloaded subtitle file from the server (a wrong or out-of-sync download). */
+    fun deleteSubtitle(index: Int) {
+        val c = client ?: return
+        val uid = userId ?: return
+        val target = item ?: return
+        scope.launch {
+            try {
+                c.deleteSubtitle(target.id, index)
+                val p = playback ?: return@launch
+                val now = runCatching { c.subtitleStreams(uid, target.id, p.mediaSourceId) }.getOrNull()
+                    ?: p.subtitleStreams.filter { it.index != index }
+                playback = p.copy(subtitleStreams = now.filter { it.index != index })
+                if (subtitleIndex == index) {
+                    // Turn on the next best track in the same language, if there is one.
+                    val next = playback?.let { autoPickAfterDelete(it) } ?: -1
+                    selectSubtitle(next)
+                    subsOff = false
+                }
+                toast = "Subtitle file removed from the server"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                toast = if ((e as? JellyfinException)?.code == 403) "Only a Jellyfin admin can remove subtitle files." else "Couldn't remove it: ${e.message}"
+            }
+        }
+    }
+
+    private fun autoPickAfterDelete(p: JfPlayback): Int? =
+        p.subtitleStreams.filter { it.isText && subLanguage.matches(it.language) }
+            .sortedWith(compareBy<JfMediaStream> { it.isForced }.thenBy { it.isHearingImpaired }.thenByDescending { it.index })
+            .firstOrNull()?.index
+
+    /** Searches the server's subtitle providers in [subLanguage] (the menu's "Find online"). */
+    fun searchOnline() {
+        onlineJob?.cancel()
+        onlineJob = scope.launch { findOnline(auto = false) }
+    }
+
+    fun downloadOnline(r: RemoteSubtitle) {
+        onlineJob?.cancel()
+        onlineJob = scope.launch { download(r, auto = false) }
+    }
+
+    private suspend fun findOnline(auto: Boolean) {
+        val c = client ?: return
+        val target = item ?: return
+        online = OnlineSubs.Searching
+        try {
+            // Always search: the plugin list is only used to explain an empty result, never to skip the search.
+            val results = c.searchRemoteSubtitles(target.id, subLanguage.code, playback?.fileName)
+            if (item?.id != target.id) return
+            when {
+                results.isEmpty() -> online = if (c.subtitleProviders()?.isEmpty() == true) OnlineSubs.NoProvider else OnlineSubs.NoneFound
+                // Automatic downloads only take a file Open Subtitles matched to this exact video (by hash):
+                // a subtitle made for another cut or frame rate drifts out of sync. Others wait in the menu.
+                auto -> results.firstOrNull { it.goodMatch && !it.forced && !it.hearingImpaired }?.let { download(it, auto = true) }
+                    ?: run { online = OnlineSubs.Results(results) }
+                else -> online = OnlineSubs.Results(results)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "subtitle search failed: ${e.message}")
+            online = if ((e as? JellyfinException)?.code == 403) OnlineSubs.NotAllowed
+            else OnlineSubs.Failed(e.message ?: "Couldn't search for subtitles.")
+        }
+    }
+
+    private suspend fun download(r: RemoteSubtitle, auto: Boolean) {
+        val c = client ?: return
+        val uid = userId ?: return
+        val target = item ?: return
+        // Jellyfin renumbers external files when one is added, so tell the new one apart by its file path.
+        val mediaSourceId = playback?.mediaSourceId ?: return
+        // Same endpoint as the check below, so both lists carry paths the same way.
+        val beforeStreams = runCatching { c.subtitleStreams(uid, target.id, mediaSourceId) }.getOrNull() ?: playback?.subtitleStreams.orEmpty()
+        val beforePaths = beforeStreams.mapNotNull { it.path }.toSet()
+        val beforeIndexes = beforeStreams.map { it.index }.toSet()
+        online = OnlineSubs.Downloading(r.id)
+        try {
+            c.downloadRemoteSubtitle(target.id, r.id)
+            // Jellyfin saves the file next to the video, then rescans the item; wait for the new track to show up.
+            repeat(20) {
+                delay(1_500)
+                val p = playback ?: return
+                if (item?.id != target.id) return
+                val now = c.subtitleStreams(uid, target.id, p.mediaSourceId)
+                val fresh = now.filter { s ->
+                    s.isText && if (s.path != null) s.path !in beforePaths
+                    else s.index !in beforeIndexes && now.size > beforeStreams.size
+                }
+                if (fresh.isNotEmpty()) {
+                    val pick = fresh.firstOrNull { subLanguage.matches(it.language) } ?: fresh.first()
+                    playback = p.copy(subtitleStreams = now)
+                    online = OnlineSubs.Idle
+                    selectSubtitle(pick.index)
+                    toast = "${subLanguage.name} subtitles downloaded" + (if (auto) " and turned on" else "")
+                    return
+                }
+            }
+            online = OnlineSubs.Failed("Saved on the server, but Jellyfin hasn't listed them yet. Try again in a minute.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "subtitle download failed: ${e.message}")
+            online = if ((e as? JellyfinException)?.code == 403) OnlineSubs.NotAllowed
+            else OnlineSubs.Failed(e.message ?: "Couldn't download those subtitles.")
+        }
+    }
+
     fun nudgeSubtitleDelay(deltaMs: Long) { subtitleDelayMs = (subtitleDelayMs + deltaMs).coerceIn(-60_000, 60_000) }
 
     // ---- Audio ----
+
+    /** The audio track in [audioLang]: the file's default if it's in that language, else the first, skipping commentary. */
+    private fun preferredAudio(p: JfPlayback): Int? {
+        val lang = audioLang ?: return null
+        val current = p.audioStreams.firstOrNull { it.index == p.audioIndex }
+        if (current != null && lang.matches(current.language) && !isCommentary(current)) return null
+        return p.audioStreams.filter { lang.matches(it.language) && !isCommentary(it) }
+            .sortedWith(compareByDescending<JfMediaStream> { it.isDefault }.thenBy { it.index })
+            .firstOrNull()?.index
+    }
+
+    private fun isCommentary(s: JfMediaStream) =
+        (s.name ?: s.title).contains("commentary", ignoreCase = true) || s.title.contains("commentary", ignoreCase = true)
+
+    private fun applyPendingAudio() {
+        val want = pendingAudio ?: return
+        val p = playback ?: return
+        val player = exo ?: return
+        val groups = player.currentTracks.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
+        if (groups.isEmpty()) return
+        pendingAudio = null
+        val i = p.audioStreams.indexOfFirst { it.index == want }
+        // Only when the player sees the same tracks Jellyfin lists; otherwise keep the file's default.
+        if (groups.size != p.audioStreams.size || i < 0) {
+            // Can't tell the tracks apart: keep what the player chose, which is the file's default.
+            playback = p.copy(audioIndex = (p.audioStreams.firstOrNull { it.isDefault } ?: p.audioStreams.firstOrNull())?.index)
+            refreshAudioOptions()
+            return
+        }
+        if (!groups[i].isSupported) {
+            // This phone can't decode that track (TrueHD, DTS and so on): let Jellyfin convert it instead.
+            val target = item ?: return
+            val at = ticks()
+            scope.launch { safely { load(target, at, forceTranscode = true, audio = want, subtitle = subtitleIndex, playWhenReady = player.playWhenReady) } }
+            return
+        }
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setOverrideForType(TrackSelectionOverride(groups[i].mediaTrackGroup, 0)).build()
+    }
 
     private fun refreshAudioOptions() {
         val p = playback ?: return
@@ -439,6 +684,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     fun selectAudio(option: AudioOption) {
         val p = playback ?: return
+        p.audioStreams.firstOrNull { it.index == option.jfIndex }?.language?.let { tag ->
+            SubtitleLanguages.all.firstOrNull { it.matches(tag) }?.let { audioLang = it }
+        }
         val target = item ?: return
         val player = exo
         val groupIndex = option.exoGroup

@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,7 +42,6 @@ import dev.arrhub.jellyfin.JellyfinRemoteScreen
 import dev.arrhub.jellyfin.JellyfinSetupScreen
 
 enum class Tab(val title: String, val icon: ImageVector) {
-    HOME("Home", Icons.Filled.Home),
     LIBRARY("Library", Icons.Filled.VideoLibrary),
     QUEUE("Queue", Icons.Filled.Download),
     CALENDAR("Calendar", Icons.Filled.CalendarMonth),
@@ -55,7 +55,7 @@ private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFI
 fun AppRoot(store: CredentialStore) {
     val configs by store.configs.collectAsState(initial = null)
     var overlay by rememberSaveable { mutableStateOf(Overlay.NONE) }
-    var tab by rememberSaveable { mutableStateOf(Tab.HOME) }
+    var tab by rememberSaveable { mutableStateOf(Tab.LIBRARY) }
     val openSettings by PendingSettings.open.collectAsState()
     androidx.compose.runtime.LaunchedEffect(openSettings) { if (openSettings) { PendingSettings.open.value = false; overlay = Overlay.NONE; tab = Tab.SETTINGS } }
     // Optional Jellyfin remote: null (or no token) means the feature is off and hidden.
@@ -113,14 +113,14 @@ fun AppRoot(store: CredentialStore) {
                     SettingsScreen(
                         store = store,
                         configs = current,
-                        onBack = { tab = Tab.HOME },
+                        onBack = { tab = Tab.LIBRARY },
                         onEditServers = { overlay = Overlay.EDIT_SERVERS },
                         onBackup = { overlay = Overlay.BACKUP },
                         onNotifications = { overlay = Overlay.NOTIFICATIONS },
                         onProwlarr = { overlay = Overlay.PROWLARR },
                         jellyfin = jellyfin,
                         onJellyfin = { jellyfinSetupReturn = Overlay.NONE; overlay = Overlay.JELLYFIN_SETUP },
-                        onLoggedOut = { overlay = Overlay.NONE; tab = Tab.HOME },
+                        onLoggedOut = { overlay = Overlay.NONE; tab = Tab.LIBRARY },
                         showBack = false,
                     )
                 },
@@ -179,16 +179,19 @@ private fun Home(
 
     if (searching) {
         BackHandler { searching = false }
-        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-            BackHeader(if (selected == ArrService.RADARR) "Add movies" else "Add shows", { searching = false })
-            Box(Modifier.weight(1f).readableWidth(960.dp)) {
-                tabStates.SaveableStateProvider("search" + selected.name) { SearchScreen(client) }
+        // Its own Surface: without it the page sat on the window's grey and the title took the default black.
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+                BackHeader(if (selected == ArrService.RADARR) "Add movies" else "Add shows", { searching = false })
+                Box(Modifier.weight(1f).readableWidth(960.dp)) {
+                    tabStates.SaveableStateProvider("search" + selected.name) { SearchScreen(client) }
+                }
             }
         }
         return
     }
-    // Back from another tab goes Home first, then leaves the app.
-    BackHandler(enabled = tab != Tab.HOME) { onTab(Tab.HOME) }
+    // Back from another tab goes to the library first, then leaves the app.
+    BackHandler(enabled = tab != Tab.LIBRARY) { onTab(Tab.LIBRARY) }
 
     Scaffold(
         topBar = {
@@ -213,27 +216,26 @@ private fun Home(
             )
         },
     ) { padding ->
-        // Home runs edge to edge under the status bar and behind the floating nav bar; the others sit between the bars.
+        // Every tab sits between the bars.
         // consumeWindowInsets: the bars are already accounted for, so inner navigationBarsPadding() adds nothing twice.
-        val box = if (tab == Tab.HOME) Modifier.fillMaxSize() else Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
+        val box = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
         Box(box) {
             // Keeps each tab's saved state (search text, scroll position) while you visit other tabs.
             tabStates.SaveableStateProvider(tab.name + selected.name) {
                 // The poster grid uses the whole width; lists keep a readable width on DeX and tablets.
-                Box(if (tab == Tab.LIBRARY || tab == Tab.HOME) Modifier.fillMaxSize() else Modifier.fillMaxSize().readableWidth(960.dp)) {
+                Box(if (tab == Tab.LIBRARY) Modifier.fillMaxSize() else Modifier.fillMaxSize().readableWidth(960.dp)) {
                 when (tab) {
-                    Tab.HOME -> HomeScreen(
-                        client, library,
-                        switcher = { switcher(true) },
-                        onSearch = { searching = true },
-                        onOpenRemote = onOpenRemote,
-                        onSeeAll = { onTab(Tab.LIBRARY) },
-                        onQueue = { onTab(Tab.QUEUE) },
-                        onCalendar = { onTab(Tab.CALENDAR) },
-                        bottomPadding = padding.calculateBottomPadding(),
-                    )
                     Tab.LIBRARY -> LibraryScreen(client, library)
-                    Tab.QUEUE -> QueueScreen(client)
+                    Tab.QUEUE -> QueueScreen(
+                        client,
+                        // The tab badge counts both servers; say so here when the other one raised it.
+                        elsewhere = listOfNotNull(
+                            radarrSummary?.takeIf { selected != ArrService.RADARR && it.attention > 0 }
+                                ?.let { QueueElsewhere("Movies", it) { selected = ArrService.RADARR } },
+                            sonarrSummary?.takeIf { selected != ArrService.SONARR && it.attention > 0 }
+                                ?.let { QueueElsewhere("Shows", it) { selected = ArrService.SONARR } },
+                        ),
+                    )
                     Tab.CALENDAR -> CalendarScreen(client)
                     Tab.SETTINGS -> settings()
                 }

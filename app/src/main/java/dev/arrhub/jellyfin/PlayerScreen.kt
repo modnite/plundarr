@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -54,10 +55,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 
-internal enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER }
+internal enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER, CAST }
 
-private val SIZES = listOf(0.75f to "Small", 1f to "Normal", 1.3f to "Large", 1.6f to "Huge")
-private val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 /** The full-screen player: video, our subtitles, and the controls overlay with its menus. */
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -101,19 +100,25 @@ fun PlayerScreen(
     }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
-    LaunchedEffect(controlsVisible, keyMode) {
+    LaunchedEffect(controlsVisible, keyMode, menu) {
+        if (menu != Menu.NONE) return@LaunchedEffect
         if (controlsVisible && keyMode) { delay(80); runCatching { playFocus.requestFocus() } }
         else if (!controlsVisible) runCatching { rootFocus.requestFocus() }
     }
     LaunchedEffect(seekFlash) { if (seekFlash > 0) { delay(1_500); seekFlash = 0 } }
     // Back hides the controls first; a second Back leaves the player.
     BackHandler(enabled = controlsVisible && menu == Menu.NONE && c.error == null && !inPip) { controlsVisible = false }
+    BackHandler(enabled = menu != Menu.NONE && !inPip) { menu = Menu.NONE; interaction++ }
 
     fun onKey(e: KeyEvent): Boolean {
         if (inPip) return false
         // Back: Compose turns it into "leave focus" when a control has focus, so the BackHandler never fires
         // on a TV remote. Handle it here: first Back hides the controls, the next leaves the player.
-        if (e.key == Key.Back && menu == Menu.NONE) {
+        if (e.key == Key.Back && menu != Menu.NONE) {
+            if (e.type == KeyEventType.KeyUp) { menu = Menu.NONE; interaction++ }
+            return true
+        }
+        if (e.key == Key.Back) {
             if (e.type == KeyEventType.KeyUp) {
                 if (controlsVisible && c.error == null) controlsVisible = false else onBack()
             }
@@ -196,15 +201,25 @@ fun PlayerScreen(
         }
 
         if (c.casting) {
-            Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Filled.CastConnected, null, Modifier.size(56.dp), tint = Color.White)
-                Text("Playing on your TV", color = Color.White, style = MaterialTheme.typography.titleMedium)
+            // Above the centre so it never sits behind the play button.
+            Column(
+                Modifier.align(BiasAlignment(0f, -0.45f))
+                    .padding(end = if (menu != Menu.NONE && !inPip) (if (isTv) 420.dp else 340.dp) else 0.dp).padding(horizontal = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Filled.CastConnected, null, Modifier.size(26.dp), tint = JellyfinAccent)
+                    Text("Playing on ${castDeviceName(c.casting) ?: "your TV"}", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                }
+                Text("Use these controls, or the TV's remote.", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
             }
         }
 
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
-            modifier = Modifier.fillMaxSize().padding(bottom = if (controlsVisible && !inPip) (if (isTv) 230.dp else 96.dp) else 8.dp),
+            modifier = Modifier.fillMaxSize()
+                .padding(end = if (menu != Menu.NONE && !inPip) (if (isTv) 420.dp else 340.dp) else 0.dp)
+                .padding(bottom = if (controlsVisible && menu == Menu.NONE && !inPip) (if (isTv) 230.dp else 96.dp) else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
                 v.setCues(c.cues)
@@ -227,7 +242,7 @@ fun PlayerScreen(
         }
 
         if (!inPip) {
-            AnimatedVisibility(visible = controlsVisible && c.error == null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(visible = controlsVisible && menu == Menu.NONE && c.error == null, enter = fadeIn(), exit = fadeOut()) {
                 if (isTv) TvPlayerControls(
                     c = c, position = position, duration = duration,
                     onMenu = { menu = it; interaction++ }, onInteract = { interaction++ },
@@ -271,6 +286,7 @@ fun PlayerScreen(
                     Text("2×", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
+            if (menu != Menu.NONE) PlayerPanel(c, menu, isTv) { menu = Menu.NONE; interaction++ }
             c.toast?.let {
                 Text(
                     it, color = Color.White,
@@ -281,9 +297,6 @@ fun PlayerScreen(
         }
     }
 
-    if (menu != Menu.NONE && !inPip) {
-        PlayerMenu(c, menu) { menu = Menu.NONE }
-    }
 }
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -302,145 +315,7 @@ private fun captionStyle(style: SubStyle): CaptionStyleCompat = when (style) {
     )
 }
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
-@Composable
-private fun PlayerMenu(c: PlayerController, menu: Menu, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp).padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            when (menu) {
-                Menu.SUBTITLES -> SubtitlesMenu(c)
-                Menu.AUDIO -> {
-                    Text("Audio", style = MaterialTheme.typography.titleLarge)
-                    if (c.audioOptions.isEmpty()) Text("This video has one audio track.")
-                    c.audioOptions.forEach { o ->
-                        ChoiceRow(o.label, o.selected) { c.selectAudio(o); onDismiss() }
-                    }
-                }
-                Menu.SPEED -> {
-                    Text("Playback speed", style = MaterialTheme.typography.titleLarge)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SPEEDS.forEach { s ->
-                            FilterChip(selected = c.speed == s, onClick = { c.setSpeed(s) }, label = { ButtonLabel(speedLabel(s)) })
-                        }
-                    }
-                    if (c.sync.inGroup) Text("Speed is yours only; the group stays in sync on play, pause and seek.", style = MaterialTheme.typography.bodySmall)
-                }
-                Menu.TOGETHER -> TogetherMenu(c)
-                Menu.NONE -> Unit
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun SubtitlesMenu(c: PlayerController) {
-    val streams = c.playback?.subtitleStreams.orEmpty()
-    Text("Subtitles", style = MaterialTheme.typography.titleLarge)
-    ChoiceRow("Off", c.subtitleIndex < 0) { c.selectSubtitle(-1) }
-    streams.forEach { s ->
-        ChoiceRow(s.title, c.subtitleIndex == s.index, note = if (!s.isText) "Image subtitles: Jellyfin burns these into the video" else null) {
-            c.selectSubtitle(s.index)
-        }
-    }
-    if (streams.isEmpty()) Text("No subtitles in this video.", style = MaterialTheme.typography.bodyMedium)
-
-    HorizontalDivider()
-    Text("Delay", style = MaterialTheme.typography.titleMedium)
-    Text(
-        "Shows subtitles later (+) or earlier (−) to match the speech. Text subtitles only.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { c.nudgeSubtitleDelay(-1_000) }, contentPadding = TextButtonPadding) { ButtonLabel("−1 s") }
-        OutlinedButton(onClick = { c.nudgeSubtitleDelay(-100) }, contentPadding = TextButtonPadding) { ButtonLabel("−0.1 s") }
-        Text(delayLabel(c.subtitleDelayMs), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(horizontal = 8.dp))
-        OutlinedButton(onClick = { c.nudgeSubtitleDelay(100) }, contentPadding = TextButtonPadding) { ButtonLabel("+0.1 s") }
-        OutlinedButton(onClick = { c.nudgeSubtitleDelay(1_000) }, contentPadding = TextButtonPadding) { ButtonLabel("+1 s") }
-        if (c.subtitleDelayMs != 0L) TextButton(onClick = { c.subtitleDelayMs = 0 }, contentPadding = TextButtonPadding) { ButtonLabel("Reset") }
-    }
-
-    Text("Size", style = MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SIZES.forEach { (scale, label) ->
-            FilterChip(selected = c.subtitleScale == scale, onClick = { c.subtitleScale = scale }, label = { ButtonLabel(label) })
-        }
-    }
-    Text("Style", style = MaterialTheme.typography.titleMedium)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        SubStyle.entries.forEach { st ->
-            FilterChip(selected = c.subtitleStyle == st, onClick = { c.subtitleStyle = st }, label = { ButtonLabel(st.label) })
-        }
-    }
-}
-
-@Composable
-private fun TogetherMenu(c: PlayerController) {
-    Text("Watch together", style = MaterialTheme.typography.titleLarge)
-    val sync = c.sync
-    if (!sync.available) {
-        Text(sync.unavailableReason ?: "Watch together isn't available.", style = MaterialTheme.typography.bodyMedium)
-        return
-    }
-    if (c.casting) {
-        Text("Stop casting to watch together.", style = MaterialTheme.typography.bodyMedium)
-        return
-    }
-    if (sync.inGroup) {
-        Text("You're in ${sync.groupName ?: "a group"}. Play, pause and seeking stay in sync for everyone.", style = MaterialTheme.typography.bodyMedium)
-        if (sync.people.isNotEmpty()) Text("Watching: " + sync.people.joinToString(", "), style = MaterialTheme.typography.bodySmall)
-        OutlinedButton(onClick = { c.leaveGroup() }, contentPadding = ButtonPadding) { ButtonLabel("Leave group") }
-        return
-    }
-    Text(
-        "Uses Jellyfin SyncPlay, so friends can join from any Jellyfin app on the same server.",
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    Button(
-        onClick = { c.createGroup("Watching ${c.title()}") }, contentPadding = ButtonPadding,
-        colors = ButtonDefaults.buttonColors(containerColor = JellyfinAccent, contentColor = Color.White),
-    ) {
-        Icon(Icons.Filled.GroupAdd, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); ButtonLabel("Start a group")
-    }
-    var refresh by remember { mutableIntStateOf(0) }
-    val groups by produceState<List<SyncGroup>?>(null, refresh) { value = runCatching { c.groups() }.getOrDefault(emptyList()) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Open groups", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-        IconButton(onClick = { refresh++ }) { Icon(Icons.Filled.Refresh, "Refresh") }
-    }
-    when (val list = groups) {
-        null -> ProgressBar(Modifier.fillMaxWidth(), color = JellyfinAccent)
-        else -> if (list.isEmpty()) Text("No groups right now.", style = MaterialTheme.typography.bodyMedium)
-        else list.forEach { g ->
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(g.name, style = MaterialTheme.typography.bodyLarge)
-                    if (g.participants.isNotEmpty()) Text(g.participants.joinToString(", "), style = MaterialTheme.typography.bodySmall)
-                }
-                OutlinedButton(onClick = { c.joinGroup(g) }, contentPadding = TextButtonPadding) { ButtonLabel("Join") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ChoiceRow(label: String, selected: Boolean, note: String? = null, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(onClick = onClick).padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected = selected, onClick = onClick)
-        Spacer(Modifier.width(8.dp))
-        Column {
-            Text(label, style = MaterialTheme.typography.bodyLarge)
-            note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-        }
-    }
-}
-
 internal fun speedLabel(s: Float) = (if (s % 1f == 0f) "%.0f".format(s) else "%s".format(s)) + "×"
-
-private fun delayLabel(ms: Long): String = if (ms == 0L) "0.0 s" else "%+.1f s".format(ms / 1000.0).replace("-", "−")
 
 internal fun clockMs(ms: Long): String = clock(ms.coerceAtLeast(0) * TICKS_PER_MS)
 
@@ -481,5 +356,6 @@ internal fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape = Circ
     var focused by remember { mutableStateOf(false) }
     return this
         .onFocusChanged { focused = it.isFocused || it.hasFocus }
-        .border(width = 2.dp, color = if (focused) Color.White else Color.Transparent, shape = shape)
+        // TV: 3dp like the rest of the app's focus ring, so it reads from the sofa.
+        .border(width = if (dev.arrhub.tv.LocalIsTv.current) 3.dp else 2.dp, color = if (focused) Color.White else Color.Transparent, shape = shape)
 }

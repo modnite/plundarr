@@ -172,9 +172,13 @@ object DeviceProfile {
             })
             put("ContainerProfiles", buildJsonArray { })
             put("CodecProfiles", buildJsonArray { })
-            // The cast receiver can't show our subtitles, so any chosen subtitle is burned in.
+            // Text subtitles go to the TV as a WebVTT track it draws itself (CastSubtitleConverter); burning them
+            // in drifts out of sync when Jellyfin restarts its conversion mid-film. Picture subtitles still burn in.
             put("SubtitleProfiles", buildJsonArray {
-                for (f in listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt", "pgssub", "dvdsub", "dvbsub", "mov_text", "ttml")) {
+                for (f in listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "ttml")) {
+                    add(buildJsonObject { put("Format", f); put("Method", "External") })
+                }
+                for (f in listOf("pgssub", "dvdsub", "dvbsub")) {
                     add(buildJsonObject { put("Format", f); put("Method", "Encode") })
                 }
             })

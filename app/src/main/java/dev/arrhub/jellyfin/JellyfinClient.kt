@@ -167,6 +167,8 @@ class JellyfinClient(val config: JellyfinConfig) {
     internal suspend fun post(path: String, body: JsonElement?, query: Map<String, String> = emptyMap()): JsonElement =
         call(Request.Builder().url(url(path, query)).post((body?.toString() ?: "").toRequestBody(JSON_TYPE)))
 
+    internal suspend fun delete(path: String): JsonElement = call(Request.Builder().url(url(path)).delete())
+
     private suspend fun call(builder: Request.Builder): JsonElement =
         execute(builder.header("Authorization", authorization), config.token)
 
