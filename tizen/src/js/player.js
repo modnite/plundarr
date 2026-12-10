@@ -5,7 +5,7 @@
 import { data, reloadMatches } from './data.js';
 import { store } from './store.js';
 import { KEY, focus, move } from './nav.js';
-import { h, clear, icon, button, toast, clock, spinner, dialog } from './ui.js';
+import { h, clear, icon, button, toast, clock, spinner, dialog, confirmDialog } from './ui.js';
 import { page } from './details.js';
 import { request } from './http.js';
 import { language, languageMatches } from './languages.js';
@@ -15,6 +15,39 @@ function screenSaver(on) {
     webapis.appcommon.setScreenSaver(on ? webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_ON : webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_OFF);
   } catch (e) { /* not a Samsung TV */ }
 }
+
+// Remembered per video, kept on the TV: the subtitle delay set for each track, which Open Subtitles file each
+// download came from, and downloads the viewer deleted as wrong (never downloaded again by themselves).
+const SUB_MEMORY = 'plundarr.subtitleMemory';
+const subMemory = {
+  read() {
+    try { const m = JSON.parse(localStorage.getItem(SUB_MEMORY) || 'null'); if (m && typeof m === 'object') return m; } catch (e) { /* reset */ }
+    return {};
+  },
+  get(key) { return this.read()[key]; },
+  set(key, value) {
+    const m = this.read();
+    if (value == null || value === 0) delete m[key]; else m[key] = value;
+    try { localStorage.setItem(SUB_MEMORY, JSON.stringify(m)); } catch (e) { /* storage full */ }
+  },
+  blocked(itemId) { return this.get('blocked:' + itemId) || []; },
+};
+const fileOf = (path) => String(path || '').split(/[\\/]/).pop();
+const delayKey = (itemId, s) => 'delay:' + itemId + ':' + (s.path ? fileOf(s.path) : '#' + s.index);
+
+/** Moves every cue of a WebVTT file by [ms] (later when positive). */
+function shiftVtt(text, ms) {
+  if (!ms) return text;
+  const stamp = /(?:(\d+):)?(\d{2}):(\d{2})\.(\d{3})/g;
+  const fmt = (t) => {
+    t = Math.max(0, Math.round(t));
+    const p2 = (n) => (n < 10 ? '0' : '') + n;
+    return p2(Math.floor(t / 3600000)) + ':' + p2(Math.floor(t / 60000) % 60) + ':' + p2(Math.floor(t / 1000) % 60) + '.' + ('00' + (t % 1000)).slice(-3);
+  };
+  return text.split('\n').map((line) => (line.indexOf('-->') < 0 ? line : line.replace(stamp, (all, hh, mm, ss, ms3) =>
+    fmt((Number(hh || 0) * 3600 + Number(mm) * 60 + Number(ss)) * 1000 + Number(ms3) + ms)))).join('\n');
+}
+const delayLabel = (ms) => (ms === 0 ? 'On time' : (Math.abs(ms) / 1000).toFixed(1).replace(/\.0$/, '') + ' s ' + (ms > 0 ? 'later' : 'earlier'));
 
 export function playJellyfin(item, resume) {
   const jf = data.jf;
@@ -92,14 +125,27 @@ export function playJellyfin(item, resume) {
     const searched = {};
     // A text subtitle goes to the video as a local blob: a <track> from another server needs CORS on the
     // video element, which not every TV model handles.
-    const attachSub = (s, p) => request('GET', s.url, { timeout: 20000 }).then((r) => {
-      if (r.status !== 200 || info !== p) return;
-      const tr = h('track', { kind: 'subtitles', label: s.label, src: URL.createObjectURL(new Blob([r.text], { type: 'text/vtt' })) });
+    // The file as it came, per track index, so a new delay can be applied without fetching it again.
+    let rawSubs = {};
+    const trackDelay = (s) => subMemory.get(delayKey(cur.id, s)) || 0;
+    const putTrack = (s, text) => {
+      Array.prototype.forEach.call(video.querySelectorAll('track'), (t) => { if (t._index === s.index) t.remove(); });
+      const tr = h('track', { kind: 'subtitles', label: s.label, src: URL.createObjectURL(new Blob([shiftVtt(text, trackDelay(s))], { type: 'text/vtt' })) });
       tr._index = s.index;
       video.appendChild(tr);
       tr.addEventListener('load', applySubs);
       applySubs();
+    };
+    const attachSub = (s, p) => request('GET', s.url, { timeout: 20000 }).then((r) => {
+      if (r.status !== 200 || info !== p) return;
+      rawSubs[s.index] = r.text;
+      putTrack(s, r.text);
     }, () => null);
+    const attachAll = (p) => {
+      Array.prototype.slice.call(video.querySelectorAll('track')).forEach((t) => t.remove());
+      rawSubs = {};
+      p.subtitles.forEach((s) => { if (s.url) attachSub(s, p); });
+    };
 
     const load = (startTicks, opts) => {
       loading.style.display = '';
@@ -112,8 +158,7 @@ export function playJellyfin(item, resume) {
         sub.textContent = cur.seriesName ? (cur.seriesName + '  \u00b7  ' + cur.label) : '';
         sub.style.display = cur.seriesName ? '' : 'none';
         refreshNext();
-        Array.prototype.slice.call(video.querySelectorAll('track')).forEach((t) => t.remove());
-        p.subtitles.forEach((s) => { if (s.url) attachSub(s, p); });
+        attachAll(p);
         if (p.autoSearch && !searched[cur.id]) { searched[cur.id] = true; findOnline(p, cur); }
         video.src = p.url;
         const seekTo = p.method === 'Transcode' ? 0 : startTicks / 1e7;
@@ -136,8 +181,10 @@ export function playJellyfin(item, resume) {
      */
     const findOnline = (p, forItem) => {
       if (!p.searchLanguage) return;
-      jf.searchSubtitles(forItem.id, p.searchLanguage, p.fileName).then((results) => {
+      jf.searchSubtitles(forItem.id, p.searchLanguage, p.fileName).then((all) => {
         if (info !== p) return;
+        const blocked = subMemory.blocked(forItem.id);
+        const results = all.filter((r) => blocked.indexOf(r.id) < 0);
         const isForced = (r) => r.forced || /forced|foreign/i.test(r.name);
         let pick = null, forced = false;
         if (p.autoSearch === 'full') pick = results.filter((r) => r.goodMatch && !r.forced && !r.hearingImpaired)[0];
@@ -159,10 +206,10 @@ export function playJellyfin(item, resume) {
             if (!fresh.length) { if (++tries < 20) setTimeout(poll, 1500); return; }
             const want = forced ? null : language(store.jellyfin.subtitleLanguage);
             const t = (want && fresh.filter((s) => languageMatches(want, s.language))[0]) || fresh[0];
+            if (t.path) subMemory.set('dl:' + forItem.id + ':' + t.path, r.id);
             p.subtitles = now;
             p.subtitleIndex = t.index;
-            Array.prototype.slice.call(video.querySelectorAll('track')).forEach((x) => x.remove());
-            now.forEach((s) => { if (s.url) attachSub(s, p); });
+            attachAll(p);
             toast(forced ? 'Subtitles for the foreign-language parts turned on' : (want ? want.name : 'New') + ' subtitles downloaded and turned on');
           }, () => { if (++tries < 20) setTimeout(poll, 1500); });
         };
@@ -245,7 +292,69 @@ export function playJellyfin(item, resume) {
         if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
       } }));
       if (rows.length === 1) { toast('This video has no subtitles.'); return; }
+      // Timing for a text track the TV draws itself; it's remembered for this video's file.
+      if (cur && cur.url && !cur.picture && rawSubs[cur.index] != null) {
+        rows.push({ label: 'Timing: ' + delayLabel(trackDelay(cur)), pick: () => timingMenu(cur) });
+      }
+      // A downloaded file that turned out wrong (other cut, out of sync) can be removed from the server.
+      if (cur && cur.external) rows.push({ label: 'Delete this subtitle file', pick: () => deleteSub(cur) });
       menu('Subtitles', rows);
+    };
+    const timingMenu = (s) => {
+      const p = info;
+      const wasPaused = video.paused;
+      dialog('Subtitle timing', () => {
+        const value = h('p', { class: 'timing', text: '' });
+        const show = () => { value.textContent = delayLabel(trackDelay(s)); };
+        const nudge = (d) => {
+          if (info !== p) return;
+          const ms = d == null ? 0 : Math.max(-60000, Math.min(60000, trackDelay(s) + d));
+          subMemory.set(delayKey(cur.id, s), ms);
+          if (rawSubs[s.index] != null) putTrack(s, rawSubs[s.index]);
+          show();
+        };
+        show();
+        return h('div', null,
+          h('p', { class: 'soft', text: 'Later if the words come before the voices. Remembered for this video.' }),
+          value,
+          h('div', { class: 'actions left' },
+            button('\u22121 s', () => nudge(-1000)), button('\u22120.1 s', () => nudge(-100)),
+            button('+0.1 s', () => nudge(100), { autofocus: true }), button('+1 s', () => nudge(1000)),
+            button('Reset', () => nudge(null))));
+      }, { wide: true, onClose: () => { if (!wasPaused && video.paused && !stopped) video.play().catch(() => null); showOsd(subBtn); } });
+    };
+    const deleteSub = (s) => {
+      const p = info, forItem = cur;
+      confirmDialog('Delete this subtitle file?', 'It is removed from the server, for every app. Use this for a download that is out of sync or for another cut.', 'Delete', () => {
+        jf.deleteSubtitle(forItem.id, s.index).then(() => {
+          // A download the viewer threw away is never picked again automatically.
+          const dlKey = 'dl:' + forItem.id + ':' + s.path;
+          const remoteId = s.path && subMemory.get(dlKey);
+          if (remoteId) {
+            const blocked = subMemory.blocked(forItem.id);
+            if (blocked.indexOf(remoteId) < 0) blocked.push(remoteId);
+            subMemory.set('blocked:' + forItem.id, blocked);
+            subMemory.set(dlKey, null);
+          }
+          subMemory.set(delayKey(forItem.id, s), null);
+          toast('Subtitle file removed from the server');
+          if (info !== p) return;
+          return jf.subtitleTracks(forItem.id, p.mediaSourceId).catch(() => p.subtitles).then((now) => {
+            if (info !== p) return;
+            now = now.filter((x) => x.index !== s.index);
+            p.subtitles = now;
+            if (p.subtitleIndex === s.index) {
+              // Turn on the next best track in the same language, if there is one.
+              const want = language(store.jellyfin.subtitleLanguage);
+              const next = now.filter((x) => x.url && !x.picture && want && languageMatches(want, x.language))
+                .sort((a, b) => (/forced|foreign|signs/i.test(a.label) - /forced|foreign|signs/i.test(b.label))
+                  || (/sdh|deaf|hearing/i.test(a.label) - /sdh|deaf|hearing/i.test(b.label)) || (b.index - a.index))[0];
+              p.subtitleIndex = next ? next.index : -1;
+            }
+            attachAll(p);
+          });
+        }, (e) => toast(e && e.status === 403 ? 'Only a Jellyfin admin can remove subtitle files.' : "Couldn't remove it: " + ((e && e.message) || 'error')));
+      });
     };
     const audioMenu = () => {
       if (!info) return;

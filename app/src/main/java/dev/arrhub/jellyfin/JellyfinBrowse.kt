@@ -275,6 +275,14 @@ data class RemoteSubtitle(
     val goodMatch: Boolean get() = hashMatch || releaseMatch
 }
 
+private val FILE_EXTENSIONS = setOf("srt", "ass", "ssa", "sub", "idx", "vtt", "smi", "txt", "mkv", "mp4", "m4v", "avi", "ts", "webm", "mov", "wmv")
+
+private val NOT_GROUPS = setOf(
+    "x264", "x265", "h264", "h265", "hevc", "avc", "xvid", "divx", "aac", "ac3", "dts", "ddp", "atmos", "truehd", "flac",
+    "1080p", "720p", "2160p", "480p", "4k", "uhd", "hdr", "hdr10", "dv", "sdr", "remastered", "extended", "proper", "repack",
+    "srt", "eng", "english", "subs", "sub", "forced", "sdh", "cc", "hi", "internal", "limited", "unrated",
+)
+
 private val SOURCES = mapOf(
     "bluray" to "bluray", "blu" to "bluray", "bdrip" to "bluray", "brrip" to "bluray", "bdremux" to "bluray", "remux" to "bluray",
     "web" to "web", "webdl" to "web", "webrip" to "web", "amzn" to "web", "nf" to "web", "hmax" to "web", "dsnp" to "web", "atvp" to "web",
@@ -287,8 +295,15 @@ private val SOURCES = mapOf(
  */
 internal fun sameRelease(fileName: String?, subtitleName: String): Boolean {
     if (fileName.isNullOrBlank()) return false
-    fun base(n: String) = n.substringBeforeLast('.').takeIf { n.substringAfterLast('.').length in 2..4 } ?: n
-    fun group(n: String) = base(n).substringAfterLast('-', "").lowercase().takeIf { it.length >= 2 && it.all(Char::isLetterOrDigit) }
+    fun base(n: String) = n.substringBeforeLast('.').takeIf { n.substringAfterLast('.').lowercase() in FILE_EXTENSIONS } ?: n
+    // "...x264-SPARKS", "... - YIFY", or a name without a dash ending in the group ("...BrRip.x264.YIFY").
+    fun group(n: String): String? {
+        val b = base(n).trim()
+        val afterDash = b.substringAfterLast('-', "").trim().lowercase()
+        if (afterDash.length >= 2 && afterDash.all(Char::isLetterOrDigit)) return afterDash
+        val last = b.lowercase().split(Regex("[^a-z0-9]+")).lastOrNull { it.isNotEmpty() } ?: return null
+        return last.takeIf { it.length >= 3 && it.any(Char::isLetter) && it !in NOT_GROUPS && SOURCES[it] == null }
+    }
     fun source(n: String) = base(n).lowercase().split(Regex("[^a-z0-9]+")).firstNotNullOfOrNull { SOURCES[it] }
     val g = group(fileName) ?: return false
     return g == group(subtitleName) && source(fileName) != null && source(fileName) == source(subtitleName)
@@ -319,7 +334,9 @@ suspend fun JellyfinClient.searchRemoteSubtitles(itemId: String, language: Strin
             releaseMatch = sameRelease(fileName, r.str("Name") ?: ""),
         )
     }.sortedWith(
-        compareByDescending<RemoteSubtitle> { it.hashMatch }.thenByDescending { it.releaseMatch }.thenBy { it.forced }.thenBy { it.hearingImpaired }
+        // Same release name first: Open Subtitles' hash links are user-submitted and sometimes wrong
+        // (Iron Man 2's YIFY hash pointed at a file 14 s late).
+        compareByDescending<RemoteSubtitle> { it.releaseMatch && it.hashMatch }.thenByDescending { it.releaseMatch }.thenByDescending { it.hashMatch }.thenBy { it.forced }.thenBy { it.hearingImpaired }
             .thenByDescending { it.downloads ?: 0 }
     )
 

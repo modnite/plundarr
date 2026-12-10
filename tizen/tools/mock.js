@@ -85,7 +85,7 @@ function arr(service, port) {
 const JF_TOKEN = 'jf-token';
 // Subtitle test cases: 'base' has an English track named Forced (no flag) and an Italian forced one Jellyfin
 // picks by default; 'noforced' drops the English forced and PGS tracks; 'onlyforced'/'nomatch' shape the online results.
-let subScenario = 'base', downloaded = [];
+let subScenario = 'base', downloaded = [], deleted = [];
 const searches = [];
 function jfStreams(remux) {
   const ext = (i, lang, title, extra) => Object.assign({ Type: 'Subtitle', Index: i, Language: lang, IsTextSubtitleStream: true, DisplayTitle: title, Title: title,
@@ -94,7 +94,7 @@ function jfStreams(remux) {
     ext(3, 'spa', 'Spanish'), ext(7, 'ita', 'Italiano', { IsForced: true })];
   if (subScenario === 'base') list.push({ Type: 'Subtitle', Index: 5, Language: 'eng', IsTextSubtitleStream: false, Codec: 'PGSSUB', DisplayTitle: 'English PGS', DeliveryMethod: remux ? 'Encode' : undefined },
     ext(6, 'eng', 'English Forced'), ext(8, 'eng', 'English SDH', { IsHearingImpaired: true }));
-  downloaded.forEach((id, n) => list.push(ext(20 + n, 'eng', id === 'r-forced' ? 'English Forced (download)' : 'English (download)', { Path: '/media/Movie.' + id + '.srt' })));
+  downloaded.forEach((id, n) => deleted.indexOf(20 + n) < 0 && list.push(ext(20 + n, 'eng', id === 'r-forced' ? 'English Forced (download)' : 'English (download)', { Path: '/media/Movie.' + id + '.srt' })));
   return list;
 }
 let qcApproved = false;
@@ -157,13 +157,19 @@ http.createServer(async (req, res) => {
       DefaultAudioStreamIndex: body.AudioStreamIndex != null ? body.AudioStreamIndex : 1, DefaultSubtitleStreamIndex: body.SubtitleStreamIndex != null ? body.SubtitleStreamIndex : 7 }] });
   }
   if (p === 'debug/playbackinfo') return send(res, 200, lastPlaybackInfo);
-  if (p === 'debug/scenario') { subScenario = u.query.name || 'base'; downloaded = []; lastPlaybackInfo.length = 0; searches.length = 0; return send(res, 200, { subScenario }); }
-  if (p === 'debug/searches') return send(res, 200, { searches, downloaded });
+  if (p === 'debug/scenario') { subScenario = u.query.name || 'base'; downloaded = []; deleted = []; lastPlaybackInfo.length = 0; searches.length = 0; return send(res, 200, { subScenario }); }
+  if (p === 'debug/searches') return send(res, 200, { searches, downloaded, deleted });
   m = /^Users\/\w+\/Items\/([\w-]+)$/.exec(p);
   if (m) return send(res, 200, { Id: m[1], MediaSources: [{ Id: 'src1', MediaStreams: jfStreams(false) }] });
   m = /^Items\/([\w-]+)\/RemoteSearch\/Subtitles\/(\w+)$/.exec(p);
   if (m && req.method === 'GET') {
     searches.push(m[2]);
+    // 'ranking': a hash match from another release and a same-release file named without a dash after the
+    // group. The release match must win (the phone's Iron Man 2 case).
+    if (subScenario === 'ranking') return send(res, 200, [
+      { Id: 'r-hash', Name: 'Movie.2020.720p.WEB-XYZ', IsHashMatch: true },
+      { Id: 'r-release', Name: 'Movie 2020 1080p BrRip x264 - GRP.srt', IsHashMatch: false },
+    ]);
     return send(res, 200, subScenario === 'nomatch' ? [{ Id: 'x1', Name: 'Other.Cut.720p.WEB-XYZ', IsHashMatch: false }] : [
       { Id: 'r-full', Name: 'Movie.2020.1080p.BluRay-GRP', IsHashMatch: true, IsForced: false },
       { Id: 'r-forced', Name: 'Movie.2020.1080p.BluRay-GRP', IsHashMatch: false, IsForced: true },
@@ -172,6 +178,8 @@ http.createServer(async (req, res) => {
   }
   m = /^Items\/([\w-]+)\/RemoteSearch\/Subtitles\/(.+)$/.exec(p);
   if (m && req.method === 'POST') { const id = decodeURIComponent(m[2]); setTimeout(() => downloaded.push(id), 2000); return send(res, 204, ''); }
+  m = /^Videos\/[\w-]+\/Subtitles\/(\d+)$/.exec(p);
+  if (m && req.method === 'DELETE') { deleted.push(Number(m[1])); return send(res, 204, ''); }
   m = /Subtitles\/(\d+)\/0\/Stream\.vtt$/.exec(p);
   if (m) return send(res, 200, 'WEBVTT\n\n00:00:01.000 --> 00:00:30.000\nSubtitle track ' + m[1] + '\n', 'text/vtt');
   if (/^Videos\/[\w-]+\/stream\.mp4$/.test(p)) {

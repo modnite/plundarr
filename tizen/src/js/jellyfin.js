@@ -273,6 +273,7 @@ export class Jellyfin {
         burnedIn: s.DeliveryMethod === 'Encode',
         picture: s.IsTextSubtitleStream === false,
         path: s.Path || null,
+        external: !!s.IsExternal,
       })),
       audioIndex: src.DefaultAudioStreamIndex,
       subtitleIndex: src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1,
@@ -284,7 +285,11 @@ export class Jellyfin {
     };
   }
 
-  /** The server's subtitle providers (Open Subtitles etc.), best matches first. [language] is ISO 639-2. */
+  /**
+   * The server's subtitle providers (Open Subtitles etc.), best matches first. [language] is ISO 639-2.
+   * Same release name ranks above a hash match: Open Subtitles' hash links are user-submitted and sometimes
+   * wrong (Iron Man 2's YIFY hash pointed at a file 14 s late).
+   */
   async searchSubtitles(itemId, language, fileName) {
     const list = await this.get('Items/' + itemId + '/RemoteSearch/Subtitles/' + language);
     return (Array.isArray(list) ? list : []).filter((r) => r && r.Id).map((r) => {
@@ -293,12 +298,17 @@ export class Jellyfin {
       const release = sameRelease(fileName, r.Name || '');
       return { id: r.Id, name, forced: r.IsForced === true, hearingImpaired: r.HearingImpaired === true || r.IsHearingImpaired === true,
         goodMatch: hash || release, hash, release, downloads: r.DownloadCount || 0 };
-    }).sort((a, b) => (b.hash - a.hash) || (b.release - a.release) || (a.forced - b.forced) || (a.hearingImpaired - b.hearingImpaired) || (b.downloads - a.downloads));
+    }).sort((a, b) => ((b.release && b.hash) - (a.release && a.hash)) || (b.release - a.release) || (b.hash - a.hash) || (a.forced - b.forced) || (a.hearingImpaired - b.hearingImpaired) || (b.downloads - a.downloads));
   }
 
   /** Saves a found subtitle next to the video; Jellyfin then lists it as an external track. */
   downloadSubtitle(itemId, subtitleId) {
     return this.post('Items/' + itemId + '/RemoteSearch/Subtitles/' + encodeURIComponent(subtitleId));
+  }
+
+  /** Deletes an external subtitle file (one saved next to the video) from the server. Needs an admin user. */
+  deleteSubtitle(itemId, index) {
+    return call(this.cfg, 'DELETE', 'Videos/' + itemId + '/Subtitles/' + index);
   }
 
   /** The item's subtitle tracks as the player shows them, re-read from the server. */
@@ -317,6 +327,7 @@ export class Jellyfin {
       burnedIn: false,
       picture: s.IsTextSubtitleStream === false,
       path: s.Path || null,
+      external: !!s.IsExternal,
       language: s.Language || '',
     }));
   }
@@ -404,12 +415,31 @@ const SOURCES = {
   web: 'web', webdl: 'web', webrip: 'web', amzn: 'web', nf: 'web', hmax: 'web', dsnp: 'web', atvp: 'web',
   hdtv: 'hdtv', dvdrip: 'dvd', dvd: 'dvd', hdrip: 'hdrip',
 };
-/** Same release as [fileName]: same release group (after the last dash) and same kind of source. Mirrors the phone. */
+const FILE_EXTENSIONS = ['srt', 'ass', 'ssa', 'sub', 'idx', 'vtt', 'smi', 'txt', 'mkv', 'mp4', 'm4v', 'avi', 'ts', 'webm', 'mov', 'wmv'];
+// Last words of a name that are never a release group.
+const NOT_GROUPS = ('x264 x265 h264 h265 hevc avc xvid divx aac ac3 dts ddp atmos truehd flac 1080p 720p 2160p 480p 4k uhd hdr hdr10 dv sdr '
+  + 'remastered extended proper repack srt eng english subs sub forced sdh cc hi internal limited unrated').split(' ');
+/**
+ * Same release as [fileName]: same release group and same kind of source (Blu-ray, web, HDTV...). The group is
+ * the part after the last dash ("x264-SPARKS", "... - YIFY"), or for a name without one its last word
+ * ("BrRip.x264.YIFY"). Mirrors the phone.
+ */
 export function sameRelease(fileName, subName) {
   if (!fileName) return false;
-  const base = (n) => { const ext = n.split('.').pop(); return n.indexOf('.') >= 0 && ext.length >= 2 && ext.length <= 4 ? n.slice(0, n.lastIndexOf('.')) : n; };
-  const group = (n) => { const b = base(n); const i = b.lastIndexOf('-'); const g = i >= 0 ? b.slice(i + 1).toLowerCase() : ''; return g.length >= 2 && /^[a-z0-9]+$/.test(g) ? g : null; };
-  const source = (n) => { const parts = base(n).toLowerCase().split(/[^a-z0-9]+/); for (const p of parts) if (SOURCES[p]) return SOURCES[p]; return null; };
+  const base = (n) => {
+    const i = n.lastIndexOf('.');
+    return i >= 0 && FILE_EXTENSIONS.indexOf(n.slice(i + 1).toLowerCase()) >= 0 ? n.slice(0, i) : n;
+  };
+  const words = (n) => base(n).toLowerCase().split(/[^a-z0-9]+/).filter((w) => w);
+  const group = (n) => {
+    const b = base(n).trim();
+    const i = b.lastIndexOf('-');
+    const after = i >= 0 ? b.slice(i + 1).trim().toLowerCase() : '';
+    if (after.length >= 2 && /^[a-z0-9]+$/.test(after)) return after;
+    const last = words(n).pop();
+    return last && last.length >= 3 && /[a-z]/.test(last) && NOT_GROUPS.indexOf(last) < 0 && !SOURCES[last] ? last : null;
+  };
+  const source = (n) => { const w = words(n); for (let k = 0; k < w.length; k++) if (SOURCES[w[k]]) return SOURCES[w[k]]; return null; };
   const g = group(fileName);
   return !!g && g === group(subName || '') && !!source(fileName) && source(fileName) === source(subName || '');
 }
