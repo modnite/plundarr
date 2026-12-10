@@ -34,6 +34,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.focus.onFocusChanged
@@ -101,7 +105,9 @@ fun FocusBox(
                     translate(-o, -o) { drawOutline(outline, ring, style = androidx.compose.ui.graphics.drawscope.Stroke(w)) }
                 }
             } else Modifier)
-            .clip(shape)
+            // Rounded corners through the layer's outline instead of a canvas clip: the GPU handles that
+            // far more cheaply on slow TVs, where every poster on screen was clipped on every frame.
+            .graphicsLayer { this.shape = shape; clip = true }
             .onFocusChanged { focused = it.isFocused }
             .clickable(source, indication = null, onClick = onClick),
     ) { content(focused) }
@@ -127,8 +133,9 @@ fun TvButton(
         val bg = when {
             primary -> cs.onSurface
             color != null -> color
-            focused -> cs.onSurface.copy(alpha = 0.22f).compositeOver(cs.background)
-            else -> cs.onSurface.copy(alpha = 0.13f).compositeOver(cs.background)
+            // Tonal pills carry a little of the theme accent (Material's secondary container).
+            focused -> cs.onSurface.copy(alpha = 0.08f).compositeOver(cs.secondaryContainer)
+            else -> cs.secondaryContainer
         }
         val fg = when {
             primary -> cs.surface
@@ -176,14 +183,35 @@ fun PosterCard(
 @Composable
 fun Backdrop(url: String?, modifier: Modifier = Modifier) {
     val bg = MaterialTheme.colorScheme.background
-    Box(modifier.fillMaxSize()) {
-        if (url != null) {
-            AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize(), alpha = 0.75f)
+    if (url == null) { Box(modifier.fillMaxSize()); return }
+    // Text sits on the left and bottom, so those parts are (almost) solid background: text stays readable
+    // whatever the picture is. Performance on slow TVs (Chromecast): the picture only shows in the top-right
+    // 60% x 60% (left of 40% and below 60% is solid background anyway), so only that part is drawn, and it
+    // is drawn once into its own GPU texture: picture and both fades then cost one pass per frame instead of
+    // three full-screen blended layers, which were most of the GPU time while moving between posters.
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
+        val fullW = maxWidth
+        val fullH = maxHeight
+        Box(
+            Modifier.align(Alignment.TopEnd).fillMaxWidth(0.60f).fillMaxHeight(0.60f)
+                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen; clip = true },
+        ) {
+            AsyncImage(
+                url, null, contentScale = ContentScale.Crop, alpha = 0.75f,
+                modifier = Modifier.align(Alignment.TopEnd)
+                    .wrapContentSize(Alignment.TopEnd, unbounded = true)
+                    .requiredSize(fullW, fullH)
+                    .drawWithCache {
+                        val across = Brush.horizontalGradient(0.40f to bg.copy(alpha = 0.97f), 0.62f to bg.copy(alpha = 0.75f), 0.90f to bg.copy(alpha = 0f))
+                        val down = Brush.verticalGradient(0.30f to bg.copy(alpha = 0f), 0.60f to bg)
+                        onDrawWithContent {
+                            drawContent()
+                            drawRect(across)
+                            drawRect(down)
+                        }
+                    },
+            )
         }
-        // Text sits on the left and bottom, so those parts are (almost) solid background: text stays readable
-        // whatever the picture is.
-        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0.40f to bg.copy(alpha = 0.97f), 0.62f to bg.copy(alpha = 0.75f), 0.90f to bg.copy(alpha = 0f))))
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.30f to bg.copy(alpha = 0f), 0.60f to bg)))
     }
 }
 

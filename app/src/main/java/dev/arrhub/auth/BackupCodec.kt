@@ -168,6 +168,32 @@ object BackupCodec {
         }.getOrElse { throw BackupException("The data was damaged.", it) }
     }
 
+    /** The sync payload as plain JSON bytes, for [sealBytes] (Samsung TV sync). */
+    fun syncPayload(configs: List<ServerConfig>, jellyfin: JellyfinConfig?, settings: Map<String, Map<String, JsonElement>>?): ByteArray =
+        json.encodeToString(BackupPayload.serializer(), BackupPayload(configs, jellyfin, settings)).encodeToByteArray()
+
+    /** AES-256-GCM with [aad]: iv (12 bytes), then ciphertext and tag. Same layout as [seal]. */
+    fun sealBytes(key: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray {
+        val iv = ByteArray(12).also(random::nextBytes)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, iv))
+        cipher.updateAAD(aad)
+        return iv + cipher.doFinal(plain)
+    }
+
+    /** Opens what [sealBytes] made. Throws [BackupException] for another key, another [aad] or changed data. */
+    fun openBytes(key: ByteArray, sealed: ByteArray, aad: ByteArray): ByteArray {
+        if (sealed.size < 12 + 16) throw BackupException("Nothing usable was received.")
+        return try {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, sealed, 0, 12))
+            cipher.updateAAD(aad)
+            cipher.doFinal(sealed, 12, sealed.size - 12)
+        } catch (e: Exception) {
+            throw BackupException("That didn't come from this code.", e)
+        }
+    }
+
     private fun deriveKey(passphrase: CharArray, salt: ByteArray, iterations: Int): SecretKeySpec {
         val spec = PBEKeySpec(passphrase, salt, iterations, 256)
         try {

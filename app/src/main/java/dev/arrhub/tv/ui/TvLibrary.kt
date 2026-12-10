@@ -107,7 +107,9 @@ fun TvLibrary(
                 CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
                 LazyColumn(
                     state = place.list,
-                    contentPadding = PaddingValues(top = 4.dp, bottom = 300.dp),
+                    // Room above the row at the top for the focused poster's ring (it grows 8% and the ring sits 7dp
+                    // outside it), so the ring isn't cut off where the list starts.
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 300.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -117,13 +119,14 @@ fun TvLibrary(
                             if (!grid || shelf.key == "all0") RowTitle(shelf.title, Modifier.padding(top = 6.dp))
                             if (grid) {
                                 // A–Z grid, as plain rows so it scrolls cheaply.
-                                Row(Modifier.padding(horizontal = TvDims.edge, vertical = 6.dp), horizontalArrangement = TvRowArrangement) {
+                                Row(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 10.dp, bottom = 6.dp), horizontalArrangement = TvRowArrangement) {
                                     shelf.items.forEach { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
                                 }
                             } else {
                                 CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
                                     LazyRow(
-                                        contentPadding = PaddingValues(horizontal = TvDims.edge, vertical = 6.dp),
+                                        // A LazyRow clips to its own bounds: 14dp on top keeps the focus ring whole.
+                                        contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 14.dp, bottom = 6.dp),
                                         horizontalArrangement = TvRowArrangement,
                                     ) {
                                         items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
@@ -198,7 +201,7 @@ private fun Hero(service: ArrService, shown: State<MediaItem>, modifier: Modifie
             f.rating?.let { "★ %.1f".format(it) },
             item.status.takeIf { it.isNotBlank() },
         )
-        Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = softText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = metaColor(MaterialTheme.colorScheme.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(
             item.overview?.ifBlank { null } ?: "No summary available.",
             style = MaterialTheme.typography.bodyMedium, color = softText(),

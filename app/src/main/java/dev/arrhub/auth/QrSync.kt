@@ -182,6 +182,141 @@ object QrSync {
             jellyfin?.let { if (jellyfinOk) "Jellyfin" else "Jellyfin's address (sign in on the TV)" }, "app settings",
         )).joinToString(", ")
     }
+
+    // ---- Samsung TVs (sync v2) ----
+    //
+    // A Samsung TV app can't accept connections, so its code works the other way round: it holds a session
+    // id, the key and the TV's address (plundarr://sync?v=2&s=…&k=…&t=…). The phone opens a short-lived
+    // listener on PULL_PORT and the TV looks for it on its own /24 network:
+    //   GET  /sync/<s>        -> base64(sealBytes(key, payload, "plundarr-sync-1"))
+    //   POST /sync/<s>/reply  <- base64(sealBytes(key, "OK" or "QC:<code>", "plundarr-sync-1-reply"))
+    // Answers carry Access-Control-Allow-Origin: * because the TV app is a web page. Only someone with the
+    // key from the TV's screen can open the payload or send a reply that's accepted.
+
+    const val PULL_PORT = 47870
+    private val SYNC_AAD = "plundarr-sync-1".encodeToByteArray()
+    private val REPLY_AAD = "plundarr-sync-1-reply".encodeToByteArray()
+
+    data class PullTicket(val session: String, val key: ByteArray, val tvHost: String)
+
+    fun parsePull(text: String?): PullTicket? = runCatching {
+        val u = Uri.parse(text ?: return null)
+        if (u.scheme != "plundarr" || u.host != "sync" || u.getQueryParameter("v") != "2") return null
+        val key = Base64.decode(u.getQueryParameter("k")!!, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val session = u.getQueryParameter("s")!!
+        if (key.size != 32 || !session.matches(Regex("[A-Za-z0-9_-]{8,64}"))) return null
+        PullTicket(session, key, u.getQueryParameter("t").orEmpty())
+    }.getOrNull()
+
+    /**
+     * Phone side for a Samsung TV: serves this phone's setup until the TV has fetched it and replied, or
+     * [timeoutMs] passes. [onFetched] runs when the TV has the data. Returns what was sent, for the status line.
+     */
+    suspend fun serve(context: Context, ticket: PullTicket, timeoutMs: Long = 3 * 60_000L, onFetched: () -> Unit = {}): String =
+        withContext(Dispatchers.IO) {
+            val mine = lanAddress(context)
+                ?: throw BackupException("This phone isn't on Wi-Fi. Connect it to the same network as the TV.")
+            val tv = ticket.tvHost.split('.')
+            val me = mine.hostAddress.orEmpty().split('.')
+            if (tv.size == 4 && me.size == 4 && tv.take(3) != me.take(3)) {
+                throw BackupException("The phone and the TV are on different networks (${mine.hostAddress} and ${ticket.tvHost}). Connect both to the same Wi-Fi.")
+            }
+            val servers = AppGraph.credentialStore.allConfigs.first().values.toList()
+            val jellyfin = AppGraph.jellyfinStore.current()
+            val body = Base64.encodeToString(
+                BackupCodec.sealBytes(ticket.key, BackupCodec.syncPayload(servers, jellyfin, AppSettings.snapshot(context)), SYNC_AAD),
+                Base64.NO_WRAP,
+            )
+            val server = runCatching { ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(PULL_PORT), 8) } }
+                .getOrElse { throw BackupException("Couldn't open port $PULL_PORT on this phone. Close other copies of Plundarr and try again.") }
+            val until = System.currentTimeMillis() + timeoutMs
+            var jellyfinOk = jellyfin != null
+            var fetched = false
+            try {
+                while (isActive) {
+                    val left = until - System.currentTimeMillis()
+                    if (left <= 0) throw BackupException(
+                        if (fetched) "The TV didn't finish. Show a new code on the TV and scan again."
+                        else "The TV didn't find this phone. Check that both are on the same Wi-Fi, then scan a new code.")
+                    server.soTimeout = left.toInt().coerceAtMost(5_000)
+                    val socket = try { server.accept() } catch (_: java.net.SocketTimeoutException) { continue }
+                    val reply = socket.use { s ->
+                        s.soTimeout = 15_000
+                        val req = runCatching { readRequest(s.getInputStream()) }.getOrNull()
+                        val out = s.getOutputStream()
+                        when {
+                            req == null -> { respond(out, "400 Bad Request", "Bad request"); null }
+                            req.method == "OPTIONS" -> { respond(out, "204 No Content", ""); null }
+                            req.method == "GET" && req.path == "/sync/${ticket.session}" -> {
+                                respond(out, "200 OK", body)
+                                if (!fetched) { fetched = true; withContext(Dispatchers.Main) { onFetched() } }
+                                null
+                            }
+                            req.method == "POST" && req.path == "/sync/${ticket.session}/reply" -> {
+                                val text = runCatching {
+                                    BackupCodec.openBytes(ticket.key, Base64.decode(req.body.decodeToString().trim(), Base64.NO_WRAP), REPLY_AAD).decodeToString()
+                                }.getOrNull()
+                                if (text == null) { respond(out, "400 Bad Request", "Rejected"); null }
+                                else {
+                                    // The TV asked Jellyfin for its own sign-in; approve it with this phone's.
+                                    if (text.startsWith("QC:") && jellyfin != null) {
+                                        jellyfinOk = runCatching {
+                                            dev.arrhub.jellyfin.JellyfinClient(jellyfin).authorizeQuickConnect(text.removePrefix("QC:").trim())
+                                        }.isSuccess
+                                    }
+                                    respond(out, "200 OK", "OK")
+                                    text
+                                }
+                            }
+                            else -> { respond(out, "404 Not Found", "Not found"); null }
+                        }
+                    }
+                    if (reply != null) break
+                }
+            } finally {
+                runCatching { server.close() }
+            }
+            (servers.map { it.service.displayName } + listOfNotNull(
+                jellyfin?.let { if (jellyfinOk) "Jellyfin" else "Jellyfin's address (sign in on the TV)" },
+            )).joinToString(", ")
+        }
+
+    private class HttpRequest(val method: String, val path: String, val body: ByteArray)
+
+    private fun readRequest(input: InputStream): HttpRequest {
+        val head = StringBuilder()
+        while (!head.endsWith("\r\n\r\n")) {
+            val b = input.read()
+            require(b >= 0 && head.length < 8_192)
+            head.append(b.toChar())
+        }
+        val lines = head.lines()
+        val first = lines.first().split(' ')
+        require(first.size >= 2)
+        val length = lines.firstNotNullOfOrNull { line ->
+            line.substringAfter(':', "").takeIf { line.substringBefore(':').trim().equals("Content-Length", ignoreCase = true) }?.trim()?.toIntOrNull()
+        } ?: 0
+        require(length in 0..100_000)
+        val body = ByteArray(length)
+        var read = 0
+        while (read < length) {
+            val n = input.read(body, read, length - read)
+            require(n > 0)
+            read += n
+        }
+        return HttpRequest(first[0], first[1].substringBefore('?'), body)
+    }
+
+    private fun respond(out: java.io.OutputStream, status: String, text: String) {
+        val bytes = text.encodeToByteArray()
+        runCatching {
+            out.write(("HTTP/1.1 $status\r\nContent-Type: text/plain\r\nAccess-Control-Allow-Origin: *\r\n" +
+                "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type\r\n" +
+                "Cache-Control: no-store\r\nContent-Length: ${bytes.size}\r\nConnection: close\r\n\r\n").encodeToByteArray())
+            out.write(bytes)
+            out.flush()
+        }
+    }
 }
 
 /** Draws [text] as a QR code: black modules on white with a quiet zone, so phones read it off a dark TV screen. */
@@ -284,6 +419,19 @@ fun SendToTvRow() {
         val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
         GmsBarcodeScanning.getClient(context, options).startScan()
             .addOnSuccessListener { barcode ->
+                val pull = QrSync.parsePull(barcode.rawValue)
+                if (pull != null) {
+                    // A Samsung TV: it comes to fetch the setup from this phone.
+                    busy = true
+                    status = "Waiting for the TV to pick it up… Keep Plundarr open."
+                    scope.launch {
+                        status = runCatching {
+                            "Sent ${QrSync.serve(context, pull, onFetched = { status = "The TV has it. Finishing up…" })} to the TV."
+                        }.getOrElse { e -> (e as? BackupException)?.message ?: "Couldn't reach the TV. Check that both are on the same network." }
+                        busy = false
+                    }
+                    return@addOnSuccessListener
+                }
                 val ticket = QrSync.parse(barcode.rawValue)
                 if (ticket == null) { status = "That isn't a Plundarr code. On the TV, open Copy from phone."; return@addOnSuccessListener }
                 busy = true

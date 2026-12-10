@@ -124,10 +124,8 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                         // Playback needs a user. Keep the earlier choice, or pick the only user automatically.
                         val keep = existing?.takeIf { it.auth == JellyfinAuth.API_KEY && it.userId != null }
                         val only = if (keep == null) runCatching { JellyfinClient(tested).users().singleOrNull() }.getOrNull() else null
-                        tested.copy(
-                            userId = keep?.userId ?: only?.id, userName = keep?.userName ?: only?.name,
-                            playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate,
-                        )
+                        tested.copy(userId = keep?.userId ?: only?.id, userName = keep?.userName ?: only?.name)
+                            .withPlaybackPrefsFrom(existing)
                     }
                     reuseToken -> try {
                         JellyfinClient.checkToken(
@@ -136,8 +134,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     } catch (e: JellyfinException) {
                         if (e.code == 401) throw JellyfinException("Sign in again: enter your password.", 401, e) else throw e
                     }
-                    else -> JellyfinClient.signIn(base, username.trim(), password)
-                        .copy(playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate)
+                    else -> JellyfinClient.signIn(base, username.trim(), password).withPlaybackPrefsFrom(existing)
                 }
                 val config = try {
                     attempt(base)
@@ -193,7 +190,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 val config = JellyfinClient.quickConnectFinish(base, secret)
                     ?: throw JellyfinException("The code expired. Try Quick Connect again.")
                 existing?.takeIf { it.isReady && it.token != config.token }?.let { runCatching { JellyfinClient(it).signOut() } }
-                store.save(config.copy(playbackEnabled = existing?.playbackEnabled ?: true, maxBitrate = existing?.maxBitrate))
+                store.save(config.withPlaybackPrefsFrom(existing))
                 qcCode = null
                 onDone()
             } catch (e: CancellationException) {
@@ -420,6 +417,55 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
             label = "Skip forward", value = "${config.skipForwardSec} s", options = skips,
             help = "Used by the skip buttons, double-tap and the remote's left and right keys.",
         ) { onChange(config.copy(skipForwardSec = it)) }
+
+        Picker(
+            label = "Audio language",
+            value = config.audioLanguage.takeIf { it.isNotBlank() }?.let { SubtitleLanguages.byCode(it).name } ?: "The file's default",
+            options = listOf("" to "The file's default") + SubtitleLanguages.all.map { it.code to it.name },
+            help = "Starts videos with this audio track when they have one (commentary tracks are skipped).",
+        ) { onChange(config.copy(audioLanguage = it)) }
+        // Subtitles: pick them by language, and fetch missing ones through the server's downloader plugin.
+        ToggleRow(
+            "Subtitles on automatically",
+            "Turns on subtitles in your language when a video has them.",
+            config.autoSubtitles,
+        ) { onChange(config.copy(autoSubtitles = it)) }
+        if (config.autoSubtitles) {
+            Picker(
+                label = "Subtitle language",
+                value = SubtitleLanguages.byCode(config.subtitleLanguage).name,
+                options = SubtitleLanguages.all.map { it.code to it.name },
+            ) { onChange(config.copy(subtitleLanguage = it)) }
+            ToggleRow(
+                "Download missing subtitles",
+                "When a video has none in your language, Jellyfin looks them up online and saves them with the video.",
+                config.downloadSubtitles,
+            ) { onChange(config.copy(downloadSubtitles = it)) }
+            if (config.downloadSubtitles) {
+                val providers by produceState<List<String>?>(null, config.token) {
+                    value = runCatching { JellyfinClient(config).subtitleProviders() }.getOrNull()
+                }
+                // Only say something when the server names its downloader; an empty or hidden list proves nothing
+                // (non-admin users may not see it), so it never shows a warning here.
+                providers?.takeIf { it.isNotEmpty() }?.let { list ->
+                    Text(
+                        "Downloads through ${list.joinToString(", ")}.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToggleRow(title: String, detail: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        dev.arrhub.ui.AppSwitch(checked = checked, onCheckedChange = onChange)
     }
 }
 

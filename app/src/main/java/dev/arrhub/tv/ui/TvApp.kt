@@ -49,6 +49,9 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.border
@@ -75,13 +78,14 @@ import dev.arrhub.ui.rememberLoader
 /** Same icons as the phone's tabs. */
 private enum class TvSection(val label: String, val icon: ImageVector) {
     SEARCH("Search", Icons.Filled.Search),
-    HOME("Home", Icons.Filled.Home),
     MOVIES("Movies", Icons.Filled.Movie),
     SHOWS("Shows", Icons.Filled.Tv),
     QUEUE("Queue", Icons.Filled.Download),
     CALENDAR("Calendar", Icons.Filled.CalendarMonth),
     SETTINGS("Settings", Icons.Filled.Settings),
 }
+
+private const val MENU_SETTLE_MS = 180L
 
 private enum class TvOverlay { NONE, EDIT_SERVERS, COPY_FROM_PHONE, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS, PROWLARR }
 
@@ -114,7 +118,8 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
             else -> true
         }
     }
-    val home = TvSection.HOME
+    // No home page: open to the movie library, or shows if there is no Radarr.
+    val home = if (TvSection.MOVIES in sections) TvSection.MOVIES else TvSection.SHOWS
     var section by rememberSaveable { mutableStateOf(home) }
     if (section !in sections) section = home
     var open by remember { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
@@ -131,7 +136,6 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     val shows = sonarr?.let { c -> rememberLoader(c) { c.library() } }
     val moviePlace = remember(radarr) { LibraryPlace() }
     val showPlace = remember(sonarr) { LibraryPlace() }
-    val homePlace = remember(radarr, sonarr) { LibraryPlace() }
     // Search results and the Queue/Calendar server choice survive opening a title and switching sections.
     val searchState = remember { TvSearchState() }
     var perServer by rememberSaveable { mutableStateOf<String?>(null) }
@@ -169,7 +173,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
 
     open?.let { (client, item) ->
         BackHandler { open = null }
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+        Box(Modifier.fillMaxSize()) {
             TvDetails(
                 client, item, matches,
                 onAdded = { if (client === radarr) movies?.reload?.invoke() else shows?.reload?.invoke() },
@@ -183,11 +187,12 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // Back from another section goes to the home library first, then leaves the app.
     BackHandler(enabled = section != home) { section = home }
 
-    Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
-        SideMenu(sections, section) { libraryFocus = false; section = it }
-        Box(Modifier.weight(1f).fillMaxHeight()) {
+    // The menu floats over the page (like the Samsung TV app) instead of sitting beside it: when it widened,
+    // the whole library was laid out again on every frame of that animation. No background fill here: the
+    // Surface behind already paints it, and every full-screen layer costs a slow TV's GPU time.
+    Box(Modifier.fillMaxSize()) {
+        Box(Modifier.padding(start = SideMenuRail).fillMaxSize()) {
             when (section) {
-                TvSection.HOME -> TvHomeScreen(clients, movies, shows, matches, homePlace, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
                 TvSection.MOVIES -> if (radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus) { libraryFocus = true; open = radarr to it }
                 TvSection.SHOWS -> if (sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus) { libraryFocus = true; open = sonarr to it }
                 TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
@@ -207,6 +212,11 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 ) }
             }
         }
+        SideMenu(
+            sections, section,
+            onSelect = { libraryFocus = false; section = it },
+            onEnter = { libraryFocus = true; section = it },
+        )
     }
 }
 
@@ -259,10 +269,17 @@ private fun TvPhoneFrame(fullScreen: Boolean = false, content: @Composable () ->
     }
 }
 
-/** Icon rail that widens to show labels while the remote is in it. */
+/** Width of the closed menu: 48dp entries with 14dp either side. Pages start right of it. */
+private val SideMenuRail = 76.dp
+
+/**
+ * Icon rail that widens to show labels while the remote is in it, drawn over the page.
+ * [onSelect] opens a section as the remote rests on its entry; [onEnter] opens it and moves into it
+ * (Right pressed before the short pause ran out).
+ */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (TvSection) -> Unit) {
+private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (TvSection) -> Unit, onEnter: (TvSection) -> Unit) {
     var inside by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     val requesters = remember { TvSection.entries.associateWith { FocusRequester() } }
@@ -279,12 +296,16 @@ private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (
             val source = remember { MutableInteractionSource() }
             val focused by source.collectIsFocusedAsState()
             val on = s == selected
-            // Like the TV home screen: moving onto a menu entry opens it, Right goes into it.
-            LaunchedEffect(focused) { if (focused && !on) onSelect(s) }
+            // Like the TV home screen: moving onto a menu entry opens it, Right goes into it. The short pause
+            // means running down the menu doesn't build every page on the way (each one is a lot of work
+            // for a slow TV); Right during the pause opens this entry at once and goes into it.
+            LaunchedEffect(focused) { if (focused && !on) { kotlinx.coroutines.delay(MENU_SETTLE_MS); onSelect(s) } }
             // The open section keeps its tint; the remote's position is the app-wide ring (text colour, no fill).
-            val bg = if (on) cs.onSurface.copy(alpha = 0.14f) else Color.Transparent
+            // The open section wears the theme's accent (a tinted pill, accent icon), so the colour
+            // chosen in Settings shows on the main screens; the remote's position stays the white ring.
+            val bg = if (on) cs.primaryContainer else Color.Transparent
             val fg = when {
-                on -> cs.onSurface
+                on -> cs.primary
                 focused -> cs.onSurface
                 else -> cs.onSurfaceVariant
             }
@@ -292,6 +313,13 @@ private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (
                 Modifier.focusRequester(requesters.getValue(s)).height(48.dp).let { if (inside) it.width(170.dp) else it.width(48.dp) }
                     .background(bg, CircleShape)
                     .then(if (focused) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
+                    .onPreviewKeyEvent { e ->
+                        val right = e.key == androidx.compose.ui.input.key.Key.DirectionRight
+                        if (right && focused && s != selected) {
+                            if (e.type == androidx.compose.ui.input.key.KeyEventType.KeyDown) onEnter(s)
+                            true
+                        } else false
+                    }
                     .clickable(source, indication = null) { onSelect(s) }
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,

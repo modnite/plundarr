@@ -117,6 +117,12 @@ data class JfMediaStream(
     val isText: Boolean,
     val isExternal: Boolean,
     val isDefault: Boolean,
+    val isForced: Boolean = false,
+    val isHearingImpaired: Boolean = false,
+    /** The track's own name from the file (e.g. "Commentary"), if it has one. */
+    val name: String? = null,
+    /** External files only: where the file is on the server. Indexes shift when a file is added; this doesn't. */
+    val path: String? = null,
 )
 
 data class JfPlayback(
@@ -135,6 +141,8 @@ data class JfPlayback(
     val subtitleIndex: Int?,
     /** Why Jellyfin is converting (e.g. SubtitleCodecNotSupported, ContainerBitrateExceedsLimit); empty for direct play. */
     val transcodeReasons: List<String> = emptyList(),
+    /** The video's file name without folders (e.g. Dune.2021.1080p.BluRay.x264-GROUP.mkv), for matching subtitles. */
+    val fileName: String? = null,
 )
 
 /**
@@ -207,7 +215,20 @@ suspend fun JellyfinClient.playbackInfo(
     }
 
     val streams = (source["MediaStreams"] as? JsonArray)?.objects().orEmpty()
-    fun parse(type: String) = streams.filter { it.str("Type") == type }.mapNotNull { s ->
+    fun parse(type: String) = parseStreams(streams, type)
+    return JfPlayback(
+        itemId = itemId, mediaSourceId = sourceId, playSessionId = playSessionId, url = streamUrl,
+        isHls = method == "Transcode" || streamUrl.contains(".m3u8"), playMethod = method,
+        audioStreams = parse("Audio"), subtitleStreams = parse("Subtitle"),
+        audioIndex = audioIndex ?: source.int("DefaultAudioStreamIndex"),
+        subtitleIndex = subtitleIndex ?: source.int("DefaultSubtitleStreamIndex"),
+        transcodeReasons = if (method == "Transcode") transcodingUrl?.let(::reasonsFrom).orEmpty() else emptyList(),
+        fileName = (source.str("Path") ?: source.str("Name"))?.substringAfterLast('/')?.substringAfterLast('\\'),
+    )
+}
+
+private fun parseStreams(streams: List<JsonObject>, type: String): List<JfMediaStream> =
+    streams.filter { it.str("Type") == type }.mapNotNull { s ->
         val idx = s.int("Index") ?: return@mapNotNull null
         JfMediaStream(
             index = idx,
@@ -217,16 +238,99 @@ suspend fun JellyfinClient.playbackInfo(
             isText = s.bool("IsTextSubtitleStream") == true,
             isExternal = s.bool("IsExternal") == true,
             isDefault = s.bool("IsDefault") == true,
+            isForced = s.bool("IsForced") == true,
+            isHearingImpaired = s.bool("IsHearingImpaired") == true,
+            name = s.str("Title")?.takeIf { it.isNotBlank() },
+            path = s.str("Path")?.takeIf { it.isNotBlank() },
         )
     }
-    return JfPlayback(
-        itemId = itemId, mediaSourceId = sourceId, playSessionId = playSessionId, url = streamUrl,
-        isHls = method == "Transcode" || streamUrl.contains(".m3u8"), playMethod = method,
-        audioStreams = parse("Audio"), subtitleStreams = parse("Subtitle"),
-        audioIndex = audioIndex ?: source.int("DefaultAudioStreamIndex"),
-        subtitleIndex = subtitleIndex ?: source.int("DefaultSubtitleStreamIndex"),
-        transcodeReasons = if (method == "Transcode") transcodingUrl?.let(::reasonsFrom).orEmpty() else emptyList(),
+
+/**
+ * The subtitle streams of one media source as Jellyfin knows them now. Used after a download, without
+ * asking for a new playback plan (which could start another transcode).
+ */
+suspend fun JellyfinClient.subtitleStreams(userId: String, itemId: String, mediaSourceId: String): List<JfMediaStream> {
+    val o = get("Items/$itemId", mapOf("userId" to userId, "Fields" to "MediaSources,MediaStreams")) as? JsonObject
+        ?: return emptyList()
+    val source = o["MediaSources"]?.objects()?.firstOrNull { it.str("Id") == mediaSourceId }
+    val streams = (source?.get("MediaStreams") ?: o["MediaStreams"])?.objects().orEmpty()
+    return parseStreams(streams, "Subtitle")
+}
+
+// ---- Downloading subtitles (needs a subtitle provider plugin on the server, e.g. Open Subtitles) ----
+
+data class RemoteSubtitle(
+    val id: String,
+    val name: String,
+    val provider: String?,
+    val format: String?,
+    val downloads: Int?,
+    val hashMatch: Boolean,
+    val forced: Boolean,
+    val hearingImpaired: Boolean,
+    /** Made for the same release as the video file (same release group and source), judged by name. */
+    val releaseMatch: Boolean = false,
+) {
+    /** Safe to download without asking: made for this exact file, so it won't drift out of sync. */
+    val goodMatch: Boolean get() = hashMatch || releaseMatch
+}
+
+private val SOURCES = mapOf(
+    "bluray" to "bluray", "blu" to "bluray", "bdrip" to "bluray", "brrip" to "bluray", "bdremux" to "bluray", "remux" to "bluray",
+    "web" to "web", "webdl" to "web", "webrip" to "web", "amzn" to "web", "nf" to "web", "hmax" to "web", "dsnp" to "web", "atvp" to "web",
+    "hdtv" to "hdtv", "dvdrip" to "dvd", "dvd" to "dvd", "hdrip" to "hdrip",
+)
+
+/**
+ * Whether a subtitle's name says it was made for the same release as [fileName]: the same release group
+ * (the part after the last dash, e.g. "SPARKS") and the same kind of source (Blu-ray, web, HDTV...).
+ */
+internal fun sameRelease(fileName: String?, subtitleName: String): Boolean {
+    if (fileName.isNullOrBlank()) return false
+    fun base(n: String) = n.substringBeforeLast('.').takeIf { n.substringAfterLast('.').length in 2..4 } ?: n
+    fun group(n: String) = base(n).substringAfterLast('-', "").lowercase().takeIf { it.length >= 2 && it.all(Char::isLetterOrDigit) }
+    fun source(n: String) = base(n).lowercase().split(Regex("[^a-z0-9]+")).firstNotNullOfOrNull { SOURCES[it] }
+    val g = group(fileName) ?: return false
+    return g == group(subtitleName) && source(fileName) != null && source(fileName) == source(subtitleName)
+}
+
+/**
+ * Names of the subtitle downloaders installed on the server, or null when this user can't see them.
+ * An empty list means no plugin is installed, so searching would always come back empty.
+ */
+suspend fun JellyfinClient.subtitleProviders(): List<String>? = runCatching {
+    val o = get("Libraries/AvailableOptions", mapOf("libraryContentType" to "movies")) as? JsonObject
+    o?.get("SubtitleFetchers")?.objects()?.mapNotNull { it.str("Name") }
+}.getOrNull()
+
+/** Searches the server's subtitle providers. [language] is ISO 639-2 (eng). Best matches first. */
+suspend fun JellyfinClient.searchRemoteSubtitles(itemId: String, language: String, fileName: String? = null): List<RemoteSubtitle> =
+    get("Items/$itemId/RemoteSearch/Subtitles/$language").objects().mapNotNull { r ->
+        val id = r.str("Id") ?: return@mapNotNull null
+        RemoteSubtitle(
+            id = id,
+            name = r.str("Name") ?: r.str("Comment") ?: "Subtitles",
+            provider = r.str("ProviderName"),
+            format = r.str("Format"),
+            downloads = r.int("DownloadCount"),
+            hashMatch = r.bool("IsHashMatch") == true,
+            forced = r.bool("IsForced") == true,
+            hearingImpaired = r.bool("HearingImpaired") == true || r.bool("IsHearingImpaired") == true,
+            releaseMatch = sameRelease(fileName, r.str("Name") ?: ""),
+        )
+    }.sortedWith(
+        compareByDescending<RemoteSubtitle> { it.hashMatch }.thenByDescending { it.releaseMatch }.thenBy { it.forced }.thenBy { it.hearingImpaired }
+            .thenByDescending { it.downloads ?: 0 }
     )
+
+/** Deletes an external subtitle file (one saved next to the video) from the server. Needs an admin user. */
+suspend fun JellyfinClient.deleteSubtitle(itemId: String, index: Int) {
+    delete("Videos/$itemId/Subtitles/$index")
+}
+
+/** Saves [subtitleId] next to the video on the server; Jellyfin then lists it as an external subtitle. */
+suspend fun JellyfinClient.downloadRemoteSubtitle(itemId: String, subtitleId: String) {
+    post("Items/$itemId/RemoteSearch/Subtitles/${java.net.URLEncoder.encode(subtitleId, "UTF-8").replace("+", "%20")}", null)
 }
 
 private fun reasonsFrom(url: String): List<String> =
@@ -234,8 +338,11 @@ private fun reasonsFrom(url: String): List<String> =
         ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
 
 /** Jellyfin converts any text subtitle (external or inside the file) to WebVTT at this URL. */
-fun JellyfinClient.subtitleUrl(p: JfPlayback, index: Int): String =
-    url("Videos/${p.itemId}/${p.mediaSourceId}/Subtitles/$index/0/Stream.vtt").toString()
+fun JellyfinClient.subtitleUrl(p: JfPlayback, index: Int, withToken: Boolean = false): String {
+    val u = url("Videos/${p.itemId}/${p.mediaSourceId}/Subtitles/$index/0/Stream.vtt").toString()
+    // A cast device fetches it itself and can't send headers.
+    return if (withToken && !config.token.isNullOrBlank()) u + (if ('?' in u) "&" else "?") + "api_key=" + config.token else u
+}
 
 private fun progressBody(p: JfPlayback, positionTicks: Long, paused: Boolean) = buildJsonObject {
     put("ItemId", p.itemId)

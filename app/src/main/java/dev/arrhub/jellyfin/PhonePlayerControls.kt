@@ -76,7 +76,7 @@ internal fun PhonePlayerControls(
                     Text(it, color = white.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-            if (c.castAvailable) CastButton(Modifier.size(40.dp), connected = c.casting)
+            if (c.castAvailable) CastButton(Modifier.size(40.dp), connected = c.casting) { onMenu(Menu.CAST) }
             if (pipSupported) BareIcon(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onPip)
             val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }
             Text(
