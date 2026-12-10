@@ -153,25 +153,42 @@ object DeviceProfile {
         }
     }
 
-    /** What a Chromecast (Default Media Receiver) plays: H.264/AAC in MP4, otherwise an HLS transcode. */
-    fun buildCast(maxBitrate: Int?): JsonObject {
+    /**
+     * What a Chromecast (Default Media Receiver) plays. With [hevc] (Chromecast with Google TV, Google TV
+     * Streamer, most TVs), HEVC films are only repackaged, not re-encoded: the video is copied into fMP4 HLS, so
+     * a seek is ready in a second or two instead of waiting for the server to re-encode up to that point.
+     * Without it (older Chromecasts) everything becomes H.264.
+     */
+    fun buildCast(maxBitrate: Int?, hevc: Boolean = true): JsonObject {
         val bitrate = (maxBitrate ?: 20_000_000).coerceAtMost(20_000_000)
+        val video = if (hevc) "h264,hevc" else "h264"
         return buildJsonObject {
             put("Name", "Plundarr Cast")
             put("MaxStreamingBitrate", bitrate)
             put("MaxStaticBitrate", bitrate)
             put("DirectPlayProfiles", buildJsonArray {
-                add(buildJsonObject { put("Container", "mp4,m4v"); put("Type", "Video"); put("VideoCodec", "h264"); put("AudioCodec", "aac,mp3") })
+                add(buildJsonObject { put("Container", "mp4,m4v"); put("Type", "Video"); put("VideoCodec", video); put("AudioCodec", "aac,mp3") })
             })
             put("TranscodingProfiles", buildJsonArray {
                 add(buildJsonObject {
-                    put("Container", "ts"); put("Type", "Video"); put("Protocol", "hls"); put("Context", "Streaming")
-                    put("VideoCodec", "h264"); put("AudioCodec", "aac"); put("MaxAudioChannels", "2")
+                    // fMP4 segments: the receiver reads HEVC in them natively (its TS reader only knows H.264).
+                    put("Container", if (hevc) "mp4" else "ts"); put("Type", "Video"); put("Protocol", "hls"); put("Context", "Streaming")
+                    put("VideoCodec", if (hevc) "hevc,h264" else "h264"); put("AudioCodec", "aac"); put("MaxAudioChannels", "2")
                     put("MinSegments", 1); put("BreakOnNonKeyFrames", true)
                 })
             })
             put("ContainerProfiles", buildJsonArray { })
-            put("CodecProfiles", buildJsonArray { })
+            put("CodecProfiles", buildJsonArray {
+                if (hevc) add(buildJsonObject {
+                    // SDR only: HDR on a 1080p SDR TV looks washed out, so Jellyfin tone-maps those instead.
+                    put("Type", "Video"); put("Codec", "hevc")
+                    put("Conditions", buildJsonArray {
+                        add(cond("EqualsAny", "VideoRangeType", "SDR"))
+                        add(cond("LessThanEqual", "VideoLevel", "153"))
+                        add(cond("LessThanEqual", "Width", "3840"))
+                    })
+                })
+            })
             // Text subtitles go to the TV as a WebVTT track it draws itself (CastSubtitleConverter); burning them
             // in drifts out of sync when Jellyfin restarts its conversion mid-film. Picture subtitles still burn in.
             put("SubtitleProfiles", buildJsonArray {
