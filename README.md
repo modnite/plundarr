@@ -16,16 +16,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="19%" alt="Home">
-  <img src="docs/screenshots/library-movies.jpg" width="19%" alt="Movie library">
-  <img src="docs/screenshots/library-shows.jpg" width="19%" alt="TV library">
-  <img src="docs/screenshots/movie-details.jpg" width="19%" alt="Movie details">
-  <img src="docs/screenshots/details-file.jpg" width="19%" alt="File details and cast">
+  <img src="docs/screenshots/phone-movies.jpg" width="19%" alt="Movie library">
+  <img src="docs/screenshots/phone-shows.jpg" width="19%" alt="TV library">
+  <img src="docs/screenshots/phone-dune.jpg" width="19%" alt="Movie details">
+  <img src="docs/screenshots/phone-file-cast.jpg" width="19%" alt="File details and cast">
+  <img src="docs/screenshots/phone-calendar.jpg" width="19%" alt="Calendar">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tv-home.jpg" width="48%" alt="Android TV home">
-  <img src="docs/screenshots/tv-details.jpg" width="48%" alt="Android TV movie details">
+  <img src="docs/screenshots/tv-movies.jpg" width="32%" alt="Android TV movie library">
+  <img src="docs/screenshots/tv-shows.jpg" width="32%" alt="Android TV show library">
+  <img src="docs/screenshots/tv-lupin.jpg" width="32%" alt="Android TV show details">
 </p>
 
 If you run Radarr and Sonarr at home, you probably have a browser tab for each and another app for Jellyfin. Plundarr puts all of that in one app. Flip between movies and shows at the top, add something new, see what's downloading, and press play when it's ready.
@@ -42,14 +43,13 @@ Plundarr is a client. It doesn't download, store or stream anything on its own, 
 
 - **Stays signed in.** Enter each server once. Plundarr tests the connection, then keeps the details encrypted on the device until you log out.
 - **Movies and shows side by side.** A switch at the top moves between Radarr and Sonarr. If you only use one, you only see one.
-- **Home.** Opens on a big poster for whatever you were last watching, then rows for continue watching, recently added, what's downloading and what's coming up.
-- **Library.** Search, filter by unwatched, missing or on disk, and open any title for details, cast and collections. Start a search for anything missing. Long-press to select and delete several at once.
+- **Library.** The app opens here, with whatever you were in the middle of watching at the top. Search, filter by unwatched, missing or on disk, and open any title for details, cast and collections. Start a search for anything missing. Long-press to select and delete several at once.
 - **Add.** Search for a movie or show, pick a quality profile and folder, and start the search right away if you like. On Android TV you can search by voice from the remote.
 - **Queue.** Live progress for everything downloading, with remove, blocklist and manual import when something gets stuck.
 - **Calendar.** Two weeks of upcoming movie releases and episode airings.
 - **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and new things ready to watch in Jellyfin. Server health alerts too: a server you can't reach, failing indexers, download client trouble, and missing or full media folders. Each kind can be turned off.
 - **Prowlarr.** Optional, under Settings. Add and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
-- **Android TV.** The same APK has a TV layout with a home screen, poster rows, a side menu and voice search from the remote.
+- **Android TV.** The same APK has a TV layout with poster rows, a side menu and voice search from the remote.
 - **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast. On a phone, hold the video for 2x speed and double-tap either side to skip. Each phone and TV signs in to Jellyfin on its own, so signing in on one no longer signs the other out.
 - **Backup.** Save your servers and app settings to a passphrase-protected file and restore them on another phone or TV.
 - **Themes.** Light, dark or pure black, with a choice of accent colours.
