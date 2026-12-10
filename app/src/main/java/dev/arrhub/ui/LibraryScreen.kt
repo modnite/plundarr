@@ -176,11 +176,14 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
         if (radarr != null && showCollections) {
             CollectionsView(radarr, query)
         } else LoadContent(loader) { all ->
-            val shown = visible(all)
+            // Filtered once per change of library, filter or Jellyfin state, not on every recomposition
+            // (selection taps, notices): a whole-library pass is noticeable on slower phones.
+            val shown = remember(all, query, filter, unwatchedOnly, matches) { visible(all) }
+            val resume = remember(shown, query, matches) { if (query.isBlank()) continueWatching(shown) else emptyList() }
             // "Continue watching" arrives a moment after the library (once Jellyfin answers). The list keeps
             // its place by item, so the shelf would appear above the top, out of sight: if you were at the top,
             // stay at the very top so it shows.
-            val hasResume = query.isBlank() && continueWatching(shown).isNotEmpty()
+            val hasResume = resume.isNotEmpty()
             androidx.compose.runtime.LaunchedEffect(hasResume, layout.view) {
                 if (!hasResume) return@LaunchedEffect
                 val top = if (inline) 2 else 1
@@ -203,13 +206,13 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header(8.dp) }
                         if (shown.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { NoMatches() }
                     }
-                    val resume = if (query.isBlank()) continueWatching(shown) else emptyList()
                     if (resume.isNotEmpty()) {
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "resume") {
                             ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }, inGrid = true)
                         }
                     }
-                    gridItems(shown, key = { it.id ?: it.title.hashCode() }) { item ->
+                    // contentType: a tile leaving the screen is reused for the next one instead of built from scratch.
+                    gridItems(shown, key = { it.id ?: it.title.hashCode() }, contentType = { "tile" }) { item ->
                         val jf = jfFor(item)
                         MediaTile(
                             item, layout.size, onClick = { if (selecting) toggle(item) else open = item }, jf = jf,
@@ -225,11 +228,10 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         item { header(16.dp) }
                         if (shown.isEmpty()) item { NoMatches() }
                     }
-                    val resume = if (query.isBlank()) continueWatching(shown) else emptyList()
                     if (resume.isNotEmpty()) {
-                        item { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }) }
+                        item(contentType = "resume") { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }) }
                     }
-                    items(shown, key = { it.id ?: it.title.hashCode() }) { item ->
+                    items(shown, key = { it.id ?: it.title.hashCode() }, contentType = { "row" }) { item ->
                         val jf = jfFor(item)
                         MediaRow(
                             item, onClick = { if (selecting) toggle(item) else open = item }, size = layout.size, jf = jf,

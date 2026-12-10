@@ -202,9 +202,11 @@ fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit)
             Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
                 items.forEachIndexed { i, item ->
                     val on = i == selected
-                    val tint by animateColorAsState(if (on) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.75f), label = "navtint")
+                    // Selected tab: an accent pill with an accent icon, like the TV's side menu.
+                    val tint by animateColorAsState(if (on) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.75f), label = "navtint")
                     androidx.compose.foundation.layout.Column(
                         Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
+                            .then(if (on) Modifier.background(cs.primaryContainer) else Modifier)
                             .clickable(remember { MutableInteractionSource() }, indication = tvFocusOrNull()) { onSelect(i) },
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),

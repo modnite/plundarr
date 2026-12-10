@@ -219,6 +219,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         }
         // Automatic subtitles: only on a fresh start (a reload for audio or casting keeps the current choice).
         var searchOnline = false
+        var searchForced = false
         if (subtitle == null && !casting) {
             autoPick(p)?.let { idx ->
                 val picture = p.subtitleStreams.firstOrNull { it.index == idx }?.isText == false
@@ -230,14 +231,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             }
             if ((p.subtitleIndex ?: -1) >= 0 && toast?.startsWith("Picture subtitles are off") == true) toast = null
             searchOnline = autoSubs && autoDownload && !subsOff && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
+            // Subtitles off and the file has no foreign-parts track: look for one online (matched files only).
+            searchForced = (!autoSubs || subsOff) && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
         }
         playback = p
         hasNext = target.isEpisode && target.seriesId != null
         subtitleIndex = p.subtitleIndex ?: -1
-        if (searchOnline) {
+        if (searchOnline || searchForced) {
             autoSearched += target.id
             onlineJob?.cancel()
-            onlineJob = scope.launch { findOnline(auto = true) }
+            val lang = spokenLanguage(p)
+            onlineJob = scope.launch { if (searchForced) findForcedOnline(lang) else findOnline(auto = true) }
         }
         // Subtitles load alongside the video instead of before it: Jellyfin may need several seconds
         // to pull a subtitle out of a large MKV, and the video shouldn't wait for that.
@@ -453,15 +457,60 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun autoPick(p: JfPlayback): Int? {
         val current = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }
         if (current != null && !current.isText) return null
-        if (subsOff) return -1
-        if (!autoSubs) return null
+        // Subtitles not wanted (setting off, or Off picked for an earlier film): still show the "foreign parts
+        // only" track, so lines spoken in another language in an English film aren't left untranslated.
+        // Off picked during this film stays fully off until the next one.
+        if (subsOff) return forcedPick(p) ?: -1
+        if (!autoSubs) {
+            // Jellyfin may have turned on another language's forced track (Italian "forced" on an English film).
+            val wrongForced = current != null && forcedLike(current) && !spokenLanguage(p).matches(current.language)
+            return when {
+                current == null -> forcedPick(p)
+                wrongForced -> forcedPick(p) ?: -1
+                else -> null
+            }
+        }
         if (current != null && subLanguage.matches(current.language) && !current.isForced) return null
-        val order = compareBy<JfMediaStream> { it.isForced }.thenBy { it.isHearingImpaired }.thenByDescending { it.isDefault }.thenBy { it.isExternal }.thenByDescending { it.index }
+        val order = compareBy<JfMediaStream> { forcedLike(it) }.thenBy { hearingImpairedLike(it) }.thenByDescending { it.isDefault }.thenBy { it.isExternal }.thenByDescending { it.index }
         val inLanguage = p.subtitleStreams.filter { subLanguage.matches(it.language) }
         // Text first (instant, no re-encode). Blu-ray rips often only carry picture (PGS) subtitles:
         // then use the full (not forced) picture track, which Jellyfin burns in.
         return inLanguage.filter { it.isText }.sortedWith(order).firstOrNull()?.index
-            ?: inLanguage.filter { !it.isText && !it.isForced }.sortedWith(order).firstOrNull()?.index
+            ?: inLanguage.filter { !it.isText && !forcedLike(it) }.sortedWith(order).firstOrNull()?.index
+            ?: forcedPick(p)
+    }
+
+    /** The language the film is being heard in (the playing audio track), else the subtitle language. */
+    private fun spokenLanguage(p: JfPlayback): SubLanguage =
+        p.audioStreams.firstOrNull { it.index == p.audioIndex }?.language
+            ?.let { tag -> SubtitleLanguages.all.firstOrNull { it.matches(tag) } } ?: subLanguage
+
+    /** A forced ("foreign parts only") subtitle in the spoken language: text first, else a picture one (burned in). */
+    private fun forcedPick(p: JfPlayback): Int? {
+        val lang = spokenLanguage(p)
+        val forced = p.subtitleStreams.filter { forcedLike(it) && lang.matches(it.language) }
+            .sortedWith(compareByDescending<JfMediaStream> { it.isText }.thenByDescending { namedForced(it) }
+                .thenBy { "without formatting" in it.title.lowercase() }.thenByDescending { it.isDefault }.thenBy { it.isExternal })
+        return forced.firstOrNull()?.index
+    }
+
+    /** SDH by flag, or named that way ("SDH", "for Deaf", "Hearing impaired"). */
+    private fun hearingImpairedLike(s: JfMediaStream): Boolean {
+        if (s.isHearingImpaired) return true
+        val label = "${s.name.orEmpty()} ${s.title}".lowercase()
+        return "sdh" in label || "deaf" in label || "hearing" in label
+    }
+
+    /** Forced by flag, or named that way ("Forced", "Foreign parts", "Foreign only"), as many rips only label it. */
+    private fun forcedLike(s: JfMediaStream): Boolean {
+        if (s.isForced) return true
+        val label = "${s.name.orEmpty()} ${s.title} ${s.path.orEmpty().substringAfterLast('/').substringAfterLast('\\')}".lowercase()
+        return "forced" in label || "foreign" in label || "signs" in label
+    }
+
+    private fun namedForced(s: JfMediaStream): Boolean {
+        val label = "${s.name.orEmpty()} ${s.title}".lowercase()
+        return "forced" in label || "foreign" in label || "signs" in label
     }
 
     /** -1 turns subtitles off. Text subtitles switch instantly; image ones are burned in by Jellyfin. */
@@ -541,7 +590,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     private fun autoPickAfterDelete(p: JfPlayback): Int? =
         p.subtitleStreams.filter { it.isText && subLanguage.matches(it.language) }
-            .sortedWith(compareBy<JfMediaStream> { it.isForced }.thenBy { it.isHearingImpaired }.thenByDescending { it.index })
+            .sortedWith(compareBy<JfMediaStream> { forcedLike(it) }.thenBy { hearingImpairedLike(it) }.thenByDescending { it.index })
             .firstOrNull()?.index
 
     /** Searches the server's subtitle providers in [subLanguage] (the menu's "Find online"). */
@@ -568,6 +617,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 // Automatic downloads only take a file Open Subtitles matched to this exact video (by hash):
                 // a subtitle made for another cut or frame rate drifts out of sync. Others wait in the menu.
                 auto -> results.firstOrNull { it.goodMatch && !it.forced && !it.hearingImpaired }?.let { download(it, auto = true) }
+                    // No full file for this release: a matched "foreign parts" one still beats nothing.
+                    ?: results.firstOrNull { it.goodMatch && it.forced }?.let { download(it, auto = true, forced = true) }
                     ?: run { online = OnlineSubs.Results(results) }
                 else -> online = OnlineSubs.Results(results)
             }
@@ -580,7 +631,28 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         }
     }
 
-    private suspend fun download(r: RemoteSubtitle, auto: Boolean) {
+    /**
+     * Quietly looks for a "foreign parts only" subtitle in [lang] and downloads it only when Open Subtitles
+     * matched it to this exact file (hash or same release). Most films have none, and that is fine: the menu
+     * stays as it was, without an error.
+     */
+    private suspend fun findForcedOnline(lang: SubLanguage) {
+        val c = client ?: return
+        val target = item ?: return
+        try {
+            val results = c.searchRemoteSubtitles(target.id, lang.code, playback?.fileName)
+            if (item?.id != target.id) return
+            val pick = results.firstOrNull { it.goodMatch && (it.forced || "forced" in it.name.lowercase() || "foreign" in it.name.lowercase()) }
+                ?: return
+            download(pick, auto = true, forced = true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "forced subtitle search failed: ${e.message}")
+        }
+    }
+
+    private suspend fun download(r: RemoteSubtitle, auto: Boolean, forced: Boolean = false) {
         val c = client ?: return
         val uid = userId ?: return
         val target = item ?: return
@@ -604,9 +676,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                     else s.index !in beforeIndexes && now.size > beforeStreams.size
                 }
                 if (fresh.isNotEmpty()) {
-                    val pick = fresh.firstOrNull { subLanguage.matches(it.language) } ?: fresh.first()
+                    val pick = fresh.firstOrNull { forced || subLanguage.matches(it.language) } ?: fresh.first()
                     playback = p.copy(subtitleStreams = now)
                     online = OnlineSubs.Idle
+                    if (forced) {
+                        // Not via selectSubtitle: that would also change the subtitle language setting for this film.
+                        subtitleIndex = pick.index
+                        playback = playback?.copy(subtitleIndex = pick.index)
+                        subtitleJob?.cancel(); subtitleJob = scope.launch { loadSubtitleTrack() }
+                        toast = "Subtitles for the foreign-language parts turned on"
+                        return
+                    }
                     selectSubtitle(pick.index)
                     toast = "${subLanguage.name} subtitles downloaded" + (if (auto) " and turned on" else "")
                     return

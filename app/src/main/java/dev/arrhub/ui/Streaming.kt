@@ -205,8 +205,9 @@ fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mo
     val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick, shape = CircleShape,
-        color = if (selected) cs.onSurface else cs.onSurface.copy(alpha = 0.09f),
-        contentColor = if (selected) cs.surface else cs.onSurface, modifier = modifier,
+        // Off: the accent-tinted container, as the TV's season tabs (and opaque, so nothing to blend).
+        color = if (selected) cs.onSurface else cs.secondaryContainer,
+        contentColor = if (selected) cs.surface else cs.onSecondaryContainer, modifier = modifier,
     ) {
         Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
             ButtonLabel(label, style = MaterialTheme.typography.labelLarge)
@@ -219,8 +220,9 @@ fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mo
 fun BackdropImage(url: String?, modifier: Modifier = Modifier, fade: Float = 0.45f) {
     val bg = MaterialTheme.colorScheme.background
     Box(modifier) {
-        Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHighest, bg))))
+        // The soft gradient only when there's no picture: under a picture it was a full-width layer drawn for nothing.
         if (url != null) AsyncImage(url, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        else Box(Modifier.matchParentSize().background(Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceContainerHighest, bg))))
         // Darkens the top a touch so the floating buttons and status bar read, and fades into the page below.
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to bg.copy(alpha = 0.35f), 0.25f to bg.copy(alpha = 0f), fade to bg.copy(alpha = 0f), 1f to bg)))
     }

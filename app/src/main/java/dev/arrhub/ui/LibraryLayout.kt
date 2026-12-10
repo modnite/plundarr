@@ -39,12 +39,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.request.transformations
 import dev.arrhub.api.MediaItem
 
 enum class LibraryView { LIST, GRID }
@@ -109,6 +111,8 @@ fun LayoutControls(layout: LibraryLayout, prefs: LibraryLayoutPrefs, onChange: (
     }
 }
 
+private val PosterShape = RoundedCornerShape(12.dp)
+
 /** Poster tile for the grid view. */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
@@ -116,25 +120,38 @@ fun MediaTile(
     item: MediaItem, size: ItemSize, onClick: () -> Unit, jf: dev.arrhub.jellyfin.JfItem? = null, onPlay: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null, selected: Boolean? = null,
 ) {
+    val cs = MaterialTheme.colorScheme
     Column(
         Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(4.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
+        // Smooth scrolling on slower phones: no clipping per poster. The rounded corners are painted into the
+        // poster once when it loads (BakedPoster, as on the TV), so each frame draws one opaque image, and the
+        // grey placeholder only while it loads.
+        val url = item.posterUrl
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .let { if (selected == true) it.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp)) else it },
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f)
+                .let { if (url == null) it.background(cs.surfaceVariant, PosterShape) else it }
+                .let { if (selected == true) it.border(3.dp, cs.primary, PosterShape) else it },
             contentAlignment = Alignment.Center,
         ) {
-            if (selected != null) SelectBadge(selected, Modifier.align(Alignment.TopStart).padding(6.dp).zIndex(2f))
-            if (item.posterUrl != null) {
+            if (url != null) {
+                val ctx = LocalContext.current
+                val radius = with(androidx.compose.ui.platform.LocalDensity.current) { 12.dp.toPx() }
+                val bg = cs.background
+                val request = remember(url, bg, radius) {
+                    coil3.request.ImageRequest.Builder(ctx).data(url)
+                        .transformations(dev.arrhub.tv.ui.BakedPoster(bg.toArgb(), radius)).build()
+                }
+                val placeholder = remember(cs.surfaceVariant, radius) { dev.arrhub.tv.ui.RoundRectPainter(cs.surfaceVariant, radius) }
                 AsyncImage(
-                    model = item.posterUrl, contentDescription = null,
-                    contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
+                    request, contentDescription = null, contentScale = ContentScale.FillBounds,
+                    placeholder = placeholder, error = placeholder, modifier = Modifier.matchParentSize(),
                 )
             } else {
                 Text(item.title, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 4)
             }
+            if (selected != null) SelectBadge(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
             // Corner dot: green when on disk, red when missing, grey when unmonitored.
             val dot = when {
                 !item.monitored && item.missing -> Color(0xFF9E9E9E)
@@ -143,18 +160,19 @@ fun MediaTile(
             }
             if (jf != null) {
                 // Jellyfin-style: watched tick / unwatched count / progress bar, and a play button.
-                dev.arrhub.jellyfin.JellyfinPosterBadge(jf, Modifier.matchParentSize())
+                dev.arrhub.jellyfin.JellyfinPosterBadge(jf, Modifier.matchParentSize(), progressInset = 12.dp)
                 if (onPlay != null && size != ItemSize.SMALL) {
-                    androidx.compose.material3.FilledIconButton(
-                        onClick = onPlay,
-                        modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).size(if (size == ItemSize.LARGE) 40.dp else 32.dp),
-                        colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                            containerColor = Color.White, contentColor = Color(0xFF0B0B10),
-                        ),
-                    ) { androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Play") }
+                    // A plain round button: much less to compose per new row than Material's FilledIconButton.
+                    val d = if (size == ItemSize.LARGE) 40.dp else 32.dp
+                    Box(
+                        Modifier.align(Alignment.BottomStart).padding(6.dp).size(d)
+                            .background(Color.White, CircleShape)
+                            .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
                 }
             } else {
-                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(CircleShape).background(dot))
+                Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).background(dot, CircleShape))
             }
         }
         if (size != ItemSize.SMALL) {

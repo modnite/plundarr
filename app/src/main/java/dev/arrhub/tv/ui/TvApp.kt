@@ -57,6 +57,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.border
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.layout
 import dev.arrhub.AppGraph
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
@@ -97,12 +98,17 @@ private enum class TvOverlay { NONE, EDIT_SERVERS, COPY_FROM_PHONE, BACKUP, JELL
 fun TvApp(store: CredentialStore) {
     val configs by store.configs.collectAsState(initial = null)
     val current = configs
+    // The TV leans harder on the chosen accent than the phone: backgrounds and panels take a visible tint of it.
+    val base = MaterialTheme.colorScheme
+    val tinted = remember(base) { tvTinted(base) }
+    MaterialTheme(colorScheme = tinted) {
     // A Surface sets the default text colour (onBackground); without it Compose text falls back to black.
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         current.isEmpty() -> SetupScreen(store = store, onDone = {})
         else -> TvHome(store, current)
+    }
     }
     }
 }
@@ -184,6 +190,13 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
         return
     }
 
+    var warm by remember { mutableStateOf(emptySet<TvSection>()) }
+    LaunchedEffect(section) {
+        if (section == TvSection.MOVIES || section == TvSection.SHOWS) warm = warm + section
+        kotlinx.coroutines.delay(4000)
+        warm = warm + TvSection.MOVIES + TvSection.SHOWS
+    }
+
     // Back from another section goes to the home library first, then leaves the app.
     BackHandler(enabled = section != home) { section = home }
 
@@ -192,9 +205,21 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // Surface behind already paints it, and every full-screen layer costs a slow TV's GPU time.
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.padding(start = SideMenuRail).fillMaxSize()) {
+            // Both libraries stay composed once shown (and the other one is built in the background a few
+            // seconds after start), so switching Movies/Shows in the menu doesn't stall for the quarter second
+            // it takes a slow TV to build a library page. The hidden one is neither drawn nor focusable.
+            for (lib in listOf(TvSection.MOVIES, TvSection.SHOWS)) {
+                if (lib !in sections || (lib != section && lib !in warm)) continue
+                val active = lib == section
+                androidx.compose.runtime.key(lib) {
+                    Box(if (active) Modifier.fillMaxSize() else HiddenPage) {
+                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active) { libraryFocus = true; open = radarr to it }
+                        if (lib == TvSection.SHOWS && sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus && active) { libraryFocus = true; open = sonarr to it }
+                    }
+                }
+            }
             when (section) {
-                TvSection.MOVIES -> if (radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus) { libraryFocus = true; open = radarr to it }
-                TvSection.SHOWS -> if (sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus) { libraryFocus = true; open = sonarr to it }
+                TvSection.MOVIES, TvSection.SHOWS -> {}
                 TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
                 TvSection.QUEUE -> PerServer(clients, perServer, { perServer = it }) { QueueScreen(it) }
                 TvSection.CALENDAR -> PerServer(clients, perServer, { perServer = it }) { CalendarScreen(it) }
@@ -330,3 +355,10 @@ private fun SideMenu(sections: List<TvSection>, selected: TvSection, onSelect: (
         }
     }
 }
+
+/** Keeps a page composed but not drawn, not placed and not reachable with the remote. */
+@OptIn(ExperimentalComposeUiApi::class)
+private val HiddenPage = Modifier
+    .focusProperties { enter = { androidx.compose.ui.focus.FocusRequester.Cancel }; canFocus = false }
+    .focusGroup()
+    .layout { m, c -> m.measure(c); layout(0, 0) {} }

@@ -67,6 +67,14 @@ fun AppRoot(store: CredentialStore) {
     val details = remember { DetailsHost() }
 
     val current = configs
+    // Same accent tint as the TV app (tvTinted): backgrounds about 9%, panels about 13%, so the accent colours
+    // the whole screen. Flat colours only, no extra drawing work. Light themes are left as they are.
+    val base = androidx.compose.material3.MaterialTheme.colorScheme
+    val tinted = remember(base) { dev.arrhub.tv.ui.tvTinted(base) }
+    androidx.compose.material3.MaterialTheme(colorScheme = tinted) {
+    // The one full-screen background fill (the window's own is off, see MainActivity); screens on top keep theirs
+    // transparent where they can.
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = tinted.background, contentColor = tinted.onBackground) {
     androidx.compose.runtime.CompositionLocalProvider(LocalDetailsHost provides details) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -127,6 +135,8 @@ fun AppRoot(store: CredentialStore) {
             )
             DetailsHostOverlay(details)
         }
+    }
+    }
     }
     }
 }
@@ -194,6 +204,8 @@ private fun Home(
     BackHandler(enabled = tab != Tab.LIBRARY) { onTab(Tab.LIBRARY) }
 
     Scaffold(
+        // AppRoot's root Surface already paints the page: a second full-screen fill would be overdraw.
+        containerColor = androidx.compose.ui.graphics.Color.Transparent,
         topBar = {
             if (tab == Tab.LIBRARY || tab == Tab.QUEUE || tab == Tab.CALENDAR) AppHeader(
                 leading = { switcher(false) },
