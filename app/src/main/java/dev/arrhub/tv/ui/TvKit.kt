@@ -54,6 +54,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.transformations
+import androidx.compose.ui.graphics.toArgb
 import dev.arrhub.api.MediaItem
 import dev.arrhub.ui.ButtonLabel
 
@@ -77,6 +79,7 @@ fun FocusBox(
     shape: Shape = RoundedCornerShape(12.dp),
     focusedScale: Float = 1.08f,
     onFocused: (() -> Unit)? = null,
+    clipContent: Boolean = true,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -107,7 +110,7 @@ fun FocusBox(
             } else Modifier)
             // Rounded corners through the layer's outline instead of a canvas clip: the GPU handles that
             // far more cheaply on slow TVs, where every poster on screen was clipped on every frame.
-            .graphicsLayer { this.shape = shape; clip = true }
+            .then(if (!clipContent) Modifier else Modifier.graphicsLayer { this.shape = shape; clip = true })
             .onFocusChanged { focused = it.isFocused }
             .clickable(source, indication = null, onClick = onClick),
     ) { content(focused) }
@@ -163,16 +166,32 @@ fun PosterCard(
     onFocused: (() -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
 ) {
+    // Performance on slow TVs (Chromecast): no clipping and no fill under the picture. The rounded corners
+    // are painted into the poster once when it loads (BakedPoster), so each frame draws one opaque image per
+    // poster; clipping every poster to rounded corners cost the Chromecast's GPU about 2 ms a frame.
+    val shape = RoundedCornerShape(10.dp)
+    val bg = MaterialTheme.colorScheme.background
+    val fill = MaterialTheme.colorScheme.surfaceVariant
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     Column(modifier.width(TvDims.posterW)) {
-        FocusBox(onClick, Modifier.width(TvDims.posterW).height(TvDims.posterH), shape = RoundedCornerShape(10.dp), onFocused = onFocused) {
-            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceVariant), contentAlignment = Alignment.Center) {
-                if (item.posterUrl != null) {
-                    AsyncImage(item.posterUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-                } else {
+        FocusBox(onClick, Modifier.width(TvDims.posterW).height(TvDims.posterH), shape = shape, onFocused = onFocused, clipContent = false) {
+            val url = item.posterUrl
+            if (url != null) {
+                val request = remember(url, bg, density) {
+                    val w = with(density) { TvDims.posterW.roundToPx() }; val h = with(density) { TvDims.posterH.roundToPx() }
+                    coil3.request.ImageRequest.Builder(ctx).data(url).size(w, h)
+                        .transformations(BakedPoster(bg.toArgb(), with(density) { 10.dp.toPx() }))
+                        .build()
+                }
+                val placeholder = remember(fill, density) { RoundRectPainter(fill, with(density) { 10.dp.toPx() }) }
+                AsyncImage(request, null, contentScale = ContentScale.FillBounds, placeholder = placeholder, error = placeholder, modifier = Modifier.fillMaxSize())
+            } else {
+                Box(Modifier.fillMaxSize().background(fill, shape), contentAlignment = Alignment.Center) {
                     Text(item.title, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 4)
                 }
-                badge?.let { Box(Modifier.fillMaxSize()) { it() } }
             }
+            badge?.let { Box(Modifier.fillMaxSize()) { it() } }
         }
         Spacer(Modifier.height(14.dp))
         Text(item.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -184,34 +203,58 @@ fun PosterCard(
 fun Backdrop(url: String?, modifier: Modifier = Modifier) {
     val bg = MaterialTheme.colorScheme.background
     if (url == null) { Box(modifier.fillMaxSize()); return }
-    // Text sits on the left and bottom, so those parts are (almost) solid background: text stays readable
-    // whatever the picture is. Performance on slow TVs (Chromecast): the picture only shows in the top-right
-    // 60% x 60% (left of 40% and below 60% is solid background anyway), so only that part is drawn, and it
-    // is drawn once into its own GPU texture: picture and both fades then cost one pass per frame instead of
-    // three full-screen blended layers, which were most of the GPU time while moving between posters.
+    // Text sits on the left and bottom, so those parts are solid background and only the top-right 60% x 60%
+    // shows the picture. Performance on slow TVs (Chromecast): the dimming and both fades are painted into the
+    // picture once, when it loads (BakedBackdrop), so each frame draws one opaque image with no blending and
+    // no extra layer. Drawing the fades live cost the Chromecast's GPU about 3.5 ms of every 16 ms frame.
     androidx.compose.foundation.layout.BoxWithConstraints(modifier.fillMaxSize()) {
-        val fullW = maxWidth
-        val fullH = maxHeight
-        Box(
-            Modifier.align(Alignment.TopEnd).fillMaxWidth(0.60f).fillMaxHeight(0.60f)
-                .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen; clip = true },
-        ) {
-            AsyncImage(
-                url, null, contentScale = ContentScale.Crop, alpha = 0.75f,
-                modifier = Modifier.align(Alignment.TopEnd)
-                    .wrapContentSize(Alignment.TopEnd, unbounded = true)
-                    .requiredSize(fullW, fullH)
-                    .drawWithCache {
-                        val across = Brush.horizontalGradient(0.40f to bg.copy(alpha = 0.97f), 0.62f to bg.copy(alpha = 0.75f), 0.90f to bg.copy(alpha = 0f))
-                        val down = Brush.verticalGradient(0.30f to bg.copy(alpha = 0f), 0.60f to bg)
-                        onDrawWithContent {
-                            drawContent()
-                            drawRect(across)
-                            drawRect(down)
-                        }
-                    },
-            )
+        val density = androidx.compose.ui.platform.LocalDensity.current
+        val ctx = androidx.compose.ui.platform.LocalContext.current
+        val w = with(density) { maxWidth.roundToPx() }
+        val h = with(density) { maxHeight.roundToPx() }
+        val request = remember(url, w, h, bg) {
+            coil3.request.ImageRequest.Builder(ctx).data(url).size(w, h)
+                .transformations(BakedBackdrop(bg.toArgb()))
+                .build()
         }
+        AsyncImage(
+            request, null, contentScale = ContentScale.FillBounds,
+            modifier = Modifier.align(Alignment.TopEnd).fillMaxWidth(BakedBackdrop.SHOWN).fillMaxHeight(BakedBackdrop.SHOWN),
+        )
+    }
+}
+
+/**
+ * Crops the picture as it would fill the whole screen, keeps only the top-right part that shows, and paints
+ * the background colour, the 75% dimming and the left/bottom fades into it. The result is opaque.
+ */
+private class BakedBackdrop(private val bg: Int) : coil3.transform.Transformation() {
+    companion object { const val SHOWN = 0.60f }
+    override val cacheKey = "tv-backdrop-v1-$bg"
+    override suspend fun transform(input: android.graphics.Bitmap, size: coil3.size.Size): android.graphics.Bitmap {
+        val fw = (size.width as? coil3.size.Dimension.Pixels)?.px ?: input.width
+        val fh = (size.height as? coil3.size.Dimension.Pixels)?.px ?: input.height
+        val ow = (fw * SHOWN).toInt().coerceAtLeast(1); val oh = (fh * SHOWN).toInt().coerceAtLeast(1)
+        val out = android.graphics.Bitmap.createBitmap(ow, oh, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(bg or 0xFF000000.toInt())
+        c.translate(-(fw - ow).toFloat(), 0f) // work in full-screen coordinates
+        val scale = maxOf(fw.toFloat() / input.width, fh.toFloat() / input.height)
+        val dw = input.width * scale; val dh = input.height * scale
+        val dst = android.graphics.RectF((fw - dw) / 2f, (fh - dh) / 2f, (fw + dw) / 2f, (fh + dh) / 2f)
+        c.drawBitmap(input, null, dst, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply { alpha = 191 })
+        fun a(alpha: Float) = (bg and 0xFFFFFF) or ((alpha * 255).toInt() shl 24)
+        val clamp = android.graphics.Shader.TileMode.CLAMP
+        val p = android.graphics.Paint()
+        p.shader = android.graphics.LinearGradient(0f, 0f, fw.toFloat(), 0f,
+            intArrayOf(a(.97f), a(.97f), a(.75f), a(0f), a(0f)), floatArrayOf(0f, .40f, .62f, .90f, 1f), clamp)
+        c.drawRect(0f, 0f, fw.toFloat(), fh.toFloat(), p)
+        p.shader = android.graphics.LinearGradient(0f, 0f, 0f, fh.toFloat(),
+            intArrayOf(a(0f), a(0f), a(1f), a(1f)), floatArrayOf(0f, .30f, .60f, 1f), clamp)
+        c.drawRect(0f, 0f, fw.toFloat(), fh.toFloat(), p)
+        out.setHasAlpha(false) // drawn without blending
+        // Upload to the GPU now, off the UI's render thread, instead of on the first frame that shows it.
+        return if (android.os.Build.VERSION.SDK_INT >= 26) out.copy(android.graphics.Bitmap.Config.HARDWARE, false)?.also { out.recycle() } ?: out else out
     }
 }
 
@@ -241,9 +284,64 @@ fun StatusDot(item: MediaItem) {
         else -> return
     }
     Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = Alignment.TopEnd) {
-        Box(Modifier.size(10.dp).clip(CircleShape).background(dot))
+        Box(Modifier.size(10.dp).background(dot, CircleShape))
     }
 }
 
 val TvRowArrangement = Arrangement.spacedBy(TvDims.rowGap)
 fun Dp.half() = this / 2
+
+/**
+ * TV colours: the phone scheme only hints at the accent (2-5%), which on a big screen reads as plain grey.
+ * Here the background takes about 9% of the accent and panels about 13%, so changing the accent changes the
+ * whole screen. Flat colours only, so it costs the GPU nothing extra. AMOLED keeps its pure black page.
+ */
+fun tvTinted(cs: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme {
+    if (cs.background.luminance() > 0.3f) return cs
+    val seed = cs.surfaceTint
+    val amoled = cs.background == Color.Black
+    fun t(base: Color, amount: Float) = androidx.compose.ui.graphics.lerp(base, seed, amount)
+    val bg = if (amoled) Color.Black else t(Color(0xFF0B0B10), 0.09f)
+    fun s(i: Int) = t(androidx.compose.ui.graphics.lerp(if (amoled) Color(0xFF0B0B10) else bg, Color(0xFF2C2C38), i * 0.22f), 0.13f)
+    return cs.copy(
+        background = bg, surface = bg, surfaceDim = bg,
+        surfaceContainerLowest = if (amoled) t(Color.Black, 0.06f) else t(Color(0xFF060608), 0.08f),
+        surfaceContainerLow = s(1), surfaceContainer = androidx.compose.ui.graphics.lerp(s(1), s(2), 0.5f),
+        surfaceContainerHigh = s(2), surfaceContainerHighest = s(3), surfaceVariant = s(2), surfaceBright = s(4),
+        secondaryContainer = seed.copy(alpha = 0.22f).compositeOver(s(2)),
+        primaryContainer = seed.copy(alpha = 0.32f).compositeOver(s(1)),
+        outlineVariant = t(Color(0xFF34363F), 0.18f),
+    )
+}
+
+/** A filled rounded rectangle, for poster placeholders (drawn directly: no clipping). */
+internal class RoundRectPainter(private val color: Color, private val radius: Float) : androidx.compose.ui.graphics.painter.Painter() {
+    override val intrinsicSize = androidx.compose.ui.geometry.Size.Unspecified
+    override fun androidx.compose.ui.graphics.drawscope.DrawScope.onDraw() {
+        drawRoundRect(color, cornerRadius = androidx.compose.ui.geometry.CornerRadius(radius, radius))
+    }
+}
+
+/**
+ * Crops the poster to exactly the card's size and rounds its corners by painting them in the page's
+ * background colour, so the card needs no clipping and the result is opaque (drawn without blending).
+ */
+internal class BakedPoster(private val bg: Int, private val radius: Float) : coil3.transform.Transformation() {
+    override val cacheKey = "tv-poster-v1-$bg-$radius"
+    override suspend fun transform(input: android.graphics.Bitmap, size: coil3.size.Size): android.graphics.Bitmap {
+        val w = (size.width as? coil3.size.Dimension.Pixels)?.px ?: input.width
+        val h = (size.height as? coil3.size.Dimension.Pixels)?.px ?: input.height
+        val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(bg or 0xFF000000.toInt())
+        val scale = maxOf(w.toFloat() / input.width, h.toFloat() / input.height)
+        val dw = input.width * scale; val dh = input.height * scale
+        val paint = android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG or android.graphics.Paint.ANTI_ALIAS_FLAG)
+        paint.shader = android.graphics.BitmapShader(input, android.graphics.Shader.TileMode.CLAMP, android.graphics.Shader.TileMode.CLAMP).apply {
+            setLocalMatrix(android.graphics.Matrix().apply { setScale(scale, scale); postTranslate((w - dw) / 2f, (h - dh) / 2f) })
+        }
+        c.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, paint)
+        out.setHasAlpha(false)
+        return if (android.os.Build.VERSION.SDK_INT >= 26) out.copy(android.graphics.Bitmap.Config.HARDWARE, false)?.also { out.recycle() } ?: out else out
+    }
+}

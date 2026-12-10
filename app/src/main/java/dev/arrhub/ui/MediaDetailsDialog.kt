@@ -161,7 +161,8 @@ fun DetailsPage(r: DetailsRequest) {
                                 facts.certification,
                                 facts.extra,
                             )
-                            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            // Facts line in the accent colour, as on the TV.
+                            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = cs.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             ChipFlow {
                                 statusChip(item, service)?.let { (t, c) -> StatusChip(t, c) }
                                 qualityName(item)?.let { StatusChip(it, cs.onSurface) }

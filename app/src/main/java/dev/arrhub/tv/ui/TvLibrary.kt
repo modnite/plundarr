@@ -139,7 +139,8 @@ fun TvLibrary(
                 }
                 // Put the remote back on the poster you opened (or the first one when the app starts).
                 // Not when you just moved onto this page in the side menu: focus stays in the menu until you press Right.
-                LaunchedEffect(Unit) { if (takeFocus) { delay(80); runCatching { restore.requestFocus() } } }
+                // Keyed on takeFocus: the page can stay composed in the background, so Right from the menu re-asks.
+                LaunchedEffect(takeFocus) { if (takeFocus) { delay(80); runCatching { restore.requestFocus() } } }
             }
         }
     }

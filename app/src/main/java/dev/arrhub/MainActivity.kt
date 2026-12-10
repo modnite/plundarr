@@ -27,9 +27,10 @@ class MainActivity : ComponentActivity() {
         dev.arrhub.notify.Notifier.schedule(this)
         handleSearchIntent(intent)
         enableEdgeToEdge()
-        // On a TV the Compose page paints its own background edge to edge, so the window's background
-        // would only be painted over: one full-screen fill less per frame for a slow TV's GPU.
-        if (isTv()) window.setBackgroundDrawable(null)
+        // The Compose page paints its own background edge to edge (TvApp's Surface, AppRoot's root box on
+        // phones), so the window's background would only be painted over: one full-screen fill less per frame
+        // for a slow GPU, on TVs and weaker phones alike.
+        window.setBackgroundDrawable(null)
         setContent {
             ArrTheme {
                 // Status/navigation bar icons follow the app's own light/dark choice, not just the system's.
@@ -47,6 +48,19 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+        untrim = SemanticsTrim.install(this)
+    }
+
+    private var untrim: () -> Unit = {}
+
+    override fun onResume() {
+        super.onResume()
+        SemanticsTrim.reapply(this)
+    }
+
+    override fun onDestroy() {
+        untrim()
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {

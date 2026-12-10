@@ -1,0 +1,23 @@
+// Builds the TV app into build/www (what goes in the .wgt).
+const esbuild = require('esbuild');
+const fs = require('fs');
+const path = require('path');
+
+const out = path.join(__dirname, 'build', 'www');
+fs.rmSync(out, { recursive: true, force: true });
+fs.mkdirSync(out, { recursive: true });
+
+esbuild.buildSync({
+  entryPoints: [path.join(__dirname, 'src/js/main.js')],
+  bundle: true,
+  format: 'iife',
+  // Samsung TVs from 2018 (Tizen 4.0) run Chromium 56.
+  target: ['chrome56'],
+  minify: process.argv.includes('--min'),
+  sourcemap: false,
+  outfile: path.join(out, 'app.js'),
+  logLevel: 'info',
+});
+for (const f of ['index.html', 'style.css']) fs.copyFileSync(path.join(__dirname, 'src', f), path.join(out, f));
+for (const f of ['config.xml', 'icon.png']) fs.copyFileSync(path.join(__dirname, 'assets', f), path.join(out, f));
+console.log('built', out);

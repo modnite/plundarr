@@ -1,0 +1,259 @@
+// Radarr and Sonarr (API v3), the same calls the Android app makes.
+import { json, query } from './http.js';
+import { baseUrl, SERVICES } from './store.js';
+
+export function formatBytes(n) {
+  if (!n || n <= 0) return '0 B';
+  const u = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let v = n, i = 0;
+  while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
+  return i === 0 ? n + ' B' : v.toFixed(1) + ' ' + u[i];
+}
+
+/** Asks TMDB / TheTVDB for a smaller copy of an image where they offer one. */
+export function sizedImageUrl(url, width) {
+  if (!url) return null;
+  const tmdb = /(image\.tmdb\.org\/t\/p\/)(original|w\d+)\//;
+  if (tmdb.test(url)) {
+    const size = [185, 342, 500, 780, 1280].find((s) => s >= width) || 1280;
+    return url.replace(tmdb, '$1w' + size + '/');
+  }
+  if (url.indexOf('artworks.thetvdb.com/banners/v4/') >= 0 && url.indexOf('/posters/') >= 0 && width <= 400 && url.indexOf('_t.') < 0) {
+    const dot = url.lastIndexOf('.');
+    if (dot > url.lastIndexOf('/')) return url.slice(0, dot) + '_t' + url.slice(dot);
+  }
+  return url;
+}
+
+function image(raw, type, width) {
+  const img = (raw.images || []).find((i) => i && i.coverType === type);
+  if (!img) return null;
+  const u = img.remoteUrl || (img.url && img.url.indexOf('http') === 0 ? img.url : null);
+  return u ? sizedImageUrl(u, width) : null;
+}
+
+function toItem(service, raw) {
+  const id = raw.id > 0 ? raw.id : null;
+  let status, missing;
+  if (service === 'RADARR') {
+    const hasFile = raw.hasFile === true;
+    if (id == null) status = raw.status ? raw.status[0].toUpperCase() + raw.status.slice(1) : '';
+    else if (hasFile) status = 'Downloaded · ' + formatBytes(raw.sizeOnDisk);
+    else if (raw.isAvailable === false) status = 'Not yet released';
+    else if (raw.monitored) status = 'Missing';
+    else status = 'Unmonitored';
+    missing = id != null && !hasFile;
+  } else {
+    const st = raw.statistics || {};
+    const have = st.episodeFileCount || 0, total = st.episodeCount || 0;
+    status = id == null
+      ? [raw.network, raw.seasonCount ? raw.seasonCount + ' seasons' : null].filter(Boolean).join(' · ')
+      : have + '/' + total + ' episodes · ' + formatBytes(st.sizeOnDisk);
+    missing = id != null && have < total;
+  }
+  const ratings = raw.ratings || {};
+  const rating = (ratings.imdb && ratings.imdb.value) || (ratings.tmdb && ratings.tmdb.value) || ratings.value || null;
+  return {
+    service,
+    key: service + ':' + (id || raw.tmdbId || raw.tvdbId || raw.title),
+    id,
+    title: raw.title || 'Untitled',
+    year: raw.year > 0 ? raw.year : null,
+    overview: raw.overview || '',
+    poster: image(raw, 'poster', 342),
+    fanart: image(raw, 'fanart', 1280),
+    status,
+    monitored: raw.monitored === true,
+    inLibrary: id != null,
+    missing,
+    notReleased: service === 'RADARR' && raw.isAvailable === false,
+    runtime: raw.runtime || null,
+    certification: raw.certification || null,
+    genres: raw.genres || [],
+    rating: rating ? Number(rating) : null,
+    network: raw.network || null,
+    added: (raw.movieFile && raw.movieFile.dateAdded) || raw.added || '',
+    raw,
+  };
+}
+
+export class ArrClient {
+  constructor(config) {
+    this.config = config;
+    this.service = config.service;
+    this.label = this.service === 'RADARR' ? 'Movies' : 'Shows';
+  }
+
+  url(path, params) {
+    return baseUrl(this.config) + '/api/' + SERVICES[this.service].api + '/' + path.replace(/^\//, '') + query(params);
+  }
+
+  call(method, path, params, body) {
+    return json(method, this.url(path, params), { headers: { 'X-Api-Key': this.config.apiKey }, json: body });
+  }
+
+  status() { return this.call('GET', 'system/status'); }
+
+  async library() {
+    const list = await this.call('GET', this.service === 'RADARR' ? 'movie' : 'series');
+    return (list || []).map((r) => toItem(this.service, r)).sort((a, b) => a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1);
+  }
+
+  async lookup(term) {
+    const list = await this.call('GET', this.service === 'RADARR' ? 'movie/lookup' : 'series/lookup', { term });
+    return (list || []).map((r) => toItem(this.service, r));
+  }
+
+  async qualityProfiles() {
+    return ((await this.call('GET', 'qualityprofile')) || []).map((p) => ({ id: p.id, name: p.name || 'Profile ' + p.id }));
+  }
+
+  async rootFolders() {
+    return ((await this.call('GET', 'rootfolder')) || []).map((r) => ({ id: r.id, path: r.path, freeSpace: r.freeSpace }));
+  }
+
+  async add(item, opts) {
+    const body = Object.assign({}, item.raw, {
+      qualityProfileId: opts.qualityProfileId,
+      rootFolderPath: opts.rootFolderPath,
+      monitored: true,
+    });
+    if (this.service === 'RADARR') {
+      body.minimumAvailability = 'released';
+      body.addOptions = { searchForMovie: opts.searchNow };
+      return toItem('RADARR', await this.call('POST', 'movie', null, body));
+    }
+    body.seasonFolder = true;
+    body.addOptions = { monitor: 'all', searchForMissingEpisodes: opts.searchNow, searchForCutoffUnmetEpisodes: false };
+    // Sonarr v3 needs a language profile; v4 dropped them (that call 404s there).
+    try {
+      const lp = await this.call('GET', 'languageprofile');
+      if (lp && lp[0]) body.languageProfileId = lp[0].id;
+    } catch (e) { /* v4 */ }
+    return toItem('SONARR', await this.call('POST', 'series', null, body));
+  }
+
+  /** Asks the server to check the download clients now instead of on its own schedule. */
+  refreshDownloads() {
+    return this.call('POST', 'command', null, { name: 'RefreshMonitoredDownloads' });
+  }
+
+  searchNow(item) {
+    if (!item.id) return Promise.resolve();
+    const cmd = this.service === 'RADARR'
+      ? { name: 'MoviesSearch', movieIds: [item.id] }
+      : { name: 'SeriesSearch', seriesId: item.id };
+    return this.call('POST', 'command', null, cmd);
+  }
+
+  async setMonitored(item, monitored) {
+    const path = (this.service === 'RADARR' ? 'movie/' : 'series/') + item.id;
+    const raw = Object.assign({}, item.raw, { monitored });
+    return toItem(this.service, await this.call('PUT', path, null, raw));
+  }
+
+  async queue() {
+    // The timestamp keeps the TV's web engine from answering with a cached copy.
+    const params = { page: 1, pageSize: 200, includeUnknownMovieItems: false, _: Date.now() };
+    if (this.service === 'RADARR') params.includeMovie = true;
+    else { params.includeSeries = true; params.includeEpisode = true; }
+    const res = await this.call('GET', 'queue', params);
+    const records = (res && res.records) || res || [];
+    return records.map((o) => {
+      let title, detail;
+      if (this.service === 'RADARR') {
+        const m = o.movie;
+        title = m ? (m.title || 'Unknown') + (m.year > 0 ? ' (' + m.year + ')' : '') : (o.title || 'Unknown');
+        detail = o.title || '';
+      } else {
+        const ep = o.episode;
+        title = (o.series && o.series.title) || o.title || 'Unknown';
+        detail = ep ? 'S' + pad(ep.seasonNumber) + 'E' + pad(ep.episodeNumber) + ' · ' + (ep.title || '') : (o.title || '');
+      }
+      const size = o.size || 0, left = o.sizeleft || 0;
+      const phase = queuePhase(o);
+      const info = PHASES[phase];
+      const done = phase === 'importPending' || phase === 'importBlocked' || phase === 'importing' || phase === 'imported' || phase === 'completed';
+      return {
+        service: this.service,
+        key: this.service + ':' + (o.id != null ? o.id : (o.downloadId || o.title)),
+        title, detail,
+        progress: done ? 1 : (size > 0 ? Math.max(0, Math.min(1, 1 - left / size)) : 0),
+        phase,
+        status: info[0],
+        attention: !!info[1],
+        serious: !!info[2],
+        warn: !!info[1],
+        messages: queueMessages(o),
+        timeleft: o.timeleft && o.timeleft !== '00:00:00' ? o.timeleft : null,
+      };
+    });
+  }
+
+  async calendar(start, end) {
+    const iso = (d) => d.toISOString();
+    if (this.service === 'RADARR') {
+      const list = await this.call('GET', 'calendar', { start: iso(start), end: iso(end), unmonitored: false });
+      const out = [];
+      (list || []).forEach((m) => {
+        [['inCinemas', 'In cinemas'], ['digitalRelease', 'Digital release'], ['physicalRelease', 'Physical release']].forEach((p) => {
+          if (!m[p[0]]) return;
+          const d = new Date(m[p[0]]);
+          if (d < start || d > end) return;
+          out.push({ date: d, timed: false, title: m.title || 'Untitled', detail: p[1], hasFile: m.hasFile === true, service: 'RADARR' });
+        });
+      });
+      return out;
+    }
+    const list = await this.call('GET', 'calendar', { start: iso(start), end: iso(end), includeSeries: true, unmonitored: false });
+    return (list || []).map((e) => ({
+      date: new Date(e.airDateUtc || e.airDate),
+      timed: !!e.airDateUtc,
+      title: (e.series && e.series.title) || 'Unknown series',
+      detail: 'S' + pad(e.seasonNumber) + 'E' + pad(e.episodeNumber) + ' · ' + (e.title || 'TBA'),
+      hasFile: e.hasFile === true,
+      service: 'SONARR',
+    }));
+  }
+}
+
+function pad(n) { return ('0' + (n || 0)).slice(-2); }
+
+// Same buckets as the phone app's QueuePhase.
+const PHASES = {
+  downloading: ['Downloading'], queued: ['Queued in client'], paused: ['Paused'], delayed: ['Delayed'],
+  clientUnavailable: ['Client unavailable', true], importPending: ['Waiting to import'], importing: ['Importing'],
+  importBlocked: ['Import blocked', true, true], imported: ['Imported'], failedPending: ['Failed, waiting', true, true],
+  failed: ['Failed', true, true], warning: ['Needs attention', true], completed: ['Completed'], unknown: ['Unknown'],
+};
+
+function queuePhase(o) {
+  const status = String(o.status || '').toLowerCase();
+  const state = String(o.trackedDownloadState || '').toLowerCase();
+  const ts = String(o.trackedDownloadStatus || '').toLowerCase();
+  if (state === 'importblocked') return 'importBlocked';
+  if (state === 'failedpending') return 'failedPending';
+  if (state === 'failed' || status === 'failed') return 'failed';
+  if (state === 'importing') return 'importing';
+  if (state === 'imported') return 'imported';
+  if (state === 'importpending' && ts === 'warning') return 'importBlocked';   // v3 style
+  if (state === 'importpending') return 'importPending';
+  if (status === 'delay' || status === 'pending') return 'delayed';
+  if (status === 'downloadclientunavailable') return 'clientUnavailable';
+  if (status === 'paused') return 'paused';
+  if (status === 'queued') return 'queued';
+  if (ts === 'warning' || ts === 'error' || status === 'warning') return 'warning';
+  if (status === 'completed') return 'completed';
+  if (status === 'downloading') return 'downloading';
+  return 'unknown';
+}
+
+function queueMessages(o) {
+  const out = [];
+  (o.statusMessages || []).forEach((m) => {
+    const msgs = (m.messages || []).filter(Boolean);
+    if (msgs.length) msgs.forEach((x) => out.push(x)); else if (m.title) out.push(m.title);
+  });
+  if (o.errorMessage) out.push(o.errorMessage);
+  return out.filter((x, i) => out.indexOf(x) === i);
+}

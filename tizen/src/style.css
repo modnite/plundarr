@@ -1,0 +1,327 @@
+/* Plundarr for Samsung TV. Laid out for 1920 x 1080; sizes are twice the Android TV app's dp. */
+* { box-sizing: border-box; }
+html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #0B0B10; color: #fff;
+  font-family: "SamsungOneUI", "Samsung Sans", "Roboto", "Helvetica Neue", Arial, sans-serif; font-size: 28px; }
+#app { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 1920px; height: 1080px; }
+h1, h2, h3, p { margin: 0; font-weight: 500; }
+.soft { color: rgba(255,255,255,.78); }
+.small { font-size: 24px; }
+.center { text-align: center; justify-content: center; }
+.empty { padding: 40px 0; font-size: 30px; color: rgba(255,255,255,.78); }
+.clamp2, .clamp3 { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }
+.clamp2 { -webkit-line-clamp: 2; } .clamp3 { -webkit-line-clamp: 3; }
+.icon { width: 40px; height: 40px; fill: currentColor; flex: none; }
+
+/* Focus: the app-wide white ring with a small gap, never a fill. */
+.f { outline: none; transition: transform .15s ease; }
+.f:focus { outline: 6px solid #fff; outline-offset: 8px; }
+
+/* ---------- Buttons ---------- */
+.btn { display: inline-flex; align-items: center; height: 76px; padding: 0 52px; border-radius: 38px;
+  background: #2a2a2f; color: #fff; font-size: 28px; font-weight: 500; white-space: nowrap; flex: none; }
+.btn .label { white-space: nowrap; }
+.btn .icon { width: 40px; height: 40px; margin-right: 16px; }
+.btn:focus { background: #3a3a40; transform: scale(1.06); }
+.btn.primary { background: #fff; color: #0B0B10; }
+.btn.accent { background: #7B4CC2; }
+.btn.small { height: 60px; padding: 0 36px; font-size: 24px; }
+.btn.small .icon { width: 32px; height: 32px; }
+.btn.chip { height: 60px; padding: 0 36px; font-size: 26px; }
+.btn.chip.on, .btn.wide.on { background: #fff; color: #0B0B10; }
+.btn.wide { display: flex; width: 100%; padding: 0 40px; margin-bottom: 18px; overflow: hidden; }
+.btn.wide .label { overflow: hidden; text-overflow: ellipsis; }
+.buttons, .actions, .chips { display: flex; align-items: center; }
+.actions { margin-top: 36px; justify-content: flex-end; }
+.actions.left { justify-content: flex-start; }
+.chips { padding: 16px 0; }
+
+/* ---------- Shell ---------- */
+.main { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+.menu { position: absolute; left: 0; top: 0; bottom: 0; z-index: 5; display: flex; flex-direction: column; justify-content: center; padding: 56px 28px; width: 152px; transition: width .2s ease, background .2s ease; }
+.menu.open { width: 400px; background: rgba(14,14,20,.96); }
+.mitem { display: flex; align-items: center; height: 96px; width: 96px; padding: 0 28px; border-radius: 48px; color: rgba(255,255,255,.72); overflow: hidden; white-space: nowrap; }
+.menu.open .mitem { width: 340px; }
+.mitem .label { margin-left: 28px; font-size: 30px; opacity: 0; transition: opacity .15s; }
+.menu.open .mitem .label { opacity: 1; }
+.mitem.selected { background: rgba(255,255,255,.14); color: #fff; }
+.mitem:focus { color: #fff; outline: none; box-shadow: 0 0 0 6px #fff; }
+.content { position: absolute; left: 152px; top: 0; right: 0; bottom: 0; }
+.view { position: absolute; top: 0; right: 0; bottom: 0; left: 0; }
+
+/* ---------- Backdrop and hero ---------- */
+/* The picture shows only in the top-right 60% x 60% (left and bottom are solid background for the text),
+   so only that part is drawn: full-screen blended layers cost a TV's GPU on every frame. The picture and
+   fade keep their full-screen size and position inside it, so the look is the same. */
+.backdrop { position: absolute; top: 0; right: 0; width: 60%; height: 60%; overflow: hidden; z-index: 0; }
+.backdrop img { position: absolute; right: 0; top: 0; width: 1920px; height: 1080px; object-fit: cover; opacity: .75; }
+.backdrop .fade { position: absolute; top: 0; right: 0; width: 166.667%; height: 166.667%;
+  background: linear-gradient(90deg, rgba(11,11,16,.97) 40%, rgba(11,11,16,.75) 62%, rgba(11,11,16,0) 90%),
+              linear-gradient(180deg, rgba(11,11,16,0) 30%, #0B0B10 60%); }
+.hero { position: absolute; left: 96px; top: 0; right: 96px; height: 594px; z-index: 1; display: flex; flex-direction: column; justify-content: flex-end; padding-bottom: 12px; }
+.kicker { font-size: 26px; font-weight: 700; letter-spacing: 3px; color: #F5C451; margin-bottom: 16px; }
+.title { font-size: 72px; font-weight: 500; max-width: 1240px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 16px; }
+.meta { font-size: 28px; color: rgba(255,255,255,.82); margin-bottom: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 1300px; }
+.overview { font-size: 30px; line-height: 1.4; color: rgba(255,255,255,.82); max-width: 1120px; margin-bottom: 16px; }
+.hero .buttons { margin-top: 16px; }
+.thin { height: 8px; width: 520px; background: rgba(255,255,255,.25); border-radius: 4px; overflow: hidden; margin: 6px 0 10px; }
+.thin.wide { width: 100%; }
+.thin i { display: block; height: 100%; background: #fff; }
+.rows { position: absolute; left: 0; right: 0; top: 594px; bottom: 0; overflow: hidden; z-index: 1; }
+.shelf { padding: 12px 0 28px; }
+.shelf h3 { font-size: 36px; margin: 0 0 0 96px; }
+.row { display: flex; overflow: hidden; padding: 34px 96px 24px; }
+.card { width: 224px; flex: none; position: relative; }
+.poster { width: 224px; height: 336px; border-radius: 20px; background: #24242a; position: relative; overflow: hidden; }
+.poster:focus { transform: scale(1.08); outline-offset: 8px; }
+.poster img { width: 100%; height: 100%; object-fit: cover; border-radius: 20px; display: block; }
+.poster .ptitle { padding: 16px; font-size: 24px; }
+.cardtitle { margin-top: 28px; font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,.9); }
+.dot { position: absolute; right: 12px; top: 12px; width: 20px; height: 20px; border-radius: 10px; }
+.dot.red { background: #E53935; } .dot.grey { background: #9E9E9E; }
+.pbar { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 8px; border-radius: 4px; background: rgba(0,0,0,.55); overflow: hidden; }
+.pbar i { display: block; height: 100%; background: #fff; }
+.inlib { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.7); padding: 4px 12px; border-radius: 10px; font-size: 20px; }
+
+/* ---------- Library (same layout as the Android TV app) ---------- */
+.libhero { position: absolute; left: 96px; top: 0; right: 96px; height: 454px; z-index: 1; padding-top: 56px; }
+.libhero .title { margin-bottom: 16px; }
+.libhero .meta { margin-bottom: 16px; }
+.libhero .overview { max-width: 1040px; font-size: 28px; line-height: 1.43; margin: 0; }
+.lib .rows { top: 442px; }
+.lib .shelf { padding: 12px 0 0; }
+.lib .shelf h3 { font-size: 36px; margin: 0 0 0 96px; }
+.lib .row { padding: 32px 96px 28px; }
+.lib .shelf.cont { padding-top: 0; }
+.lib .shelf.cont .row { padding-top: 32px; }  /* room for the focus ring when this row sits at the top */
+.librows { padding-bottom: 600px; }
+
+/* ---------- Lists ---------- */
+.libhead, .pagehead { display: flex; align-items: center; padding: 54px 96px 8px 40px; }
+.libhead h2, .pagehead h2 { font-size: 48px; margin-right: 20px; }
+.count { margin-left: auto; font-size: 26px; }
+.scroller { position: absolute; left: 0; right: 0; top: 160px; bottom: 0; overflow: hidden; padding: 24px 96px 120px 40px; }
+.grid { display: flex; flex-wrap: wrap; padding: 8px 0 200px; }
+.list { max-width: 1560px; padding-bottom: 300px; }
+.qrow { position: relative; padding: 24px 32px; border-radius: 20px; background: rgba(255,255,255,.06); margin-bottom: 18px; }
+.qrow:focus { outline-offset: 4px; background: rgba(255,255,255,.1); }
+.qtop { display: flex; align-items: baseline; }
+.qtitle { font-size: 32px; flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qstatus { font-size: 26px; color: rgba(255,255,255,.82); white-space: nowrap; }
+.qstatus.warn { color: #F5C451; } .qstatus.ok { color: #7BD88F; }
+.qdetail { font-size: 24px; margin-top: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qrow .thin { margin: 16px 0 0; }
+.day { font-size: 30px; font-weight: 700; color: #F5C451; margin: 36px 0 18px; }
+.day:first-child { margin-top: 0; }
+
+/* ---------- Search ---------- */
+.searchhead { padding: 54px 96px 0 40px; }
+.searchfield { width: 1300px; }
+.scrollrows { top: 230px; }
+.view-search .shelf h3, .view-search .row { margin-left: 0; padding-left: 40px; }
+.view-search .shelf h3 { padding-left: 0; margin-left: 40px; }
+.view-search .empty { padding-left: 40px; }
+
+/* ---------- Fields and forms ---------- */
+.field { position: relative; display: block; background: rgba(255,255,255,.08); border-radius: 18px; padding: 16px 28px 14px; width: 560px; flex: none; }
+.field.short { width: 300px; } .field.long { width: 900px; }
+.field .flabel { font-size: 22px; color: rgba(255,255,255,.7); margin-bottom: 4px; }
+.field input { width: 100%; min-width: 0; display: block; background: transparent; border: 0; color: #fff; font: inherit; font-size: 32px; outline: none; padding: 0; }
+.field input::placeholder { color: rgba(255,255,255,.35); }
+.field.editing { box-shadow: 0 0 0 6px #F5C451; }
+.toggle { display: flex; align-items: center; height: 96px; padding: 0 32px; border-radius: 18px; background: rgba(255,255,255,.08); white-space: nowrap; }
+.switch { width: 72px; height: 40px; border-radius: 20px; background: rgba(255,255,255,.3); position: relative; }
+.switch::after { content: ''; position: absolute; left: 4px; top: 4px; width: 32px; height: 32px; border-radius: 16px; background: #fff; transition: left .15s; }
+.toggle.on .switch { background: #7BD88F; } .toggle.on .switch::after { left: 36px; }
+.formwrap { padding: 72px 160px 300px; max-width: 1760px; }
+.formwrap h1 { font-size: 56px; margin-bottom: 12px; }
+.formwrap > p { margin-bottom: 24px; }
+.fbox { margin: 28px 0; }
+.fbox h3 { font-size: 34px; margin-bottom: 18px; }
+.frow { display: flex; margin-bottom: 24px; align-items: stretch; flex-wrap: wrap; }
+.stack > * { margin-bottom: 20px; }
+b.code { font-size: 44px; letter-spacing: 6px; color: #fff; margin-left: 8px; }
+
+/* ---------- Pages, details ---------- */
+.page { position: absolute; top: 0; right: 0; bottom: 0; left: 0; z-index: 20; background: #0B0B10; }
+.dscroll { position: absolute; top: 0; right: 0; bottom: 0; left: 0; overflow: hidden; z-index: 1; }
+/* Details: the Android TV layout at twice its dp (poster 132x198dp, facts 560dp wide, 48dp edges). */
+.dbody { padding: 56px 0 300px; }
+.dtop { display: flex; align-items: flex-start; padding: 0 96px; }
+.dtop > * + * { margin-left: 48px; }
+.dposter { width: 264px; height: 396px; flex: none; border-radius: 20px; overflow: hidden; background: #24242a; }
+.dposter img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.dfacts { width: 1120px; }
+.details .title { font-size: 72px; max-width: 1120px; margin-bottom: 14px; }
+.details .meta { margin-bottom: 14px; }
+.schips { display: flex; margin-bottom: 14px; }
+.schips > * + * { margin-left: 16px; }
+.schip { font-size: 22px; font-weight: 500; padding: 6px 16px; border-radius: 12px; white-space: nowrap; }
+.schip.good { color: #7BD88F; background: rgba(123,216,143,.16); }
+.schip.bad { color: #FF8A8A; background: rgba(255,107,107,.16); }
+.schip.warn { color: #F5C451; background: rgba(245,196,81,.16); }
+.schip.idle { color: rgba(255,255,255,.7); background: rgba(255,255,255,.1); }
+.schip.plain { color: #fff; background: rgba(255,255,255,.1); }
+.details .genres { font-size: 26px; font-weight: 500; margin-bottom: 14px; }
+.details .overview { font-size: 30px; max-width: 1120px; margin: 0; }
+.details .buttons { padding: 36px 96px 0; margin: 0; }
+.details .buttons > p { margin-left: 28px; }
+.timeleft { font-size: 26px; margin-bottom: 24px; }
+.details .episodes { margin-top: 8px; }
+.details .episodes .shelf { padding: 0; }
+.seasons { padding: 12px 96px; flex-wrap: nowrap; overflow: hidden; }
+.seasons > * + * { margin-left: 20px; }
+.seasons .btn.chip { height: 64px; padding: 0 36px; }
+.eprowlist { padding: 16px 96px 24px; }
+.epcard { width: 440px; flex: none; }
+.epthumb { position: relative; width: 440px; height: 248px; border-radius: 24px; overflow: hidden; background: #2a2a30; }
+.epthumb:focus { transform: scale(1.05); }
+.epthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.epthumb .eplabel { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; font-size: 40px; color: rgba(255,255,255,.78); }
+.epbar { position: absolute; left: 0; bottom: 0; height: 8px; background: #AA5CC3; }
+.eplab { font-size: 24px; margin-top: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.epname { font-size: 28px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.genres { font-size: 26px; margin-bottom: 20px; }
+.status { font-size: 26px; margin: 6px 0 36px; }
+.details .buttons { flex-wrap: wrap; margin-bottom: 36px; }
+.episodes h3 { font-size: 38px; margin: 24px 0 8px; }
+.episodes .chips { flex-wrap: wrap; }
+.eplist { margin-top: 16px; max-width: 1400px; }
+.eprow { position: relative; display: flex; align-items: center; padding: 24px 32px; border-radius: 20px; background: rgba(255,255,255,.06); margin-bottom: 16px; }
+.eprow:focus { background: rgba(255,255,255,.12); outline-offset: 4px; }
+.epnum { font-size: 40px; width: 60px; text-align: center; color: rgba(255,255,255,.7); }
+.eptext { flex: 1; min-width: 0; }
+.eptitle { font-size: 30px; margin-bottom: 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eptext .soft { font-size: 24px; }
+.epside { font-size: 24px; white-space: nowrap; }
+.thin.abs { position: absolute; left: 32px; right: 32px; bottom: 8px; width: auto; height: 6px; margin: 0; }
+
+/* ---------- Dialogs ---------- */
+.layer { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 50; background: rgba(0,0,0,.72); display: flex; align-items: center; justify-content: center; }
+.dialog { background: #1c1c22; border-radius: 36px; padding: 56px 64px; width: 1000px; max-height: 960px; overflow: hidden; }
+.dialog.wide { width: 1480px; }
+.dialog h2 { font-size: 44px; margin-bottom: 28px; }
+.dialog h3 { font-size: 30px; margin: 20px 0 16px; color: rgba(255,255,255,.8); }
+.dialog p { font-size: 28px; line-height: 1.4; margin-bottom: 12px; }
+.tracks { max-height: 760px; overflow: hidden; padding: 12px 20px; margin: 0 -20px; }
+.btn.wide:focus { transform: none; }
+.qrbody { display: flex; align-items: center; }
+.qr { background: #fff; padding: 32px; border-radius: 24px; flex: none; }
+.qr canvas { display: block; width: 440px; height: 440px; image-rendering: pixelated; }
+.qrside { flex: 1; }
+.qrside .actions { justify-content: flex-start; }
+.steps { font-size: 32px; line-height: 1.6; padding-left: 40px; margin: 0 0 24px; }
+.qrside .center { text-align: left; color: #F5C451; margin-top: 16px; }
+
+/* ---------- Welcome ---------- */
+.welcome { position: absolute; top: 0; right: 0; bottom: 0; left: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+.welcome .logo { width: 220px; height: 220px; border-radius: 48px; }
+.welcome h1 { font-size: 80px; }
+.welcome .buttons { margin: 28px 0 12px; }
+
+/* ---------- Settings ---------- */
+.settings .scroller { top: 150px; }
+.srow { display: flex; align-items: center; padding: 28px 36px; border-radius: 20px; background: rgba(255,255,255,.06); margin-bottom: 18px; }
+.srow:focus { background: rgba(255,255,255,.12); outline-offset: 4px; }
+.stitle { font-size: 32px; margin-bottom: 4px; }
+.stext .soft { font-size: 24px; }
+.about { margin-top: 30px; }
+
+/* ---------- Player ---------- */
+.player { background: #000; }
+.player video { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; background: #000; }
+.osd { position: absolute; top: 0; right: 0; bottom: 0; left: 0; opacity: 0; transition: opacity .3s; visibility: hidden;
+  background: linear-gradient(180deg, rgba(0,0,0,.45) 0, rgba(0,0,0,0) 22%, rgba(0,0,0,0) 50%, rgba(0,0,0,.88) 100%); }
+.osd.show { opacity: 1; visibility: visible; }
+.pclock { position: absolute; top: 56px; right: 96px; font-size: 34px; color: rgba(255,255,255,.9); }
+.osdbottom { position: absolute; left: 96px; right: 96px; bottom: 48px; }
+.psub { font-size: 28px; color: rgba(255,255,255,.75); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ptitle2 { font-size: 46px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-bottom: 26px; }
+.pseek { position: relative; height: 56px; display: flex; align-items: center; border-radius: 28px; }
+.pseek:focus { outline: none; }
+.pseek .track { position: relative; width: 100%; height: 10px; border-radius: 5px; background: rgba(255,255,255,.28); overflow: hidden; -webkit-transition: height .15s; transition: height .15s; }
+.pseek:focus .track { height: 18px; border-radius: 9px; }
+.pseek .track i { position: absolute; left: 0; top: 0; bottom: 0; display: block; width: 0; }
+.pseek .played { background: #AA5CC3; }
+.pseek:focus .played { background: #fff; }
+.pseek .aim { background: rgba(170,92,195,.9); }
+.pseek b { position: absolute; top: 50%; width: 40px; height: 40px; margin: -20px 0 0 -20px; border-radius: 20px; background: #fff; border: 5px solid #AA5CC3; box-sizing: border-box; display: none; }
+.pseek:focus b { display: block; }
+.ptimes { display: flex; justify-content: space-between; font-size: 28px; color: rgba(255,255,255,.85); margin-top: 6px; white-space: nowrap; }
+.ptimes .aiming { color: #C78BE0; }
+.pbtns { display: flex; align-items: flex-start; margin-top: 30px; }
+.pbtns > * + * { margin-left: 26px; }
+.pgap { width: 36px; }
+.pbtn { display: flex; flex-direction: column; align-items: center; width: 150px; }
+.pbtn.big { width: 170px; }
+.pbtn:focus { outline: none; }
+.pbtn .disc { width: 104px; height: 104px; border-radius: 52px; background: rgba(255,255,255,.14); display: flex; align-items: center; justify-content: center; -webkit-transition: transform .12s, background .12s; transition: transform .12s, background .12s; }
+.pbtn.big .disc { width: 128px; height: 128px; border-radius: 64px; }
+.pbtn .disc .icon { width: 58px; height: 58px; fill: #fff; }
+.pbtn.big .disc .icon { width: 74px; height: 74px; }
+.pbtn:focus .disc { background: #fff; -webkit-transform: scale(1.1); transform: scale(1.1); }
+.pbtn:focus .disc .icon { fill: #101014; }
+.pbtn .plabel { margin-top: 16px; font-size: 24px; white-space: nowrap; color: transparent; }
+.pbtn:focus .plabel { color: #fff; }
+.pstate { position: absolute; left: 50%; top: 50%; width: 160px; height: 160px; margin: -80px; border-radius: 80px; background: rgba(0,0,0,.5);
+  display: flex; align-items: center; justify-content: center; opacity: 0; }
+.pstate .icon { width: 96px; height: 96px; }
+.pstate.show { animation: flash .8s ease; }
+@keyframes flash { 0% { opacity: 1; } 100% { opacity: 0; } }
+.ploading { position: absolute; left: 50%; top: 50%; margin: -40px; }
+video::cue { font-size: 44px; background: rgba(0,0,0,.6); }
+
+/* ---------- Misc ---------- */
+.spinner { width: 80px; height: 80px; border-radius: 40px; border: 8px solid rgba(255,255,255,.2); border-top-color: #fff; animation: spin 1s linear infinite; margin: 40px; }
+@keyframes spin { to { transform: rotate(360deg); } }
+#toast { position: fixed; left: 50%; bottom: 80px; transform: translateX(-50%); background: #2d2d33; padding: 24px 48px; border-radius: 40px; font-size: 28px;
+  opacity: 0; transition: opacity .3s; z-index: 100; max-width: 1500px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#toast.show { opacity: 1; }
+
+/* Spacing between flex children without "gap" (Tizen 4 to 6 browsers don't support it in flexbox). */
+.buttons > * + *, .actions > * + *, .chips > * + * { margin-left: 28px; }
+.menu > * + * { margin-top: 24px; }
+.row > * + * { margin-left: 32px; }
+.grid > * { margin: 0 40px 44px 0; }
+.qtop > * + * { margin-left: 24px; }
+.libhead > * + *, .pagehead > * + * { margin-left: 40px; }
+.eprow > * + *, .srow > * + * { margin-left: 32px; }
+.frow > * { margin: 0 28px 24px 0; }
+.qrbody > * + * { margin-left: 64px; }
+.welcome > * + * { margin-top: 28px; }
+.toggle > * + * { margin-left: 24px; }
+.details .buttons > * { margin-bottom: 24px; }
+.episodes .chips > * { margin-bottom: 16px; }
+
+/* Queue: bars slide to their new size; a live download gets a soft shimmer so it reads as moving. */
+.qrow .thin i { -webkit-transition: width 1.2s linear; transition: width 1.2s linear; }
+.qrow .thin i.live { background: #fff; background-image: linear-gradient(90deg, rgba(255,255,255,1) 0%, rgba(200,200,200,1) 50%, rgba(255,255,255,1) 100%); background-size: 300px 100%; -webkit-animation: qshimmer 1.6s linear infinite; animation: qshimmer 1.6s linear infinite; }
+@-webkit-keyframes qshimmer { from { background-position: 0 0; } to { background-position: 300px 0; } }
+@keyframes qshimmer { from { background-position: 0 0; } to { background-position: 300px 0; } }
+.qstamp { font-size: 24px; white-space: nowrap; }
+
+/* Queue badge on the menu entry */
+.mitem { position: relative; }
+.qbadges { position: absolute; left: 58px; top: 10px; display: flex; align-items: center; pointer-events: none; }
+.qb { min-width: 34px; height: 34px; padding: 0 8px; border-radius: 17px; color: #000; font-size: 22px; font-weight: 700; line-height: 34px; text-align: center; box-sizing: border-box; }
+.qbadges > * + * { margin-left: 4px; }
+.qwarn { width: 34px; height: 34px; fill: #E69500; }
+.qwarn.bad { fill: #FF6B6B; }
+.qreason { display: block; font-size: 20px; color: #E69500; margin-top: 2px; }
+.qreason.bad { color: #FF6B6B; }
+.mitem .label { line-height: 1.15; }
+.qbanner { margin: 8px 96px 18px 40px; padding: 18px 28px; border-radius: 16px; background: rgba(230,149,0,.16); color: #F5C451; font-size: 26px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qbanner.bad { background: rgba(255,107,107,.16); color: #FF8A8A; }
+.qstatus.bad { color: #FF8A8A; }
+.qdetail.qmsg { color: #F5C451; }
+.mitem[data-id="queue"] { overflow: visible; }
+.mitem[data-id="queue"] .label { overflow: hidden; }
+.menu.open .qbadges { left: auto; right: 26px; top: 31px; }
+
+/* Smooth scrolling: lists the remote scrolls are real scroll boxes (scrollbars hidden). The browser
+   then moves their already-drawn content on the GPU instead of repainting every poster on each step,
+   which overflow: hidden boxes made it do. Only the remote scrolls them (see nav.js reveal). */
+.rows, .scroller, .dscroll { overflow-x: hidden; overflow-y: auto; }
+.row { overflow-x: auto; overflow-y: hidden; }
+.rows, .row, .scroller, .dscroll { scrollbar-width: none; }
+.rows::-webkit-scrollbar, .row::-webkit-scrollbar, .scroller::-webkit-scrollbar, .dscroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
+.dbody > p.small { padding: 0 96px; margin-top: 8px; }

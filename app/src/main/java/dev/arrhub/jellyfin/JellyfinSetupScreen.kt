@@ -427,7 +427,7 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
         // Subtitles: pick them by language, and fetch missing ones through the server's downloader plugin.
         ToggleRow(
             "Subtitles on automatically",
-            "Turns on subtitles in your language when a video has them.",
+            "Turns on subtitles in your language when a video has them. When off, lines spoken in another language are still subtitled.",
             config.autoSubtitles,
         ) { onChange(config.copy(autoSubtitles = it)) }
         if (config.autoSubtitles) {

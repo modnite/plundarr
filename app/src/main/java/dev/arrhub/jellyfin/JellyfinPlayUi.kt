@@ -45,7 +45,11 @@ val JellyfinAccent = Color(0xFFAA5CC3)
  * Draw it inside the poster's Box with Modifier.matchParentSize().
  */
 @Composable
-fun JellyfinPosterBadge(jf: JfItem, modifier: Modifier = Modifier) {
+fun JellyfinPosterBadge(
+    jf: JfItem, modifier: Modifier = Modifier,
+    /** Keeps the progress bar inside the straight part of the bottom edge, for posters whose corners are not clipped. */
+    progressInset: androidx.compose.ui.unit.Dp = 0.dp,
+) {
     Box(modifier) {
         when {
             jf.played -> Box(
@@ -60,7 +64,7 @@ fun JellyfinPosterBadge(jf: JfItem, modifier: Modifier = Modifier) {
             else -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(CircleShape).background(JellyfinAccent))
         }
         jf.progress?.let { p ->
-            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {
+            Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = progressInset).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {
                 Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(JellyfinAccent))
             }
         }
