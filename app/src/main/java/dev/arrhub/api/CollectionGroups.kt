@@ -6,9 +6,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 
 /*
- * Movies shown grouped by their Radarr collection: "Star Wars Collection" becomes one entry in the
- * library, and opening it shows the movies in it. A collection is grouped once two or more of its
- * movies are in the library.
+ * Radarr collections as a view of their own: each collection with a movie in the library is one entry
+ * ("Star Wars Collection"), and opening it shows its movies. The Movies library itself stays ungrouped.
  */
 
 /** Marks the stand-in item that represents a whole collection in the library. */
@@ -34,30 +33,18 @@ class CollectionGroups(
 }
 
 /**
- * Groups [items] (already sorted) by collection. A stand-in takes the place its collection's name would
- * have in a list sorted by [sortKey]. [info] gives names, posters and backdrops; without it the first
- * movie's poster stands in.
+ * Every collection with at least one movie in [items], as one entry each, sorted by [sortKey] of its name.
+ * [info] gives names, posters and backdrops; without it the first movie's poster stands in.
  */
-fun groupCollections(
+fun collectionEntries(
     items: List<MediaItem>,
     info: Map<Int, MovieCollection>,
-    sortKey: (String) -> String = { it.lowercase() },
+    sortKey: (String) -> String = { it.lowercase().removePrefix("the ") },
 ): CollectionGroups {
     val members = items.filter { it.collectionTmdbId != null }.groupBy { it.collectionTmdbId!! }
-        .filterValues { it.size >= 2 }
         .mapValues { (_, list) -> list.sortedWith(compareBy({ it.year ?: 9999 }, { it.title.lowercase() })) }
-    if (members.isEmpty()) return CollectionGroups.none(items)
-    val rest = items.filter { it.collectionTmdbId !in members }
     val stands = members.map { (id, list) -> standIn(id, list, info[id]) }.sortedBy { sortKey(it.title) }
-    // Merge the stand-ins into the sorted list.
-    val out = ArrayList<MediaItem>(rest.size + stands.size)
-    var i = 0
-    for (item in rest) {
-        while (i < stands.size && sortKey(stands[i].title) <= sortKey(item.title)) out += stands[i++]
-        out += item
-    }
-    while (i < stands.size) out += stands[i++]
-    return CollectionGroups(out, members)
+    return CollectionGroups(stands, members)
 }
 
 private fun standIn(id: Int, movies: List<MediaItem>, c: MovieCollection?): MediaItem {
@@ -71,7 +58,7 @@ private fun standIn(id: Int, movies: List<MediaItem>, c: MovieCollection?): Medi
         year = null,
         overview = c?.overview?.takeIf { it.isNotBlank() },
         posterUrl = c?.posterUrl ?: first.posterUrl,
-        status = listOfNotNull("${movies.size} movies", span).joinToString(" · "),
+        status = listOfNotNull(if (movies.size == 1) "1 movie" else "${movies.size} movies", span).joinToString(" · "),
         monitored = true,
         inLibrary = true,
         missing = false,

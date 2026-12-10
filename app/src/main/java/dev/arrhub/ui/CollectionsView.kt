@@ -50,58 +50,7 @@ import dev.arrhub.api.collections
 import dev.arrhub.api.setCollectionMonitored
 import kotlinx.coroutines.launch
 
-/** Radarr collections: see what's missing, add the rest, or let Radarr follow the collection. */
-@Composable
-fun CollectionsView(client: RadarrClient, query: String) {
-    val loader = rememberLoader(client) { client.collections() }
-    var open by remember { mutableStateOf<MovieCollection?>(null) }
-    val snackbar = remember { SnackbarHostState() }
-    val scope = rememberCoroutineScope()
-
-    Column {
-        SnackbarHost(snackbar)
-        LoadContent(loader) { all ->
-            val shown = all.filter { query.isBlank() || it.title.contains(query, true) }
-            if (shown.isEmpty()) {
-                EmptyBox(if (all.isEmpty()) "No collections yet. Radarr lists a collection once a movie from it is in your library (Radarr v4.3 or newer)." else "No matches.", if (all.isEmpty()) androidx.compose.material.icons.Icons.Filled.CollectionsBookmark else androidx.compose.material.icons.Icons.Filled.SearchOff)
-            } else {
-                LazyColumn {
-                    items(shown, key = { it.id }) { c ->
-                        Row(
-                            Modifier.fillMaxWidth().clickable { open = c }.padding(horizontal = 16.dp, vertical = 8.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(Modifier.size(width = 56.dp, height = 84.dp).clip(RoundedCornerShape(6.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                                c.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-                            }
-                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(c.title, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                                Text(
-                                    "${c.have} of ${c.movies.size} in library" + if (c.monitored) " · Followed" else "",
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                                if (c.movies.isNotEmpty()) {
-                                    ProgressBar(progress = { c.have.toFloat() / c.movies.size }, modifier = Modifier.fillMaxWidth())
-                                }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-            }
-        }
-    }
-
-    open?.let { c ->
-        CollectionDialog(
-            client, c,
-            onDismiss = { open = null },
-            onChanged = { msg -> open = null; loader.reload(); scope.launch { snackbar.showSnackbar(msg) } },
-        )
-    }
-}
-
+/** A collection's films, with adding the missing ones and following the collection (Radarr's own monitoring). */
 @Composable
 internal fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss: () -> Unit, onChanged: (String) -> Unit) {
     var addingMissing by remember { mutableStateOf(false) }

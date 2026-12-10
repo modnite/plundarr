@@ -51,7 +51,7 @@ import dev.arrhub.api.MovieCollection
 import dev.arrhub.api.asItem
 import dev.arrhub.api.collectionTmdbId
 import dev.arrhub.api.collectionsFor
-import dev.arrhub.api.groupCollections
+import dev.arrhub.api.collectionEntries
 import dev.arrhub.api.groupId
 import dev.arrhub.api.obj
 import androidx.compose.ui.draw.alpha
@@ -173,7 +173,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     placeholder = "Filter ${client.service.label().lowercase()}",
                     modifier = Modifier.weight(1f),
                 )
-                LayoutControls(layout, layoutPrefs, canGroup = radarr != null) { layout = it; layoutPrefs.save(it) }
+                LayoutControls(layout, layoutPrefs) { layout = it; layoutPrefs.save(it) }
                 IconButton(onClick = loader.reload) { Icon(Icons.Filled.Refresh, "Refresh") }
             }
             notice?.let {
@@ -202,26 +202,32 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 LibFilter.HAVE -> !item.missing
             }
     }
-    val inline = compact && !(radarr != null && showCollections) && all.isNotEmpty()
+    val inline = compact && all.isNotEmpty()
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     // A collection scrolls on its own, so the library keeps its place underneath.
     val colGrid = remember(openCol) { androidx.compose.foundation.lazy.grid.LazyGridState() }
     val colList = remember(openCol) { androidx.compose.foundation.lazy.LazyListState() }
+    // The Collections view keeps its own place too.
+    val colsGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val colsList = androidx.compose.foundation.lazy.rememberLazyListState()
+    val inCollections = radarr != null && showCollections
 
     Column {
         if (!inline) header(16.dp)
 
-        if (radarr != null && showCollections) {
-            CollectionsView(radarr, query)
-        } else LoadContent(loader) { all ->
+        LoadContent(loader) { all ->
             // Filtered once per change of library, filter or Jellyfin state, not on every recomposition
             // (selection taps, notices): a whole-library pass is noticeable on slower phones.
             val shown = remember(all, query, filter, unwatchedOnly, matches) { visible(all) }
-            val resume = remember(shown, query, matches, openCol) { if (query.isBlank() && openCol == null) continueWatching(shown) else emptyList() }
-            // Movies grouped by collection (not while filtering by name: then every match shows on its own).
-            val grouping = radarr != null && layout.groupCollections && query.isBlank()
-            val groups = remember(shown, grouping, colInfo) { if (grouping) groupCollections(shown, colInfo) else CollectionGroups.none(shown) }
+            val resume = remember(shown, query, matches, openCol, inCollections) {
+                if (query.isBlank() && openCol == null && !inCollections) continueWatching(shown) else emptyList()
+            }
+            // The Collections view: one entry per collection with a movie in the library, filtered by name.
+            val groups = remember(all, inCollections, colInfo, query) {
+                if (inCollections) collectionEntries(all, colInfo).let { g -> CollectionGroups(g.entries.filter { query.isBlank() || it.title.contains(query, true) }, g.members) }
+                else CollectionGroups.none(shown)
+            }
             val colMembers = remember(all, openCol) {
                 openCol?.let { id -> all.filter { it.collectionTmdbId == id }.sortedWith(compareBy({ it.year ?: 9999 }, { it.title.lowercase() })) }
             }
@@ -241,12 +247,16 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             }
             if (entries.isEmpty() && !inline) {
                 EmptyBox(
-                    if (all.isEmpty()) "Nothing in the library yet. Use Add to find something." else "No matches.",
+                    when {
+                        all.isEmpty() -> "Nothing in the library yet. Use Add to find something."
+                        inCollections && groups.members.isEmpty() -> "No collections yet. Radarr lists a collection once a movie from it is in your library (Radarr v4.3 or newer)."
+                        else -> "No matches."
+                    },
                     if (all.isEmpty()) androidx.compose.material.icons.Icons.Filled.VideoLibrary else androidx.compose.material.icons.Icons.Filled.SearchOff,
                 )
             } else if (layout.view == LibraryView.GRID) {
                 LazyVerticalGrid(
-                    state = if (openCol != null) colGrid else gridState,
+                    state = if (openCol != null) colGrid else if (inCollections) colsGrid else gridState,
                     columns = GridCells.Adaptive(layout.size.gridMin),
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(8.dp),
@@ -279,7 +289,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     }
                 }
             } else {
-                LazyColumn(Modifier.fillMaxWidth(), state = if (openCol != null) colList else listState) {
+                LazyColumn(Modifier.fillMaxWidth(), state = if (openCol != null) colList else if (inCollections) colsList else listState) {
                     if (inline) {
                         item { header(16.dp) }
                         if (entries.isEmpty()) item { NoMatches() }

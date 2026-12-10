@@ -142,9 +142,12 @@ function shelvesFor(service, list) {
   if (recent.length) out.push({ title: 'Recently added', items: recent, key: 'recent' });
   const missing = list.filter((it) => it.missing && it.monitored);
   if (missing.length) out.push({ title: 'Not downloaded yet', items: missing.slice(0, 60), key: 'missing' });
-  let az = list.slice().sort(byTitle);
-  // Each collection with two or more movies in the library shows as one poster that opens to its movies.
-  if (service === 'RADARR') az = groupCollections(az);
+  // Collections as a category of their own: one poster each, opening to its movies.
+  if (service === 'RADARR') {
+    const cols = collectionEntries(list);
+    if (cols.length) out.push({ title: 'Collections (' + cols.length + ')', items: cols, key: 'collections' });
+  }
+  const az = list.slice().sort(byTitle);
   for (let i = 0; i < az.length; i += PER_ROW) {
     out.push({ title: i === 0 ? 'All ' + (service === 'RADARR' ? 'movies' : 'shows') + ' (' + list.length + ')' : null, items: az.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
   }
@@ -256,28 +259,18 @@ function renderLibrary(service) {
 }
 
 // ---------- Collections ----------
-// Movies grouped by their Radarr collection, as in the Android app: "Star Wars Collection" is one poster in
-// the library, and opening it shows its movies, then the ones not in the library yet.
+// Radarr collections as a row of their own, as in the Android app: "Star Wars Collection" is one poster,
+// and opening it shows its movies, then the ones not in the library yet. The A to Z rows stay ungrouped.
 
 function colId(it) { return it.raw && it.raw.collection && it.raw.collection.tmdbId > 0 ? it.raw.collection.tmdbId : null; }
 function byYear(a, b) { return ((a.year || 9999) - (b.year || 9999)) || (a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1); }
 function membersOf(id) { return (data.movies || []).filter((m) => colId(m) === id).sort(byYear); }
 
-/** [sorted] with each collection's movies (two or more) replaced by one poster, in title order. */
-function groupCollections(sorted) {
+/** One poster per collection with a movie in [list], in title order. */
+function collectionEntries(list) {
   const groups = {};
-  sorted.forEach((m) => { const id = colId(m); if (id) (groups[id] = groups[id] || []).push(m); });
-  const ids = Object.keys(groups).filter((id) => groups[id].length >= 2);
-  if (!ids.length) return sorted;
-  const grouped = {};
-  ids.forEach((id) => { grouped[id] = true; });
-  const rest = sorted.filter((m) => !grouped[colId(m)]);
-  const stands = ids.map((id) => standIn(Number(id), groups[id].slice().sort(byYear))).sort(byTitle);
-  const out = [];
-  let i = 0;
-  rest.forEach((m) => { while (i < stands.length && sortTitle(stands[i]) <= sortTitle(m)) out.push(stands[i++]); out.push(m); });
-  while (i < stands.length) out.push(stands[i++]);
-  return out;
+  list.forEach((m) => { const id = colId(m); if (id) (groups[id] = groups[id] || []).push(m); });
+  return Object.keys(groups).map((id) => standIn(Number(id), groups[id].slice().sort(byYear))).sort(byTitle);
 }
 
 function standIn(id, movies) {
@@ -291,7 +284,7 @@ function standIn(id, movies) {
     overview: (c && c.overview) || '',
     poster: (c && c.poster) || first.poster,
     fanart: (c && c.fanart) || first.fanart,
-    status: movies.length + ' movies' + (years.length ? ' · ' + (lo === hi ? lo : lo + '–' + hi) : ''),
+    status: movies.length + (movies.length === 1 ? ' movie' : ' movies') + (years.length ? ' · ' + (lo === hi ? lo : lo + '–' + hi) : ''),
     inLibrary: true, missing: false, monitored: true, raw: {},
   };
 }

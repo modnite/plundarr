@@ -3,6 +3,9 @@ package dev.arrhub.tv.ui
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -45,7 +48,7 @@ import dev.arrhub.api.RadarrClient
 import dev.arrhub.api.asItem
 import dev.arrhub.api.collectionTmdbId
 import dev.arrhub.api.collectionsFor
-import dev.arrhub.api.groupCollections
+import dev.arrhub.api.collectionEntries
 import dev.arrhub.api.groupId
 import dev.arrhub.api.groupSize
 import dev.arrhub.api.lookupMovie
@@ -95,19 +98,28 @@ fun TvLibrary(
     matches: JellyfinMatches?,
     place: LibraryPlace,
     takeFocus: Boolean = true,
-    /** Movies: groups each collection into one poster that opens to its movies. */
+    /** Movies: adds a Collections row, each poster opening to that collection's movies. */
     radarr: RadarrClient? = null,
     /** False while the page is kept in the background (another section is showing). */
     active: Boolean = true,
     onOpen: (MediaItem) -> Unit,
 ) {
+    // Switching between the library and a collection removes the poster that has focus. Without a place to
+    // hold it, focus fell to the side menu for a moment and the menu opened. This invisible spot takes it
+    // until the new page puts it on a poster; it can only be focused during that switch.
+    val holder = remember { FocusRequester() }
+    var holding by remember { mutableStateOf(false) }
+    fun hold() { holding = true; runCatching { holder.requestFocus() } }
+    androidx.compose.foundation.layout.Box(
+        Modifier.size(1.dp).focusProperties { canFocus = holding }.focusRequester(holder).focusable(),
+    )
     LoadContent(loader) { all ->
         if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some.", androidx.compose.material.icons.Icons.Filled.VideoLibrary); return@LoadContent }
         val colInfo by androidx.compose.runtime.produceState(place.collections, radarr, all) {
             if (radarr != null) { value = radarr.collectionsFor(all); place.collections = value }
         }
         val col = place.collection
-        androidx.activity.compose.BackHandler(enabled = active && col != null) { place.collection = null }
+        androidx.activity.compose.BackHandler(enabled = active && col != null) { hold(); place.collection = null }
         val scope = rememberCoroutineScope()
         if (col != null && radarr != null) {
             // One collection: its movies in the library, oldest first, then the ones you don't have yet.
@@ -120,6 +132,7 @@ fun TvLibrary(
                 ShelfPage(
                     place.inside.list, { place.inside.focusedKey }, { place.inside.focusedKey = it }, takeFocus, members, matches, missing,
                     makeShelves = { perRow -> collectionShelves(name, members, missing, perRow) },
+                    onFocusTaken = { holding = false },
                     onOpen = { m -> if (m.inLibrary) onOpen(m) else scope.launch { onOpen(radarr.lookupMovie(m)) } },
                 )
             }
@@ -128,9 +141,10 @@ fun TvLibrary(
             ShelfPage(
                 place.list, { place.focusedKey }, { place.focusedKey = it }, takeFocus, all, matches, colInfo,
                 makeShelves = { perRow -> shelves(service, all, matches, perRow, if (grouped) colInfo else null) },
+                onFocusTaken = { holding = false },
                 onOpen = { m ->
                     val g = m.groupId
-                    if (g != null) { place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
+                    if (g != null) { hold(); place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
                 },
             )
         }
@@ -149,6 +163,7 @@ private fun ShelfPage(
     matches: JellyfinMatches?,
     shelfKey: Any?,
     makeShelves: (perRow: Int) -> List<Shelf>,
+    onFocusTaken: () -> Unit,
     onOpen: (MediaItem) -> Unit,
 ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -209,7 +224,9 @@ private fun ShelfPage(
                 // Put the remote back on the poster you opened (or the first one when the app starts).
                 // Not when you just moved onto this page in the side menu: focus stays in the menu until you press Right.
                 // Keyed on takeFocus: the page can stay composed in the background, so Right from the menu re-asks.
-                LaunchedEffect(takeFocus) { if (takeFocus) { delay(80); runCatching { restore.requestFocus() } } }
+                LaunchedEffect(takeFocus) {
+                    if (takeFocus) { delay(80); if (runCatching { restore.requestFocus() }.isSuccess) onFocusTaken() }
+                }
             }
         }
 }
@@ -261,11 +278,12 @@ private fun shelves(service: ArrService, all: List<MediaItem>, matches: Jellyfin
     out += Shelf("Recently added", recent, "recent")
     val missing = all.filter { it.missing && it.monitored }
     if (missing.isNotEmpty()) out += Shelf("Not downloaded yet", missing.take(60), "missing")
-    // A to Z, with each collection (two or more movies) as one poster that opens to its movies.
-    val sortKey = { t: String -> t.lowercase().removePrefix("the ") }
-    val az = all.sortedBy { sortKey(it.title) }
-    val entries = if (collections != null) groupCollections(az, collections, sortKey).entries else az
-    entries.chunked(perRow).forEachIndexed { i, chunk ->
+    // Collections as a category of their own: one poster each, opening to its movies.
+    if (collections != null) {
+        val cols = collectionEntries(all, collections).entries
+        if (cols.isNotEmpty()) out += Shelf("Collections (${cols.size})", cols, "collections")
+    }
+    all.sortedBy { it.title.lowercase().removePrefix("the ") }.chunked(perRow).forEachIndexed { i, chunk ->
         out += Shelf("All ${if (service == ArrService.RADARR) "movies" else "shows"} (${all.size})", chunk, "all$i")
     }
     return out
