@@ -7,6 +7,7 @@ export const data = {
   clients: {},
   movies: null, shows: null,           // arrays once loaded
   movieError: null, showError: null,
+  collections: null,                   // Radarr collections by TMDb id (names, posters, all their movies)
   jf: null,                            // Jellyfin client when signed in and playback is on
   matches: null,
   version: 0,                          // bumps whenever something above changes
@@ -14,6 +15,7 @@ export const data = {
 
 const listeners = [];
 export function onData(f) { listeners.push(f); }
+export function offData(f) { const i = listeners.indexOf(f); if (i >= 0) listeners.splice(i, 1); }
 function changed() { data.version++; listeners.slice().forEach((f) => f()); }
 
 export function rebuildClients() {
@@ -21,15 +23,21 @@ export function rebuildClients() {
   store.servers.forEach((s) => { if (s.service !== 'PROWLARR') data.clients[s.service] = new ArrClient(s); });
   const j = store.jellyfin;
   data.jf = j && j.token && j.playbackEnabled ? new Jellyfin(j) : null;
-  data.movies = data.shows = data.matches = null;
+  data.movies = data.shows = data.matches = data.collections = null;
   data.movieError = data.showError = null;
 }
 
 export function reloadLibrary(service) {
   const c = data.clients[service];
   if (!c) return Promise.resolve();
-  return c.library().then((list) => {
-    if (service === 'RADARR') { data.movies = list; data.movieError = null; } else { data.shows = list; data.showError = null; }
+  // Movies come with Radarr's collections, so the library can show them grouped from its first draw.
+  const cols = service === 'RADARR' && c.collections ? c.collections().catch(() => null) : Promise.resolve(null);
+  return Promise.all([c.library(), cols]).then((res) => {
+    const list = res[0];
+    if (service === 'RADARR') {
+      data.movies = list; data.movieError = null;
+      if (res[1]) { const map = {}; res[1].forEach((x) => { map[x.tmdbId] = x; }); data.collections = map; }
+    } else { data.shows = list; data.showError = null; }
     changed();
   }, (e) => {
     if (service === 'RADARR') { data.movies = data.movies || []; data.movieError = e.message; } else { data.shows = data.shows || []; data.showError = e.message; }

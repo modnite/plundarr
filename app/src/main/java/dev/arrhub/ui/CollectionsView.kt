@@ -103,7 +103,7 @@ fun CollectionsView(client: RadarrClient, query: String) {
 }
 
 @Composable
-private fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss: () -> Unit, onChanged: (String) -> Unit) {
+internal fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss: () -> Unit, onChanged: (String) -> Unit) {
     var addingMissing by remember { mutableStateOf(false) }
     var following by remember { mutableStateOf(false) }   // asking for options before turning "follow" on
     var busy by remember { mutableStateOf(false) }

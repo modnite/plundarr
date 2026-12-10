@@ -58,7 +58,12 @@ enum class ItemSize(val label: String, val gridMin: Dp, val posterWidth: Dp, val
     LARGE("Large", 168.dp, 80.dp, 4),
 }
 
-data class LibraryLayout(val view: LibraryView = LibraryView.LIST, val size: ItemSize = ItemSize.MEDIUM)
+data class LibraryLayout(
+    val view: LibraryView = LibraryView.LIST,
+    val size: ItemSize = ItemSize.MEDIUM,
+    /** Movies: show each collection (Star Wars, Iron Man...) as one entry that opens to its movies. */
+    val groupCollections: Boolean = true,
+)
 
 /** The chosen layout, kept between launches. Each of list and grid remembers its own size. */
 class LibraryLayoutPrefs(context: Context) {
@@ -66,7 +71,7 @@ class LibraryLayoutPrefs(context: Context) {
 
     fun load(): LibraryLayout {
         val view = runCatching { LibraryView.valueOf(prefs.getString("view", null)!!) }.getOrDefault(LibraryView.LIST)
-        return LibraryLayout(view, sizeFor(view))
+        return LibraryLayout(view, sizeFor(view), prefs.getBoolean("group_collections", true))
     }
 
     fun sizeFor(view: LibraryView): ItemSize =
@@ -76,6 +81,7 @@ class LibraryLayoutPrefs(context: Context) {
         prefs.edit()
             .putString("view", layout.view.name)
             .putString("size_${layout.view.name}", layout.size.name)
+            .putBoolean("group_collections", layout.groupCollections)
             .apply()
     }
 }
@@ -88,10 +94,10 @@ fun rememberLibraryLayoutPrefs(): LibraryLayoutPrefs {
 
 /** Toolbar buttons: switch list/grid, and pick the size from a menu. */
 @Composable
-fun LayoutControls(layout: LibraryLayout, prefs: LibraryLayoutPrefs, onChange: (LibraryLayout) -> Unit) {
+fun LayoutControls(layout: LibraryLayout, prefs: LibraryLayoutPrefs, canGroup: Boolean = false, onChange: (LibraryLayout) -> Unit) {
     var menu by remember { mutableStateOf(false) }
     val other = if (layout.view == LibraryView.LIST) LibraryView.GRID else LibraryView.LIST
-    IconButton(onClick = { onChange(LibraryLayout(other, prefs.sizeFor(other))) }) {
+    IconButton(onClick = { onChange(LibraryLayout(other, prefs.sizeFor(other), layout.groupCollections)) }) {
         Icon(
             if (other == LibraryView.GRID) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
             contentDescription = if (other == LibraryView.GRID) "Show as grid" else "Show as list",
@@ -107,6 +113,14 @@ fun LayoutControls(layout: LibraryLayout, prefs: LibraryLayoutPrefs, onChange: (
                     onClick = { menu = false; onChange(layout.copy(size = s)) },
                 )
             }
+            if (canGroup) {
+                androidx.compose.material3.HorizontalDivider()
+                DropdownMenuItem(
+                    text = { Text("Group collections", maxLines = 1, softWrap = false) },
+                    leadingIcon = { androidx.compose.material3.Checkbox(checked = layout.groupCollections, onCheckedChange = null) },
+                    onClick = { menu = false; onChange(layout.copy(groupCollections = !layout.groupCollections)) },
+                )
+            }
         }
     }
 }
@@ -119,6 +133,8 @@ private val PosterShape = RoundedCornerShape(12.dp)
 fun MediaTile(
     item: MediaItem, size: ItemSize, onClick: () -> Unit, jf: dev.arrhub.jellyfin.JfItem? = null, onPlay: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null, selected: Boolean? = null,
+    /** A collection: how many of its movies it holds, shown in the corner instead of the status dot. */
+    count: Int? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -171,7 +187,9 @@ fun MediaTile(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
                 }
-            } else {
+            } else if (count != null) {
+                CountBadge(count, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            } else if (item.inLibrary) {
                 Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).background(dot, CircleShape))
             }
         }
@@ -207,4 +225,14 @@ fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
     ) {
         if (selected) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
     }
+}
+
+/** Number of movies in a collection, in the poster's corner (like Jellyfin's). */
+@Composable
+fun CountBadge(count: Int, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier.background(cs.primary, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary, maxLines = 1) }
 }

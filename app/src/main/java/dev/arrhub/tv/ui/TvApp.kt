@@ -213,7 +213,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 val active = lib == section
                 androidx.compose.runtime.key(lib) {
                     Box(if (active) Modifier.fillMaxSize() else HiddenPage) {
-                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active) { libraryFocus = true; open = radarr to it }
+                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active, radarr = radarr as? dev.arrhub.api.RadarrClient, active = active) { libraryFocus = true; open = radarr to it }
                         if (lib == TvSection.SHOWS && sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus && active) { libraryFocus = true; open = sonarr to it }
                     }
                 }

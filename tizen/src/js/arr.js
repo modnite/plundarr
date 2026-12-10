@@ -99,6 +99,26 @@ export class ArrClient {
     return (list || []).map((r) => toItem(this.service, r)).sort((a, b) => a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1);
   }
 
+  /** Radarr's collections (Radarr v4.3 or newer), each with all of its movies. */
+  async collections() {
+    const list = await this.call('GET', 'collection');
+    return (list || []).map((c) => ({
+      tmdbId: c.tmdbId,
+      title: c.title || 'Collection',
+      overview: c.overview || '',
+      poster: image(c, 'poster', 342),
+      fanart: image(c, 'fanart', 1280),
+      movies: (c.movies || []).map((m) => toItem('RADARR', m)),
+    }));
+  }
+
+  /** A movie that isn't in the library yet, as Radarr's lookup gives it (ready to add). */
+  async lookupTmdb(item) {
+    const r = await this.call('GET', 'movie/lookup/tmdb', { tmdbId: item.raw.tmdbId });
+    const obj = Array.isArray(r) ? r[0] : r;
+    return obj ? toItem('RADARR', obj) : item;
+  }
+
   async lookup(term) {
     const list = await this.call('GET', this.service === 'RADARR' ? 'movie/lookup' : 'series/lookup', { term });
     return (list || []).map((r) => toItem(this.service, r));

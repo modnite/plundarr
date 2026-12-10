@@ -2,6 +2,7 @@ package dev.arrhub.tv.ui
 
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Arrangement
@@ -39,6 +40,16 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.arrhub.api.MediaItem
+import dev.arrhub.api.MovieCollection
+import dev.arrhub.api.RadarrClient
+import dev.arrhub.api.asItem
+import dev.arrhub.api.collectionTmdbId
+import dev.arrhub.api.collectionsFor
+import dev.arrhub.api.groupCollections
+import dev.arrhub.api.groupId
+import dev.arrhub.api.groupSize
+import dev.arrhub.api.lookupMovie
+import dev.arrhub.api.obj
 import dev.arrhub.api.facts
 import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
@@ -56,6 +67,10 @@ class LibraryPlace {
     val list = LazyListState()
     /** Plain field, not state: writing it on every focus move must not recompose the posters. */
     var focusedKey: String? = null
+    /** The collection opened from this library (its TMDb id), and where you are inside it. */
+    var collection by mutableStateOf<Int?>(null)
+    var inside = LibraryPlace.Inner()
+    class Inner { val list = LazyListState(); var focusedKey: String? = null }
 }
 
 /** The list scrolls itself to whole rows (see TvLibrary), so it skips the default nudge scrolling. */
@@ -78,25 +93,77 @@ fun TvLibrary(
     matches: JellyfinMatches?,
     place: LibraryPlace,
     takeFocus: Boolean = true,
+    /** Movies: groups each collection into one poster that opens to its movies. */
+    radarr: RadarrClient? = null,
+    /** False while the page is kept in the background (another section is showing). */
+    active: Boolean = true,
     onOpen: (MediaItem) -> Unit,
 ) {
     LoadContent(loader) { all ->
         if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some.", androidx.compose.material.icons.Icons.Filled.VideoLibrary); return@LoadContent }
-        val byKey = remember(all) { all.associateBy { keyOf(it) } }
-        // Performance: these states are only written from focus callbacks and read inside the small
-        // hero/backdrop composables, so moving between posters doesn't recompose the rows.
-        val hero = remember(all) { mutableStateOf(place.focusedKey?.let { byKey[it.substringAfter(":")] } ?: all.first()) }
-        // Backdrop follows focus, but only once you stop on a poster for a moment (saves loads on slow TVs).
-        val heroShown = remember(all) { mutableStateOf(hero.value) }
-        LaunchedEffect(all) { snapshotFlow { hero.value }.collectLatest { delay(350); heroShown.value = it } }
+        val colInfo by androidx.compose.runtime.produceState(emptyMap<Int, MovieCollection>(), radarr, all) {
+            if (radarr != null) value = radarr.collectionsFor(all)
+        }
+        val col = place.collection
+        androidx.activity.compose.BackHandler(enabled = active && col != null) { place.collection = null }
+        val scope = rememberCoroutineScope()
+        if (col != null && radarr != null) {
+            // One collection: its movies in the library, oldest first, then the ones you don't have yet.
+            val members = remember(all, col) { all.filter { it.collectionTmdbId == col }.sortedWith(compareBy({ it.year ?: 9999 }, { it.title.lowercase() })) }
+            if (members.isEmpty()) { LaunchedEffect(Unit) { place.collection = null }; return@LoadContent }
+            val info = colInfo[col]
+            val name = info?.title ?: members.first().raw.obj("collection")?.str("title") ?: "Collection"
+            val missing = remember(info) { info?.missing?.map { it.asItem() }.orEmpty() }
+            androidx.compose.runtime.key(col) {
+                ShelfPage(
+                    place.inside.list, { place.inside.focusedKey }, { place.inside.focusedKey = it }, takeFocus, members, matches, missing,
+                    makeShelves = { perRow -> collectionShelves(name, members, missing, perRow) },
+                    onOpen = { m -> if (m.inLibrary) onOpen(m) else scope.launch { onOpen(radarr.lookupMovie(m)) } },
+                )
+            }
+        } else androidx.compose.runtime.key("library") {
+            val grouped = radarr != null
+            ShelfPage(
+                place.list, { place.focusedKey }, { place.focusedKey = it }, takeFocus, all, matches, colInfo,
+                makeShelves = { perRow -> shelves(service, all, matches, perRow, if (grouped) colInfo else null) },
+                onOpen = { m ->
+                    val g = m.groupId
+                    if (g != null) { place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
+                },
+            )
+        }
+    }
+}
 
+/** The page itself, for the library and for a collection: the focused title's backdrop and summary on top, the shelves underneath. */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ShelfPage(
+    list: LazyListState,
+    getFocused: () -> String?,
+    setFocused: (String) -> Unit,
+    takeFocus: Boolean,
+    all: List<MediaItem>,
+    matches: JellyfinMatches?,
+    shelfKey: Any?,
+    makeShelves: (perRow: Int) -> List<Shelf>,
+    onOpen: (MediaItem) -> Unit,
+) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val perRow = ((maxWidth - TvDims.edge * 2 + TvDims.rowGap) / (TvDims.posterW + TvDims.rowGap)).toInt().coerceAtLeast(3)
-            val shelves = remember(all, matches, perRow) { shelves(service, all, matches, perRow) }
+            val shelves = remember(all, matches, perRow, shelfKey) { makeShelves(perRow) }
+            val byKey = remember(shelves) { shelves.flatMap { it.items }.associateBy { keyOf(it) } }
+            // Performance: these states are only written from focus callbacks and read inside the small
+            // hero/backdrop composables, so moving between posters doesn't recompose the rows.
+            val hero = remember(all) { mutableStateOf(getFocused()?.let { byKey[it.substringAfter(":")] } ?: shelves.first().items.first()) }
+            // Backdrop follows focus, but only once you stop on a poster for a moment (saves loads on slow TVs).
+            val heroShown = remember(all) { mutableStateOf(hero.value) }
+            LaunchedEffect(all) { snapshotFlow { hero.value }.collectLatest { delay(350); heroShown.value = it } }
+            val place = remember(list) { CardPlace(getFocused, setFocused) }
             HeroBackdrop(heroShown)
             val heroH = maxHeight * 0.42f
             Column(Modifier.fillMaxSize()) {
-                Hero(service, heroShown, Modifier.height(heroH))
+                Hero(heroShown, Modifier.height(heroH))
                 val restore = remember { FocusRequester() }
                 val first = shelves.first().key
                 // TV-style scrolling: the row you move onto settles exactly at the top of the list, title
@@ -106,7 +173,7 @@ fun TvLibrary(
                 val scope = rememberCoroutineScope()
                 CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
                 LazyColumn(
-                    state = place.list,
+                    state = list,
                     // Room above the row at the top for the focused poster's ring (it grows 8% and the ring sits 7dp
                     // outside it), so the ring isn't cut off where the list starts.
                     contentPadding = PaddingValues(top = 12.dp, bottom = 300.dp),
@@ -115,7 +182,7 @@ fun TvLibrary(
                 ) {
                     itemsIndexed(shelves, key = { _, sh -> sh.key }) { index, shelf ->
                         val grid = shelf.key.startsWith("all")
-                        Column(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { place.list.animateScrollToItem(index) } }) {
+                        Column(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(index) } }) {
                             if (!grid || shelf.key == "all0") RowTitle(shelf.title, Modifier.padding(top = 6.dp))
                             if (grid) {
                                 // A–Z grid, as plain rows so it scrolls cheaply.
@@ -143,12 +210,18 @@ fun TvLibrary(
                 LaunchedEffect(takeFocus) { if (takeFocus) { delay(80); runCatching { restore.requestFocus() } } }
             }
         }
-    }
+}
+
+/** Where focus was on a page (see [LibraryPlace]); a plain holder so focus moves don't recompose. */
+private class CardPlace(val get: () -> String?, val set: (String) -> Unit) {
+    var focusedKey: String?
+        get() = get()
+        set(v) { if (v != null) set(v) }
 }
 
 @Composable
 private fun Card(
-    m: MediaItem, shelf: Shelf, firstShelf: String, place: LibraryPlace, restore: FocusRequester,
+    m: MediaItem, shelf: Shelf, firstShelf: String, place: CardPlace, restore: FocusRequester,
     onOpen: (MediaItem) -> Unit, onFocused: () -> Unit,
 ) {
     val key = shelf.key + ":" + keyOf(m)
@@ -158,13 +231,24 @@ private fun Card(
         onClick = { place.focusedKey = key; onOpen(m) },
         modifier = if (target) Modifier.focusRequester(restore) else Modifier,
         onFocused = { place.focusedKey = key; onFocused() },
-        badge = { StatusDot(m) },
+        badge = { val n = m.groupSize; if (n != null) TvCountBadge(n) else StatusDot(m) },
     )
+}
+
+/** How many movies a collection holds, in the poster's corner. */
+@Composable
+private fun TvCountBadge(n: Int) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = androidx.compose.ui.Alignment.TopEnd) {
+        androidx.compose.foundation.layout.Box(
+            Modifier.background(cs.primary, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+        ) { Text("$n", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary, maxLines = 1) }
+    }
 }
 
 internal fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
 
-private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int): List<Shelf> {
+private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int, collections: Map<Int, MovieCollection>?): List<Shelf> {
     val out = mutableListOf<Shelf>()
     if (matches != null) {
         val resume = all.filter { matches.inProgress(matches.forItem(service, it)) }
@@ -175,9 +259,20 @@ private fun shelves(service: ArrService, all: List<MediaItem>, matches: Jellyfin
     out += Shelf("Recently added", recent, "recent")
     val missing = all.filter { it.missing && it.monitored }
     if (missing.isNotEmpty()) out += Shelf("Not downloaded yet", missing.take(60), "missing")
-    all.sortedBy { it.title.lowercase().removePrefix("the ") }.chunked(perRow).forEachIndexed { i, chunk ->
+    // A to Z, with each collection (two or more movies) as one poster that opens to its movies.
+    val sortKey = { t: String -> t.lowercase().removePrefix("the ") }
+    val az = all.sortedBy { sortKey(it.title) }
+    val entries = if (collections != null) groupCollections(az, collections, sortKey).entries else az
+    entries.chunked(perRow).forEachIndexed { i, chunk ->
         out += Shelf("All ${if (service == ArrService.RADARR) "movies" else "shows"} (${all.size})", chunk, "all$i")
     }
+    return out
+}
+
+private fun collectionShelves(name: String, members: List<MediaItem>, missing: List<MediaItem>, perRow: Int): List<Shelf> {
+    val out = mutableListOf<Shelf>()
+    members.chunked(perRow).forEachIndexed { i, chunk -> out += Shelf("$name (${members.size})", chunk, "all$i") }
+    if (missing.isNotEmpty()) out += Shelf("Not in your library (${missing.size})", missing, "missing")
     return out
 }
 
@@ -190,7 +285,7 @@ private fun HeroBackdrop(shown: State<MediaItem>) {
 
 /** Title, facts and summary of the poster in focus. */
 @Composable
-private fun Hero(service: ArrService, shown: State<MediaItem>, modifier: Modifier = Modifier) {
+private fun Hero(shown: State<MediaItem>, modifier: Modifier = Modifier) {
     val item = shown.value
     val f = remember(item) { item.facts() }
     Column(modifier.fillMaxWidth().padding(start = TvDims.edge, top = 28.dp, end = TvDims.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {

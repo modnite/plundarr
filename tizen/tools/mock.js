@@ -7,7 +7,7 @@ const url = require('url');
 
 const WWW = path.join(__dirname, '..', 'build', 'www');
 const VIDEO = path.join(__dirname, 'media', 'test.mp4');
-const KEY = 'testkey';
+const KEY = process.env.MOCK_KEY || 'testkey';   // the Android app wants a 32-character key
 
 const MOVIES = [
   ['The Long Voyage', 2021, true], ['Harbor Lights', 2019, true], ['Salt and Rope', 2023, true], ['Midnight Tide', 2022, false],
@@ -20,6 +20,18 @@ const MOVIES = [
   sizeOnDisk: m[2] ? 4.2e9 : 0, added: '2026-11-' + String(10 + i).padStart(2, '0') + 'T10:00:00Z',
   images: [{ coverType: 'poster', remoteUrl: 'http://localhost:8080/poster/' + encodeURIComponent(m[0]) }, { coverType: 'fanart', remoteUrl: 'http://localhost:8080/fanart/' + i }],
 }));
+// Two made-up collections, one with a movie that isn't in the library.
+const COLLECTIONS = [
+  { id: 1, tmdbId: 7001, title: 'The Voyage Collection', members: [0, 1, 2], extra: { title: 'The Voyage Home', year: 2026, tmdbId: 7101 } },
+  { id: 2, tmdbId: 7002, title: 'Cannon Bay Collection', members: [4, 5] },
+];
+COLLECTIONS.forEach((c) => c.members.forEach((i) => { MOVIES[i].collection = { title: c.title, tmdbId: c.tmdbId }; }));
+function collectionJson(c) {
+  const movies = c.members.map((i) => MOVIES[i]).map((m) => ({ tmdbId: m.tmdbId, title: m.title, year: m.year, overview: m.overview, images: m.images }));
+  if (c.extra) movies.push(Object.assign({ overview: 'Not in the library yet.', images: [{ coverType: 'poster', remoteUrl: 'http://localhost:8080/poster/' + encodeURIComponent(c.extra.title) }] }, c.extra));
+  return { id: c.id, tmdbId: c.tmdbId, title: c.title, overview: 'Every film of ' + c.title.replace(/ Collection$/, '') + ', made up for testing.', monitored: false, movies,
+    images: [{ coverType: 'poster', remoteUrl: 'http://localhost:8080/poster/' + encodeURIComponent(c.title) }, { coverType: 'fanart', remoteUrl: 'http://localhost:8080/fanart/' + (30 + c.id) }] };
+}
 const SERIES = ['Deckhands', 'The Lighthouse Keepers', 'Port Royal Nights', 'Tidewater', 'Crow\'s Nest', 'Anchor Street'].map((t, i) => ({
   id: i + 1, title: t, year: 2015 + i, monitored: true, tvdbId: 5000 + i, network: 'HBO', seasonCount: 2,
   overview: 'A made-up series about people who live and work by the sea, for testing.',
@@ -55,6 +67,12 @@ function arr(service, port) {
     }
     if (/^(movie|series)\/\d+$/.test(p) && req.method === 'PUT') {
       const b = await readBody(req); const i = lib.findIndex((x) => x.id === b.id); lib[i] = b; return send(res, 202, b);
+    }
+    if (service === 'radarr' && p === 'collection') return send(res, 200, COLLECTIONS.map(collectionJson));
+    if (service === 'radarr' && p === 'movie/lookup/tmdb') {
+      const all = COLLECTIONS.map(collectionJson).reduce((a, c) => a.concat(c.movies), []);
+      const m = all.find((x) => String(x.tmdbId) === String(u.query.tmdbId));
+      return m ? send(res, 200, Object.assign({ status: 'announced', runtime: 110 }, m)) : send(res, 404, {});
     }
     if (p.endsWith('/lookup')) {
       const t = String(u.query.term || '').toLowerCase();
