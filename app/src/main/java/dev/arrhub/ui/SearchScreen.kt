@@ -7,6 +7,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -109,10 +111,7 @@ fun SearchScreen(client: ArrClient) {
                         val already = item.inLibrary || item.title + item.year in added
                         MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }) {
                             if (already) {
-                                // Same 48dp slot as the Add button, so rows line up whichever they show.
-                                androidx.compose.foundation.layout.Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                                    Icon(Icons.Filled.CheckCircle, "In library", tint = MaterialTheme.colorScheme.primary)
-                                }
+                                InLibraryPill()
                             } else {
                                 IconButton(onClick = { adding = item }) { Icon(Icons.Filled.Add, "Add") }
                             }
@@ -158,5 +157,19 @@ fun SearchScreen(client: ArrClient) {
                 scope.launch { snackbar.showSnackbar(message) }
             },
         )
+    }
+}
+
+/** Marks a search result you already have, so it stands apart from the ones you can add. */
+@Composable
+fun InLibraryPill(modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.foundation.layout.Row(
+        modifier.background(cs.primaryContainer, androidx.compose.foundation.shape.CircleShape).padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Filled.CheckCircle, null, Modifier.size(16.dp), tint = cs.onPrimaryContainer)
+        androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
+        Text("In library", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer, maxLines = 1, softWrap = false)
     }
 }

@@ -6,6 +6,13 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.background
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -134,6 +141,7 @@ fun TvSearch(
                                         m,
                                         onClick = { state.openedKey = key; onOpen(client, m) },
                                         modifier = if (key == back) Modifier.focusRequester(restore) else Modifier,
+                                        badge = if (m.inLibrary) ({ TvInLibraryBadge() }) else null,
                                     )
                                 }
                             }
@@ -149,4 +157,20 @@ fun TvSearch(
     }
     // Only when opened by the remote's search button, not while browsing the menu or when coming back to a result.
     LaunchedEffect(Unit) { if (takeFocus && state.openedKey == null) runCatching { micFocus.requestFocus() } }
+}
+
+/** On a search result you already have: a pill across the bottom of the poster, so it stands apart. */
+@Composable
+private fun TvInLibraryBadge() {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.BottomCenter) {
+        Row(
+            Modifier.background(cs.primary, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = cs.onPrimary)
+            Spacer(Modifier.width(3.dp))
+            Text("In library", style = MaterialTheme.typography.labelSmall, color = cs.onPrimary, maxLines = 1, softWrap = false)
+        }
+    }
 }

@@ -83,7 +83,8 @@ h1, h2, h3, p { margin: 0; font-weight: 500; }
   border-radius: 20px; background: #fff; color: #0B0B10; font-size: 24px; font-weight: 600; line-height: 40px; text-align: center; }
 .pbar { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 8px; border-radius: 4px; background: rgba(0,0,0,.55); overflow: hidden; }
 .pbar i { display: block; height: 100%; background: #fff; }
-.inlib { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.7); padding: 4px 12px; border-radius: 10px; font-size: 20px; }
+.inlib { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; background: #fff; color: #0B0B10;
+  font-weight: 600; padding: 4px 14px; border-radius: 20px; font-size: 22px; }
 
 /* ---------- Library (same layout as the Android TV app) ---------- */
 .libhero { position: absolute; left: 96px; top: 0; right: 96px; height: 454px; z-index: 1; padding-top: 56px; }

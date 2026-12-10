@@ -371,7 +371,8 @@ function renderSearch(v) {
         const row = h('div', { class: 'row', dataset: { group: 'row' } });
         items.forEach((it) => {
           const c = poster(withProgress(it), () => openDetails(it, { onAdded: () => run(text) }));
-          if (it.inLibrary) c.appendChild(h('div', { class: 'inlib', text: 'In library' }));
+          // Titles you already have get a clear pill on the poster (it grows with the poster in focus).
+          if (it.inLibrary) c.firstChild.appendChild(h('div', { class: 'inlib', text: '✓ In library' }));
           row.appendChild(c);
         });
         results.appendChild(h('div', { class: 'shelf', dataset: { row: p.k } }, h('h3', { text: p.k === 'RADARR' ? 'Movies' : 'Shows' }), row));
