@@ -202,6 +202,7 @@ b.code { font-size: 44px; letter-spacing: 6px; color: #fff; margin-left: 8px; }
 .dialog h2 { font-size: 44px; margin-bottom: 28px; }
 .dialog h3 { font-size: 30px; margin: 20px 0 16px; color: rgba(255,255,255,.8); }
 .dialog p { font-size: 28px; line-height: 1.4; margin-bottom: 12px; }
+.dialog p.timing { font-size: 44px; font-weight: 600; margin: 24px 0 0; }
 .tracks { max-height: 760px; overflow: hidden; padding: 12px 20px; margin: 0 -20px; }
 .btn.wide:focus { transform: none; }
 .qrbody { display: flex; align-items: center; }
