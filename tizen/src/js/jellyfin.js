@@ -1,0 +1,505 @@
+// Jellyfin: sign-in (Quick Connect, password or API key), matching Radarr/Sonarr titles to Jellyfin
+// items, and playback info for the built-in player.
+import { json, query } from './http.js';
+import { baseUrl, deviceId } from './store.js';
+import { LANGUAGES, language, languageMatches } from './languages.js';
+
+export const APP_VERSION = '1.0.0';
+
+function authHeader(token) {
+  let h = 'MediaBrowser Client="Plundarr", Device="Samsung TV", DeviceId="' + deviceId() + '", Version="' + APP_VERSION + '"';
+  if (token) h += ', Token="' + token + '"';
+  return h;
+}
+
+function call(cfg, method, path, params, body, token) {
+  return json(method, baseUrl(cfg) + '/' + path.replace(/^\//, '') + query(params), {
+    headers: { Authorization: authHeader(token === undefined ? cfg.token : token) },
+    json: body,
+  });
+}
+
+export async function publicInfo(cfg) {
+  return call(cfg, 'GET', 'System/Info/Public', null, undefined, null);
+}
+
+export async function signIn(cfg, username, password) {
+  const res = await call(cfg, 'POST', 'Users/AuthenticateByName', null, { Username: username, Pw: password }, null);
+  return withSession(cfg, res);
+}
+
+function withSession(cfg, res) {
+  return Object.assign({}, cfg, {
+    auth: 'USER',
+    token: res.AccessToken,
+    userId: res.User && res.User.Id,
+    userName: res.User && res.User.Name,
+    serverName: (res.SessionInfo && res.SessionInfo.ServerName) || cfg.serverName,
+  });
+}
+
+/** Starts Quick Connect with this TV's own DeviceId. Returns { code, secret }. */
+export async function quickConnectStart(cfg) {
+  const res = await call(cfg, 'POST', 'QuickConnect/Initiate', null, undefined, null);
+  if (!res || !res.Code) throw new Error('Quick Connect is turned off on this Jellyfin server.');
+  return { code: res.Code, secret: res.Secret };
+}
+
+/** Waits until the code is approved, then signs in. Resolves null on timeout or when cancelled. */
+export async function quickConnectFinish(cfg, secret, timeoutMs, isCancelled) {
+  const until = Date.now() + timeoutMs;
+  while (Date.now() < until) {
+    if (isCancelled && isCancelled()) return null;
+    try {
+      const st = await call(cfg, 'GET', 'QuickConnect/Connect', { secret }, undefined, null);
+      if (st && st.Authenticated) {
+        const res = await call(cfg, 'POST', 'Users/AuthenticateWithQuickConnect', null, { Secret: secret }, null);
+        return withSession(cfg, res);
+      }
+    } catch (e) { /* keep waiting */ }
+    await sleep(2000);
+  }
+  return null;
+}
+
+export function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
+
+const FIELDS = 'Overview,ProviderIds,MediaSourceCount';
+
+function parseItem(o) {
+  const ud = o.UserData || {};
+  return {
+    id: o.Id,
+    name: o.Name || 'Untitled',
+    type: o.Type || '',
+    seriesId: o.SeriesId || null,
+    seriesName: o.SeriesName || null,
+    seasonId: o.SeasonId || null,
+    season: o.ParentIndexNumber,
+    episode: o.IndexNumber,
+    year: o.ProductionYear || null,
+    overview: o.Overview || '',
+    runTimeTicks: o.RunTimeTicks || 0,
+    positionTicks: ud.PlaybackPositionTicks || 0,
+    played: !!ud.Played,
+    providerIds: o.ProviderIds || {},
+    hasPrimary: !!(o.ImageTags && o.ImageTags.Primary),
+    get isSeries() { return this.type === 'Series'; },
+    get isPlayable() { return ['Movie', 'Episode', 'Video', 'MusicVideo'].indexOf(this.type) >= 0; },
+    get canResume() { return this.positionTicks > 0 && !this.played; },
+    get progress() { return this.runTimeTicks > 0 && this.positionTicks > 0 ? Math.min(1, this.positionTicks / this.runTimeTicks) : null; },
+    get label() { return this.season != null && this.episode != null ? 'S' + pad(this.season) + 'E' + pad(this.episode) : (this.episode != null ? 'E' + this.episode : ''); },
+  };
+}
+
+function pad(n) { return ('0' + n).slice(-2); }
+function items(res) { return ((res && res.Items) || res || []).map(parseItem); }
+
+export class Jellyfin {
+  constructor(cfg) { this.cfg = cfg; }
+
+  get(path, params) { return call(this.cfg, 'GET', path, params); }
+  post(path, body, params) { return call(this.cfg, 'POST', path, params, body); }
+
+  imageUrl(id, height) {
+    return baseUrl(this.cfg) + '/Items/' + id + '/Images/Primary' + query({ fillHeight: height || 360, quality: 90 });
+  }
+
+  /** The user to browse as: the signed-in user, or (with an API key) the first administrator. */
+  async userId() {
+    if (this.cfg.userId) return this.cfg.userId;
+    if (this._uid) return this._uid;
+    const users = (await this.get('Users')) || [];
+    const admin = users.find((u) => u.Policy && u.Policy.IsAdministrator) || users[0];
+    if (!admin) throw new Error('No Jellyfin users found.');
+    this._uid = admin.Id;
+    return this._uid;
+  }
+
+  async check() {
+    if (this.cfg.auth === 'USER') return this.get('Users/Me');
+    return this.get('Sessions', { ActiveWithinSeconds: 60 });
+  }
+
+  signOut() { return this.post('Sessions/Logout').catch(() => null); }
+
+  async index(type) {
+    const uid = await this.userId();
+    const all = [];
+    let start = 0;
+    for (;;) {
+      const res = await this.get('Items', {
+        userId: uid, IncludeItemTypes: type, Recursive: true, Fields: 'ProviderIds',
+        EnableImages: false, EnableUserData: true, CollapseBoxSetItems: false,
+        SortBy: 'SortName,Id', SortOrder: 'Ascending', StartIndex: start, Limit: 500, EnableTotalRecordCount: true,
+      });
+      const page = (res && res.Items) || [];
+      page.forEach((o) => { if (String(o.LocationType).toLowerCase() !== 'virtual') all.push(parseItem(o)); });
+      start += page.length;
+      const total = res && res.TotalRecordCount;
+      if (page.length === 0 || (total != null && start >= total) || page.length < 500) break;
+    }
+    return all;
+  }
+
+  /** Movies and series in Jellyfin, indexed for matching, plus what's in progress. */
+  async matches() {
+    const uid = await this.userId();
+    const [movies, series] = await Promise.all([this.index('Movie'), this.index('Series')]);
+    const inProgress = {};
+    let rank = 0;
+    try {
+      let resume;
+      try { resume = await this.get('UserItems/Resume', { userId: uid, IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false }); }
+      catch (e) { resume = await this.get('Users/' + uid + '/Items/Resume', { IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false }); }
+      items(resume).forEach((ep) => { if (ep.seriesId && !(ep.seriesId in inProgress)) inProgress[ep.seriesId] = rank++; });
+      const next = await this.get('Shows/NextUp', { userId: uid, Limit: 200, EnableImages: false, EnableRewatching: false });
+      items(next).forEach((ep) => { if (ep.seriesId && !(ep.seriesId in inProgress)) inProgress[ep.seriesId] = rank++; });
+    } catch (e) { /* progress is a bonus */ }
+    return new Matches(this, uid, new ProviderIndex(movies), new ProviderIndex(series), inProgress);
+  }
+
+  async item(id) { return parseItem(await this.get('Items/' + id, { userId: await this.userId() })); }
+
+  async seasons(seriesId) { return items(await this.get('Shows/' + seriesId + '/Seasons', { userId: await this.userId(), Fields: FIELDS })); }
+
+  async episodes(seriesId, seasonId) {
+    return items(await this.get('Shows/' + seriesId + '/Episodes', { userId: await this.userId(), seasonId: seasonId || undefined, Fields: FIELDS }));
+  }
+
+  async nextUp(seriesId) {
+    const list = items(await this.get('Shows/NextUp', { userId: await this.userId(), seriesId, Limit: 1, Fields: 'Overview' }));
+    return list[0] || null;
+  }
+
+  /** The episode after this one, for playing on. */
+  async episodeAfter(ep) {
+    if (!ep.seriesId) return null;
+    const list = items(await this.get('Shows/' + ep.seriesId + '/Episodes', { userId: await this.userId(), startItemId: ep.id, Limit: 2, Fields: FIELDS }));
+    return list.length > 1 ? list[1] : null;
+  }
+
+  /** Asks the server how to play [itemId] here: direct when the TV can, otherwise an HLS transcode. */
+  async playbackInfo(itemId, opts) {
+    opts = opts || {};
+    const uid = await this.userId();
+    const bitrate = this.cfg.maxBitrate || 120000000;
+    const body = {
+      UserId: uid,
+      DeviceProfile: deviceProfile(bitrate),
+      MaxStreamingBitrate: bitrate,
+      StartTimeTicks: opts.startTicks || 0,
+      AutoOpenLiveStream: true,
+      EnableDirectPlay: !opts.forceTranscode,
+      EnableDirectStream: !opts.forceTranscode,
+      EnableTranscoding: true,
+      AllowVideoStreamCopy: true,
+      AllowAudioStreamCopy: true,
+    };
+    if (opts.audioIndex != null) body.AudioStreamIndex = opts.audioIndex;
+    if (opts.subtitleIndex != null) body.SubtitleStreamIndex = opts.subtitleIndex;
+    let res = await this.post('Items/' + itemId + '/PlaybackInfo', body, { userId: uid });
+    let src = res && res.MediaSources && res.MediaSources[0];
+    if (!src) throw new Error("Jellyfin couldn't find a playable file for this.");
+    // The TV's video element can't switch audio tracks inside a file, so a track other than the file's
+    // default is played through Jellyfin (video copied as is, only the audio picked).
+    const want = opts.audioIndex != null ? opts.audioIndex : preferredAudio(src, language(this.cfg.audioLanguage));
+    // Compare with the track the file itself starts on: a direct stream always plays that one, whatever was asked.
+    const audioStreams = (src.MediaStreams || []).filter((x) => x.Type === 'Audio');
+    const fileAudio = (audioStreams.filter((x) => x.IsDefault)[0] || audioStreams[0] || {}).Index;
+    const audioChange = want != null && fileAudio != null && want !== fileAudio;
+    // Subtitles, like the phone. On a fresh start (no track asked for): a text track in the chosen language
+    // turns on by itself, or a picture one (PGS) that Jellyfin burns in. With subtitles off (the setting, or
+    // Off picked earlier this session) the "foreign parts only" track in the spoken language still comes on.
+    // A picture default nobody asked for is turned off so the video can play directly.
+    const subs = (src.MediaStreams || []).filter((x) => x.Type === 'Subtitle');
+    const audioNow = audioStreams.filter((x) => x.Index === (want != null ? want : fileAudio))[0];
+    const spoken = (audioNow && LANGUAGES.filter((l) => languageMatches(l, audioNow.Language))[0]) || language(this.cfg.subtitleLanguage);
+    let subWant = opts.subtitleIndex;
+    let autoSearch = null;
+    if (subWant == null) {
+      const pick = autoSubtitle(src, {
+        on: this.cfg.autoSubtitles, off: !!opts.subsOff, lang: language(this.cfg.subtitleLanguage), spoken,
+      });
+      if (pick != null) subWant = pick;
+      else {
+        const def = subs.filter((x) => x.Index === src.DefaultSubtitleStreamIndex)[0];
+        if (def && !def.IsTextSubtitleStream) subWant = -1;
+      }
+      const chosen = subWant != null ? subWant : (src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1);
+      if (chosen < 0 && this.cfg.downloadSubtitles) autoSearch = this.cfg.autoSubtitles && !opts.subsOff ? 'full' : 'forced';
+    }
+    const subStream = subs.filter((x) => x.Index === subWant)[0];
+    const burn = !!subStream && !subStream.IsTextSubtitleStream;
+    const subChange = subWant != null && subWant !== (src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1)
+      && (burn || src.TranscodingUrl || opts.subtitleIndex == null && subWant === -1);
+    if ((audioChange && !opts.forceTranscode) || subChange) {
+      const again = Object.assign({}, body);
+      if (want != null) again.AudioStreamIndex = want;
+      if (subWant != null) again.SubtitleStreamIndex = subWant;
+      if ((audioChange && !opts.forceTranscode) || burn) { again.EnableDirectPlay = false; again.EnableDirectStream = false; }
+      const res2 = await this.post('Items/' + itemId + '/PlaybackInfo', again, { userId: uid }).catch(() => null);
+      const src2 = res2 && res2.MediaSources && res2.MediaSources[0];
+      if (src2 && (src2.TranscodingUrl || (again.EnableDirectPlay !== false && (src2.SupportsDirectPlay || src2.SupportsDirectStream)))) {
+        res = res2;
+        src = Object.assign({}, src2, { DefaultAudioStreamIndex: want != null ? want : src2.DefaultAudioStreamIndex });
+        if (again.EnableDirectPlay === false) opts = Object.assign({}, opts, { forceTranscode: true });
+      }
+    }
+    if (subWant != null) src = Object.assign({}, src, { DefaultSubtitleStreamIndex: subWant });
+    const base = baseUrl(this.cfg);
+    let url, method;
+    if (!opts.forceTranscode && (src.SupportsDirectPlay || src.SupportsDirectStream) && src.Container) {
+      method = src.SupportsDirectPlay ? 'DirectPlay' : 'DirectStream';
+      url = base + '/Videos/' + itemId + '/stream.' + src.Container.split(',')[0] + query({
+        Static: true, mediaSourceId: src.Id, deviceId: deviceId(), api_key: this.cfg.token, PlaySessionId: res.PlaySessionId,
+      });
+    } else if (src.TranscodingUrl) {
+      method = 'Transcode';
+      url = base + src.TranscodingUrl;
+    } else {
+      throw new Error("This file can't be played on the TV.");
+    }
+    const streams = src.MediaStreams || [];
+    return {
+      url, method,
+      playSessionId: res.PlaySessionId,
+      mediaSourceId: src.Id,
+      audio: streams.filter((s) => s.Type === 'Audio').map((s) => ({ index: s.Index, label: s.DisplayTitle || s.Language || 'Track ' + s.Index })),
+      subtitles: streams.filter((s) => s.Type === 'Subtitle').map((s) => ({
+        index: s.Index,
+        label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
+        url: s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
+        burnedIn: s.DeliveryMethod === 'Encode',
+        picture: s.IsTextSubtitleStream === false,
+        path: s.Path || null,
+      })),
+      audioIndex: src.DefaultAudioStreamIndex,
+      subtitleIndex: src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1,
+      // Nothing on: look online (matched files only). 'full' in the subtitle language, 'forced' in the spoken one.
+      autoSearch,
+      searchLanguage: autoSearch === 'forced' ? (spoken && spoken.code) : this.cfg.subtitleLanguage,
+      fileName: String(src.Path || src.Name || '').split(/[\\/]/).pop(),
+      transcodeOffsetTicks: method === 'Transcode' ? (opts.startTicks || 0) : 0,
+    };
+  }
+
+  /** The server's subtitle providers (Open Subtitles etc.), best matches first. [language] is ISO 639-2. */
+  async searchSubtitles(itemId, language, fileName) {
+    const list = await this.get('Items/' + itemId + '/RemoteSearch/Subtitles/' + language);
+    return (Array.isArray(list) ? list : []).filter((r) => r && r.Id).map((r) => {
+      const name = r.Name || r.Comment || 'Subtitles';
+      const hash = r.IsHashMatch === true;
+      const release = sameRelease(fileName, r.Name || '');
+      return { id: r.Id, name, forced: r.IsForced === true, hearingImpaired: r.HearingImpaired === true || r.IsHearingImpaired === true,
+        goodMatch: hash || release, hash, release, downloads: r.DownloadCount || 0 };
+    }).sort((a, b) => (b.hash - a.hash) || (b.release - a.release) || (a.forced - b.forced) || (a.hearingImpaired - b.hearingImpaired) || (b.downloads - a.downloads));
+  }
+
+  /** Saves a found subtitle next to the video; Jellyfin then lists it as an external track. */
+  downloadSubtitle(itemId, subtitleId) {
+    return this.post('Items/' + itemId + '/RemoteSearch/Subtitles/' + encodeURIComponent(subtitleId));
+  }
+
+  /** The item's subtitle tracks as the player shows them, re-read from the server. */
+  async subtitleTracks(itemId, mediaSourceId) {
+    const uid = await this.userId();
+    const it = await this.get('Users/' + uid + '/Items/' + itemId);
+    const srcs = (it && it.MediaSources) || [];
+    const src = srcs.filter((m) => m.Id === mediaSourceId)[0] || srcs[0] || {};
+    const base = baseUrl(this.cfg);
+    return (src.MediaStreams || it.MediaStreams || []).filter((s) => s.Type === 'Subtitle').map((s) => ({
+      index: s.Index,
+      label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
+      // A file saved next to the video: Jellyfin hands it out as WebVTT.
+      url: s.IsTextSubtitleStream !== false && (s.IsExternal || s.DeliveryMethod === 'External')
+        ? withKey(base + (s.DeliveryUrl || '/Videos/' + itemId + '/' + (src.Id || mediaSourceId) + '/Subtitles/' + s.Index + '/0/Stream.vtt'), this.cfg.token) : null,
+      burnedIn: false,
+      picture: s.IsTextSubtitleStream === false,
+      path: s.Path || null,
+      language: s.Language || '',
+    }));
+  }
+
+  report(kind, p, itemId, positionTicks, paused) {
+    const body = {
+      ItemId: itemId, MediaSourceId: p.mediaSourceId, PlaySessionId: p.playSessionId,
+      PositionTicks: Math.round(positionTicks), IsPaused: !!paused, PlayMethod: p.method, CanSeek: true,
+      AudioStreamIndex: p.audioIndex, SubtitleStreamIndex: p.subtitleIndex,
+    };
+    const path = kind === 'start' ? 'Sessions/Playing' : kind === 'stop' ? 'Sessions/Playing/Stopped' : 'Sessions/Playing/Progress';
+    return this.post(path, body).catch(() => null);
+  }
+}
+
+// Some Jellyfin versions want the key on subtitle files too; a key already in the URL is left alone.
+const withKey = (u, token) => (/[?&]api_key=/i.test(u) ? u : u + (u.indexOf('?') >= 0 ? '&' : '?') + 'api_key=' + encodeURIComponent(token));
+
+const isCommentary = (s) => /commentary/i.test((s.Title || '') + ' ' + (s.DisplayTitle || ''));
+
+/** The audio track in the chosen language: the file's default if it already is, else the first, skipping commentary. */
+function preferredAudio(src, lang) {
+  if (!lang) return null;
+  const audio = (src.MediaStreams || []).filter((s) => s.Type === 'Audio');
+  const cur = audio.filter((s) => s.Index === src.DefaultAudioStreamIndex)[0];
+  if (cur && languageMatches(lang, cur.Language) && !isCommentary(cur)) return null;
+  const hits = audio.filter((s) => languageMatches(lang, s.Language) && !isCommentary(s))
+    .sort((a, b) => (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0) || a.Index - b.Index);
+  return hits.length ? hits[0].Index : null;
+}
+
+const label = (s) => ((s.Title || '') + ' ' + (s.DisplayTitle || '')).toLowerCase();
+const fileOf = (s) => String(s.Path || '').split(/[\\/]/).pop().toLowerCase();
+/** Forced by flag, or named that way ("Forced", "Foreign parts", "Signs"), as many rips only label it. */
+const forcedLike = (s) => !!s.IsForced || /forced|foreign|signs/.test(label(s) + ' ' + fileOf(s));
+const namedForced = (s) => /forced|foreign|signs/.test(label(s));
+/** SDH by flag, or named that way ("SDH", "for Deaf", "Hearing impaired"). */
+const hearingImpairedLike = (s) => !!s.IsHearingImpaired || /sdh|deaf|hearing/.test(label(s));
+
+/** A forced ("foreign parts only") subtitle in the spoken language: text first, else a picture one (burned in). */
+function forcedPick(subs, spoken) {
+  if (!spoken) return null;
+  const hits = subs.filter((s) => forcedLike(s) && languageMatches(spoken, s.Language)).sort((a, b) =>
+    (b.IsTextSubtitleStream ? 1 : 0) - (a.IsTextSubtitleStream ? 1 : 0) || (namedForced(b) ? 1 : 0) - (namedForced(a) ? 1 : 0)
+    || (/without formatting/.test(label(a)) ? 1 : 0) - (/without formatting/.test(label(b)) ? 1 : 0)
+    || (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0) || (a.IsExternal ? 1 : 0) - (b.IsExternal ? 1 : 0));
+  return hits.length ? hits[0].Index : null;
+}
+
+/**
+ * The subtitle to turn on by itself (the phone's autoPick). [o.on]: subtitles wanted in [o.lang];
+ * otherwise, or with [o.off] (Off picked earlier), only the forced track in [o.spoken]. Null keeps the file's choice, -1 turns it off.
+ * Full tracks beat SDH, which beat forced ones; text beats picture (picture ones are burned in).
+ */
+function autoSubtitle(src, o) {
+  const subs = (src.MediaStreams || []).filter((s) => s.Type === 'Subtitle');
+  let cur = subs.filter((s) => s.Index === src.DefaultSubtitleStreamIndex)[0];
+  // The TV only burns in a picture track it asked for, so a picture default counts as nothing chosen yet.
+  if (cur && !cur.IsTextSubtitleStream) cur = null;
+  // Off picked earlier this session: only the forced track in the spoken language, else nothing.
+  if (o.off) { const f = forcedPick(subs, o.spoken); return f != null ? f : -1; }
+  if (!o.on) {
+    if (!cur) return forcedPick(subs, o.spoken);
+    // Jellyfin may have turned on another language's forced track (Italian "forced" on an English film).
+    if (forcedLike(cur) && !languageMatches(o.spoken, cur.Language)) { const f = forcedPick(subs, o.spoken); return f != null ? f : -1; }
+    return null;
+  }
+  if (!o.lang) return null;
+  if (cur && languageMatches(o.lang, cur.Language) && !forcedLike(cur) && !hearingImpairedLike(cur)) return null;
+  const order = (a, b) => (forcedLike(a) ? 1 : 0) - (forcedLike(b) ? 1 : 0) || (hearingImpairedLike(a) ? 1 : 0) - (hearingImpairedLike(b) ? 1 : 0)
+    || (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0) || (a.IsExternal ? 1 : 0) - (b.IsExternal ? 1 : 0) || b.Index - a.Index;
+  const inLang = subs.filter((s) => languageMatches(o.lang, s.Language));
+  const text = inLang.filter((s) => s.IsTextSubtitleStream).sort(order)[0];
+  if (text) return text.Index;
+  const pic = inLang.filter((s) => !s.IsTextSubtitleStream && !forcedLike(s)).sort(order)[0];
+  if (pic) return pic.Index;
+  const f = forcedPick(subs, o.spoken);
+  if (f != null) return f;
+  // Nothing in your language: don't leave another language's forced track on (it would also stop the search online).
+  return cur && forcedLike(cur) && !languageMatches(o.lang, cur.Language) && !languageMatches(o.spoken, cur.Language) ? -1 : null;
+}
+
+const SOURCES = {
+  bluray: 'bluray', blu: 'bluray', bdrip: 'bluray', brrip: 'bluray', bdremux: 'bluray', remux: 'bluray',
+  web: 'web', webdl: 'web', webrip: 'web', amzn: 'web', nf: 'web', hmax: 'web', dsnp: 'web', atvp: 'web',
+  hdtv: 'hdtv', dvdrip: 'dvd', dvd: 'dvd', hdrip: 'hdrip',
+};
+/** Same release as [fileName]: same release group (after the last dash) and same kind of source. Mirrors the phone. */
+export function sameRelease(fileName, subName) {
+  if (!fileName) return false;
+  const base = (n) => { const ext = n.split('.').pop(); return n.indexOf('.') >= 0 && ext.length >= 2 && ext.length <= 4 ? n.slice(0, n.lastIndexOf('.')) : n; };
+  const group = (n) => { const b = base(n); const i = b.lastIndexOf('-'); const g = i >= 0 ? b.slice(i + 1).toLowerCase() : ''; return g.length >= 2 && /^[a-z0-9]+$/.test(g) ? g : null; };
+  const source = (n) => { const parts = base(n).toLowerCase().split(/[^a-z0-9]+/); for (const p of parts) if (SOURCES[p]) return SOURCES[p]; return null; };
+  const g = group(fileName);
+  return !!g && g === group(subName || '') && !!source(fileName) && source(fileName) === source(subName || '');
+}
+
+function deviceProfile(bitrate) {
+  return {
+    Name: 'Plundarr Tizen',
+    MaxStreamingBitrate: bitrate,
+    MaxStaticBitrate: bitrate,
+    MusicStreamingTranscodingBitrate: 384000,
+    DirectPlayProfiles: [
+      { Container: 'mp4,m4v,mkv,mov,ts,m2ts,webm', Type: 'Video', VideoCodec: 'h264,hevc,vp9,av1,mpeg2video', AudioCodec: 'aac,mp3,ac3,eac3,opus,flac,vorbis,pcm_s16le' },
+    ],
+    TranscodingProfiles: [
+      { Container: 'ts', Type: 'Video', AudioCodec: 'aac,ac3,eac3,mp3', VideoCodec: 'h264,hevc', Context: 'Streaming', Protocol: 'hls', MaxAudioChannels: '6', MinSegments: 1, BreakOnNonKeyFrames: true },
+    ],
+    ContainerProfiles: [],
+    CodecProfiles: [],
+    SubtitleProfiles: [
+      { Format: 'vtt', Method: 'External' },
+      { Format: 'srt', Method: 'External' },
+      { Format: 'subrip', Method: 'External' },
+      { Format: 'ass', Method: 'Encode' },
+      { Format: 'ssa', Method: 'Encode' },
+      { Format: 'pgssub', Method: 'Encode' },
+      { Format: 'dvdsub', Method: 'Encode' },
+    ],
+  };
+}
+
+function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
+
+class ProviderIndex {
+  constructor(list) {
+    this.tmdb = {}; this.imdb = {}; this.tvdb = {}; this.titleYear = {}; this.title = {};
+    this.size = list.length;
+    list.forEach((it) => {
+      const m = /^(.+?)\s*\((\d{4})\)$/.exec(it.name.trim());
+      const name = m ? m[1] : it.name;
+      const year = it.year || (m ? Number(m[2]) : null);
+      it._year = year;
+      const ty = norm(name) + '|' + (year || 0);
+      if (!this.titleYear[ty]) this.titleYear[ty] = it;
+      (this.title[norm(name)] = this.title[norm(name)] || []).push(it);
+      const ids = {};
+      Object.keys(it.providerIds).forEach((k) => { const v = it.providerIds[k]; if (v) ids[k.toLowerCase()] = String(v).toLowerCase(); });
+      it._ids = ids;
+      if (ids.tmdb && !this.tmdb[ids.tmdb]) this.tmdb[ids.tmdb] = it;
+      if (ids.imdb && !this.imdb[ids.imdb]) this.imdb[ids.imdb] = it;
+      if (ids.tvdb && !this.tvdb[ids.tvdb]) this.tvdb[ids.tvdb] = it;
+    });
+  }
+
+  find(want, title, year, titleOnly) {
+    if (want.tvdb && this.tvdb[want.tvdb]) return this.tvdb[want.tvdb];
+    if (want.tmdb && this.tmdb[want.tmdb]) return this.tmdb[want.tmdb];
+    if (want.imdb && this.imdb[want.imdb]) return this.imdb[want.imdb];
+    // Title fallbacks keep remakes apart: years must agree within one, and an item whose own IDs name a different title is never taken.
+    const noConflict = (c) => c && !Object.keys(want).some((k) => want[k] && c._ids[k] && c._ids[k] !== want[k]);
+    const t = norm(title);
+    const exact = this.titleYear[t + '|' + (year || 0)];
+    if (noConflict(exact)) return exact;
+    if (year) {
+      const near = this.titleYear[t + '|' + (year - 1)] || this.titleYear[t + '|' + (year + 1)];
+      if (noConflict(near)) return near;
+    }
+    if (titleOnly) {
+      const c = (this.title[t] || []).filter((x) => (!year || !x._year || Math.abs(x._year - year) <= 1) && noConflict(x));
+      if (c.length === 1) return c[0];
+    }
+    return null;
+  }
+}
+
+export class Matches {
+  constructor(client, userId, movies, series, inProgressSeries) {
+    this.client = client; this.userId = userId; this.movies = movies; this.series = series; this.inProgressSeries = inProgressSeries;
+  }
+
+  forItem(item) {
+    const raw = item.raw;
+    const want = {
+      tmdb: raw.tmdbId > 0 ? String(raw.tmdbId) : null,
+      imdb: raw.imdbId ? String(raw.imdbId).toLowerCase() : null,
+      tvdb: item.service === 'SONARR' && raw.tvdbId > 0 ? String(raw.tvdbId) : null,
+    };
+    const idx = item.service === 'RADARR' ? this.movies : this.series;
+    return idx.find(want, item.title, item.year, item.service === 'RADARR' ? !item.missing : item.inLibrary);
+  }
+
+  inProgress(jf) { return !!jf && (jf.canResume || (jf.isSeries && jf.id in this.inProgressSeries)); }
+  rank(jf) { return jf && jf.id in this.inProgressSeries ? this.inProgressSeries[jf.id] : 1e9; }
+}

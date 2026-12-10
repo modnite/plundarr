@@ -30,3 +30,9 @@ arrhub-backup-*.json
 # OS
 .DS_Store
 Thumbs.db
+
+# Samsung TV (Tizen) app
+tizen/node_modules/
+tizen/build/
+tizen/tools/media/
+*.wgt

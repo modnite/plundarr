@@ -1,0 +1,359 @@
+// Full-screen Jellyfin player on the TV's own video element, laid out like the Android TV player:
+// title, a seek bar you can scrub with the remote, and a row of round buttons (play, skip, next episode,
+// subtitles, audio, speed). With the controls hidden: OK pauses, Left/Right skip, any other key shows
+// them. Back hides the controls first, then stops. Progress goes back to Jellyfin so Resume works everywhere.
+import { data, reloadMatches } from './data.js';
+import { store } from './store.js';
+import { KEY, focus, move } from './nav.js';
+import { h, clear, icon, button, toast, clock, spinner, dialog } from './ui.js';
+import { page } from './details.js';
+import { request } from './http.js';
+import { language, languageMatches } from './languages.js';
+
+function screenSaver(on) {
+  try {
+    webapis.appcommon.setScreenSaver(on ? webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_ON : webapis.appcommon.AppCommonScreenSaverState.SCREEN_SAVER_OFF);
+  } catch (e) { /* not a Samsung TV */ }
+}
+
+export function playJellyfin(item, resume) {
+  const jf = data.jf;
+  if (!jf) { toast('Sign in to Jellyfin in Settings to play here.'); return; }
+  const cfg = store.jellyfin;
+  const skipBack = cfg.skipBackSec * 1e7, skipFwd = cfg.skipForwardSec * 1e7;
+
+  page('player', (el, close) => {
+    const video = h('video', { autoplay: true, playsinline: true });
+    const title = h('div', { class: 'ptitle2' });
+    const sub = h('div', { class: 'psub' });
+    const wall = h('div', { class: 'pclock' });
+    const played = h('i', { class: 'played' }), aim = h('i', { class: 'aim' }), knob = h('b');
+    const seek = h('div', { class: 'pseek f', tabindex: '-1' }, h('div', { class: 'track' }, played, aim), knob);
+    const tLeft = h('span'), tRight = h('span');
+    const stateIcon = h('div', { class: 'pstate' });
+    const loading = h('div', { class: 'ploading' }, spinner());
+    const btnRow = h('div', { class: 'pbtns', dataset: { group: 'row' } });
+    const osd = h('div', { class: 'osd' }, wall,
+      h('div', { class: 'osdbottom' }, sub, title, seek, h('div', { class: 'ptimes' }, tLeft, tRight), btnRow));
+    el.appendChild(video); el.appendChild(osd); el.appendChild(stateIcon); el.appendChild(loading);
+
+    const roundBtn = (name, label, onClick, big) => {
+      const lab = h('span', { class: 'plabel', text: label });
+      const b = h('div', { class: 'pbtn f' + (big ? ' big' : ''), tabindex: '-1' }, h('span', { class: 'disc' }, icon(name)), lab);
+      b.addEventListener('click', () => { onClick(); poke(); });
+      b._icon = (n) => { const d = b.querySelector('.disc'); clear(d).appendChild(icon(n)); };
+      b._label = (t) => { lab.textContent = t; };
+      return b;
+    };
+
+    let cur = item, info = null, offset = 0, stopped = false, progressTimer = 0, osdTimer = 0, pendingSeek = null, seekTimer = 0;
+    let scrub = null, scrubTimer = 0, scrubHeld = 0, scrubLastKey = 0, speed = 1, nextEp = null;
+    const pos = () => (info && info.method === 'Transcode' ? offset : 0) + Math.round((video.currentTime || 0) * 1e7);
+    const dur = () => cur.runTimeTicks || Math.round((video.duration || 0) * 1e7);
+
+    const controlsUp = () => osd.classList.contains('show');
+    const hideOsd = () => {
+      osd.classList.remove('show');
+      clearTimeout(osdTimer);
+      if (el.contains(document.activeElement)) document.activeElement.blur();
+    };
+    // Controls stay while paused or while you're moving around them; otherwise they fade after 5 s.
+    const poke = () => {
+      clearTimeout(osdTimer);
+      if (!video.paused) osdTimer = setTimeout(hideOsd, 5000);
+    };
+    const showOsd = (focusEl) => {
+      const was = controlsUp();
+      osd.classList.add('show');
+      paint();
+      if (focusEl) focus(focusEl);
+      else if (!was || !el.contains(document.activeElement)) focus(playBtn);
+      poke();
+    };
+    const wallClock = () => { wall.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+    const timeOfDay = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    const paint = () => {
+      const p = scrub != null ? scrub : pendingSeek != null ? pendingSeek : pos();
+      const d = dur();
+      const pct = (t) => (d ? Math.max(0, Math.min(100, (t / d) * 100)) : 0) + '%';
+      played.style.width = pct(pos());
+      aim.style.width = scrub != null ? pct(scrub) : '0';
+      knob.style.left = pct(p);
+      tLeft.textContent = clock(p) + (scrub != null ? '  \u00b7  OK to jump' : '');
+      tLeft.className = scrub != null ? 'aiming' : '';
+      const left = Math.max(0, d - p);
+      tRight.textContent = d ? '-' + clock(left) + '  \u00b7  Ends at ' + timeOfDay(Date.now() + left / 1e4 / (speed || 1)) : '';
+      wallClock();
+    };
+
+    // Off picked in the player: the rest of this film stays fully off; later episodes still get the
+    // forced ("foreign parts only") track, like the phone.
+    let subsOff = false;
+    const searched = {};
+    // A text subtitle goes to the video as a local blob: a <track> from another server needs CORS on the
+    // video element, which not every TV model handles.
+    const attachSub = (s, p) => request('GET', s.url, { timeout: 20000 }).then((r) => {
+      if (r.status !== 200 || info !== p) return;
+      const tr = h('track', { kind: 'subtitles', label: s.label, src: URL.createObjectURL(new Blob([r.text], { type: 'text/vtt' })) });
+      tr._index = s.index;
+      video.appendChild(tr);
+      tr.addEventListener('load', applySubs);
+      applySubs();
+    }, () => null);
+
+    const load = (startTicks, opts) => {
+      loading.style.display = '';
+      opts = opts || {};
+      if (opts.subtitleIndex == null && subsOff) opts = Object.assign({ subsOff: true }, opts);
+      return jf.playbackInfo(cur.id, Object.assign({ startTicks }, opts)).then((p) => {
+        info = p;
+        offset = p.transcodeOffsetTicks;
+        title.textContent = cur.seriesName ? cur.name : (cur.seriesName || cur.name);
+        sub.textContent = cur.seriesName ? (cur.seriesName + '  \u00b7  ' + cur.label) : '';
+        sub.style.display = cur.seriesName ? '' : 'none';
+        refreshNext();
+        Array.prototype.slice.call(video.querySelectorAll('track')).forEach((t) => t.remove());
+        p.subtitles.forEach((s) => { if (s.url) attachSub(s, p); });
+        if (p.autoSearch && !searched[cur.id]) { searched[cur.id] = true; findOnline(p, cur); }
+        video.src = p.url;
+        const seekTo = p.method === 'Transcode' ? 0 : startTicks / 1e7;
+        const onMeta = () => {
+          video.removeEventListener('loadedmetadata', onMeta);
+          if (seekTo > 0) video.currentTime = seekTo;
+          applySubs();
+          video.playbackRate = speed;
+          video.play().catch(() => null);
+        };
+        video.addEventListener('loadedmetadata', onMeta);
+        jf.report('start', info, cur.id, startTicks, false);
+      }, (e) => { toast(e.message); finish(); });
+    };
+
+    /**
+     * Nothing on and none in the file: ask the server's subtitle providers (Open Subtitles), quietly. Only a
+     * file matched to this video (by hash or the same release) is downloaded, since others drift out of sync.
+     * 'full': a full subtitle, else a matched forced one. 'forced': only a forced one, in the spoken language.
+     */
+    const findOnline = (p, forItem) => {
+      if (!p.searchLanguage) return;
+      jf.searchSubtitles(forItem.id, p.searchLanguage, p.fileName).then((results) => {
+        if (info !== p) return;
+        const isForced = (r) => r.forced || /forced|foreign/i.test(r.name);
+        let pick = null, forced = false;
+        if (p.autoSearch === 'full') pick = results.filter((r) => r.goodMatch && !r.forced && !r.hearingImpaired)[0];
+        if (!pick) { pick = results.filter((r) => r.goodMatch && isForced(r))[0]; forced = !!pick; }
+        if (pick) return fetchOnline(p, forItem, pick, forced);
+      }).catch(() => null);
+    };
+    const fetchOnline = (p, forItem, r, forced) => {
+      const before = {};
+      p.subtitles.forEach((s) => { before[s.path || '#' + s.index] = true; });
+      return jf.downloadSubtitle(forItem.id, r.id).then(() => {
+        // Jellyfin saves the file next to the video, then rescans the item: wait for the new track.
+        let tries = 0;
+        const poll = () => {
+          if (info !== p || stopped) return;
+          jf.subtitleTracks(forItem.id, p.mediaSourceId).then((now) => {
+            if (info !== p) return;
+            const fresh = now.filter((s) => s.url && !before[s.path || '#' + s.index]);
+            if (!fresh.length) { if (++tries < 20) setTimeout(poll, 1500); return; }
+            const want = forced ? null : language(store.jellyfin.subtitleLanguage);
+            const t = (want && fresh.filter((s) => languageMatches(want, s.language))[0]) || fresh[0];
+            p.subtitles = now;
+            p.subtitleIndex = t.index;
+            Array.prototype.slice.call(video.querySelectorAll('track')).forEach((x) => x.remove());
+            now.forEach((s) => { if (s.url) attachSub(s, p); });
+            toast(forced ? 'Subtitles for the foreign-language parts turned on' : (want ? want.name : 'New') + ' subtitles downloaded and turned on');
+          }, () => { if (++tries < 20) setTimeout(poll, 1500); });
+        };
+        setTimeout(poll, 1500);
+      });
+    };
+
+    const applySubs = () => {
+      Array.prototype.forEach.call(video.querySelectorAll('track'), (t) => {
+        if (t.track) t.track.mode = info && t._index === info.subtitleIndex ? 'showing' : 'disabled';
+      });
+    };
+
+    const seekTicks = (target) => {
+      target = Math.max(0, Math.min(dur() ? dur() - 1e7 : target, target));
+      if (info.method === 'Transcode') {
+        // A transcode only knows what it has made so far: start a new one at the target.
+        jf.report('stop', info, cur.id, pos(), false);
+        load(target, { audioIndex: info.audioIndex, subtitleIndex: info.subtitleIndex });
+      } else {
+        video.currentTime = target / 1e7;
+      }
+    };
+
+    // Skips gather up while you keep pressing, then one seek runs.
+    const skip = (delta) => {
+      if (!info) return;
+      pendingSeek = Math.max(0, (pendingSeek != null ? pendingSeek : pos()) + delta);
+      paint(); if (controlsUp()) poke();
+      clearTimeout(seekTimer);
+      seekTimer = setTimeout(() => { const t = pendingSeek; pendingSeek = null; seekTicks(t); }, 700);
+    };
+
+    const toggle = () => {
+      if (video.paused) video.play().catch(() => null); else video.pause();
+    };
+
+    const flash = (name) => {
+      clear(stateIcon).appendChild(icon(name));
+      stateIcon.classList.remove('show'); void stateIcon.offsetWidth; stateIcon.classList.add('show');
+    };
+
+    const finish = () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(progressTimer);
+      if (info) jf.report('stop', info, cur.id, pos(), false);
+      try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* gone */ }
+      screenSaver(true);
+      reloadMatches();
+      close();
+    };
+
+    // Picking a track that needs a new stream restarts it at the same spot.
+    const choose = (opts) => {
+      const at = pos();
+      jf.report('stop', info, cur.id, at, false);
+      load(at, Object.assign({ audioIndex: info.audioIndex, subtitleIndex: info.subtitleIndex }, opts));
+    };
+    const menu = (titleText, rows) => {
+      const wasPaused = video.paused;
+      dialog(titleText, (closeD) => {
+        const box = h('div', { class: 'tracks' });
+        rows.forEach((r) => box.appendChild(button(r.label, () => { closeD(); r.pick(); }, { cls: 'wide' + (r.on ? ' on' : ''), autofocus: r.on })));
+        return box;
+      }, { onClose: () => { if (!wasPaused && video.paused && !stopped) video.play().catch(() => null); showOsd(document.activeElement); } });
+    };
+    const subtitleMenu = () => {
+      if (!info) return;
+      // A picture subtitle is part of the video Jellyfin sends, so leaving it needs a new stream.
+      const cur = info.subtitles.filter((s) => s.index === info.subtitleIndex)[0];
+      const burned = !!cur && (cur.picture || !cur.url);
+      const rows = [{ label: 'Off', on: info.subtitleIndex === -1, pick: () => {
+        subsOff = true;
+        if (burned) choose({ subtitleIndex: -1 }); else { info.subtitleIndex = -1; applySubs(); }
+      } }];
+      info.subtitles.forEach((s) => rows.push({ label: s.label + (s.picture ? ' (picture)' : ''), on: s.index === info.subtitleIndex, pick: () => {
+        if (s.index === info.subtitleIndex) return;
+        subsOff = false;
+        if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
+      } }));
+      if (rows.length === 1) { toast('This video has no subtitles.'); return; }
+      menu('Subtitles', rows);
+    };
+    const audioMenu = () => {
+      if (!info) return;
+      if (info.audio.length < 2) { toast(info.audio.length ? 'This video has one audio track: ' + info.audio[0].label : 'No other audio tracks.'); return; }
+      menu('Audio', info.audio.map((a) => ({ label: a.label, on: a.index === info.audioIndex, pick: () => { if (a.index !== info.audioIndex) choose({ audioIndex: a.index }); } })));
+    };
+    const speedMenu = () => {
+      menu('Speed', [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => ({ label: r === 1 ? 'Normal' : r + '\u00d7', on: r === speed, pick: () => {
+        speed = r; video.playbackRate = r; speedBtn._label(r === 1 ? 'Speed' : 'Speed ' + r + '\u00d7');
+      } })));
+    };
+    const playNext = () => {
+      if (!nextEp) return;
+      jf.report('stop', info, cur.id, pos(), false);
+      cur = nextEp; info = null; nextEp = null;
+      load(0);
+    };
+    const refreshNext = () => {
+      nextEp = null; nextBtn.style.display = 'none';
+      if (cur.type !== 'Episode') return;
+      const forItem = cur;
+      jf.episodeAfter(cur).then((n) => { if (n && cur === forItem) { nextEp = n; nextBtn.style.display = ''; } }, () => null);
+    };
+
+    const sb = Math.round(skipBack / 1e7), sf = Math.round(skipFwd / 1e7);
+    const playBtn = roundBtn('pause', 'Pause', () => toggle(), true);
+    const backBtn = roundBtn('rewind', 'Back ' + sb + ' s', () => skip(-skipBack));
+    const fwdBtn = roundBtn('forward', 'Forward ' + sf + ' s', () => skip(skipFwd));
+    const nextBtn = roundBtn('next', 'Next episode', playNext);
+    const subBtn = roundBtn('subtitles', 'Subtitles', subtitleMenu);
+    const audioBtn = roundBtn('audio', 'Audio', audioMenu);
+    const speedBtn = roundBtn('speed', 'Speed', speedMenu);
+    nextBtn.style.display = 'none';
+    [playBtn, backBtn, fwdBtn, nextBtn, h('span', { class: 'pgap' }), subBtn, audioBtn, speedBtn].forEach((b) => btnRow.appendChild(b));
+    playBtn.dataset.autofocus = '1';
+    const syncPlayBtn = () => { playBtn._icon(video.paused ? 'play' : 'pause'); playBtn._label(video.paused ? 'Play' : 'Pause'); };
+
+    // Seek bar: Left/Right move a target (10 s steps, bigger while you keep pressing); OK or a short pause jumps.
+    const scrubBy = (dir) => {
+      const d = dur();
+      if (!d || !info) return;
+      const now = Date.now();
+      scrubHeld = now - scrubLastKey < 350 ? scrubHeld + 1 : 0;
+      scrubLastKey = now;
+      const step = scrubHeld > 30 ? 120e7 : scrubHeld > 12 ? 60e7 : scrubHeld > 4 ? 30e7 : 10e7;
+      scrub = Math.max(0, Math.min(d, (scrub != null ? scrub : pos()) + dir * step));
+      paint(); poke();
+      clearTimeout(scrubTimer);
+      scrubTimer = setTimeout(commitScrub, 900);
+    };
+    const commitScrub = () => {
+      clearTimeout(scrubTimer);
+      if (scrub == null) return false;
+      const t = scrub; scrub = null;
+      seekTicks(t); paint();
+      return true;
+    };
+    seek.addEventListener('blur', () => { commitScrub(); });
+    seek.addEventListener('click', () => { if (!commitScrub()) toggle(); poke(); });
+
+    video.addEventListener('playing', () => { loading.style.display = 'none'; screenSaver(false); syncPlayBtn(); poke(); });
+    video.addEventListener('play', syncPlayBtn);
+    video.addEventListener('waiting', () => { loading.style.display = ''; });
+    video.addEventListener('pause', () => { syncPlayBtn(); if (!stopped && !document.querySelector('.layer')) showOsd(el.contains(document.activeElement) ? document.activeElement : null); if (info) jf.report('progress', info, cur.id, pos(), true); });
+    video.addEventListener('timeupdate', () => { if (pendingSeek == null && controlsUp()) paint(); });
+    video.addEventListener('error', () => {
+      // Direct play failed (a codec the TV can't open): ask Jellyfin for a transcode once.
+      if (info && info.method !== 'Transcode') { const at = pos(); load(at, { forceTranscode: true }); return; }
+      toast("This video can't be played on the TV.");
+      finish();
+    });
+    video.addEventListener('ended', () => {
+      jf.report('stop', info, cur.id, dur(), false);
+      if (cur.type !== 'Episode') { finish(); return; }
+      jf.episodeAfter(cur).then((next) => {
+        if (!next || stopped) { finish(); return; }
+        cur = next; info = null;
+        load(0);
+      }, () => finish());
+    });
+    progressTimer = setInterval(() => { if (info && !video.paused) jf.report('progress', info, cur.id, pos(), false); }, 10000);
+
+    el._back = () => { if (controlsUp()) { commitScrub(); hideOsd(); } else finish(); };
+    el._keys = (e) => {
+      const k = e.keyCode;
+      // Media keys work the same whether or not the controls are showing.
+      if (k === KEY.PLAY_PAUSE) { const was = video.paused; toggle(); if (!controlsUp()) flash(was ? 'play' : 'pause'); return true; }
+      if (k === KEY.PLAY) { video.play(); if (!controlsUp()) flash('play'); return true; }
+      if (k === KEY.PAUSE) { video.pause(); return true; }
+      if (k === KEY.RW) { skip(-skipBack); return true; }
+      if (k === KEY.FF) { skip(skipFwd); return true; }
+      if (k === KEY.STOP) { finish(); return true; }
+      if (k === KEY.NEXT) { playNext(); return true; }
+      if (!controlsUp()) {
+        if (k === KEY.ENTER) { const was = video.paused; toggle(); flash(was ? 'play' : 'pause'); showOsd(); return true; }
+        // Left/Right bring up the seek bar and start moving along it.
+        if (k === KEY.LEFT || k === KEY.RIGHT) { showOsd(seek); scrubBy(k === KEY.LEFT ? -1 : 1); return true; }
+        if (k === KEY.UP) { showOsd(seek); return true; }
+        if (k === KEY.DOWN) { showOsd(); return true; }
+        return false;
+      }
+      poke();
+      if (document.activeElement === seek && (k === KEY.LEFT || k === KEY.RIGHT)) { scrubBy(k === KEY.LEFT ? -1 : 1); return true; }
+      if (document.activeElement === seek && k === KEY.UP) return true;
+      if (!el.contains(document.activeElement) && (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.UP || k === KEY.DOWN)) { focus(playBtn); return true; }
+      return false;   // arrows move between buttons, OK presses the focused one
+    };
+    wallClock();
+    load(resume ? item.positionTicks : 0);
+  });
+}

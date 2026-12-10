@@ -5,8 +5,8 @@
 <h1 align="center">Plundarr</h1>
 
 <p align="center">
-  One Android app for your own Radarr, Sonarr, Prowlarr and Jellyfin.<br>
-  Phone, tablet and Android TV.
+  One app for your own Radarr, Sonarr, Prowlarr and Jellyfin.<br>
+  Phone, tablet, Android TV and Samsung TV.
 </p>
 
 <p align="center">
@@ -50,6 +50,7 @@ Plundarr is a client. It doesn't download, store or stream anything on its own, 
 - **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and new things ready to watch in Jellyfin. Server health alerts too: a server you can't reach, failing indexers, download client trouble, and missing or full media folders. Each kind can be turned off.
 - **Prowlarr.** Optional, under Settings. Add and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
 - **Android TV.** The same APK has a TV layout with poster rows, a side menu and voice search from the remote.
+- **Samsung TV.** A separate app with the same TV layout, for Samsung TVs running Tizen. It covers the libraries, queue, calendar and Jellyfin playback; Prowlarr and notifications are phone and Android TV only. See [Samsung TV](#samsung-tv) below.
 - **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast. On a phone, hold the video for 2x speed and double-tap either side to skip. Each phone and TV signs in to Jellyfin on its own, so signing in on one no longer signs the other out.
 - **Backup.** Save your servers and app settings to a passphrase-protected file and restore them on another phone or TV.
 - **Themes.** Light, dark or pure black, with a choice of accent colours.
@@ -77,6 +78,10 @@ TVs have no normal browser, so use the free Downloader app by AFTVnews to fetch 
 4. When the download finishes, choose **Install**, then **Open**. Downloader then offers to delete the file it saved. Choose **Delete**, Plundarr no longer needs it.
 
 If Plundarr is already set up on your phone, you don't have to type the servers in again on the TV. Choose **Copy from phone** on the TV's first screen, then on the phone go to Settings > Send to TV and scan the code the TV shows. Both need to be on the same network.
+
+### Samsung TV
+
+Samsung only installs apps from outside its store with a developer certificate made for your TV, so this one needs a computer and about half an hour the first time. Download `Plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases) and follow [tizen/README.md](tizen/README.md). Copy from phone works the same way as on Android TV.
 
 `is.gd/plundarr` always points at the newest release. The full address, if you'd rather type that, is `https://github.com/modnite/plundarr/releases/latest/download/plundarr.apk`.
 

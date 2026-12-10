@@ -1,0 +1,271 @@
+// First run, Settings, server editing, Copy from phone and Jellyfin sign-in.
+import qrcode from 'qrcode-generator';
+import { store, SERVICES, baseUrl, normServer } from './store.js';
+import { ArrClient } from './arr.js';
+import { publicInfo, quickConnectStart, quickConnectFinish, signIn, Jellyfin, APP_VERSION } from './jellyfin.js';
+import { tvAddress, newTicket, receiveFromPhone } from './sync.js';
+import { focus, preferred } from './nav.js';
+import { h, clear, button, dialog, confirmDialog, field, toggle, toast, spinner, icon } from './ui.js';
+import { page } from './details.js';
+import { LANGUAGES, language } from './languages.js';
+
+export function welcome(onDone) {
+  const el = h('div', { class: 'welcome scope' },
+    h('img', { class: 'logo', src: 'icon.png', alt: '' }),
+    h('h1', { text: 'Plundarr' }),
+    h('p', { class: 'soft', text: 'Your movies and shows from Radarr, Sonarr and Jellyfin, on this TV.' }),
+    h('div', { class: 'buttons center' },
+      button('Copy from phone', () => copyFromPhone(onDone), { kind: 'primary', icon: 'phone', autofocus: true }),
+      button('Enter by hand', () => editServers(onDone), { icon: 'edit' })),
+    h('p', { class: 'soft small', text: 'Copy from phone needs Plundarr on an Android phone on the same Wi-Fi.' }));
+  return el;
+}
+
+function qrImage(text) {
+  const qr = qrcode(0, 'M');
+  qr.addData(text);
+  qr.make();
+  const n = qr.getModuleCount();
+  const cell = Math.floor(440 / n);
+  const c = document.createElement('canvas');
+  c.width = c.height = cell * n;
+  const g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = '#000';
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (qr.isDark(y, x)) g.fillRect(x * cell, y * cell, cell, cell);
+  // The same text the code shows; handy for tests.
+  return h('div', { class: 'qr', dataset: { uri: text } }, c);
+}
+
+/** Shows the QR code and waits for the phone. Saves what arrives and calls [onDone]. */
+export function copyFromPhone(onDone) {
+  let cancelled = false;
+  dialog('Copy from phone', (close) => {
+    const body = h('div', { class: 'qrbody' });
+    const status = h('p', { class: 'soft center' });
+    const side = h('div', { class: 'qrside' },
+      h('ol', { class: 'steps' },
+        h('li', { text: 'Open Plundarr on your phone.' }),
+        h('li', { text: 'Go to Settings and pick Send to TV.' }),
+        h('li', { text: 'Point the phone at this code.' })),
+      h('p', { class: 'soft small', text: 'The phone and the TV need to be on the same network. Your keys go straight from the phone to the TV.' }),
+      status,
+      h('div', { class: 'actions' }, button('Cancel', close, { autofocus: true })));
+    body.appendChild(spinner());
+    tvAddress().then((ip) => {
+      if (cancelled) return;
+      clear(body);
+      if (!ip) {
+        body.appendChild(h('p', { text: "This TV isn't on a local network. Connect it to Wi-Fi or Ethernet and try again." }));
+        body.appendChild(h('div', { class: 'actions' }, button('Close', close, { autofocus: true })));
+        focus(preferred(body.closest('.scope')));
+        return;
+      }
+      const ticket = newTicket(ip);
+      body.appendChild(qrImage(ticket.uri));
+      body.appendChild(side);
+      status.textContent = 'Waiting for your phone…';
+      focus(preferred(body.closest('.scope')));
+      receiveFromPhone(ticket, (s) => { status.textContent = s; }, () => cancelled).then((got) => {
+        if (!got || cancelled) return;
+        if (!got.servers.length && !got.jellyfin) { status.textContent = 'The phone had no servers set up.'; return; }
+        if (got.servers.length) store.setServers(got.servers);
+        if (got.jellyfin) store.setJellyfin(got.jellyfin);
+        const what = got.servers.map((s) => SERVICES[s.service].name);
+        if (got.jellyfin) what.push(got.jellyfin.token ? 'Jellyfin' : "Jellyfin's address (sign in under Settings)");
+        cancelled = true;
+        close();
+        toast('Copied ' + what.join(', ') + ' from your phone.');
+        onDone();
+      }, (e) => { status.textContent = 'Something went wrong: ' + e.message; });
+    });
+    return body;
+  }, { wide: true, onClose: () => { cancelled = true; } });
+}
+
+/** Address, port, HTTPS, key and URL base for Radarr, Sonarr and Prowlarr. */
+export function editServers(onDone) {
+  page('form', (el, close) => {
+    const wrap = h('div', { class: 'formwrap' });
+    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
+    wrap.appendChild(h('h1', { text: 'Servers' }));
+    wrap.appendChild(h('p', { class: 'soft', text: 'Fill in the ones you use. The API key is under Settings > General in each app.' }));
+    const forms = {};
+    Object.keys(SERVICES).forEach((svc) => {
+      const cur = store.server(svc) || {};
+      const f = {
+        host: field('Address or IP', cur.host || '', { placeholder: 'e.g. 192.168.1.20 or media.example.com' }),
+        port: field('Port', cur.port || SERVICES[svc].port, { type: 'number', cls: 'short' }),
+        https: toggle('HTTPS', !!cur.useHttps),
+        key: field('API key', cur.apiKey || '', { cls: 'long' }),
+        base: field('URL base', cur.urlBase || '', { placeholder: 'usually empty', cls: 'short' }),
+      };
+      forms[svc] = f;
+      wrap.appendChild(h('div', { class: 'fbox' },
+        h('h3', { text: SERVICES[svc].name + (svc === 'PROWLARR' ? ' (optional)' : '') }),
+        h('div', { class: 'frow' }, f.host, f.port, f.https),
+        h('div', { class: 'frow' }, f.key, f.base)));
+    });
+    const status = h('p', { class: 'soft' });
+    const save = button('Test and save', () => {
+      const list = Object.keys(forms).map((svc) => {
+        const f = forms[svc];
+        if (!f.host.value.trim()) return null;
+        return normServer({ service: svc, host: f.host.value.replace(/^https?:\/\//, '').replace(/\/.*$/, ''), port: f.port.value, useHttps: f.https.value || /^https:/.test(f.host.value), apiKey: f.key.value, urlBase: f.base.value });
+      }).filter(Boolean);
+      if (!list.some((s) => s.service !== 'PROWLARR')) { status.textContent = 'Fill in Radarr or Sonarr (or both).'; return; }
+      status.textContent = 'Checking…';
+      Promise.all(list.map((s) => new ArrClient(s).call('GET', 'system/status').then(() => null, (e) => SERVICES[s.service].name + ' at ' + baseUrl(s) + ': ' + e.message))).then((errs) => {
+        errs = errs.filter(Boolean);
+        if (errs.length) { status.textContent = errs.join('  '); return; }
+        store.setServers(list);
+        close();
+        toast('Saved.');
+        onDone();
+      });
+    }, { kind: 'primary', icon: 'check' });
+    wrap.appendChild(h('div', { class: 'actions left' }, save, button('Cancel', close)));
+    wrap.appendChild(status);
+  });
+}
+
+/** Jellyfin: Quick Connect (code shown on the TV), password, or an API key. */
+export function jellyfinSetup(onDone) {
+  page('form', (el, close) => {
+    const cur = store.jellyfin || {};
+    const wrap = h('div', { class: 'formwrap' });
+    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
+    wrap.appendChild(h('h1', { text: 'Jellyfin' }));
+    wrap.appendChild(h('p', { class: 'soft', text: 'Sign in to watch your movies and shows right here on the TV.' }));
+    const host = field('Address or IP', cur.host || '');
+    const port = field('Port', cur.port || 8096, { type: 'number', cls: 'short' });
+    const https = toggle('HTTPS', !!cur.useHttps);
+    const base = field('URL base', cur.urlBase || '', { cls: 'short' });
+    wrap.appendChild(h('div', { class: 'fbox' }, h('div', { class: 'frow' }, host, port, https, base)));
+    const status = h('p', { class: 'soft' });
+    const cfg = () => ({
+      host: host.value.replace(/^https?:\/\//, '').replace(/\/.*$/, '').trim(),
+      port: Number(port.value) || 8096, useHttps: https.value || /^https:/.test(host.value), urlBase: base.value,
+      playbackEnabled: cur.playbackEnabled !== false, maxBitrate: cur.maxBitrate, skipBackSec: cur.skipBackSec, skipForwardSec: cur.skipForwardSec, audioLanguage: cur.audioLanguage, autoSubtitles: cur.autoSubtitles, subtitleLanguage: cur.subtitleLanguage, downloadSubtitles: cur.downloadSubtitles,
+    });
+    const done = (signed) => {
+      store.setJellyfin(signed);
+      close();
+      toast('Signed in to Jellyfin' + (signed.userName ? ' as ' + signed.userName : '') + '.');
+      onDone();
+    };
+    let qcCancelled = false;
+    el._onClose = () => { qcCancelled = true; };
+    const qc = button('Sign in with a code', () => {
+      const c = cfg();
+      if (!c.host) { status.textContent = 'Fill in the address first.'; return; }
+      status.textContent = 'Asking Jellyfin for a code…';
+      publicInfo(c).then((pi) => {
+        c.serverName = pi && pi.ServerName;
+        return quickConnectStart(c);
+      }).then((r) => {
+        clear(status).appendChild(h('span', null, 'On your phone or computer, open Jellyfin, go to your profile, choose Quick Connect and enter ', h('b', { class: 'code', text: r.code })));
+        return quickConnectFinish(c, r.secret, 5 * 60000, () => qcCancelled);
+      }).then((signed) => {
+        if (signed) done(signed);
+        else if (!qcCancelled) status.textContent = 'The code ran out. Try again.';
+      }, (e) => { status.textContent = e.message; });
+    }, { kind: 'primary', autofocus: true });
+    const pw = button('Sign in with a password', () => {
+      const c = cfg();
+      if (!c.host) { status.textContent = 'Fill in the address first.'; return; }
+      dialog('Jellyfin password', (closeD) => {
+        const user = field('User name', cur.userName || '');
+        const pass = field('Password', '', { type: 'password' });
+        const msg = h('p', { class: 'soft' });
+        return h('div', { class: 'stack' }, user, pass, msg, h('div', { class: 'actions' },
+          button('Sign in', () => {
+            msg.textContent = 'Signing in…';
+            signIn(c, user.value.trim(), pass.value).then((signed) => { closeD(); done(signed); }, (e) => { msg.textContent = e.status === 401 ? 'Wrong user name or password.' : e.message; });
+          }, { kind: 'primary' }),
+          button('Cancel', closeD)));
+      });
+    });
+    const key = button('Use an API key', () => {
+      const c = cfg();
+      if (!c.host) { status.textContent = 'Fill in the address first.'; return; }
+      dialog('Jellyfin API key', (closeD) => {
+        const k = field('API key (Dashboard > API Keys)', '', { cls: 'long' });
+        const msg = h('p', { class: 'soft' });
+        return h('div', { class: 'stack' }, k, msg, h('div', { class: 'actions' },
+          button('Save', () => {
+            const signed = Object.assign({}, c, { auth: 'API_KEY', token: k.value.trim(), userId: null, userName: null });
+            new Jellyfin(signed).check().then(() => { closeD(); done(signed); }, (e) => { msg.textContent = e.message; });
+          }, { kind: 'primary' }),
+          button('Cancel', closeD)));
+      });
+    });
+    wrap.appendChild(h('div', { class: 'actions left' }, qc, pw, key, button('Cancel', close)));
+    wrap.appendChild(status);
+  });
+}
+
+export function settingsPage(onChanged) {
+  const el = h('div', { class: 'settings' });
+  el.appendChild(h('div', { class: 'pagehead' }, h('h2', { text: 'Settings' })));
+  const list = h('div', { class: 'list' });
+  el.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
+  const row = (iconName, title, detail, onClick) => {
+    const r = h('div', { class: 'srow f', tabindex: '-1' }, icon(iconName), h('div', { class: 'stext' }, h('div', { class: 'stitle', text: title }), detail ? h('div', { class: 'soft', text: detail }) : null));
+    r.addEventListener('click', onClick);
+    list.appendChild(r);
+    return r;
+  };
+  const servers = store.servers.map((s) => SERVICES[s.service].name + ' · ' + s.host + ':' + s.port).join('   ');
+  row('phone', 'Copy from phone', 'Scan a code with Plundarr on your phone to copy its servers and Jellyfin', () => copyFromPhone(onChanged));
+  row('edit', 'Servers', servers || 'None yet', () => editServers(onChanged));
+  const j = store.jellyfin;
+  row('play', 'Jellyfin', j && j.token ? 'Signed in' + (j.userName ? ' as ' + j.userName : '') + ' · ' + j.host : j ? 'Not signed in · ' + j.host : 'Not set up', () => jellyfinSetup(onChanged));
+  if (j && j.token) {
+    row('play', 'Play on this TV', j.playbackEnabled ? 'On' : 'Off', () => { store.setJellyfin(Object.assign({}, j, { playbackEnabled: !j.playbackEnabled })); onChanged(); });
+    const rates = [null, 40000000, 20000000, 10000000, 4000000];
+    const rateName = (r) => (r ? r / 1e6 + ' Mbps' : 'Original quality');
+    row('download', 'Streaming quality', rateName(j.maxBitrate), () => {
+      const next = rates[(rates.indexOf(j.maxBitrate || null) + 1) % rates.length];
+      store.setJellyfin(Object.assign({}, j, { maxBitrate: next })); onChanged();
+    });
+    const subLang = language(j.subtitleLanguage) || language('eng');
+    row('subtitles', 'Subtitles', j.autoSubtitles ? subLang.name + ' when a video has them' : 'Off unless you turn them on', () => {
+      dialog('Subtitles', (close) => {
+        const box = h('div', { class: 'tracks' });
+        const pick = (code) => { close(); store.setJellyfin(Object.assign({}, store.jellyfin, code ? { autoSubtitles: true, subtitleLanguage: code } : { autoSubtitles: false })); onChanged(); };
+        const wrap = h('div', null, h('p', { text: 'Turns on subtitles in your language when a video has them. When off, lines spoken in another language are still subtitled.' }), box);
+        box.appendChild(button('Off', () => pick(''), { cls: 'wide' + (!j.autoSubtitles ? ' on' : ''), autofocus: !j.autoSubtitles }));
+        LANGUAGES.forEach((l) => {
+          const on = j.autoSubtitles && subLang.code === l.code;
+          box.appendChild(button(l.name, () => pick(l.code), { cls: 'wide' + (on ? ' on' : ''), autofocus: on }));
+        });
+        return wrap;
+      });
+    });
+    row('download', 'Download missing subtitles', j.downloadSubtitles ? 'On: only files matched to the video' : 'Off', () => {
+      store.setJellyfin(Object.assign({}, store.jellyfin, { downloadSubtitles: !j.downloadSubtitles })); onChanged();
+    });
+    const audioLang = language(j.audioLanguage);
+    row('audio', 'Audio language', audioLang ? audioLang.name + ' when a video has it (commentary skipped)' : "The file's default", () => {
+      dialog('Audio language', (close) => {
+        const box = h('div', { class: 'tracks' });
+        const pick = (code) => { close(); store.setJellyfin(Object.assign({}, store.jellyfin, { audioLanguage: code })); onChanged(); };
+        box.appendChild(button("The file's default", () => pick(''), { cls: 'wide' + (!audioLang ? ' on' : ''), autofocus: !audioLang }));
+        LANGUAGES.forEach((l) => box.appendChild(button(l.name, () => pick(l.code), { cls: 'wide' + (audioLang && audioLang.code === l.code ? ' on' : ''), autofocus: !!audioLang && audioLang.code === l.code })));
+        return box;
+      });
+    });
+    row('logout', 'Sign out of Jellyfin', null, () => confirmDialog('Sign out of Jellyfin?', 'Movies and shows stay; playing them here needs a new sign-in.', 'Sign out', () => {
+      new Jellyfin(j).signOut();
+      store.setJellyfin(Object.assign({}, j, { token: '', userId: null, userName: null }));
+      onChanged();
+    }));
+  }
+  row('logout', 'Log out', 'Removes every server and sign-in from this TV', () => confirmDialog('Log out?', 'This removes every server, key and sign-in from this TV.', 'Log out', () => {
+    if (j && j.token) new Jellyfin(j).signOut();
+    store.logout();
+  }));
+  list.appendChild(h('p', { class: 'soft small about', text: 'Plundarr ' + APP_VERSION + ' for Samsung TV' }));
+  return el;
+}
