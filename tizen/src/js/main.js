@@ -1,10 +1,10 @@
 // Plundarr for Samsung TVs: side menu, poster rows, full-screen details and a built-in Jellyfin player.
 import './compat.js';
 import { store } from './store.js';
-import { data, onData, loadAll, reloadLibrary, jfFor, allTitles } from './data.js';
+import { data, onData, offData, loadAll, reloadLibrary, jfFor, allTitles } from './data.js';
 import { KEY, move, focus, preferred, topScope, registerTvKeys } from './nav.js';
 import { h, clear, icon, button, poster, spinner, field, runtimeText, toast } from './ui.js';
-import { openDetails, playItem } from './details.js';
+import { openDetails, playItem, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
 
 const SECTIONS = [
@@ -107,6 +107,7 @@ function show(id, takeFocus) {
 // ---------- Shared ----------
 
 function withProgress(item) {
+  if (item.group) return item;
   const jf = jfFor(item);
   return jf && jf.progress ? Object.assign({}, item, { progress: jf.progress }) : item;
 }
@@ -141,7 +142,12 @@ function shelvesFor(service, list) {
   if (recent.length) out.push({ title: 'Recently added', items: recent, key: 'recent' });
   const missing = list.filter((it) => it.missing && it.monitored);
   if (missing.length) out.push({ title: 'Not downloaded yet', items: missing.slice(0, 60), key: 'missing' });
-  const az = list.slice().sort((a, b) => sortTitle(a) < sortTitle(b) ? -1 : sortTitle(a) > sortTitle(b) ? 1 : 0);
+  // Collections as a category of their own: one poster each, opening to its movies.
+  if (service === 'RADARR') {
+    const cols = collectionEntries(list);
+    if (cols.length) out.push({ title: 'Collections (' + cols.length + ')', items: cols, key: 'collections' });
+  }
+  const az = list.slice().sort(byTitle);
   for (let i = 0; i < az.length; i += PER_ROW) {
     out.push({ title: i === 0 ? 'All ' + (service === 'RADARR' ? 'movies' : 'shows') + ' (' + list.length + ')' : null, items: az.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
   }
@@ -149,6 +155,7 @@ function shelvesFor(service, list) {
 }
 
 function sortTitle(it) { return it.title.toLowerCase().replace(/^the /, ''); }
+function byTitle(a, b) { return sortTitle(a) < sortTitle(b) ? -1 : sortTitle(a) > sortTitle(b) ? 1 : 0; }
 
 /** Gives the posters of rows near [row] their pictures; the rest wait, so a big library opens fast. */
 function loadImagesNear(rows, row) {
@@ -161,35 +168,63 @@ function loadImagesNear(rows, row) {
   }
 }
 
+/** Backdrop, hero and the list of rows of a library page: the libraries and a collection share it. */
+function libFrame(v) {
+  let heroTimer = 0, shownKey = null;
+  v.classList.add('lib');
+  const bdImg = h('img', { alt: '' });
+  const backdrop = h('div', { class: 'backdrop' }, bdImg, h('div', { class: 'fade' }));
+  const title = h('div', { class: 'title' });
+  const metaLine = h('div', { class: 'meta' });
+  const overview = h('p', { class: 'overview clamp3' });
+  const hero = h('div', { class: 'libhero' }, title, metaLine, overview);
+  const rows = h('div', { class: 'librows' });
+  const scroller = h('div', { class: 'rows', dataset: { snapTop: '0' } }, rows);
+  v.appendChild(backdrop); v.appendChild(hero); v.appendChild(scroller);
+  bdImg.onerror = () => { bdImg.style.visibility = 'hidden'; };
+  bdImg.onload = () => { bdImg.style.visibility = ''; };
+
+  const showHero = (it) => {
+    if (!it || it.key === shownKey) return;
+    shownKey = it.key;
+    title.textContent = it.title;
+    metaLine.textContent = [meta(it), it.status].filter(Boolean).join(' · ');
+    overview.textContent = it.overview || 'No summary available.';
+    if (it.fanart) { if (bdImg.getAttribute('src') !== it.fanart) bdImg.src = it.fanart; backdrop.style.display = ''; } else backdrop.style.display = 'none';
+  };
+  const onPosterFocus = (it, box) => {
+    clearTimeout(heroTimer);
+    heroTimer = setTimeout(() => showHero(it), HERO_DELAY_MS);
+    loadImagesNear(rows, box.closest('[data-row]'));
+  };
+  return { rows, scroller, showHero, onPosterFocus };
+}
+
+/** Puts [shelves] into the frame's rows. Returns the poster now showing [had] (from shelf [hadShelf]), if any. */
+function fillShelves(f, shelves, onOpen, had, hadShelf) {
+  let refocus = null;
+  shelves.forEach((sh) => {
+    const row = h('div', { class: 'row' + (sh.grid ? ' gridrow' : '') });
+    sh.items.forEach((it) => {
+      const c = poster(withProgress(it), () => onOpen(it), f.onPosterFocus, { lazy: true });
+      const box = c.firstChild;
+      box._item = it;
+      if (had && it.key === had.key && sh.key === hadShelf) refocus = box;
+      row.appendChild(c);
+    });
+    f.rows.appendChild(h('div', { class: 'shelf' + (sh.grid && sh.title == null ? ' cont' : ''), dataset: { row: sh.key } }, sh.title ? h('h3', { text: sh.title }) : null, row));
+  });
+  loadImagesNear(f.rows, f.rows.firstChild);
+  const first = f.rows.querySelector('.poster');
+  f.showHero(first ? first._item : null);
+  return refocus;
+}
+
 function renderLibrary(service) {
   return (v) => {
-    let lastVersion = -1, heroTimer = 0, shownKey = null;
-    v.classList.add('lib');
-    const bdImg = h('img', { alt: '' });
-    const backdrop = h('div', { class: 'backdrop' }, bdImg, h('div', { class: 'fade' }));
-    const title = h('div', { class: 'title' });
-    const metaLine = h('div', { class: 'meta' });
-    const overview = h('p', { class: 'overview clamp3' });
-    const hero = h('div', { class: 'libhero' }, title, metaLine, overview);
-    const rows = h('div', { class: 'librows' });
-    const scroller = h('div', { class: 'rows', dataset: { snapTop: '0' } }, rows);
-    v.appendChild(backdrop); v.appendChild(hero); v.appendChild(scroller);
-    bdImg.onerror = () => { bdImg.style.visibility = 'hidden'; };
-    bdImg.onload = () => { bdImg.style.visibility = ''; };
-
-    const showHero = (it) => {
-      if (!it || it.key === shownKey) return;
-      shownKey = it.key;
-      title.textContent = it.title;
-      metaLine.textContent = [meta(it), it.status].filter(Boolean).join(' · ');
-      overview.textContent = it.overview || 'No summary available.';
-      if (it.fanart) { if (bdImg.getAttribute('src') !== it.fanart) bdImg.src = it.fanart; backdrop.style.display = ''; } else backdrop.style.display = 'none';
-    };
-    const onPosterFocus = (it, box) => {
-      clearTimeout(heroTimer);
-      heroTimer = setTimeout(() => showHero(it), HERO_DELAY_MS);
-      loadImagesNear(rows, box.closest('[data-row]'));
-    };
+    let lastVersion = -1;
+    const f = libFrame(v);
+    const rows = f.rows, scroller = f.scroller;
 
     const draw = () => {
       if (lastVersion === data.version) return;
@@ -207,20 +242,7 @@ function renderLibrary(service) {
         if (!err) rows.appendChild(h('div', { class: 'empty', text: 'Nothing in your ' + (service === 'RADARR' ? 'Radarr' : 'Sonarr') + ' library yet. Use Search to add some.' }));
         return;
       }
-      let refocus = null;
-      shelvesFor(service, list).forEach((sh) => {
-        const row = h('div', { class: 'row' + (sh.grid ? ' gridrow' : '') });
-        sh.items.forEach((it) => {
-          const c = poster(withProgress(it), () => openDetails(it), onPosterFocus, { lazy: true });
-          const box = c.firstChild;
-          box._item = it;
-          if (had && it.key === had.key && sh.key === hadShelf) refocus = box;
-          row.appendChild(c);
-        });
-        rows.appendChild(h('div', { class: 'shelf' + (sh.grid && sh.title == null ? ' cont' : ''), dataset: { row: sh.key } }, sh.title ? h('h3', { text: sh.title }) : null, row));
-      });
-      loadImagesNear(rows, rows.firstChild);
-      showHero(list.length ? rows.querySelector('.poster')._item : null);
+      const refocus = fillShelves(f, shelvesFor(service, list), (it) => (it.group ? openCollection(it.group) : openDetails(it)), had, hadShelf);
       if (refocus) { focus(refocus); return; }
       // On first open the posters arrive after the app has started: land on the first one.
       const a = document.activeElement;
@@ -234,6 +256,82 @@ function renderLibrary(service) {
     onData(() => { if (!v.contains(document.activeElement) || !rows.querySelector('.poster')) draw(); });
     draw();
   };
+}
+
+// ---------- Collections ----------
+// Radarr collections as a row of their own, as in the Android app: "Star Wars Collection" is one poster,
+// and opening it shows its movies, then the ones not in the library yet. The A to Z rows stay ungrouped.
+
+function colId(it) { return it.raw && it.raw.collection && it.raw.collection.tmdbId > 0 ? it.raw.collection.tmdbId : null; }
+function byYear(a, b) { return ((a.year || 9999) - (b.year || 9999)) || (a.title.toLowerCase() < b.title.toLowerCase() ? -1 : 1); }
+function membersOf(id) { return (data.movies || []).filter((m) => colId(m) === id).sort(byYear); }
+
+/** One poster per collection with a movie in [list], in title order. */
+function collectionEntries(list) {
+  const groups = {};
+  list.forEach((m) => { const id = colId(m); if (id) (groups[id] = groups[id] || []).push(m); });
+  return Object.keys(groups).map((id) => standIn(Number(id), groups[id].slice().sort(byYear))).sort(byTitle);
+}
+
+function standIn(id, movies) {
+  const c = (data.collections || {})[id];
+  const first = movies[0];
+  const years = movies.map((m) => m.year).filter(Boolean);
+  const lo = Math.min.apply(null, years), hi = Math.max.apply(null, years);
+  return {
+    service: 'RADARR', key: 'col:' + id, group: id, count: movies.length,
+    title: (c && c.title) || first.raw.collection.title || 'Collection',
+    overview: (c && c.overview) || '',
+    poster: (c && c.poster) || first.poster,
+    fanart: (c && c.fanart) || first.fanart,
+    status: movies.length + (movies.length === 1 ? ' movie' : ' movies') + (years.length ? ' · ' + (lo === hi ? lo : lo + '–' + hi) : ''),
+    inLibrary: true, missing: false, monitored: true, raw: {},
+  };
+}
+
+function openCollection(id) {
+  page('lib colpage', (el) => {
+    const f = libFrame(el);
+    let dirty = false;
+    const draw = () => {
+      const a = document.activeElement;
+      const had = a && el.contains(a) && a._item;
+      const hadShelf = had && a.closest('[data-row]').dataset.row;
+      clear(f.rows);
+      f.scroller._gscrollTop = null; f.scroller.scrollTop = 0;
+      const members = membersOf(id);
+      if (!members.length) { setTimeout(() => el._back(), 0); return; }
+      const c = (data.collections || {})[id];
+      const name = (c && c.title) || members[0].raw.collection.title || 'Collection';
+      const owned = {};
+      (data.movies || []).forEach((m) => { if (m.raw.tmdbId) owned[m.raw.tmdbId] = true; });
+      const missing = c ? c.movies.filter((m) => !owned[m.raw.tmdbId]).sort(byYear) : [];
+      const shelves = [];
+      for (let i = 0; i < members.length; i += PER_ROW) {
+        shelves.push({ title: i === 0 ? name + ' (' + members.length + ')' : null, items: members.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
+      }
+      if (missing.length) shelves.push({ title: 'Not in your library (' + missing.length + ')', items: missing, key: 'missing' });
+      const refocus = fillShelves(f, shelves, openFromCollection, had, hadShelf);
+      if (refocus) focus(refocus);
+      else if (had) { const p = f.rows.querySelector('.poster.f'); if (p) focus(p); }
+    };
+    // After adding a movie from here the library reloads: redraw now if the remote is on this page,
+    // otherwise once it comes back to it.
+    const onChange = () => { dirty = true; if (el.contains(document.activeElement)) { dirty = false; draw(); } };
+    el.addEventListener('focusin', () => { if (dirty) { dirty = false; draw(); } });
+    onData(onChange);
+    el._onClose = () => offData(onChange);
+    draw();
+  });
+}
+
+/** A movie in a collection: its page, or for one not in the library yet, Radarr's lookup of it (ready to add). */
+function openFromCollection(it) {
+  if (it.inLibrary) { openDetails(it); return; }
+  const c = data.clients.RADARR;
+  const opts = { onAdded: () => reloadLibrary('RADARR') };
+  if (!c) { openDetails(it, opts); return; }
+  c.lookupTmdb(it).then((full) => openDetails(full, opts), () => openDetails(it, opts));
 }
 
 // ---------- Search ----------
@@ -273,7 +371,8 @@ function renderSearch(v) {
         const row = h('div', { class: 'row', dataset: { group: 'row' } });
         items.forEach((it) => {
           const c = poster(withProgress(it), () => openDetails(it, { onAdded: () => run(text) }));
-          if (it.inLibrary) c.appendChild(h('div', { class: 'inlib', text: 'In library' }));
+          // Titles you already have get a clear pill on the poster (it grows with the poster in focus).
+          if (it.inLibrary) c.firstChild.appendChild(h('div', { class: 'inlib', text: '✓ In library' }));
           row.appendChild(c);
         });
         results.appendChild(h('div', { class: 'shelf', dataset: { row: p.k } }, h('h3', { text: p.k === 'RADARR' ? 'Movies' : 'Shows' }), row));

@@ -46,6 +46,16 @@ import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.int
 import dev.arrhub.api.str
+import dev.arrhub.api.CollectionGroups
+import dev.arrhub.api.MovieCollection
+import dev.arrhub.api.asItem
+import dev.arrhub.api.collectionTmdbId
+import dev.arrhub.api.collectionsFor
+import dev.arrhub.api.collectionEntries
+import dev.arrhub.api.groupId
+import dev.arrhub.api.obj
+import androidx.compose.ui.draw.alpha
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
 private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk") }
 
@@ -58,6 +68,9 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     var showCollections by rememberSaveable(client.service) { mutableStateOf(false) }
     var unwatchedOnly by rememberSaveable(client.service) { mutableStateOf(false) }
     val radarr = client as? dev.arrhub.api.RadarrClient
+    // The collection opened from the library (its TMDb id), when movies are grouped by collection.
+    var openCol by rememberSaveable(client.service) { mutableStateOf<Int?>(null) }
+    var managing by remember(client) { mutableStateOf<MovieCollection?>(null) }
     var open by remember(client) { mutableStateOf<MediaItem?>(null) }
     // Jellyfin-style library: null unless Jellyfin playback is set up.
     val matches = dev.arrhub.jellyfin.rememberJellyfinMatches()
@@ -91,6 +104,10 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
     var notice by remember(client) { mutableStateOf<String?>(null) }
     val all = (loader.state as? Load.Ok<List<MediaItem>>)?.value.orEmpty()
+    // Collection names, posters and the movies not in the library yet, from Radarr's collection list.
+    val colInfo by androidx.compose.runtime.produceState(emptyMap<Int, MovieCollection>(), radarr, all) {
+        if (radarr != null && all.isNotEmpty()) value = radarr.collectionsFor(all)
+    }
     // Diagnostics: how much of the library has a Jellyfin match, and which on-disk titles don't (logcat PlundarrJF).
     androidx.compose.runtime.LaunchedEffect(matches, all.size) {
         if (matches == null || all.isEmpty()) return@LaunchedEffect
@@ -103,9 +120,19 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             android.util.Log.i(dev.arrhub.jellyfin.LOG_TAG, "  unmatched: ${it.title} (${it.year}) tmdb=${it.raw.int("tmdbId")} tvdb=${it.raw.int("tvdbId")} imdb=${it.raw.str("imdbId")}; Jellyfin has: ${matches.describeNear(client.service, it.title)}")
         }
     }
-    fun toggle(item: MediaItem) { val id = item.id ?: return; if (id in picked) picked.remove(id) else picked.add(id); if (picked.isEmpty()) selecting = false }
-    fun startSelect(item: MediaItem) { selecting = true; picked.clear(); item.id?.let { picked.add(it) } }
+    fun toggle(item: MediaItem) { if (item.groupId != null) return; val id = item.id ?: return; if (id in picked) picked.remove(id) else picked.add(id); if (picked.isEmpty()) selecting = false }
+    fun startSelect(item: MediaItem) { if (item.groupId != null) return; selecting = true; picked.clear(); item.id?.let { picked.add(it) } }
     androidx.activity.compose.BackHandler(enabled = selecting) { selecting = false; picked.clear() }
+    androidx.activity.compose.BackHandler(enabled = openCol != null && !selecting) { openCol = null }
+    /** A tap on a poster or row: a collection opens to its movies, a title to its details. */
+    fun tap(item: MediaItem) {
+        val g = item.groupId
+        when {
+            selecting -> toggle(item)
+            g != null -> openCol = g
+            else -> open = item
+        }
+    }
 
     // Phones held sideways (and split-screen) leave little height: the search row and filter chips then
     // scroll away with the posters instead of taking most of the screen.
@@ -131,6 +158,15 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         ),
                     ) { ButtonLabel("Remove") }
                 }
+            } else if (openCol != null) {
+                val c = colInfo[openCol]
+                val name = c?.title ?: all.firstOrNull { it.collectionTmdbId == openCol }?.raw?.obj("collection")?.str("title") ?: "Collection"
+                Row(Modifier.padding(horizontal = edge, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { openCol = null }) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, maxLines = 1,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
+                }
             } else Row(Modifier.padding(horizontal = edge, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillSearchField(
                     value = query, onValueChange = { query = it },
@@ -144,7 +180,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 Text(it, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = edge + 4.dp, vertical = 2.dp))
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(chipScroll).padding(horizontal = edge).padding(bottom = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+            if (openCol == null) Row(Modifier.fillMaxWidth().horizontalScroll(chipScroll).padding(horizontal = edge).padding(bottom = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                 if (matches != null) {
                     PillChip("Unwatched", !showCollections && unwatchedOnly, { unwatchedOnly = !unwatchedOnly; showCollections = false })
                 }
@@ -166,20 +202,39 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 LibFilter.HAVE -> !item.missing
             }
     }
-    val inline = compact && !(radarr != null && showCollections) && all.isNotEmpty()
+    val inline = compact && all.isNotEmpty()
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    // A collection scrolls on its own, so the library keeps its place underneath.
+    val colGrid = remember(openCol) { androidx.compose.foundation.lazy.grid.LazyGridState() }
+    val colList = remember(openCol) { androidx.compose.foundation.lazy.LazyListState() }
+    // The Collections view keeps its own place too.
+    val colsGrid = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val colsList = androidx.compose.foundation.lazy.rememberLazyListState()
+    val inCollections = radarr != null && showCollections
 
     Column {
         if (!inline) header(16.dp)
 
-        if (radarr != null && showCollections) {
-            CollectionsView(radarr, query)
-        } else LoadContent(loader) { all ->
+        LoadContent(loader) { all ->
             // Filtered once per change of library, filter or Jellyfin state, not on every recomposition
             // (selection taps, notices): a whole-library pass is noticeable on slower phones.
             val shown = remember(all, query, filter, unwatchedOnly, matches) { visible(all) }
-            val resume = remember(shown, query, matches) { if (query.isBlank()) continueWatching(shown) else emptyList() }
+            val resume = remember(shown, query, matches, openCol, inCollections) {
+                if (query.isBlank() && openCol == null && !inCollections) continueWatching(shown) else emptyList()
+            }
+            // The Collections view: one entry per collection with a movie in the library, filtered by name.
+            val groups = remember(all, inCollections, colInfo, query) {
+                if (inCollections) collectionEntries(all, colInfo).let { g -> CollectionGroups(g.entries.filter { query.isBlank() || it.title.contains(query, true) }, g.members) }
+                else CollectionGroups.none(shown)
+            }
+            val colMembers = remember(all, openCol) {
+                openCol?.let { id -> all.filter { it.collectionTmdbId == id }.sortedWith(compareBy({ it.year ?: 9999 }, { it.title.lowercase() })) }
+            }
+            val colMissing = remember(colInfo, openCol) { openCol?.let { id -> colInfo[id]?.missing?.map { it.asItem() } }.orEmpty() }
+            if (colMembers != null && colMembers.isEmpty()) androidx.compose.runtime.LaunchedEffect(Unit) { openCol = null }
+            val entries = colMembers ?: groups.entries
+            fun countOf(item: MediaItem) = item.groupId?.let { groups.members[it]?.size }
             // "Continue watching" arrives a moment after the library (once Jellyfin answers). The list keeps
             // its place by item, so the shelf would appear above the top, out of sight: if you were at the top,
             // stay at the very top so it shows.
@@ -190,21 +245,25 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 if (layout.view == LibraryView.GRID) { if (gridState.firstVisibleItemIndex <= top) gridState.scrollToItem(0) }
                 else if (listState.firstVisibleItemIndex <= top) listState.scrollToItem(0)
             }
-            if (shown.isEmpty() && !inline) {
+            if (entries.isEmpty() && !inline) {
                 EmptyBox(
-                    if (all.isEmpty()) "Nothing in the library yet. Use Add to find something." else "No matches.",
+                    when {
+                        all.isEmpty() -> "Nothing in the library yet. Use Add to find something."
+                        inCollections && groups.members.isEmpty() -> "No collections yet. Radarr lists a collection once a movie from it is in your library (Radarr v4.3 or newer)."
+                        else -> "No matches."
+                    },
                     if (all.isEmpty()) androidx.compose.material.icons.Icons.Filled.VideoLibrary else androidx.compose.material.icons.Icons.Filled.SearchOff,
                 )
             } else if (layout.view == LibraryView.GRID) {
                 LazyVerticalGrid(
-                    state = gridState,
+                    state = if (openCol != null) colGrid else if (inCollections) colsGrid else gridState,
                     columns = GridCells.Adaptive(layout.size.gridMin),
                     modifier = Modifier.fillMaxWidth(),
                     contentPadding = PaddingValues(8.dp),
                 ) {
                     if (inline) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header(8.dp) }
-                        if (shown.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { NoMatches() }
+                        if (entries.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { NoMatches() }
                     }
                     if (resume.isNotEmpty()) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "resume") {
@@ -212,31 +271,38 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         }
                     }
                     // contentType: a tile leaving the screen is reused for the next one instead of built from scratch.
-                    gridItems(shown, key = { it.id ?: it.title.hashCode() }, contentType = { "tile" }) { item ->
+                    gridItems(entries, key = { it.id ?: it.title.hashCode() }, contentType = { "tile" }) { item ->
                         val jf = jfFor(item)
                         MediaTile(
-                            item, layout.size, onClick = { if (selecting) toggle(item) else open = item }, jf = jf,
+                            item, layout.size, onClick = { tap(item) }, jf = jf,
                             onPlay = if (selecting) null else jf?.let { { play(item) } },
                             onLongClick = { if (selecting) toggle(item) else startSelect(item) },
-                            selected = if (selecting) item.id in picked else null,
+                            selected = if (selecting && item.groupId == null) item.id in picked else null,
+                            count = countOf(item),
                         )
+                    }
+                    if (colMissing.isNotEmpty()) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle("Not in your library (${colMissing.size})", 4.dp) }
+                        gridItems(colMissing, key = { "missing" + it.raw.int("tmdbId") }, contentType = { "tile" }) { m ->
+                            Box(Modifier.alpha(0.6f)) { MediaTile(m, layout.size, onClick = { managing = colInfo[openCol] }) }
+                        }
                     }
                 }
             } else {
-                LazyColumn(Modifier.fillMaxWidth(), state = listState) {
+                LazyColumn(Modifier.fillMaxWidth(), state = if (openCol != null) colList else if (inCollections) colsList else listState) {
                     if (inline) {
                         item { header(16.dp) }
-                        if (shown.isEmpty()) item { NoMatches() }
+                        if (entries.isEmpty()) item { NoMatches() }
                     }
                     if (resume.isNotEmpty()) {
                         item(contentType = "resume") { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }) }
                     }
-                    items(shown, key = { it.id ?: it.title.hashCode() }, contentType = { "row" }) { item ->
+                    items(entries, key = { it.id ?: it.title.hashCode() }, contentType = { "row" }) { item ->
                         val jf = jfFor(item)
                         MediaRow(
-                            item, onClick = { if (selecting) toggle(item) else open = item }, size = layout.size, jf = jf,
+                            item, onClick = { tap(item) }, size = layout.size, jf = jf,
                             onLongClick = { if (selecting) toggle(item) else startSelect(item) },
-                            selected = if (selecting) item.id in picked else null,
+                            selected = if (selecting && item.groupId == null) item.id in picked else null,
                         ) {
                             if (jf != null && !selecting) {
                                 IconButton(onClick = { play(item) }) {
@@ -246,9 +312,23 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         }
                         HorizontalDivider()
                     }
+                    if (colMissing.isNotEmpty()) {
+                        item { SectionTitle("Not in your library (${colMissing.size})", 16.dp) }
+                        items(colMissing, key = { "missing" + it.raw.int("tmdbId") }, contentType = { "row" }) { m ->
+                            Box(Modifier.alpha(0.6f)) { MediaRow(m, onClick = { managing = colInfo[openCol] }, size = layout.size) }
+                            HorizontalDivider()
+                        }
+                    }
                 }
             }
         }
+    }
+    managing?.let { c ->
+        if (radarr != null) CollectionDialog(
+            radarr, c,
+            onDismiss = { managing = null },
+            onChanged = { msg -> managing = null; notice = msg; loader.reload() },
+        )
     }
 
     open?.let { item ->
@@ -307,3 +387,9 @@ private fun ContinueWatching(
         }
     }
 }
+
+@Composable
+private fun SectionTitle(text: String, edge: androidx.compose.ui.unit.Dp) = Text(
+    text, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, maxLines = 1,
+    modifier = Modifier.padding(start = edge, end = edge, top = 16.dp, bottom = 6.dp),
+)

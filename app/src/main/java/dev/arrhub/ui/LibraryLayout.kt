@@ -119,6 +119,8 @@ private val PosterShape = RoundedCornerShape(12.dp)
 fun MediaTile(
     item: MediaItem, size: ItemSize, onClick: () -> Unit, jf: dev.arrhub.jellyfin.JfItem? = null, onPlay: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null, selected: Boolean? = null,
+    /** A collection: how many of its movies are in the library, shown in the corner instead of the status dot. */
+    count: Int? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -171,7 +173,9 @@ fun MediaTile(
                         contentAlignment = Alignment.Center,
                     ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
                 }
-            } else {
+            } else if (count != null) {
+                CountBadge(count, Modifier.align(Alignment.TopEnd).padding(6.dp))
+            } else if (item.inLibrary) {
                 Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).background(dot, CircleShape))
             }
         }
@@ -207,4 +211,14 @@ fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
     ) {
         if (selected) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
     }
+}
+
+/** Number of movies of a collection in the library, in the poster's corner (like Jellyfin's). */
+@Composable
+fun CountBadge(count: Int, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        modifier.background(cs.primary, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center,
+    ) { Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary, maxLines = 1) }
 }

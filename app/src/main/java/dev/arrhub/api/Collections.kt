@@ -18,15 +18,18 @@ data class MovieCollection(
     val have get() = movies.count { it.inLibrary }
 }
 
-data class CollectionMovie(val tmdbId: Int, val title: String, val year: Int?, val posterUrl: String?, val overview: String?, val inLibrary: Boolean)
+data class CollectionMovie(
+    val tmdbId: Int, val title: String, val year: Int?, val posterUrl: String?, val overview: String?, val inLibrary: Boolean,
+    val raw: JsonObject? = null,
+)
 
 /** Collections, marked against what's already in the library. */
-suspend fun RadarrClient.collections(): List<MovieCollection> {
-    val owned = libraryTmdbIds()
-    return ArrHttp.get(config, "collection").objects()
+suspend fun RadarrClient.collections(): List<MovieCollection> = collectionList(libraryTmdbIds())
+
+internal suspend fun RadarrClient.collectionList(owned: Set<Int>): List<MovieCollection> =
+    ArrHttp.get(config, "collection").objects()
         .mapNotNull { it.toCollection(owned) }
         .sortedBy { it.title.lowercase().removePrefix("the ") }
-}
 
 private suspend fun RadarrClient.libraryTmdbIds(): Set<Int> =
     ArrHttp.get(config, "movie").objects().mapNotNull { it.int("tmdbId") }.toSet()
@@ -42,7 +45,7 @@ private fun JsonObject.toCollection(owned: Set<Int>): MovieCollection? {
         monitored = bool("monitored") == true,
         movies = this["movies"]?.objects().orEmpty().mapNotNull { m ->
             val t = m.int("tmdbId") ?: return@mapNotNull null
-            CollectionMovie(t, m.str("title") ?: "Untitled", m.int("year")?.takeIf { it > 0 }, m.posterUrl(), m.str("overview"), t in owned)
+            CollectionMovie(t, m.str("title") ?: "Untitled", m.int("year")?.takeIf { it > 0 }, m.posterUrl(), m.str("overview"), t in owned, m)
         }.sortedBy { it.year ?: 9999 },
         raw = this,
     )

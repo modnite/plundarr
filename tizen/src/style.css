@@ -78,9 +78,13 @@ h1, h2, h3, p { margin: 0; font-weight: 500; }
 .cardtitle { margin-top: 28px; font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255,255,255,.9); }
 .dot { position: absolute; right: 12px; top: 12px; width: 20px; height: 20px; border-radius: 10px; }
 .dot.red { background: #E53935; } .dot.grey { background: #9E9E9E; }
+/* How many movies a collection holds */
+.count { position: absolute; right: 12px; top: 12px; min-width: 40px; height: 40px; padding: 0 12px; box-sizing: border-box;
+  border-radius: 20px; background: #fff; color: #0B0B10; font-size: 24px; font-weight: 600; line-height: 40px; text-align: center; }
 .pbar { position: absolute; left: 12px; right: 12px; bottom: 12px; height: 8px; border-radius: 4px; background: rgba(0,0,0,.55); overflow: hidden; }
 .pbar i { display: block; height: 100%; background: #fff; }
-.inlib { position: absolute; left: 10px; top: 10px; background: rgba(0,0,0,.7); padding: 4px 12px; border-radius: 10px; font-size: 20px; }
+.inlib { position: absolute; left: 50%; bottom: 12px; transform: translateX(-50%); white-space: nowrap; background: #fff; color: #0B0B10;
+  font-weight: 600; padding: 4px 14px; border-radius: 20px; font-size: 22px; }
 
 /* ---------- Library (same layout as the Android TV app) ---------- */
 .libhero { position: absolute; left: 96px; top: 0; right: 96px; height: 454px; z-index: 1; padding-top: 56px; }

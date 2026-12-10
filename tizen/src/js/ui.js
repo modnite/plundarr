@@ -100,6 +100,7 @@ export function poster(item, onClick, onFocus, opts) {
   if (item.inLibrary && item.missing) {
     box.appendChild(h('span', { class: 'dot ' + (item.monitored ? 'red' : 'grey') }));
   }
+  if (item.count) box.appendChild(h('span', { class: 'count', text: String(item.count) }));
   if (item.progress) box.appendChild(h('div', { class: 'pbar' }, h('i', { style: 'width:' + Math.round(item.progress * 100) + '%' })));
   box.addEventListener('click', () => onClick(item));
   if (onFocus) box.addEventListener('focus', () => onFocus(item, box));
