@@ -70,6 +70,8 @@ class LibraryPlace {
     /** The collection opened from this library (its TMDb id), and where you are inside it. */
     var collection by mutableStateOf<Int?>(null)
     var inside = LibraryPlace.Inner()
+    /** Radarr's collections, kept so a page rebuilt on return (from a title's details) has them at once. */
+    var collections: Map<Int, MovieCollection> = emptyMap()
     class Inner { val list = LazyListState(); var focusedKey: String? = null }
 }
 
@@ -101,8 +103,8 @@ fun TvLibrary(
 ) {
     LoadContent(loader) { all ->
         if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some.", androidx.compose.material.icons.Icons.Filled.VideoLibrary); return@LoadContent }
-        val colInfo by androidx.compose.runtime.produceState(emptyMap<Int, MovieCollection>(), radarr, all) {
-            if (radarr != null) value = radarr.collectionsFor(all)
+        val colInfo by androidx.compose.runtime.produceState(place.collections, radarr, all) {
+            if (radarr != null) { value = radarr.collectionsFor(all); place.collections = value }
         }
         val col = place.collection
         androidx.activity.compose.BackHandler(enabled = active && col != null) { place.collection = null }
