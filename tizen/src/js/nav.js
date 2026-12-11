@@ -127,8 +127,10 @@ export function move(dir) {
     let main, cross, overlap;
     if (dir === 'left') { if (r.right > c.left + 4 && x >= cx) return; main = c.left - r.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'right') { if (r.left < c.right - 4 && x <= cx) return; main = r.left - c.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
-    else if (dir === 'up') { if (r.bottom > c.top + 4 && y >= cy) return; main = c.top - r.bottom; cross = Math.abs(x - cx); overlap = r.right > c.left && r.left < c.right; }
-    else { if (r.top < c.bottom - 4 && y <= cy) return; main = r.top - c.bottom; cross = Math.abs(x - cx); overlap = r.right > c.left && r.left < c.right; }
+    else if (dir === 'up') { if (r.bottom > c.top + 4 && y >= cy) return; main = c.top - r.bottom; cross = Math.min(Math.abs(x - cx), Math.abs(r.left - c.left)); overlap = r.right > c.left && r.left < c.right; }
+    else { if (r.top < c.bottom - 4 && y <= cy) return; main = r.top - c.bottom; cross = Math.min(Math.abs(x - cx), Math.abs(r.left - c.left)); overlap = r.right > c.left && r.left < c.right; }
+    // Up/Down: an item lined up on the left counts as in line too, so a wide field leads to the first
+    // button under it (Test and save), not the one nearest its middle.
     main = Math.max(0, main);
     // Things in line with the current one win; then the nearest.
     const score = (overlap ? 0 : 100000) + main + cross * (overlap ? 0.5 : 3);

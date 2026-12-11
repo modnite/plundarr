@@ -330,3 +330,10 @@ video::cue { font-size: 44px; background: rgba(0,0,0,.6); }
 .rows, .row, .scroller, .dscroll { scrollbar-width: none; }
 .rows::-webkit-scrollbar, .row::-webkit-scrollbar, .scroller::-webkit-scrollbar, .dscroll::-webkit-scrollbar { display: none; width: 0; height: 0; }
 .dbody > p.small { padding: 0 96px; margin-top: 8px; }
+
+/* Old engines draw outlines as rectangles: the same ring as a box-shadow, with a gap in the page colour. */
+.squareoutline .f:focus { outline: none; box-shadow: 0 0 0 8px #0B0B10, 0 0 0 14px #fff; }
+.squareoutline .dialog .f:focus { box-shadow: 0 0 0 8px #1c1c22, 0 0 0 14px #fff; }
+.squareoutline .qrow:focus, .squareoutline .eprow:focus, .squareoutline .srow:focus { box-shadow: 0 0 0 4px #0B0B10, 0 0 0 10px #fff; }
+.squareoutline .mitem:focus { box-shadow: 0 0 0 6px #fff; }
+.squareoutline .pseek:focus, .squareoutline .pbtn:focus { box-shadow: none; }
