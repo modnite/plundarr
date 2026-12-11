@@ -44,6 +44,14 @@ data class JellyfinConfig(
     val downloadSubtitles: Boolean = true,
     /** ISO 639-2 code of the audio track to start with; blank = the file's own default track. */
     val audioLanguage: String = "eng",
+    /** Phone only: keep playing (sound) when the screen turns off or you switch apps. */
+    val backgroundPlay: Boolean = false,
+    /** Phone only: turn the screen to full brightness while the player is open. Also toggled in the player. */
+    val fullBrightness: Boolean = true,
+    /** Phone only: swipe up and down on the left for brightness, on the right for volume. */
+    val swipeBrightnessVolume: Boolean = true,
+    /** Phone only: swipe left and right to seek. */
+    val swipeSeek: Boolean = true,
 ) {
     val isReady: Boolean get() = token.isNotBlank()
 
@@ -53,6 +61,8 @@ data class JellyfinConfig(
         skipBackSec = old.skipBackSec, skipForwardSec = old.skipForwardSec,
         autoSubtitles = old.autoSubtitles, subtitleLanguage = old.subtitleLanguage, downloadSubtitles = old.downloadSubtitles,
         audioLanguage = old.audioLanguage,
+        backgroundPlay = old.backgroundPlay, fullBrightness = old.fullBrightness,
+        swipeBrightnessVolume = old.swipeBrightnessVolume, swipeSeek = old.swipeSeek,
     )
 
     /** e.g. https://jf.example.com:8920/jellyfin (no trailing slash). */

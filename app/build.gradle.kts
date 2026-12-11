@@ -13,8 +13,8 @@ android {
         applicationId = "dev.arrhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 15
-        versionName = "1.2.7"
+        versionCode = 16
+        versionName = "1.2.8"
     }
 
     // Release key: set plundarr.storeFile/storePassword/keyAlias/keyPassword in ~/.gradle/gradle.properties
@@ -91,6 +91,7 @@ dependencies {
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
     // Chromecast for the Jellyfin player (cast button needs AppCompat + MediaRouter)
     implementation("androidx.media3:media3-cast:$media3")
+    implementation("androidx.media3:media3-session:$media3")
     implementation("androidx.mediarouter:mediarouter:1.7.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
 }

@@ -51,6 +51,8 @@ internal fun PhonePlayerControls(
     onDrag: (Float) -> Unit, onDragEnd: () -> Unit, onBack: () -> Unit, onPip: () -> Unit,
     onMenu: (Menu) -> Unit, onInteract: () -> Unit,
     pipSupported: Boolean, playFocus: FocusRequester, onFocusState: (Boolean) -> Unit,
+    /** Full brightness on/off (the quick toggle); null hides the button. */
+    fullBrightness: Boolean? = null, onToggleBrightness: () -> Unit = {},
 ) {
     val white = Color.White
     Box(
@@ -76,6 +78,11 @@ internal fun PhonePlayerControls(
                     Text(it, color = white.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            if (fullBrightness != null) BareIcon(
+                if (fullBrightness) Icons.Filled.BrightnessHigh else Icons.Filled.BrightnessMedium,
+                if (fullBrightness) "Full brightness on" else "Full brightness off",
+                tint = if (fullBrightness) JellyfinAccent else Color.White, onClick = onToggleBrightness,
+            )
             if (c.castAvailable) CastButton(Modifier.size(40.dp), connected = c.casting) { onMenu(Menu.CAST) }
             if (pipSupported) BareIcon(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onPip)
             val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }
@@ -187,9 +194,9 @@ private fun Pill(icon: ImageVector, label: String, modifier: Modifier = Modifier
 
 /** Icon-only button with no background, for the top bar. */
 @Composable
-private fun BareIcon(icon: ImageVector, label: String, onClick: () -> Unit) {
+private fun BareIcon(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
     Box(
         Modifier.size(40.dp).focusRing().clip(CircleShape).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(22.dp), tint = Color.White) }
+    ) { Icon(icon, label, Modifier.size(22.dp), tint = tint) }
 }
