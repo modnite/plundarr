@@ -91,7 +91,7 @@ fun SettingsScreen(
                             when {
                                 s.isLibrary -> c?.baseUrl ?: "Not set up"
                                 c == null -> "Optional. Manage your indexers"
-                                else -> "Indexers: add, remove, test and sync"
+                                else -> "Indexers: add, edit, remove, test and sync"
                             }
                         )
                     },

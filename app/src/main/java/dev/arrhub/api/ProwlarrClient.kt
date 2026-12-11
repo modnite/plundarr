@@ -72,6 +72,31 @@ data class IndexerTemplate(
     val raw: JsonObject,
 )
 
+/** An existing indexer opened for editing, with Prowlarr's tags, sync profiles and download clients to choose from. */
+data class IndexerEdit(
+    val id: Int,
+    val name: String,
+    /** The site definition it was made from, e.g. "LimeTorrents" or "Newznab". */
+    val definition: String?,
+    val description: String?,
+    val enabled: Boolean,
+    val redirect: Boolean,
+    val supportsRedirect: Boolean,
+    val priority: Int,
+    val appProfileId: Int?,
+    /** 0 = Prowlarr's default client. */
+    val downloadClientId: Int,
+    val tagIds: List<Int>,
+    val fields: List<TemplateField>,
+    val allTags: List<Pair<Int, String>>,
+    val profiles: List<Pair<Int, String>>,
+    val downloadClients: List<Pair<Int, String>>,
+    val raw: JsonObject,
+)
+
+/** Prowlarr sends saved passwords and keys back as this; sending it back unchanged keeps the saved one. */
+const val PROWLARR_HIDDEN = "********"
+
 /** Prowlarr answers a failed save or test with a list of {propertyName, errorMessage}. */
 internal fun validationMessage(e: ArrApiException): String? = runCatching {
     val el = ArrJson.parseToJsonElement(e.body)
@@ -127,6 +152,58 @@ class ProwlarrClient(val config: ServerConfig) {
     /** Turns an indexer on or off. Prowlarr wants the whole indexer back, so send what it gave us. */
     suspend fun setEnabled(indexer: ProwlarrIndexer, on: Boolean) {
         ArrHttp.put(config, "indexer/${indexer.id}", indexer.raw.with("enable" to JsonPrimitive(on)))
+    }
+
+    /** Everything the edit page needs for one indexer: its fields (as on the add page) plus the lists to pick from. */
+    suspend fun editInfo(id: Int): IndexerEdit {
+        val o = ArrHttp.get(config, "indexer/$id").objOrNull() ?: throw IllegalStateException("Prowlarr didn't return the indexer")
+        val tags = runCatching { ArrHttp.get(config, "tag").objects().mapNotNull { t -> t.int("id")?.let { it to (t.str("label") ?: "Tag $it") } } }.getOrDefault(emptyList())
+        val profiles = runCatching { ArrHttp.get(config, "appprofile").objects().mapNotNull { p -> p.int("id")?.let { it to (p.str("name") ?: "Profile $it") } } }.getOrDefault(emptyList())
+        val clients = runCatching { ArrHttp.get(config, "downloadclient").objects().mapNotNull { c -> c.int("id")?.let { it to (c.str("name") ?: "Client $it") } } }.getOrDefault(emptyList())
+        return IndexerEdit(
+            id = id,
+            name = o.str("name") ?: "Indexer $id",
+            definition = o.str("definitionName") ?: o.str("implementationName"),
+            description = o.str("description"),
+            enabled = o.bool("enable") ?: true,
+            redirect = o.bool("redirect") ?: false,
+            supportsRedirect = o.bool("supportsRedirect") ?: false,
+            priority = o.int("priority") ?: 25,
+            appProfileId = o.int("appProfileId"),
+            downloadClientId = o.int("downloadClientId") ?: 0,
+            tagIds = (o["tags"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.content?.toIntOrNull() }.orEmpty(),
+            fields = o["fields"]?.objects().orEmpty().mapNotNull { templateField(it, o) },
+            allTags = tags, profiles = profiles, downloadClients = clients,
+            raw = o,
+        )
+    }
+
+    /**
+     * Saves an edited indexer. Prowlarr tests it first when it's on and something changed, and refuses the
+     * save if that fails; [force] skips the test, as "Save anyway" does on Prowlarr's own page.
+     */
+    suspend fun updateIndexer(
+        edit: IndexerEdit, name: String, enabled: Boolean, redirect: Boolean, priority: Int, appProfileId: Int?,
+        downloadClientId: Int, tagIds: List<Int>, values: Map<String, kotlinx.serialization.json.JsonElement>, force: Boolean,
+    ) {
+        val fields = edit.raw["fields"]?.objects().orEmpty().map { f ->
+            val key = f.str("name")
+            if (key != null && key in values) f.with("value" to values.getValue(key)) else f
+        }
+        val body = edit.raw.with(
+            "name" to JsonPrimitive(name.ifBlank { edit.name }),
+            "enable" to JsonPrimitive(enabled),
+            "redirect" to JsonPrimitive(redirect),
+            "priority" to JsonPrimitive(priority.coerceIn(1, 50)),
+            "downloadClientId" to JsonPrimitive(downloadClientId),
+            "tags" to JsonArray(tagIds.map { JsonPrimitive(it) }),
+            "fields" to JsonArray(fields),
+        ).let { b -> if (appProfileId != null) b.with("appProfileId" to JsonPrimitive(appProfileId)) else b }
+        try {
+            ArrHttp.put(config, "indexer/${edit.id}", body, if (force) mapOf("forceSave" to "true") else emptyMap())
+        } catch (e: ArrApiException) {
+            throw ArrApiException(e.code, validationMessage(e) ?: e.message.orEmpty(), e.body)
+        }
     }
 
     /** Tests every enabled indexer. Prowlarr answers 400 with the same list when any fail. */
