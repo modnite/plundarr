@@ -61,8 +61,48 @@ import kotlinx.coroutines.launch
 val LocalIsTv = staticCompositionLocalOf { false }
 
 /** How many items are drawing TvFocusIndication's ring right now (0 or 1 in practice). */
-class TvRingCount { val count = androidx.compose.runtime.mutableIntStateOf(0) }
+class TvRingCount {
+    val count = androidx.compose.runtime.mutableIntStateOf(0)
+    /** Parts that say what shape the control around them has (see [tvRingShape]). Read only while drawing. */
+    internal val shapes = mutableSetOf<RingShape>()
+}
 val LocalTvRingCount = staticCompositionLocalOf { TvRingCount() }
+
+/** A control's shape for the TV ring: [corner] in dp, or null for a pill with fully round ends. */
+internal class RingShape(val corner: androidx.compose.ui.unit.Dp?) {
+    var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+}
+
+/**
+ * Tells the TV focus ring the real shape of the control this sits in, so the ring follows it instead of
+ * guessing from the size. On a button's label it marks the whole button as a pill (every Material
+ * button here is one); on a text field it gives the field's corner radius. Does nothing on phones.
+ */
+fun Modifier.tvRingShape(corner: androidx.compose.ui.unit.Dp?): Modifier = composed {
+    if (!LocalIsTv.current) return@composed this
+    val rings = LocalTvRingCount.current
+    val shape = remember(corner) { RingShape(corner) }
+    androidx.compose.runtime.DisposableEffect(shape) {
+        rings.shapes += shape
+        onDispose { rings.shapes -= shape }
+    }
+    this.onGloballyPositioned { shape.coords = it }
+}
+
+/**
+ * For controls that draw their own focus ring: while one has focus, the page's [tvFocusRing] adds none.
+ */
+fun Modifier.tvOwnRing(): Modifier = composed {
+    if (!LocalIsTv.current) return@composed this
+    val rings = LocalTvRingCount.current
+    var focused by remember { mutableStateOf(false) }
+    androidx.compose.runtime.DisposableEffect(focused) {
+        val counted = focused
+        if (counted) rings.count.intValue++
+        onDispose { if (counted) rings.count.intValue-- }
+    }
+    this.onFocusChanged { focused = it.hasFocus }
+}
 
 /**
  * Material buttons, chips and icon buttons show focus only as a faint ripple tint, which is hard to see
@@ -92,8 +132,19 @@ fun Modifier.tvFocusRing(): Modifier = composed {
             // Drawn just outside the item, so it clears rounded corners of any shape.
             val left = b.left - gap - w / 2; val top = b.top - gap - w / 2
             val width = b.width + 2 * gap + w; val height = b.height + 2 * gap + w
-            val round = kotlin.math.abs(b.width - b.height) < 2f || (b.height <= 56.dp.toPx() && b.width <= 420.dp.toPx())
-            val r = if (round) height / 2 else 14.dp.toPx()
+            // The control's own shape when it told us (button labels, text fields): the biggest marked part
+            // inside the focused item wins. Otherwise a guess from the size.
+            val tol = 1.dp.toPx()
+            val marked = others.shapes.mapNotNull { m ->
+                val c = m.coords?.takeIf { it.isAttached } ?: return@mapNotNull null
+                val mb = s.localBoundingBoxOf(c, clipBounds = false)
+                if (mb.left >= b.left - tol && mb.top >= b.top - tol && mb.right <= b.right + tol && mb.bottom <= b.bottom + tol) m to mb.width * mb.height else null
+            }.maxByOrNull { it.second }?.first
+            val r = when {
+                marked != null -> marked.corner?.let { it.toPx() + gap + w / 2 } ?: (height / 2)
+                kotlin.math.abs(b.width - b.height) < 2f || (b.height <= 56.dp.toPx() && b.width <= 420.dp.toPx()) -> height / 2
+                else -> 14.dp.toPx() + gap + w / 2
+            }
             drawRoundRect(
                 ring, topLeft = androidx.compose.ui.geometry.Offset(left, top),
                 size = androidx.compose.ui.geometry.Size(width, height),
@@ -284,6 +335,8 @@ fun Modifier.tvTextInput(source: MutableInteractionSource? = null): Modifier = c
         .focusRequester(outer)
         // With [source] shared with the field, the field draws its own focused outline (exact shape and
         // size, label and helper text excluded), so no extra ring. Without it, the generic TV ring.
+        // The field's own outline is the ring then: keep the page ring off it.
+        .then(if (source != null) Modifier.tvOwnRing() else Modifier)
         .clickable(source ?: remember { MutableInteractionSource() }, indication = if (source != null) null else LocalIndication.current) { editing = true }
         // Applies to the text field's own focus target below: only focusable while editing.
         .focusProperties { canFocus = editing }
