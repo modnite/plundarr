@@ -455,6 +455,29 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
                 }
             }
         }
+        // Phone-only player options (the TV player has no touch screen, brightness or background).
+        if (!dev.arrhub.tv.LocalIsTv.current) {
+            ToggleRow(
+                "Full brightness while watching",
+                "Turns the screen up to full brightness in the player. Also switchable with the sun button in the player.",
+                config.fullBrightness,
+            ) { onChange(config.copy(fullBrightness = it)) }
+            ToggleRow(
+                "Swipe for brightness and volume",
+                "In the player, swipe up or down on the left side for brightness, on the right side for volume.",
+                config.swipeBrightnessVolume,
+            ) { onChange(config.copy(swipeBrightnessVolume = it)) }
+            ToggleRow(
+                "Swipe to seek",
+                "In the player, swipe left or right to move back or forward through the video.",
+                config.swipeSeek,
+            ) { onChange(config.copy(swipeSeek = it)) }
+            ToggleRow(
+                "Background play",
+                "Keeps the sound playing when the screen turns off or you switch apps, with controls in the notification.",
+                config.backgroundPlay,
+            ) { onChange(config.copy(backgroundPlay = it)) }
+        }
     }
 }
 

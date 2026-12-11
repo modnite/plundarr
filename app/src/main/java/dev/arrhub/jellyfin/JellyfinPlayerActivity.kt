@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.media3.session.MediaSession
 import dev.arrhub.AppGraph
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
@@ -63,6 +64,12 @@ class JellyfinPlayerActivity : AppCompatActivity() {
 
     private lateinit var controller: PlayerController
     private var inPip by mutableStateOf(false)
+    /** This device's player options (phone extras: background play, full brightness, swipe gestures). */
+    private var prefs by mutableStateOf<JellyfinConfig?>(null)
+    /** Brightness set by swiping in this session (0..1); null = full brightness or the system level. */
+    private var swipedBrightness by mutableStateOf<Float?>(null)
+    private var session: MediaSession? = null
+    private val backgroundPlay: Boolean get() = !isTv && prefs?.backgroundPlay == true
     /** Android TV / Google TV: driven by a remote, and picture-in-picture is off (most TVs don't support it). */
     private val isTv by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
     private val pipSupported by lazy { !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
@@ -105,7 +112,16 @@ class JellyfinPlayerActivity : AppCompatActivity() {
             MaterialTheme(colorScheme = darkColorScheme(primary = JellyfinAccent)) {
                 // TV: same clear focus ring as the rest of the app (menus, chips, radio rows).
                 dev.arrhub.tv.TvProviders {
-                    PlayerScreen(controller, inPip = inPip, onBack = { finish() }, onPip = { enterPip() }, isTv = isTv, pipSupported = pipSupported)
+                    val p = prefs
+                    PlayerScreen(
+                        controller, inPip = inPip, onBack = { finish() }, onPip = { enterPip() }, isTv = isTv, pipSupported = pipSupported,
+                        phone = if (isTv || p == null) null else PhoneExtras(
+                            fullBrightness = p.fullBrightness && swipedBrightness == null,
+                            onToggleBrightness = ::toggleFullBrightness,
+                            swipeBrightnessVolume = p.swipeBrightnessVolume, swipeSeek = p.swipeSeek,
+                            brightness = { currentBrightness() }, onBrightness = { swipedBrightness = it },
+                        ),
+                    )
                 }
             }
         }
@@ -123,11 +139,81 @@ class JellyfinPlayerActivity : AppCompatActivity() {
             }
         }
 
+        // Phone extras follow Settings > Jellyfin live (and the player's own brightness button).
+        if (!isTv) lifecycleScope.launch { AppGraph.jellyfinStore.config.collect { prefs = it } }
+        // Window brightness: a swiped level wins, then full brightness, else the system's own. Never in the small window.
+        lifecycleScope.launch {
+            snapshotFlow { Triple(prefs?.fullBrightness == true && !isTv, swipedBrightness, inPip) }.collect { (full, swiped, pip) ->
+                window.attributes = window.attributes.apply {
+                    screenBrightness = when {
+                        pip -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        swiped != null -> swiped.coerceIn(0.01f, 1f)
+                        full -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_FULL
+                        else -> WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                    }
+                }
+            }
+        }
+        // Background play: a media session (notification, lock screen and headset controls) for as long as it is on.
+        if (!isTv) lifecycleScope.launch {
+            snapshotFlow { controller.exo to backgroundPlay }.collect { (exo, on) -> updateSession(exo, on) }
+        }
+
         openFrom(intent)
+    }
+
+    private fun currentBrightness(): Float {
+        swipedBrightness?.let { return it }
+        if (prefs?.fullBrightness == true) return 1f
+        // The system level, roughly (0..255 on most phones).
+        val sys = runCatching { android.provider.Settings.System.getInt(contentResolver, android.provider.Settings.System.SCREEN_BRIGHTNESS) }.getOrNull()
+        return ((sys ?: 128) / 255f).coerceIn(0.01f, 1f)
+    }
+
+    private fun toggleFullBrightness() {
+        val p = prefs ?: return
+        val turnOn = !(p.fullBrightness && swipedBrightness == null)
+        swipedBrightness = null
+        prefs = p.copy(fullBrightness = turnOn)
+        controller.toast = if (turnOn) "Full brightness on" else "Full brightness off"
+        lifecycleScope.launch {
+            AppGraph.jellyfinStore.current()?.let { AppGraph.jellyfinStore.save(it.copy(fullBrightness = turnOn)) }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    private fun updateSession(exo: androidx.media3.exoplayer.ExoPlayer?, on: Boolean) {
+        if (on && exo != null) {
+            if (session?.player === exo) return
+            releaseSession()
+            // Keeps the CPU and Wi-Fi awake while the sound plays with the screen off.
+            exo.setWakeMode(androidx.media3.common.C.WAKE_MODE_NETWORK)
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, JellyfinPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+            session = MediaSession.Builder(this, exo).setId("plundarr-player").setSessionActivity(open).build().also {
+                BackgroundPlayback.session = it
+            }
+            runCatching { startService(Intent(this, BackgroundPlayService::class.java)) }
+        } else {
+            exo?.setWakeMode(androidx.media3.common.C.WAKE_MODE_NONE)
+            releaseSession()
+        }
+    }
+
+    private fun releaseSession() {
+        val s = session ?: return
+        session = null
+        if (BackgroundPlayback.session === s) BackgroundPlayback.session = null
+        runCatching { stopService(Intent(this, BackgroundPlayService::class.java)) }
+        s.release()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        // The media notification only brings the player back to the front.
+        if (!intent.hasExtra(EXTRA_ITEM)) return
         setIntent(intent)
         controller.stopReport()
         openFrom(intent)
@@ -210,17 +296,37 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         if (!isInPictureInPictureMode && !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) finish()
     }
 
+    override fun onStart() {
+        super.onStart()
+        setVideoInBackground(false)
+    }
+
     override fun onStop() {
         super.onStop()
-        // Keep playing on the TV when casting; otherwise pause when the player isn't visible.
-        if (!controller.casting && !isInPictureInPictureMode) {
+        // Keep playing on the TV when casting, and on the phone with background play on; otherwise pause
+        // when the player isn't visible.
+        if (controller.casting || isInPictureInPictureMode) return
+        if (backgroundPlay && session != null) {
+            setVideoInBackground(true)
+        } else {
             controller.pause()
             controller.reportPausedNow()
         }
     }
 
+    /** With nothing on screen, stop decoding the picture (saves battery); it comes back on return. */
+    private var videoOff = false
+    private fun setVideoInBackground(off: Boolean) {
+        val exo = controller.exo ?: return
+        if (off == videoOff) return
+        videoOff = off
+        exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, off).build()
+    }
+
     override fun onDestroy() {
         runCatching { unregisterReceiver(pipReceiver) }
+        releaseSession()
         controller.release()
         super.onDestroy()
     }

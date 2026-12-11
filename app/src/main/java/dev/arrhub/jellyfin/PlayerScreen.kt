@@ -64,6 +64,8 @@ internal enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER, CAST }
 fun PlayerScreen(
     c: PlayerController, inPip: Boolean, onBack: () -> Unit, onPip: () -> Unit,
     isTv: Boolean = false, pipSupported: Boolean = true,
+    /** Phone extras (brightness, swipe gestures); null on TV. */
+    phone: PhoneExtras? = null,
 ) {
     var controlsVisible by remember { mutableStateOf(true) }
     // Remote / D-pad support (Google TV, keyboards).
@@ -83,6 +85,10 @@ fun PlayerScreen(
     LaunchedEffect(skipBubbleKey) { if (skipBubble != null) { delay(900); skipBubble = null } }
     // Press-and-hold 2x: the speed to go back to on release.
     var speedBeforeHold by remember { mutableStateOf<Float?>(null) }
+    // Swipe feedback (brightness, volume, seek); lingers a moment after the finger lifts.
+    var swipe by remember { mutableStateOf<SwipeFeedback?>(null) }
+    var swipeDown by remember { mutableStateOf(false) }
+    LaunchedEffect(swipeDown) { if (!swipeDown) { delay(600); swipe = null } }
 
     // Progress clock.
     LaunchedEffect(c) {
@@ -182,7 +188,13 @@ fun PlayerScreen(
                     speedBeforeHold?.let { c.setSpeed(it); speedBeforeHold = null }
                 } },
             )
-        },
+        }
+            .playerSwipes(
+                enabled = !isTv && !inPip && menu == Menu.NONE && c.error == null,
+                c = c, extras = phone, position = { position }, duration = { duration },
+                onFeedback = { f -> if (f != null) { swipe = f; swipeDown = true } else swipeDown = false },
+                onInteract = { interaction++ },
+            ),
     ) {
         key(c.playerVersion) {
             AndroidView(
@@ -254,6 +266,7 @@ fun PlayerScreen(
                     onBack = onBack, onPip = onPip, onMenu = { menu = it; interaction++ },
                     onInteract = { interaction++ },
                     pipSupported = pipSupported, playFocus = playFocus,
+                    fullBrightness = phone?.fullBrightness, onToggleBrightness = { phone?.onToggleBrightness?.invoke(); interaction++ },
                     onFocusState = { controlsFocused = it },
                 )
             }
@@ -275,6 +288,7 @@ fun PlayerScreen(
                         .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
+            swipe?.let { SwipeFeedbackBubble(it, Modifier.align(BiasAlignment(0f, -0.4f))) }
             if (speedBeforeHold != null) {
                 Row(
                     Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)
