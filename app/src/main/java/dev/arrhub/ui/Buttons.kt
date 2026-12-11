@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import dev.arrhub.tv.tvRingShape
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
@@ -25,7 +26,8 @@ fun ButtonLabel(
     style: TextStyle = LocalTextStyle.current,
     textAlign: TextAlign? = null,
 ) = Text(
-    text, modifier = modifier, color = color, style = style, textAlign = textAlign,
+    // On TV, marks the button around it as a pill so the focus ring follows its round ends.
+    text, modifier = modifier.tvRingShape(null), color = color, style = style, textAlign = textAlign,
     maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
 )
 

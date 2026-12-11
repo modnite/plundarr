@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import dev.arrhub.tv.tvOwnRing
 import dev.arrhub.tv.tvTextInput
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.selection.toggleable
@@ -245,6 +246,8 @@ fun AppSwitch(
     androidx.compose.foundation.layout.Box(
         modifier
             .padding(end = 6.dp)
+            // Draws its own pill ring, so the page ring stays off it.
+            .tvOwnRing()
             .border(3.dp, ring, pill)
             .clip(pill)
             .toggleable(

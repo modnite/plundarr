@@ -198,7 +198,10 @@ private fun ServiceCard(
         Row(
             Modifier
                 .fillMaxWidth()
-                .clickable(enabled = form.enabled, onClick = onToggleExpanded)
+                .clickable {
+                    // Always reachable with a remote: on an off card (Prowlarr starts off) it turns the card on.
+                    if (form.enabled) onToggleExpanded() else onEdit { it.copy(enabled = true, expanded = true) }
+                }
                 .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
