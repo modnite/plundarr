@@ -8,6 +8,7 @@ import { focus, preferred } from './nav.js';
 import { h, clear, button, dialog, confirmDialog, field, toggle, toast, spinner, icon } from './ui.js';
 import { page } from './details.js';
 import { LANGUAGES, language } from './languages.js';
+import { prowlarrPage } from './prowlarr.js';
 
 export function welcome(onDone) {
   const el = h('div', { class: 'welcome scope' },
@@ -219,6 +220,7 @@ export function settingsPage(onChanged) {
   const servers = store.servers.map((s) => SERVICES[s.service].name + ' · ' + s.host + ':' + s.port).join('   ');
   row('phone', 'Copy from phone', 'Scan a code with Plundarr on your phone to copy its servers and Jellyfin', () => copyFromPhone(onChanged));
   row('edit', 'Servers', servers || 'None yet', () => editServers(onChanged));
+  if (store.server('PROWLARR')) row('list', 'Prowlarr', 'Indexers: edit, remove, test and sync', () => prowlarrPage());
   const j = store.jellyfin;
   row('play', 'Jellyfin', j && j.token ? 'Signed in' + (j.userName ? ' as ' + j.userName : '') + ' · ' + j.host : j ? 'Not signed in · ' + j.host : 'Not set up', () => jellyfinSetup(onChanged));
   if (j && j.token) {
