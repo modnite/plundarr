@@ -18,3 +18,10 @@ if (!Element.prototype.closest) {
     return null;
   };
 }
+
+// Before Chromium 94 an outline is always a rectangle, even around a pill or rounded box. Those TVs
+// (Tizen 6.5 and older) get the focus ring as a box-shadow instead, which follows the rounded corners.
+(function () {
+  const m = /Chrome\/(\d+)/.exec(navigator.userAgent);
+  if (m && Number(m[1]) < 94) document.documentElement.className += ' squareoutline';
+})();
