@@ -32,10 +32,13 @@ class SubtitleTrack private constructor(private val cues: List<CuesWithTiming>) 
     }
 
     companion object {
+        /** Jellyfin converts the track on the fly, and the first time it may read the whole film to pull it out. */
+        private val client by lazy { ArrHttp.client.newBuilder().readTimeout(120, java.util.concurrent.TimeUnit.SECONDS).build() }
+
         /** Downloads a WebVTT file from Jellyfin (with the auth header) and parses it. */
         suspend fun load(url: String, authorization: String): SubtitleTrack = withContext(Dispatchers.IO) {
             val request = Request.Builder().url(url).header("Authorization", authorization).build()
-            val bytes = ArrHttp.client.newCall(request).execute().use { resp ->
+            val bytes = client.newCall(request).execute().use { resp ->
                 if (!resp.isSuccessful) throw JellyfinException("Couldn't load subtitles (HTTP ${resp.code}).", resp.code)
                 resp.body?.bytes() ?: ByteArray(0)
             }

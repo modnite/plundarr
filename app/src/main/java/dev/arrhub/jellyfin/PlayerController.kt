@@ -169,6 +169,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 skipForwardMs = config.skipForwardSec.coerceIn(5, 30) * 1000L
                 autoSubs = config.autoSubtitles
                 autoDownload = config.downloadSubtitles
+                // A new film (also one opened from a notification while this player was open) starts with the
+                // usual subtitle choice; "Off" picked for the previous one only carries on to its next episodes.
+                subsOff = false
                 subLanguage = SubtitleLanguages.byCode(config.subtitleLanguage)
                 audioLang = config.audioLanguage.takeIf { it.isNotBlank() }?.let { SubtitleLanguages.byCode(it) }
                 if (exo == null) exo = createExo(c)
@@ -253,6 +256,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         // Subtitles load alongside the video instead of before it: Jellyfin may need several seconds
         // to pull a subtitle out of a large MKV, and the video shouldn't wait for that.
         subtitleJob?.cancel()
+        subtitleFailures = 0
         subtitleJob = scope.launch { loadSubtitleTrack() }
         refreshAudioOptions()
         loadStartedAt = System.currentTimeMillis()
@@ -303,11 +307,25 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val p = c.playbackInfo(uid, itemId, profile, forceTranscode, audio, subtitle, withToken = casting)
         val onlySubtitles = p.transcodeReasons.isNotEmpty() && p.transcodeReasons.all { it.startsWith("Subtitle", ignoreCase = true) }
         if (subtitle == null && !forceTranscode && !casting && onlySubtitles) {
-            Log.i(TAG, "default subtitle would force a transcode; retrying with subtitles off")
-            val direct = c.playbackInfo(uid, itemId, profile, false, audio, -1, withToken = false)
-            if (direct.playMethod != "Transcode") {
-                toast = "Picture subtitles are off so the video starts faster. Turn them on in Subtitles."
-                return direct
+            // Jellyfin's default track is often the viewer's own earlier pick (it remembers it per film), so it
+            // is never dropped silently: a text copy in the same language is used instead when there is one
+            // (instant, no re-encode), and a picture track in a language the viewer reads stays on (burned in).
+            val def = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }
+            val twin = def?.let { textTwin(p, it) }
+            val wanted = def != null && (subLanguage.matches(def.language) || spokenLanguage(p).matches(def.language))
+            if (twin != null) {
+                Log.i(TAG, "default picture subtitle ${def?.index} would force a transcode; using text track ${twin.index}")
+                val direct = c.playbackInfo(uid, itemId, profile, false, audio, twin.index, withToken = false)
+                if (direct.playMethod != "Transcode") return direct
+            } else if (!wanted) {
+                Log.i(TAG, "default subtitle ${def?.index} (${def?.language}) would force a transcode; retrying with subtitles off")
+                val direct = c.playbackInfo(uid, itemId, profile, false, audio, -1, withToken = false)
+                if (direct.playMethod != "Transcode") {
+                    toast = "Picture subtitles are off so the video starts faster. Turn them on in Subtitles."
+                    return direct
+                }
+            } else {
+                Log.i(TAG, "keeping picture subtitle ${def?.index} (${def?.language}); Jellyfin burns it in")
             }
         }
         return p
@@ -506,6 +524,15 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         return forced.firstOrNull()?.index
     }
 
+    /** A text track with the same language (and forced-ness) as picture track [s], to show instead of burning [s] in. */
+    private fun textTwin(p: JfPlayback, s: JfMediaStream): JfMediaStream? {
+        val lang = SubtitleLanguages.all.firstOrNull { it.matches(s.language) } ?: return null
+        return p.subtitleStreams.filter { it.isText && lang.matches(it.language) && forcedLike(it) == forcedLike(s) }
+            .sortedWith(compareBy<JfMediaStream> { hearingImpairedLike(it) != hearingImpairedLike(s) }
+                .thenByDescending { it.isDefault }.thenBy { it.isExternal })
+            .firstOrNull()
+    }
+
     /** SDH by flag, or named that way ("SDH", "for Deaf", "Hearing impaired"). */
     private fun hearingImpairedLike(s: JfMediaStream): Boolean {
         if (s.isHearingImpaired) return true
@@ -541,6 +568,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         } else {
             playback = p.copy(subtitleIndex = index)
             subtitleJob?.cancel()
+            subtitleFailures = 0
             subtitleJob = scope.launch { loadSubtitleTrack() }
         }
     }
@@ -558,15 +586,48 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         // A delay set earlier for this video's track comes back, so an out-of-sync file only needs fixing once.
         subtitleDelayMs = delayKey(stream)?.let { subMemory.getLong(it, 0L) } ?: 0L
         if (!stream.isText || casting) return
-        subtitleTrack = try {
-            SubtitleTrack.load(c.subtitleUrl(p, stream.index), c.authorization)
-        } catch (e: CancellationException) { throw e } catch (e: Exception) {
-            toast = "Couldn't load those subtitles."; null
+        // Jellyfin may need a while to pull a track out of a big file the first time, and the network can drop
+        // while the phone sleeps or another app is in front: try a few times before giving up for now.
+        val url = c.subtitleUrl(p, stream.index)
+        var wait = 2_000L
+        for (attempt in 1..4) {
+            try {
+                subtitleTrack = SubtitleTrack.load(url, c.authorization)
+                subtitleFailures = 0
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "subtitle ${stream.index} load attempt $attempt failed: ${e.message}")
+                if (attempt < 4) { delay(wait); wait *= 2 }
+            }
         }
+        subtitleFailures++
+        lastSubtitleTry = System.currentTimeMillis()
+        toast = "Couldn't load those subtitles. Plundarr will keep trying."
+    }
+
+    /** Failed loads of the chosen track in a row; the loop below tries again now and then. */
+    private var subtitleFailures = 0
+    private var lastSubtitleTry = 0L
+
+    /**
+     * A text track is chosen but isn't loaded (the load failed, or was cut off by a reload): load it again.
+     * Called when the player comes back to the front, and every so often by the subtitle loop.
+     */
+    fun ensureSubtitles(force: Boolean = false) {
+        if (casting || subtitleTrack != null || subtitleJob?.isActive == true) return
+        val stream = currentStream()?.takeIf { it.isText } ?: return
+        if (!force && (subtitleFailures >= 6 || System.currentTimeMillis() - lastSubtitleTry < 30_000L)) return
+        if (force) subtitleFailures = 0
+        Log.i(TAG, "subtitle ${stream.index} is chosen but not loaded; loading it again")
+        lastSubtitleTry = System.currentTimeMillis()
+        subtitleJob = scope.launch { loadSubtitleTrack() }
     }
 
     private fun startSubtitleLoop() {
         scope.launch {
+            var ticks = 0
             while (isActive) {
                 val track = subtitleTrack
                 val player = exo
@@ -575,6 +636,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                     val now = track.cuesAt(t)
                     if (now != cues) cues = now
                 } else if (cues.isNotEmpty()) cues = emptyList()
+                // Self-repair about every 5 s: a chosen text track must have its cues loaded.
+                if (++ticks % 100 == 0 && track == null && player != null && !casting) ensureSubtitles()
                 delay(50)
             }
         }
