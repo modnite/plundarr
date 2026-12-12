@@ -43,23 +43,25 @@ Plundarr is a client. It doesn't download, store or stream anything on its own, 
 
 - **Stays signed in.** Enter each server once. Plundarr tests the connection, then keeps the details encrypted on the device until you log out.
 - **Movies and shows side by side.** A switch at the top moves between Radarr and Sonarr. If you only use one, you only see one.
-- **Library.** The app opens here, with whatever you were in the middle of watching at the top. Search, filter by unwatched, missing or on disk, and open any title for details, cast and collections. Start a search for anything missing. Long-press to select and delete several at once.
+- **Library.** The app opens here, with whatever you were in the middle of watching at the top. Search, filter by unwatched, missing or on disk, and open any title for details and cast. The Collections chip shows your movies grouped by collection, as a separate view, so the main library stays as it is. Start a search for anything missing. Long-press to select and delete several at once.
+- **Cam and telesync copies.** Radarr's own search leaves a cam copy alone when the quality profile doesn't allow upgrades. Plundarr lists these under a Cam/TS filter and swaps one, or all of them, for a proper release when one is out.
 - **Add.** Search for a movie or show, pick a quality profile and folder, and start the search right away if you like. On Android TV you can search by voice from the remote.
 - **Queue.** Live progress for everything downloading, with remove, blocklist and manual import when something gets stuck.
 - **Calendar.** Two weeks of upcoming movie releases and episode airings.
 - **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and new things ready to watch in Jellyfin. Server health alerts too: a server you can't reach, failing indexers, download client trouble, and missing or full media folders. Each kind can be turned off.
-- **Prowlarr.** Optional, under Settings. Add and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
+- **Prowlarr.** Optional, under Settings. Add, edit and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
 - **Android TV.** The same APK has a TV layout with poster rows, a side menu and voice search from the remote.
-- **Samsung TV.** A separate app with the same TV layout, for Samsung TVs running Tizen. It covers the libraries, queue, calendar and Jellyfin playback; Prowlarr and notifications are phone and Android TV only. See [Samsung TV](#samsung-tv) below.
-- **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast. On a phone, hold the video for 2x speed and double-tap either side to skip. Each phone and TV signs in to Jellyfin on its own, so signing in on one no longer signs the other out.
+- **Samsung TV.** A separate app with the same TV layout, for Samsung TVs running Tizen. It covers the libraries, collections, cam upgrades, queue, calendar, Prowlarr indexers and Jellyfin playback. Notifications, adding new Prowlarr indexers and the accent colour picker are Android only. See [Samsung TV](#samsung-tv) below.
+- **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast. Each phone and TV signs in to Jellyfin on its own, so signing in on one doesn't sign the other out.
+- **Player.** Audio and subtitles in your language are picked for you. If a film has no subtitles, Plundarr can fetch a matching one through Jellyfin's subtitle downloader (Open Subtitles, for example), and you can shift the timing for that film if it's off. On a phone, swipe up or down for brightness (left side) and volume (right side), swipe sideways to seek, hold for 2x speed and double-tap either side to skip. Brightness goes to full while you watch, and background play can keep the sound going with the screen off. Each of these can be switched off under Settings > Jellyfin.
 - **Backup.** Save your servers and app settings to a passphrase-protected file and restore them on another phone or TV.
-- **Themes.** Light, dark or pure black, with a choice of accent colours.
+- **Themes.** Light, dark or pure black, with a choice of accent colours. The accent carries into the video player, and on Android TV it tints the background too.
 
 Plundarr only talks to your own servers, plus public lookups for cast details. No analytics and no tracking.
 
 ## Install
 
-One APK covers phones, tablets and Android TV, on 32-bit and 64-bit ARM. After the first install, Plundarr checks this page for new versions and updates itself, so you only do this once.
+One APK covers phones, tablets and Android TV, on 32-bit and 64-bit ARM. After the first install, Plundarr checks this page for new versions and offers to update itself (Settings > Updates), so you only do this once.
 
 ### Phone or tablet
 
@@ -81,7 +83,7 @@ If Plundarr is already set up on your phone, you don't have to type the servers 
 
 ### Samsung TV
 
-Samsung only installs apps from outside its store with a developer certificate made for your TV, so this one needs a computer and about half an hour the first time. Download `Plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases) and follow [tizen/README.md](tizen/README.md). Copy from another device works the same way as on Android TV.
+Samsung only installs apps from outside its store with a developer certificate made for your TV, so this one needs a computer and about half an hour the first time. Download `plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases) and follow [tizen/README.md](tizen/README.md). Copy from another device works the same way as on Android TV.
 
 `is.gd/plundarr` always points at the newest release. The full address, if you'd rather type that, is `https://github.com/modnite/plundarr/releases/latest/download/plundarr.apk`.
 
