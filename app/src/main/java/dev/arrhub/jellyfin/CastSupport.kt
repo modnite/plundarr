@@ -46,7 +46,7 @@ fun CastButton(modifier: Modifier = Modifier, connected: Boolean = false, onClic
         Icon(
             if (connected) Icons.Filled.CastConnected else Icons.Filled.Cast,
             contentDescription = if (connected) "Casting" else "Cast",
-            tint = if (connected) JellyfinAccent else androidx.compose.ui.graphics.Color.White,
+            tint = if (connected) playerAccent else androidx.compose.ui.graphics.Color.White,
         )
     }
 }

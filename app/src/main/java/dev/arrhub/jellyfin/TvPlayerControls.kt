@@ -90,7 +90,7 @@ internal fun TvPlayerControls(
                 RoundButton(Icons.Filled.Subtitles, "Subtitles", upMod) { onMenu(Menu.SUBTITLES) }
                 RoundButton(Icons.Filled.Audiotrack, "Audio", upMod) { onMenu(Menu.AUDIO) }
                 RoundButton(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else "Speed ${c.speed}×", upMod) { onMenu(Menu.SPEED) }
-                RoundButton(Icons.Filled.Groups, "Watch together", upMod, tint = if (c.sync.inGroup) JellyfinAccent else null) { onMenu(Menu.TOGETHER) }
+                RoundButton(Icons.Filled.Groups, "Watch together", upMod, tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
             }
         }
     }
@@ -176,22 +176,22 @@ private fun TvSeekBar(c: PlayerController, position: Long, duration: Long, onInt
         ) {
             // Track, played part, and (while scrubbing) the target.
             Box(Modifier.fillMaxWidth().height(barH).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))) {
-                Box(Modifier.fillMaxWidth(played).fillMaxHeight().background(if (focused) Color.White else JellyfinAccent))
-                if (target != null) Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(JellyfinAccent.copy(alpha = 0.85f)))
+                Box(Modifier.fillMaxWidth(played).fillMaxHeight().background(if (focused) Color.White else playerAccent))
+                if (target != null) Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(playerAccent.copy(alpha = 0.85f)))
             }
             if (focused && widthPx > 0) {
                 val knob = 22.dp
                 val x = with(density) { (fraction * widthPx).toDp() } - knob / 2
                 Box(
                     Modifier.offset(x = x.coerceAtLeast(0.dp)).size(knob).clip(CircleShape).background(Color.White)
-                        .border(3.dp, JellyfinAccent, CircleShape),
+                        .border(3.dp, playerAccent, CircleShape),
                 )
             }
         }
         Row(Modifier.fillMaxWidth()) {
             Text(
                 clock(shown * TICKS_PER_MS) + if (target != null) "  ·  Centre to jump" else "",
-                color = if (target != null) JellyfinAccent else Color.White.copy(alpha = 0.85f),
+                color = if (target != null) playerAccent else Color.White.copy(alpha = 0.85f),
                 style = MaterialTheme.typography.labelLarge,
             )
             Spacer(Modifier.weight(1f))

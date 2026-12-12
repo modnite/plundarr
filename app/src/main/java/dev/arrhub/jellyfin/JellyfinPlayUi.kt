@@ -40,6 +40,14 @@ import kotlinx.coroutines.launch
 /** Jellyfin's purple, used for the play state so it reads as "from Jellyfin". */
 val JellyfinAccent = Color(0xFFAA5CC3)
 
+/** Accent for the player's coloured parts: the accent picked in Appearance (the player theme's primary). */
+val playerAccent: Color
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
+
+/** Text or icon colour on top of [playerAccent] (dark on light accents such as Gold). */
+val playerOnAccent: Color
+    @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.onPrimary
+
 /**
  * Watched tick or unwatched-episode count (top end) and a progress bar (bottom) for a poster.
  * Draw it inside the poster's Box with Modifier.matchParentSize().
