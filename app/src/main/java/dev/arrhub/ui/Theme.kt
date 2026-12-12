@@ -116,6 +116,23 @@ private fun typography(): Typography {
     )
 }
 
+/**
+ * The video player's colours: always dark, with the accent picked in Appearance (or the wallpaper's)
+ * as primary, so the seek bar, selected pills, toggles and bubbles follow the accent picker.
+ */
+@Composable
+fun playerColorScheme(): ColorScheme {
+    val appearance by ThemePrefs.appearance.collectAsState()
+    val ctx = LocalContext.current
+    val primary = if (appearance.accent == Accent.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        dynamicDarkColorScheme(ctx).primary
+    } else {
+        val seed = if (appearance.accent == Accent.DYNAMIC) Accent.GOLD.seed else appearance.accent.seed
+        lerp(seed, Color.White, 0.08f)
+    }
+    return darkColorScheme(primary = primary, onPrimary = onColorFor(primary))
+}
+
 @Composable
 fun ArrTheme(content: @Composable () -> Unit) {
     val appearance by ThemePrefs.appearance.collectAsState()

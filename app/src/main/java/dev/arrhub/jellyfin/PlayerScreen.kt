@@ -220,7 +220,7 @@ fun PlayerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.CastConnected, null, Modifier.size(26.dp), tint = JellyfinAccent)
+                    Icon(Icons.Filled.CastConnected, null, Modifier.size(26.dp), tint = playerAccent)
                     Text("Playing on ${castDeviceName(c.casting) ?: "your TV"}", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
                 }
                 Text("Use these controls, or the TV's remote.", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
@@ -241,7 +241,7 @@ fun PlayerScreen(
             },
         )
 
-        if (c.loading && c.error == null) CircularProgressIndicator(Modifier.align(Alignment.Center), color = JellyfinAccent)
+        if (c.loading && c.error == null) CircularProgressIndicator(Modifier.align(Alignment.Center), color = playerAccent)
 
         c.error?.let { msg ->
             Column(
@@ -278,14 +278,15 @@ fun PlayerScreen(
                 ) {
                     Text("${clockMs(position)} / ${clockMs(duration)}", color = Color.White, style = MaterialTheme.typography.titleMedium)
                     Spacer(Modifier.height(8.dp))
-                    ProgressBar(progress = { position.toFloat() / duration }, modifier = Modifier.fillMaxWidth(), color = JellyfinAccent, trackColor = Color.White.copy(alpha = 0.3f))
+                    ProgressBar(progress = { position.toFloat() / duration }, modifier = Modifier.fillMaxWidth(), color = playerAccent, trackColor = Color.White.copy(alpha = 0.3f))
                 }
             }
             skipBubble?.let { (back, secs) ->
                 Text(
                     if (back) "−$secs s" else "+$secs s", color = Color.White, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.align(if (back) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).padding(horizontal = 20.dp, vertical = 12.dp),
+                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(2.dp, playerAccent, CircleShape)
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
             swipe?.let { SwipeFeedbackBubble(it, Modifier.align(BiasAlignment(0f, -0.4f))) }
@@ -295,7 +296,7 @@ fun PlayerScreen(
                         .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Icon(Icons.Filled.FastForward, null, tint = Color.White, modifier = Modifier.size(20.dp))
+                    Icon(Icons.Filled.FastForward, null, tint = playerAccent, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(6.dp))
                     Text("2×", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }

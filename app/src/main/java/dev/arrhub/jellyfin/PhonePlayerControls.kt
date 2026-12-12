@@ -81,7 +81,7 @@ internal fun PhonePlayerControls(
             if (fullBrightness != null) BareIcon(
                 if (fullBrightness) Icons.Filled.BrightnessHigh else Icons.Filled.BrightnessMedium,
                 if (fullBrightness) "Full brightness on" else "Full brightness off",
-                tint = if (fullBrightness) JellyfinAccent else Color.White, onClick = onToggleBrightness,
+                tint = if (fullBrightness) playerAccent else Color.White, onClick = onToggleBrightness,
             )
             if (c.castAvailable) CastButton(Modifier.size(40.dp), connected = c.casting) { onMenu(Menu.CAST) }
             if (pipSupported) BareIcon(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onPip)
@@ -119,7 +119,7 @@ internal fun PhonePlayerControls(
             val remaining = (duration - shown).coerceAtLeast(0)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    clockMs(shown), color = if (dragging != null) JellyfinAccent else white.copy(alpha = 0.9f),
+                    clockMs(shown), color = if (dragging != null) playerAccent else white.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
                 )
                 PlainSlider(
@@ -134,7 +134,7 @@ internal fun PhonePlayerControls(
                                 else -> false
                             }
                         },
-                    colors = SliderDefaults.colors(thumbColor = white, activeTrackColor = JellyfinAccent, inactiveTrackColor = white.copy(alpha = 0.28f)),
+                    colors = SliderDefaults.colors(thumbColor = white, activeTrackColor = playerAccent, inactiveTrackColor = white.copy(alpha = 0.28f)),
                     thumbSize = 14.dp, trackHeight = 4.dp,
                 )
                 Text(
@@ -150,7 +150,7 @@ internal fun PhonePlayerControls(
                     Pill(Icons.Filled.Subtitles, "Subtitles") { onMenu(Menu.SUBTITLES) }
                     Pill(Icons.Filled.Audiotrack, "Audio") { onMenu(Menu.AUDIO) }
                     Pill(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
-                    Pill(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) JellyfinAccent else null) { onMenu(Menu.TOGETHER) }
+                    Pill(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
                 }
                 val ends = DateFormat.getTimeInstance(DateFormat.SHORT)
                     .format(Date(System.currentTimeMillis() + (remaining / c.speed.coerceAtLeast(0.1f)).toLong()))

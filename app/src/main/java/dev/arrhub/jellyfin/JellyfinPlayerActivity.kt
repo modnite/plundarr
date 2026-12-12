@@ -17,7 +17,6 @@ import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.appcompat.app.AppCompatActivity
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -96,6 +95,8 @@ class JellyfinPlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.init(this)
+        // Started straight from a notification or cast session the main screen may not have run yet.
+        dev.arrhub.ui.ThemePrefs.init(this)
         controller = PlayerController(this)
         // Landscape on the phone's own screen. In Samsung DeX, desktop mode or on another display the
         // window is left free, so it can be resized and maximised like any desktop app.
@@ -109,7 +110,8 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         ContextCompat.registerReceiver(this, pipReceiver, IntentFilter(ACTION_PIP), ContextCompat.RECEIVER_NOT_EXPORTED)
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = JellyfinAccent)) {
+            // Coloured parts (seek bar, selected pills, toggles, bubbles) follow the accent picked in Appearance.
+            MaterialTheme(colorScheme = dev.arrhub.ui.playerColorScheme()) {
                 // TV: same clear focus ring as the rest of the app (menus, chips, radio rows).
                 dev.arrhub.tv.TvProviders {
                     val p = prefs

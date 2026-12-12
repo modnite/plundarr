@@ -177,7 +177,7 @@ internal fun SwipeFeedbackBubble(f: SwipeFeedback, modifier: Modifier = Modifier
                     Icon(icon, if (f is SwipeFeedback.Brightness) "Brightness" else "Volume", Modifier.size(24.dp), tint = white)
                     Spacer(Modifier.width(12.dp))
                     Box(Modifier.width(140.dp).height(6.dp).clip(CircleShape).background(white.copy(alpha = 0.25f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(level.coerceIn(0f, 1f)).clip(CircleShape).background(JellyfinAccent))
+                        Box(Modifier.fillMaxHeight().fillMaxWidth(level.coerceIn(0f, 1f)).clip(CircleShape).background(playerAccent))
                     }
                     Spacer(Modifier.width(12.dp))
                     Text(

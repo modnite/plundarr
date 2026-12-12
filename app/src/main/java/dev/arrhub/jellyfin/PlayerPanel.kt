@@ -341,7 +341,7 @@ private fun PanelRow(
     ) {
         Box(Modifier.size(22.dp), contentAlignment = Alignment.Center) {
             when {
-                selected -> Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = JellyfinAccent)
+                selected -> Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = playerAccent)
                 icon != null -> Icon(icon, null, Modifier.size(18.dp), tint = Dim)
             }
         }
@@ -370,11 +370,11 @@ private fun <T> Segmented(
                 Modifier.weight(1f).height(36.dp)
                     .then(if (sel && focus != null) Modifier.focusRequester(focus) else Modifier)
                     .focusRing(shape).clip(shape)
-                    .background(if (sel) JellyfinAccent else Color.White.copy(alpha = 0.10f))
+                    .background(if (sel) playerAccent else Color.White.copy(alpha = 0.10f))
                     .clickable { onPick(v) },
                 contentAlignment = Alignment.Center,
             ) {
-                Text(label(v), color = Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
+                Text(label(v), color = if (sel) playerOnAccent else Color.White, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false)
             }
         }
     }
@@ -398,7 +398,7 @@ private fun Header(text: String, action: String? = null, onAction: () -> Unit = 
         if (action != null) {
             val shape = RoundedCornerShape(8.dp)
             Text(
-                action, color = JellyfinAccent, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
+                action, color = playerAccent, style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
                 modifier = Modifier.focusRing(shape).clip(shape).clickable(onClick = onAction).padding(horizontal = 8.dp, vertical = 4.dp),
             )
         }
@@ -415,7 +415,7 @@ private fun Busy(text: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(10.dp)
     // Focusable so the remote has somewhere to sit while it waits.
     Row(modifier.focusRing(shape).focusable().fillMaxWidth().heightIn(min = 42.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(18.dp), color = JellyfinAccent, strokeWidth = 2.dp)
+        CircularProgressIndicator(Modifier.size(18.dp), color = playerAccent, strokeWidth = 2.dp)
         Spacer(Modifier.width(14.dp))
         Text(text, color = Dim, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
