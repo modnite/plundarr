@@ -48,8 +48,8 @@ fun SetupScreen(
     store: CredentialStore,
     onDone: () -> Unit,
     onBack: (() -> Unit)? = null,
-    /** TV: open "Copy from phone" straight away (from the Settings row). */
-    startCopyFromPhone: Boolean = false,
+    /** Open "Copy from another device" straight away (from the Settings row). */
+    startCopy: Boolean = false,
 ) {
     val vm: SetupViewModel = viewModel(factory = object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -67,10 +67,9 @@ fun SetupScreen(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    val isTv = dev.arrhub.tv.LocalIsTv.current
-    var copyFromPhone by rememberSaveable { mutableStateOf(startCopyFromPhone && isTv) }
+    var copyFromPhone by rememberSaveable { mutableStateOf(startCopy) }
     if (copyFromPhone) {
-        CopyFromPhoneDialog(
+        CopyFromDeviceDialog(
             onReceived = { contents ->
                 contents.settings?.let { AppSettings.apply(context, it) }
                 vm.applyRestore(contents, keepDeviceId = true)
@@ -105,10 +104,8 @@ fun SetupScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (isTv) {
-                // TVs have no camera: the TV shows a QR code and the phone sends its setup.
-                Button(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Copy from phone") }
-            }
+            // Phones and TVs alike: the new device shows a QR code and a phone that's set up scans it and sends.
+            Button(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Copy from another device") }
             RestoreFromBackupButton(onRestored = vm::applyRestore, modifier = Modifier.fillMaxWidth())
             state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
 

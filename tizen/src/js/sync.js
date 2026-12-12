@@ -1,4 +1,4 @@
-// "Copy from phone" for Samsung TVs.
+// "Copy from another device" for Samsung TVs.
 //
 // A Samsung TV app can't accept connections, so this runs the other way round from the Android TV
 // version: the TV shows a QR code with a one-time 256-bit key, a session id and its own address. The

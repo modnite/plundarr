@@ -34,7 +34,7 @@ Plundarr then shows up under Apps on the TV. A certificate made this way lasts a
 
 ## Setting it up
 
-If Plundarr is already set up on your Android phone, choose **Copy from phone** on the TV's first screen, then on the phone go to Settings > Send to TV and scan the code. The phone and TV need to be on the same network. Otherwise, type in each server's address, port and API key with the remote.
+If Plundarr is already set up on your Android phone, choose **Copy from another device** on the TV's first screen, then on the phone go to Settings > Copy between devices > Send and scan the code. The phone and TV need to be on the same network. Otherwise, type in each server's address, port and API key with the remote.
 
 ## Build from source
 
@@ -49,7 +49,7 @@ node build.js --min      # writes build/www
 
 To try it in a desktop browser without a TV, put any short MP4 at `tools/media/test.mp4` and run `node tools/mock.js`. It serves the app on port 8080 and fake Radarr (7878), Sonarr (8989) and Jellyfin (8096) servers; the API key is `testkey`. Open `http://localhost:8080/?ip=127.0.0.5` at 1920x1080. Arrow keys, Enter and Escape stand in for the remote.
 
-## How Copy from phone works
+## How Copy from another device works
 
 A Samsung TV app can't accept incoming connections, so the TV fetches from the phone. The QR code holds a session id, a one-time 256-bit key and the TV's address: `plundarr://sync?v=2&s=<id>&k=<key>&t=<tv ip>`. The phone listens on port 47870 and the TV looks for it on its own /24 network.
 

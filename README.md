@@ -77,11 +77,11 @@ TVs have no normal browser, so use the free Downloader app by AFTVnews to fetch 
 3. Open Downloader. In the address box, type `is.gd/plundarr` and press Go.
 4. When the download finishes, choose **Install**, then **Open**. Downloader then offers to delete the file it saved. Choose **Delete**, Plundarr no longer needs it.
 
-If Plundarr is already set up on your phone, you don't have to type the servers in again on the TV. Choose **Copy from phone** on the TV's first screen, then on the phone go to Settings > Send to TV and scan the code the TV shows. Both need to be on the same network.
+If Plundarr is already set up on your phone, you don't have to type the servers in again on a new TV or phone. Choose **Copy from another device** on the new device's first screen (or Settings > Copy between devices), then on the phone that's set up go to Settings > Copy between devices > Send and scan the code it shows. It works the same phone to TV and phone to phone. Both need to be on the same network.
 
 ### Samsung TV
 
-Samsung only installs apps from outside its store with a developer certificate made for your TV, so this one needs a computer and about half an hour the first time. Download `Plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases) and follow [tizen/README.md](tizen/README.md). Copy from phone works the same way as on Android TV.
+Samsung only installs apps from outside its store with a developer certificate made for your TV, so this one needs a computer and about half an hour the first time. Download `Plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases) and follow [tizen/README.md](tizen/README.md). Copy from another device works the same way as on Android TV.
 
 `is.gd/plundarr` always points at the newest release. The full address, if you'd rather type that, is `https://github.com/modnite/plundarr/releases/latest/download/plundarr.apk`.
 

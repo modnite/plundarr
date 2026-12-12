@@ -1,4 +1,4 @@
-// First run, Settings, server editing, Copy from phone and Jellyfin sign-in.
+// First run, Settings, server editing, Copy from another device and Jellyfin sign-in.
 import qrcode from 'qrcode-generator';
 import { store, SERVICES, baseUrl, normServer } from './store.js';
 import { ArrClient } from './arr.js';
@@ -16,9 +16,9 @@ export function welcome(onDone) {
     h('h1', { text: 'Plundarr' }),
     h('p', { class: 'soft', text: 'Your movies and shows from Radarr, Sonarr and Jellyfin, on this TV.' }),
     h('div', { class: 'buttons center' },
-      button('Copy from phone', () => copyFromPhone(onDone), { kind: 'primary', icon: 'phone', autofocus: true }),
+      button('Copy from another device', () => copyFromPhone(onDone), { kind: 'primary', icon: 'phone', autofocus: true }),
       button('Enter by hand', () => editServers(onDone), { icon: 'edit' })),
-    h('p', { class: 'soft small', text: 'Copy from phone needs Plundarr on an Android phone on the same Wi-Fi.' }));
+    h('p', { class: 'soft small', text: 'Copy from another device needs Plundarr set up on an Android phone on the same Wi-Fi.' }));
   return el;
 }
 
@@ -41,13 +41,13 @@ function qrImage(text) {
 /** Shows the QR code and waits for the phone. Saves what arrives and calls [onDone]. */
 export function copyFromPhone(onDone) {
   let cancelled = false;
-  dialog('Copy from phone', (close) => {
+  dialog('Copy from another device', (close) => {
     const body = h('div', { class: 'qrbody' });
     const status = h('p', { class: 'soft center' });
     const side = h('div', { class: 'qrside' },
       h('ol', { class: 'steps' },
         h('li', { text: 'Open Plundarr on your phone.' }),
-        h('li', { text: 'Go to Settings and pick Send to TV.' }),
+        h('li', { text: 'Go to Settings > Copy between devices and pick Send.' }),
         h('li', { text: 'Point the phone at this code.' })),
       h('p', { class: 'soft small', text: 'The phone and the TV need to be on the same network. Your keys go straight from the phone to the TV.' }),
       status,
@@ -218,7 +218,7 @@ export function settingsPage(onChanged) {
     return r;
   };
   const servers = store.servers.map((s) => SERVICES[s.service].name + ' · ' + s.host + ':' + s.port).join('   ');
-  row('phone', 'Copy from phone', 'Scan a code with Plundarr on your phone to copy its servers and Jellyfin', () => copyFromPhone(onChanged));
+  row('phone', 'Copy between devices', 'Show a code to scan with Plundarr on your phone, to copy its servers and Jellyfin here', () => copyFromPhone(onChanged));
   row('edit', 'Servers', servers || 'None yet', () => editServers(onChanged));
   if (store.server('PROWLARR')) row('list', 'Prowlarr', 'Indexers: edit, remove, test and sync', () => prowlarrPage());
   const j = store.jellyfin;
