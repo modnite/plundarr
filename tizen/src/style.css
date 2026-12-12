@@ -337,3 +337,6 @@ video::cue { font-size: 44px; background: rgba(0,0,0,.6); }
 .squareoutline .qrow:focus, .squareoutline .eprow:focus, .squareoutline .srow:focus { box-shadow: 0 0 0 4px #0B0B10, 0 0 0 10px #fff; }
 .squareoutline .mitem:focus { box-shadow: 0 0 0 6px #fff; }
 .squareoutline .pseek:focus, .squareoutline .pbtn:focus { box-shadow: none; }
+
+/* "Upgrade all" in front of the cam row, level with the posters. */
+.leadwrap { flex: none; height: 336px; display: flex; align-items: center; }

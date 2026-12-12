@@ -25,6 +25,10 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Upgrade
+import dev.arrhub.api.lowQuality
+import dev.arrhub.api.upgrade
+import dev.arrhub.api.describe
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material3.MaterialTheme
@@ -99,6 +103,7 @@ fun TvDetails(
     var added by remember { mutableStateOf(false) }
     var monitored by remember(item.id) { mutableStateOf(item.monitored) }
     var searching by remember(item.id) { mutableStateOf(false) }
+    var upgrading by remember(item.id) { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
@@ -156,6 +161,19 @@ fun TvDetails(
                     else -> TvButton("Not in Jellyfin yet", {}, Modifier.focusRequester(first))
                 }
                 if (item.inLibrary && item.id != null) {
+                    // A cam or telesync copy: swap it for a proper release (the quality chip above says which).
+                    val radarr = client as? dev.arrhub.api.RadarrClient
+                    if (radarr != null && item.lowQuality != null) TvButton(if (upgrading) "Searching…" else "Upgrade", {
+                        if (!upgrading) {
+                            upgrading = true
+                            scope.launch {
+                                val msg = try { radarr.upgrade(item).describe(item.title) }
+                                catch (e: Exception) { "Couldn't search for an upgrade: ${e.message ?: "unknown error"}" }
+                                upgrading = false
+                                snackbar.showSnackbar(msg)
+                            }
+                        }
+                    }, icon = Icons.Filled.Upgrade)
                     TvButton(if (searching) "Searching…" else "Search", {
                         if (!searching) {
                             searching = true

@@ -54,10 +54,13 @@ import dev.arrhub.api.collectionsFor
 import dev.arrhub.api.collectionEntries
 import dev.arrhub.api.groupId
 import dev.arrhub.api.obj
+import dev.arrhub.api.lowQuality
+import dev.arrhub.api.upgradeAll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
-private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk") }
+/** LOW: cam, telesync and similar copies (movies only; its chip shows only when there are some). */
+private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk"), LOW("Cam/TS") }
 
 @Composable
 fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
@@ -103,7 +106,10 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     var deleting by remember(client) { mutableStateOf<List<MediaItem>?>(null) }
     var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
     var notice by remember(client) { mutableStateOf<String?>(null) }
+    // "Upgrade all" progress, e.g. "2 of 5"; null when not running.
+    var upgrading by remember(client) { mutableStateOf<String?>(null) }
     val all = (loader.state as? Load.Ok<List<MediaItem>>)?.value.orEmpty()
+    val lowItems = remember(all) { if (radarr != null) all.filter { it.lowQuality != null } else emptyList() }
     // Collection names, posters and the movies not in the library yet, from Radarr's collection list.
     val colInfo by androidx.compose.runtime.produceState(emptyMap<Int, MovieCollection>(), radarr, all) {
         if (radarr != null && all.isNotEmpty()) value = radarr.collectionsFor(all)
@@ -184,11 +190,31 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 if (matches != null) {
                     PillChip("Unwatched", !showCollections && unwatchedOnly, { unwatchedOnly = !unwatchedOnly; showCollections = false })
                 }
-                LibFilter.entries.forEach { f ->
+                LibFilter.entries.filter { it != LibFilter.LOW || lowItems.isNotEmpty() || filter == LibFilter.LOW }.forEach { f ->
                     PillChip(f.label, !showCollections && filter == f, { filter = f; showCollections = false })
                 }
                 if (radarr != null) {
                     PillChip("Collections", showCollections, { showCollections = !showCollections })
+                }
+            }
+            if (openCol == null && !showCollections && filter == LibFilter.LOW && radarr != null && lowItems.isNotEmpty() && !selecting) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = edge + 4.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "${lowItems.size} cam or telesync ${if (lowItems.size == 1) "copy" else "copies"}. Upgrade grabs a proper release where one exists.",
+                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
+                    )
+                    androidx.compose.material3.Button(
+                        enabled = upgrading == null,
+                        onClick = {
+                            upgrading = "1 of ${lowItems.size}"
+                            playScope.launch {
+                                notice = radarr.upgradeAll(lowItems) { n, total -> upgrading = "$n of $total" }
+                                upgrading = null
+                            }
+                        },
+                        contentPadding = ButtonPadding,
+                    ) { ButtonLabel(upgrading?.let { "Upgrading $it" } ?: "Upgrade all") }
                 }
             }
         }
@@ -200,6 +226,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 LibFilter.ALL -> true
                 LibFilter.MISSING -> item.missing
                 LibFilter.HAVE -> !item.missing
+                LibFilter.LOW -> item.lowQuality != null
             }
     }
     val inline = compact && all.isNotEmpty()
@@ -224,7 +251,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 if (query.isBlank() && openCol == null && !inCollections) continueWatching(shown) else emptyList()
             }
             // The Collections view: one entry per collection with a movie in the library, filtered by name.
-            val groups = remember(all, inCollections, colInfo, query) {
+            val groups = remember(all, shown, inCollections, colInfo, query) {
                 if (inCollections) collectionEntries(all, colInfo).let { g -> CollectionGroups(g.entries.filter { query.isBlank() || it.title.contains(query, true) }, g.members) }
                 else CollectionGroups.none(shown)
             }

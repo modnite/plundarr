@@ -25,6 +25,22 @@ export function sizedImageUrl(url, width) {
   return url;
 }
 
+// Radarr's theatre-recorded and pre-release qualities: worth replacing once a proper release exists.
+const LOW_NAMES = ['CAM', 'TELESYNC', 'TELECINE', 'WORKPRINT', 'DVDSCR', 'REGIONAL'];
+const LOW_SOURCES = { cam: 'CAM', telesync: 'TELESYNC', telecine: 'TELECINE', workprint: 'WORKPRINT' };
+function lowName(q) {
+  if (!q) return null;
+  const name = String(q.name || '').toUpperCase();
+  if (LOW_NAMES.indexOf(name) >= 0) return name;
+  return LOW_SOURCES[String(q.source || '').toLowerCase()] || null;
+}
+
+/** 'CAM', 'TELESYNC'… when a movie's file is a cam or telesync copy; null otherwise. */
+export function lowQuality(item) {
+  const f = item && item.raw && item.raw.movieFile;
+  return f && f.quality ? lowName(f.quality.quality) : null;
+}
+
 function image(raw, type, width) {
   const img = (raw.images || []).find((i) => i && i.coverType === type);
   if (!img) return null;
@@ -88,8 +104,46 @@ export class ArrClient {
     return baseUrl(this.config) + '/api/' + SERVICES[this.service].api + '/' + path.replace(/^\//, '') + query(params);
   }
 
-  call(method, path, params, body) {
-    return json(method, this.url(path, params), { headers: { 'X-Api-Key': this.config.apiKey }, json: body });
+  call(method, path, params, body, timeout) {
+    return json(method, this.url(path, params), { headers: { 'X-Api-Key': this.config.apiKey }, json: body, timeout });
+  }
+
+  /**
+   * Swaps a cam or telesync copy for a proper release (same as the Android app). Radarr's own search won't
+   * when the quality profile has upgrades off: it rejects every release with "does not allow upgrades". So
+   * this runs Radarr's interactive search and grabs the release Radarr ranks highest among those that fail
+   * only that check. The import then replaces the old file. Returns 'grabbed', 'none' or 'busy'.
+   */
+  async upgrade(item) {
+    if (!item.id) return { result: 'none' };
+    const q = await this.call('GET', 'queue', { page: 1, pageSize: 200, _: Date.now() });
+    if (((q && q.records) || []).some((o) => o.movieId === item.id)) return { result: 'busy' };
+    const releases = (await this.call('GET', 'release', { movieId: item.id }, null, 150000)) || [];
+    const ok = releases.filter((r) => {
+      const qq = r.quality && r.quality.quality;
+      return qq && !lowName(qq) && qq.name !== 'Unknown' && r.downloadAllowed !== false &&
+        (r.rejections || []).every((x) => String(x).toLowerCase().indexOf('does not allow upgrades') >= 0);
+    }).sort((a, b) => (a.releaseWeight == null ? 1e9 : a.releaseWeight) - (b.releaseWeight == null ? 1e9 : b.releaseWeight));
+    const best = ok[0];
+    if (!best) return { result: 'none' };
+    await this.call('POST', 'release', null, { guid: best.guid, indexerId: best.indexerId });
+    return { result: 'grabbed', quality: best.quality.quality.name, release: best.title };
+  }
+
+  /** Upgrades several movies in turn; progress(n, total) as it goes. Resolves to a summary line. */
+  async upgradeAll(items, progress) {
+    const n = { grabbed: 0, busy: 0, none: 0, failed: 0 };
+    for (let i = 0; i < items.length; i++) {
+      if (progress) progress(i + 1, items.length);
+      try { n[(await this.upgrade(items[i])).result]++; } catch (e) { n.failed++; }
+    }
+    const parts = [
+      n.grabbed ? n.grabbed + ' downloading' : null,
+      n.busy ? n.busy + ' already downloading' : null,
+      n.none ? n.none + ' with no better release yet' : null,
+      n.failed ? n.failed + " couldn't be searched" : null,
+    ].filter(Boolean).join(', ');
+    return parts.charAt(0).toUpperCase() + parts.slice(1) + '.';
   }
 
   status() { return this.call('GET', 'system/status'); }

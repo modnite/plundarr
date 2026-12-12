@@ -73,6 +73,9 @@ import dev.arrhub.api.obj
 import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
 import kotlinx.coroutines.launch
+import dev.arrhub.api.lowQuality
+import dev.arrhub.api.upgrade
+import dev.arrhub.api.describe
 
 /** What a screen asked to show full-screen. */
 class DetailsRequest(
@@ -137,6 +140,7 @@ fun DetailsPage(r: DetailsRequest) {
     var monitored by remember(item.id) { mutableStateOf(item.monitored) }
     var note by remember(item.id) { mutableStateOf<String?>(null) }
     var searching by remember(item.id) { mutableStateOf(false) }
+    var upgrading by remember(item.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
 
@@ -184,6 +188,29 @@ fun DetailsPage(r: DetailsRequest) {
                     }
 
                     if (item.inLibrary && item.id != null) {
+                        val radarr = client as? dev.arrhub.api.RadarrClient
+                        val low = item.lowQuality
+                        if (radarr != null && low != null) {
+                            // A cam or telesync copy: offer to swap it for a proper release.
+                            Row(
+                                Modifier.fillMaxWidth().background(StatusColors.warn.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("This copy is a $low.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                                androidx.compose.material3.Button(
+                                    enabled = !upgrading,
+                                    onClick = {
+                                        upgrading = true
+                                        scope.launch {
+                                            note = try { radarr.upgrade(item).describe(item.title) }
+                                            catch (e: Exception) { "Couldn't search for an upgrade: ${e.message ?: "unknown error"}" }
+                                            upgrading = false
+                                        }
+                                    },
+                                    contentPadding = ButtonPadding,
+                                ) { ButtonLabel(if (upgrading) "Searching…" else "Upgrade") }
+                            }
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ActionTile(
                                 Icons.Filled.Search, if (searching) "Searching" else "Search",

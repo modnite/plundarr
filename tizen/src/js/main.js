@@ -3,7 +3,8 @@ import './compat.js';
 import { store } from './store.js';
 import { data, onData, offData, loadAll, reloadLibrary, jfFor, allTitles } from './data.js';
 import { KEY, move, focus, preferred, topScope, registerTvKeys } from './nav.js';
-import { h, clear, icon, button, poster, spinner, field, runtimeText, toast } from './ui.js';
+import { h, clear, icon, button, setLabel, poster, spinner, field, runtimeText, toast } from './ui.js';
+import { lowQuality } from './arr.js';
 import { openDetails, playItem, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
 
@@ -142,6 +143,9 @@ function shelvesFor(service, list) {
   if (recent.length) out.push({ title: 'Recently added', items: recent, key: 'recent' });
   const missing = list.filter((it) => it.missing && it.monitored);
   if (missing.length) out.push({ title: 'Not downloaded yet', items: missing.slice(0, 60), key: 'missing' });
+  // Cam and telesync copies, with an "Upgrade all" button in front.
+  const low = service === 'RADARR' ? list.filter((it) => lowQuality(it)) : [];
+  if (low.length) out.push({ title: 'Cam and telesync copies (' + low.length + ')', items: low, key: 'lowq', lead: upgradeAllButton(low) });
   // Collections as a category of their own: one poster each, opening to its movies.
   if (service === 'RADARR') {
     const cols = collectionEntries(list);
@@ -152,6 +156,19 @@ function shelvesFor(service, list) {
     out.push({ title: i === 0 ? 'All ' + (service === 'RADARR' ? 'movies' : 'shows') + ' (' + list.length + ')' : null, items: az.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
   }
   return out;
+}
+
+/** "Upgrade all" in front of the cam row: upgrades each in turn, then says how it went. */
+function upgradeAllButton(items) {
+  let busy = false;
+  const b = button('Upgrade all', () => {
+    const client = data.clients.RADARR;
+    if (busy || !client) return;
+    busy = true;
+    client.upgradeAll(items, (n, total) => setLabel(b, 'Upgrading ' + n + ' of ' + total)).then((msg) => toast(msg), (e) => toast(e.message))
+      .then(() => { busy = false; setLabel(b, 'Upgrade all'); });
+  }, { icon: 'upgrade', cls: 'rowlead' });
+  return h('div', { class: 'leadwrap' }, b);
 }
 
 function sortTitle(it) { return it.title.toLowerCase().replace(/^the /, ''); }
@@ -205,6 +222,7 @@ function fillShelves(f, shelves, onOpen, had, hadShelf) {
   let refocus = null;
   shelves.forEach((sh) => {
     const row = h('div', { class: 'row' + (sh.grid ? ' gridrow' : '') });
+    if (sh.lead) row.appendChild(sh.lead);
     sh.items.forEach((it) => {
       const c = poster(withProgress(it), () => onOpen(it), f.onPosterFocus, { lazy: true });
       const box = c.firstChild;
