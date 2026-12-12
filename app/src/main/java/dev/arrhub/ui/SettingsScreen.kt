@@ -23,7 +23,6 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -61,8 +60,8 @@ fun SettingsScreen(
     onLoggedOut: () -> Unit,
     jellyfin: JellyfinConfig? = null,
     onJellyfin: () -> Unit = {},
-    /** TV only: opens "Copy from phone" (QR code). */
-    onCopyFromPhone: () -> Unit = {},
+    /** Opens "Copy from another device" (this device shows a QR code). */
+    onCopyHere: () -> Unit = {},
     /** False when Settings is a tab of its own (phone): a plain title, no back arrow. */
     showBack: Boolean = true,
 ) {
@@ -138,16 +137,7 @@ fun SettingsScreen(
                 headlineContent = { Text("Back up") },
                 supportingContent = { Text("Save servers, Jellyfin and app settings to a file you can restore later") },
             )
-            if (dev.arrhub.tv.LocalIsTv.current) {
-                ListItem(
-                    modifier = Modifier.clickable(onClick = onCopyFromPhone),
-                    leadingContent = { Icon(Icons.Filled.QrCode2, null) },
-                    headlineContent = { Text("Copy from phone") },
-                    supportingContent = { Text("Show a code to scan with Plundarr on your phone") },
-                )
-            } else {
-                dev.arrhub.auth.SendToTvRow()
-            }
+            dev.arrhub.auth.CopyBetweenDevicesRow(onCopyHere = onCopyHere)
             ListItem(
                 modifier = Modifier.clickable { confirmLogout = true },
                 leadingContent = { Icon(Icons.AutoMirrored.Filled.Logout, null, tint = MaterialTheme.colorScheme.error) },

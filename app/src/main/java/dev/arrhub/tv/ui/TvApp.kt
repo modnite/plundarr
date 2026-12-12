@@ -157,7 +157,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // Settings sub-screens reuse the phone ones.
     when (overlay) {
         TvOverlay.EDIT_SERVERS -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }) }; return }
-        TvOverlay.COPY_FROM_PHONE -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }, startCopyFromPhone = true) }; return }
+        TvOverlay.COPY_FROM_PHONE -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { SetupScreen(store, onDone = { overlay = TvOverlay.NONE }, onBack = { overlay = TvOverlay.NONE }, startCopy = true) }; return }
         TvOverlay.BACKUP -> { BackHandler { overlay = TvOverlay.NONE }; TvPhoneFrame(fullScreen = true) { BackupScreen(store, onBack = { overlay = TvOverlay.NONE }) }; return }
         TvOverlay.JELLYFIN_SETUP -> {
             BackHandler { overlay = TvOverlay.NONE }
@@ -230,7 +230,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                     onBackup = { overlay = TvOverlay.BACKUP },
                     onNotifications = { overlay = TvOverlay.NOTIFICATIONS },
                     onProwlarr = { overlay = TvOverlay.PROWLARR },
-                    onCopyFromPhone = { overlay = TvOverlay.COPY_FROM_PHONE },
+                    onCopyHere = { overlay = TvOverlay.COPY_FROM_PHONE },
                     onLoggedOut = { section = home },
                     jellyfin = jellyfin,
                     onJellyfin = { overlay = TvOverlay.JELLYFIN_SETUP },

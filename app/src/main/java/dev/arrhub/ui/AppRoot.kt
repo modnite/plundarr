@@ -48,7 +48,7 @@ enum class Tab(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
-private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR }
+private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR, COPY_HERE }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -82,6 +82,10 @@ fun AppRoot(store: CredentialStore) {
         overlay == Overlay.EDIT_SERVERS -> {
             BackHandler { overlay = Overlay.NONE }
             SetupScreen(store = store, onDone = { overlay = Overlay.NONE }, onBack = { overlay = Overlay.NONE })
+        }
+        overlay == Overlay.COPY_HERE -> {
+            BackHandler { overlay = Overlay.NONE }
+            SetupScreen(store = store, onDone = { overlay = Overlay.NONE }, onBack = { overlay = Overlay.NONE }, startCopy = true)
         }
         overlay == Overlay.BACKUP -> {
             BackHandler { overlay = Overlay.NONE }
@@ -124,6 +128,7 @@ fun AppRoot(store: CredentialStore) {
                         onBack = { tab = Tab.LIBRARY },
                         onEditServers = { overlay = Overlay.EDIT_SERVERS },
                         onBackup = { overlay = Overlay.BACKUP },
+                        onCopyHere = { overlay = Overlay.COPY_HERE },
                         onNotifications = { overlay = Overlay.NOTIFICATIONS },
                         onProwlarr = { overlay = Overlay.PROWLARR },
                         jellyfin = jellyfin,

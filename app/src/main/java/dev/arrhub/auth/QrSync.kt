@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -65,12 +66,14 @@ import java.security.SecureRandom
 import java.util.concurrent.TimeUnit
 
 /**
- * Copy servers, Jellyfin and app settings from the phone to a TV with a QR code.
+ * Copy servers, Jellyfin and app settings from a phone to another phone or a TV with a QR code.
+ * The new device always shows the code and the phone that is already set up scans it (Settings >
+ * Copy between devices > Send).
  *
- * The TV opens a one-time listener on the local network and shows a QR code holding its address and a
- * random 256-bit key. The phone scans it, seals the same contents a backup holds with that key
- * (AES-GCM, see [BackupCodec.seal]) and posts them to the TV. Nothing leaves the local network, and
- * the key only exists on the TV's screen, so anything not sealed with it is rejected.
+ * An Android device (phone or TV) opens a one-time listener on the local network and shows a QR code holding its address and a
+ * random 256-bit key. The sending phone scans it, seals the same contents a backup holds with that key
+ * (AES-GCM, see [BackupCodec.seal]) and posts them to it. Nothing leaves the local network, and
+ * the key only exists on the receiving screen, so anything not sealed with it is rejected.
  */
 object QrSync {
     data class Ticket(val host: String, val port: Int, val key: ByteArray) {
@@ -95,7 +98,7 @@ object QrSync {
             .firstOrNull { !it.isLoopbackAddress && !it.isLinkLocalAddress }
     }
 
-    /** TV side: a listener on [address] and the ticket to show as a QR code. Close the socket to stop. */
+    /** Receiving side (phone or TV): a listener on [address] and the ticket to show as a QR code. Close the socket to stop. */
     fun open(address: InetAddress): Pair<ServerSocket, Ticket> {
         val server = ServerSocket(0, 4, address)
         val key = ByteArray(32).also(SecureRandom()::nextBytes)
@@ -103,7 +106,7 @@ object QrSync {
     }
 
     /**
-     * TV side: waits for the phone and returns what it sent. Requests that weren't sealed with the
+     * Receiving side: waits for the sending phone and returns what it sent. Requests that weren't sealed with the
      * ticket's key are answered with an error and ignored, so a stray request can't end the wait.
      */
     suspend fun receive(
@@ -157,7 +160,7 @@ object QrSync {
         return body
     }
 
-    /** Phone side: seals this phone's servers, Jellyfin and settings for the TV in [ticket] and sends them. */
+    /** Phone side: seals this phone's servers, Jellyfin and settings for the device in [ticket] and sends them. */
     suspend fun send(context: Context, ticket: Ticket): String = withContext(Dispatchers.IO) {
         val servers = AppGraph.credentialStore.allConfigs.first().values.toList()
         val jellyfin = AppGraph.jellyfinStore.current()
@@ -169,17 +172,17 @@ object QrSync {
             .post(sealed.toRequestBody("application/octet-stream".toMediaType()))
             .build()
         val answer = client.newCall(request).execute().use { r ->
-            if (!r.isSuccessful) throw BackupException("The TV didn't accept it. Show a new code on the TV and scan again.")
+            if (!r.isSuccessful) throw BackupException("The other device didn't accept it. Show a new code on it and scan again.")
             r.body?.string().orEmpty()
         }
-        // The TV asked Jellyfin for its own sign-in (Quick Connect); approve it with this phone's sign-in,
-        // so the TV gets a token of its own instead of sharing this phone's.
+        // The other device asked Jellyfin for its own sign-in (Quick Connect); approve it with this phone's sign-in,
+        // so it gets a token of its own instead of sharing this phone's.
         var jellyfinOk = jellyfin != null
         if (answer.startsWith("QC:") && jellyfin != null) {
             jellyfinOk = runCatching { dev.arrhub.jellyfin.JellyfinClient(jellyfin).authorizeQuickConnect(answer.removePrefix("QC:").trim()) }.isSuccess
         }
         (servers.map { it.service.displayName } + listOfNotNull(
-            jellyfin?.let { if (jellyfinOk) "Jellyfin" else "Jellyfin's address (sign in on the TV)" }, "app settings",
+            jellyfin?.let { if (jellyfinOk) "Jellyfin" else "Jellyfin's address (sign in on that device)" }, "app settings",
         )).joinToString(", ")
     }
 
@@ -336,12 +339,14 @@ fun QrCode(text: String, modifier: Modifier = Modifier) {
 }
 
 /**
- * TV: "Copy from phone". Shows the QR code and waits until the phone sends its servers, Jellyfin and
- * settings, then hands them to [onReceived] (the same path as restoring a backup).
+ * "Copy from another device", the same on phones and TVs: shows this device's QR code and waits until a
+ * phone that is set up sends its servers, Jellyfin and settings, then hands them to [onReceived] (the same
+ * path as restoring a backup).
  */
 @Composable
-fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> Unit) {
+fun CopyFromDeviceDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> Unit) {
     val context = LocalContext.current
+    val here = if (dev.arrhub.tv.LocalIsTv.current) "TV" else "phone"
     var ticket by remember { mutableStateOf<QrSync.Ticket?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
@@ -349,13 +354,13 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
     LaunchedEffect(Unit) {
         val address = QrSync.lanAddress(context)
         val opened = address?.let { runCatching { withContext(Dispatchers.IO) { QrSync.open(it) } }.getOrNull() }
-        if (opened == null) { error = "This TV isn't on a local network. Connect it to Wi-Fi or Ethernet and try again."; return@LaunchedEffect }
+        if (opened == null) { error = "This $here isn't on a local network. Connect it to Wi-Fi and try again."; return@LaunchedEffect }
         val (server, t) = opened
         // accept() blocks, so closing the dialog closes the listener to end the wait.
         kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]?.invokeOnCompletion { runCatching { server.close() } }
         ticket = t
         try {
-            // A Jellyfin user sign-in isn't copied: the TV gets its own through Quick Connect, approved by the phone.
+            // A Jellyfin user sign-in isn't copied: this device gets its own through Quick Connect, approved by the sender.
             var qc: Pair<dev.arrhub.jellyfin.JellyfinConfig, String>? = null
             val received = QrSync.receive(server, t) { contents ->
                 val jf = contents.jellyfin?.takeIf { it.auth == dev.arrhub.jellyfin.JellyfinAuth.USER && it.isReady }
@@ -370,9 +375,9 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
                 pending != null -> {
                     status = "Signing in to Jellyfin…"
                     runCatching { dev.arrhub.jellyfin.JellyfinClient.quickConnectFinish(pending.first, pending.second, 60_000) }.getOrNull()
-                        ?: pending.first   // not approved: address only, sign in on the TV
+                        ?: pending.first   // not approved: address only, sign in on this device
                 }
-                // API keys aren't tied to a device; only the device ID is made this TV's own.
+                // API keys aren't tied to a device; only the device ID is made this device's own.
                 else -> received.jellyfin?.let {
                     if (it.auth == dev.arrhub.jellyfin.JellyfinAuth.USER) it.copy(token = "", deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())
                     else it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())
@@ -389,12 +394,12 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Copy from phone") },
+        title = { Text("Copy from another device") },
         text = {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    "On your phone, open Plundarr, go to Settings > Send to TV and scan this code. " +
-                        "Both need to be on the same network.",
+                    "On a phone where Plundarr is set up, go to Settings > Copy between devices > Send, and scan this code. " +
+                        "Both need to be on the same Wi-Fi. This replaces the servers on this $here.",
                     textAlign = TextAlign.Center,
                 )
                 if (status != null) Text(status!!, textAlign = TextAlign.Center) else ticket?.let { QrCode(it.uri()) }
@@ -405,13 +410,19 @@ fun CopyFromPhoneDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> U
     )
 }
 
-/** Phone: Settings row that scans the TV's code and sends this phone's setup to it. */
+/**
+ * Settings row "Copy between devices", on phones and TVs alike. A TV (no camera) goes straight to showing
+ * its code through [onCopyHere]. A phone asks which way: Send scans another phone's or TV's code and sends
+ * this phone's setup to it; Copy here shows this phone's code through [onCopyHere].
+ */
 @Composable
-fun SendToTvRow() {
+fun CopyBetweenDevicesRow(onCopyHere: () -> Unit) {
     val context = LocalContext.current
+    val isTv = dev.arrhub.tv.LocalIsTv.current
     val scope = rememberCoroutineScope()
     var status by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var choosing by remember { mutableStateOf(false) }
 
     fun scan() {
         if (busy) return
@@ -433,12 +444,12 @@ fun SendToTvRow() {
                     return@addOnSuccessListener
                 }
                 val ticket = QrSync.parse(barcode.rawValue)
-                if (ticket == null) { status = "That isn't a Plundarr code. On the TV, open Copy from phone."; return@addOnSuccessListener }
+                if (ticket == null) { status = "That isn't a Plundarr code. On the other device, open Copy from another device."; return@addOnSuccessListener }
                 busy = true
                 status = "Sending…"
                 scope.launch {
-                    status = runCatching { "Sent ${QrSync.send(context, ticket)} to the TV." }
-                        .getOrElse { e -> (e as? BackupException)?.message ?: "Couldn't reach the TV. Check that both are on the same network." }
+                    status = runCatching { "Sent ${QrSync.send(context, ticket)}." }
+                        .getOrElse { e -> (e as? BackupException)?.message ?: "Couldn't reach the other device. Check that both are on the same network." }
                     busy = false
                 }
             }
@@ -446,9 +457,30 @@ fun SendToTvRow() {
     }
 
     ListItem(
-        modifier = Modifier.clickable(onClick = ::scan),
-        leadingContent = { Icon(Icons.Filled.QrCodeScanner, null) },
-        headlineContent = { Text("Send to TV") },
-        supportingContent = { Text(status ?: "Scan the code on your TV to copy servers, Jellyfin and app settings to it") },
+        modifier = Modifier.clickable { if (isTv) onCopyHere() else choosing = true },
+        leadingContent = { Icon(if (isTv) Icons.Filled.QrCode2 else Icons.Filled.QrCodeScanner, null) },
+        headlineContent = { Text("Copy between devices") },
+        supportingContent = {
+            Text(status ?: if (isTv) "Show a code to scan with Plundarr on your phone"
+                else "Send this phone's servers, Jellyfin and settings to another phone or TV, or copy them here")
+        },
     )
+    if (choosing) {
+        AlertDialog(
+            onDismissRequest = { choosing = false },
+            title = { Text("Copy between devices") },
+            text = {
+                Text(
+                    "Send: scan the code a new phone or TV shows under Copy from another device, to copy this phone's " +
+                        "setup to it.\n\nCopy here: show a code on this phone, and scan it with a phone that's already set up.",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { choosing = false; scan() }, contentPadding = TextButtonPadding) { ButtonLabel("Send") }
+            },
+            dismissButton = {
+                TextButton(onClick = { choosing = false; onCopyHere() }, contentPadding = TextButtonPadding) { ButtonLabel("Copy here") }
+            },
+        )
+    }
 }
