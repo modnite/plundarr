@@ -1,6 +1,6 @@
 # Plundarr for Samsung TV
 
-A separate app for Samsung smart TVs (Tizen), with the same layout as the Android TV version: side menu, poster rows, Radarr and Sonarr libraries, the download queue, calendar, and Jellyfin playback on the TV with audio and subtitle choices.
+A separate app for Samsung smart TVs (Tizen), with the same layout as the Android TV version: side menu, poster rows, Radarr and Sonarr libraries with collections, cam and telesync upgrades, the download queue, calendar, Prowlarr indexers, and Jellyfin playback on the TV with audio and subtitle choices. It has no notifications or accent colour picker, and Prowlarr indexers can be edited and tested here but added only from Android.
 
 Samsung doesn't allow apps from outside its store without a developer certificate, so installing it takes some setup on a computer. If you've installed Jellyfin on a Samsung TV this way before, it's the same process.
 
@@ -9,7 +9,7 @@ Samsung doesn't allow apps from outside its store without a developer certificat
 - A Samsung TV running Tizen (most models from 2017 on).
 - A Windows, Mac or Linux computer on the same network as the TV.
 - A free Samsung account, for the certificate.
-- `Plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases). It's unsigned: you sign it with your own certificate as part of installing.
+- `plundarr-tizen-X.Y.Z.wgt` from [Releases](https://github.com/modnite/plundarr/releases). It's unsigned: you sign it with your own certificate as part of installing.
 
 ## Install
 
@@ -26,8 +26,8 @@ Samsung doesn't allow apps from outside its store without a developer certificat
 5. Sign the file with that profile and install it:
 
    ```sh
-   tizen package -t wgt -s <profile name> -- Plundarr-tizen-X.Y.Z.wgt
-   tizen install -n Plundarr-tizen-X.Y.Z.wgt -t <TV name from sdb devices>
+   tizen package -t wgt -s <profile name> -- plundarr-tizen-X.Y.Z.wgt
+   tizen install -n plundarr-tizen-X.Y.Z.wgt -t <TV name from sdb devices>
    ```
 
 Plundarr then shows up under Apps on the TV. A certificate made this way lasts about a year. To update, sign and install the new file the same way; your servers and sign-ins stay.
