@@ -299,6 +299,8 @@ class JellyfinPlayerActivity : AppCompatActivity() {
     override fun onStart() {
         super.onStart()
         setVideoInBackground(false)
+        // Back in front: a subtitle that failed to load while away (no network, phone asleep) is fetched again.
+        if (::controller.isInitialized) controller.ensureSubtitles(force = true)
     }
 
     override fun onStop() {
