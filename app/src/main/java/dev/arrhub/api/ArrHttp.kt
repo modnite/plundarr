@@ -31,6 +31,9 @@ object ArrHttp {
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
+    /** For calls the server answers slowly, such as a release search across every indexer. */
+    private val slowClient: OkHttpClient by lazy { client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
+
     private val JSON_TYPE = "application/json; charset=utf-8".toMediaType()
 
     fun url(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): HttpUrl {
@@ -42,6 +45,9 @@ object ArrHttp {
 
     suspend fun get(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): JsonElement =
         call(config, Request.Builder().url(url(config, path, query)).get())
+
+    suspend fun getSlow(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): JsonElement =
+        call(config, Request.Builder().url(url(config, path, query)).get(), slowClient)
 
     suspend fun getUrl(config: ServerConfig, url: HttpUrl): JsonElement =
         call(config, Request.Builder().url(url).get())
@@ -55,13 +61,13 @@ object ArrHttp {
     suspend fun delete(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): JsonElement =
         call(config, Request.Builder().url(url(config, path, query)).delete())
 
-    private suspend fun call(config: ServerConfig, builder: Request.Builder): JsonElement =
+    private suspend fun call(config: ServerConfig, builder: Request.Builder, http: OkHttpClient = client): JsonElement =
         withContext(Dispatchers.IO) {
             val request = builder
                 .header("X-Api-Key", config.apiKey)
                 .header("Accept", "application/json")
                 .build()
-            client.newCall(request).execute().use { resp ->
+            http.newCall(request).execute().use { resp ->
                 val text = resp.body?.string().orEmpty()
                 if (!resp.isSuccessful) {
                     val msg = when (resp.code) {

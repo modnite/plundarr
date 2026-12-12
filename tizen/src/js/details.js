@@ -3,6 +3,7 @@ import { data, jfFor, reloadLibrary, reloadMatches } from './data.js';
 import { focus, preferred } from './nav.js';
 import { h, clear, button, setLabel, spinner, dialog, toast, clock, runtimeText } from './ui.js';
 import { playJellyfin } from './player.js';
+import { lowQuality } from './arr.js';
 
 /** Opens a page over everything else. Back (or close()) removes it and puts focus back. */
 export function page(cls, build) {
@@ -70,6 +71,18 @@ export function openDetails(item, opts) {
           btns.appendChild(first);
         }
       } else if (client) {
+        // A cam or telesync copy: swap it for a proper release (the quality chip says which).
+        if (item.service === 'RADARR' && lowQuality(item)) {
+          let busy = false;
+          btns.appendChild(button('Upgrade', (b) => {
+            if (busy) return;
+            busy = true; setLabel(b, 'Searching…');
+            client.upgrade(item).then((r) => {
+              toast(r.result === 'grabbed' ? item.title + ': downloading ' + r.quality + '. It replaces the old copy when done.'
+                : r.result === 'busy' ? item.title + ': already downloading.' : item.title + ': no better release yet.');
+            }, (e) => toast("Couldn't search for an upgrade: " + e.message)).then(() => { busy = false; setLabel(b, 'Upgrade'); });
+          }, { icon: 'upgrade' }));
+        }
         btns.appendChild(button('Search', (b) => {
           client.searchNow(item).then(() => toast((item.service === 'RADARR' ? 'Searching for ' : 'Searching for missing episodes of ') + item.title), (e) => toast(e.message));
         }, { icon: 'search' }));

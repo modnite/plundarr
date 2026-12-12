@@ -55,6 +55,9 @@ import dev.arrhub.api.lookupMovie
 import dev.arrhub.api.obj
 import dev.arrhub.api.facts
 import dev.arrhub.api.str
+import dev.arrhub.api.lowQuality
+import dev.arrhub.api.upgradeAll
+import androidx.compose.material.icons.filled.Upgrade
 import dev.arrhub.auth.ArrService
 import dev.arrhub.jellyfin.JellyfinMatches
 import dev.arrhub.ui.EmptyBox
@@ -146,6 +149,7 @@ fun TvLibrary(
                     val g = m.groupId
                     if (g != null) { hold(); place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
                 },
+                lead = { shelf -> if (radarr != null) UpgradeAllButton(radarr, shelf.items) },
             )
         }
     }
@@ -165,6 +169,8 @@ private fun ShelfPage(
     makeShelves: (perRow: Int) -> List<Shelf>,
     onFocusTaken: () -> Unit,
     onOpen: (MediaItem) -> Unit,
+    /** Something to put before a row's posters (the "Upgrade all" button of the cam row), or nothing. */
+    lead: @Composable (Shelf) -> Unit = {},
 ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val perRow = ((maxWidth - TvDims.edge * 2 + TvDims.rowGap) / (TvDims.posterW + TvDims.rowGap)).toInt().coerceAtLeast(3)
@@ -213,6 +219,7 @@ private fun ShelfPage(
                                         contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 14.dp, bottom = 6.dp),
                                         horizontalArrangement = TvRowArrangement,
                                     ) {
+                                        if (shelf.key == LOW_SHELF) item(key = "lead") { lead(shelf) }
                                         items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
                                     }
                                 }
@@ -265,6 +272,29 @@ private fun TvCountBadge(n: Int) {
     }
 }
 
+private const val LOW_SHELF = "lowq"
+
+/** Upgrades every cam/telesync movie in the row; the result shows as a toast. */
+@Composable
+private fun UpgradeAllButton(radarr: RadarrClient, items: List<MediaItem>) {
+    var progress by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Sits level with the posters' middle, like a row action.
+    androidx.compose.foundation.layout.Box(Modifier.height(TvDims.posterH), contentAlignment = androidx.compose.ui.Alignment.Center) {
+        TvButton(progress?.let { "Upgrading $it" } ?: "Upgrade all", {
+            if (progress == null) {
+                progress = "1 of ${items.size}"
+                scope.launch {
+                    val msg = radarr.upgradeAll(items) { n, total -> progress = "$n of $total" }
+                    progress = null
+                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                }
+            }
+        }, icon = androidx.compose.material.icons.Icons.Filled.Upgrade)
+    }
+}
+
 internal fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
 
 private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int, collections: Map<Int, MovieCollection>?): List<Shelf> {
@@ -278,6 +308,9 @@ private fun shelves(service: ArrService, all: List<MediaItem>, matches: Jellyfin
     out += Shelf("Recently added", recent, "recent")
     val missing = all.filter { it.missing && it.monitored }
     if (missing.isNotEmpty()) out += Shelf("Not downloaded yet", missing.take(60), "missing")
+    // Cam and telesync copies, with an "Upgrade all" button in front.
+    val low = all.filter { it.lowQuality != null }
+    if (low.isNotEmpty()) out += Shelf("Cam and telesync copies (${low.size})", low, LOW_SHELF)
     // Collections as a category of their own: one poster each, opening to its movies.
     if (collections != null) {
         val cols = collectionEntries(all, collections).entries

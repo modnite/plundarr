@@ -25,6 +25,25 @@ const COLLECTIONS = [
   { id: 1, tmdbId: 7001, title: 'The Voyage Collection', members: [0, 1, 2], extra: { title: 'The Voyage Home', year: 2026, tmdbId: 7101 } },
   { id: 2, tmdbId: 7002, title: 'Cannon Bay Collection', members: [4, 5] },
 ];
+// Every file is a Bluray except two cam/telesync copies (the upgrade feature's test case).
+MOVIES.forEach((m, i) => {
+  if (!m.hasFile) return;
+  const q = i === 0 ? { id: 25, name: 'CAM', source: 'cam', resolution: 0 } : i === 4 ? { id: 26, name: 'TELESYNC', source: 'telesync', resolution: 0 } : { id: 7, name: 'Bluray-1080p', source: 'bluray', resolution: 1080 };
+  m.movieFile = { id: 100 + i, quality: { quality: q, revision: { version: 1 } }, size: m.sizeOnDisk };
+});
+// Upgrade test: movie 1 has a better release Radarr refuses only because upgrades are off; movie 5 has none.
+const grabbed = [];
+function releasesFor(id) {
+  const rel = (title, q, rejections, weight) => ({ guid: 'g-' + id + '-' + weight, indexerId: 7, title, releaseWeight: weight, downloadAllowed: true,
+    quality: { quality: q }, rejections, rejected: rejections.length > 0, size: 2e9, protocol: 'usenet' });
+  if (id === 1) return [
+    rel('The.Long.Voyage.2021.2160p.WEB-DL', { name: 'WEBDL-2160p', source: 'webdl' }, ['14.0 GB is too big', 'WEBDL-2160p is not wanted in profile'], 1),
+    rel('The.Long.Voyage.2021.1080p.WEBRip.x265-GRP', { name: 'WEBRip-1080p', source: 'webrip' }, ['Existing file and the Quality profile does not allow upgrades'], 2),
+    rel('The.Long.Voyage.2021.720p.WEBRip', { name: 'WEBRip-720p', source: 'webrip' }, ['Existing file and the Quality profile does not allow upgrades'], 5),
+    rel('The.Long.Voyage.2021.CAM', { name: 'CAM', source: 'cam' }, ['CAM is not wanted in profile'], 9),
+  ];
+  return [rel('Cannon.Bay.2018.TS', { name: 'TELESYNC', source: 'telesync' }, ['Existing file on disk is of equal or higher preference: TELESYNC v1'], 1)];
+}
 COLLECTIONS.forEach((c) => c.members.forEach((i) => { MOVIES[i].collection = { title: c.title, tmdbId: c.tmdbId }; }));
 function collectionJson(c) {
   const movies = c.members.map((i) => MOVIES[i]).map((m) => ({ tmdbId: m.tmdbId, title: m.title, year: m.year, overview: m.overview, images: m.images }));
@@ -83,10 +102,19 @@ function arr(service, port) {
     if (p === 'qualityprofile') return send(res, 200, [{ id: 1, name: 'HD-1080p' }, { id: 2, name: 'Ultra-HD' }]);
     if (p === 'rootfolder') return send(res, 200, [{ id: 1, path: service === 'radarr' ? '/movies' : '/tv', freeSpace: 1e12 }]);
     if (p === 'languageprofile') return send(res, 404, {});
+    if (service === 'radarr' && p === 'release' && req.method === 'GET') {
+      await new Promise((r) => setTimeout(r, 1500));   // a real search takes a while
+      return send(res, 200, releasesFor(Number(u.query.movieId)));
+    }
+    if (service === 'radarr' && p === 'release' && req.method === 'POST') {
+      const b = await readBody(req); const movieId = Number(String(b.guid).split('-')[1]);
+      grabbed.push({ id: 30 + grabbed.length, movieId, movie: MOVIES[movieId - 1], title: b.guid, size: 2e9, sizeleft: 2e9, status: 'downloading', timeleft: '00:20:00', trackedDownloadState: 'downloading' });
+      return send(res, 200, b);
+    }
     if (p === 'command') return send(res, 201, { id: 1 });
     if (p === 'queue') {
       return send(res, 200, { records: service === 'radarr'
-        ? [{ id: 11, movie: MOVIES[3], title: 'Midnight.Tide.2022.1080p.WEB', size: 4e9, sizeleft: 4e9 * (1 - ((Date.now() / 1000) % 120) / 120), status: 'downloading', timeleft: '00:12:30', trackedDownloadState: 'downloading' }]
+        ? [{ id: 11, movie: MOVIES[3], title: 'Midnight.Tide.2022.1080p.WEB', size: 4e9, sizeleft: 4e9 * (1 - ((Date.now() / 1000) % 120) / 120), status: 'downloading', timeleft: '00:12:30', trackedDownloadState: 'downloading' }].concat(grabbed)
         : [{ id: 21, series: SERIES[0], episode: { seasonNumber: 2, episodeNumber: 3, title: 'Low Tide' }, size: 1e9, sizeleft: 0, status: 'completed', trackedDownloadState: 'importPending', trackedDownloadStatus: 'warning' }] });
     }
     if (p === 'calendar') {
