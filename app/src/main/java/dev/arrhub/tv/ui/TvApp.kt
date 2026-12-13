@@ -140,6 +140,12 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     val sonarr = clients[ArrService.SONARR]
     val movies = radarr?.let { c -> rememberLoader(c) { c.library() } }
     val shows = sonarr?.let { c -> rememberLoader(c) { c.library() } }
+    // Libraries follow the queue (a grab, an import or an add), like the phone. The light queue poll
+    // behind the phone's Queue badge reports what changed.
+    radarr?.let { dev.arrhub.ui.rememberQueueSummary(it) }
+    sonarr?.let { dev.arrhub.ui.rememberQueueSummary(it) }
+    dev.arrhub.ui.RefreshOnQueueChange(ArrService.RADARR, movies)
+    dev.arrhub.ui.RefreshOnQueueChange(ArrService.SONARR, shows)
     val moviePlace = remember(radarr) { LibraryPlace() }
     val showPlace = remember(sonarr) { LibraryPlace() }
     // Search results and the Queue/Calendar server choice survive opening a title and switching sections.
@@ -182,7 +188,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
         Box(Modifier.fillMaxSize()) {
             TvDetails(
                 client, item, matches,
-                onAdded = { if (client === radarr) movies?.reload?.invoke() else shows?.reload?.invoke() },
+                // The library reloads by itself after an add (LibraryRefresh).
                 onSetupJellyfin = { open = null; overlay = TvOverlay.JELLYFIN_SETUP },
                 jellyfinSignedIn = jellyfin?.isReady == true,
             )

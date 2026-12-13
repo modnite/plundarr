@@ -13,6 +13,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,7 +46,46 @@ internal fun attentionReason(phases: List<QueuePhase>): String =
 
 private val SERIOUS = setOf(QueuePhase.FAILED, QueuePhase.FAILED_PENDING, QueuePhase.IMPORT_BLOCKED)
 
-/** Light background poll (every 15 s while the app is open) so the badge stays current on any tab. */
+/**
+ * Tells the libraries to reload when something changed on a server: a title was added, a release was
+ * grabbed (it joins the queue), or a download was imported (it leaves the queue). Every queue read in
+ * the app reports here, so the libraries follow the queue within seconds.
+ */
+object LibraryRefresh {
+    private val _requests = kotlinx.coroutines.flow.MutableStateFlow<Map<dev.arrhub.auth.ArrService, Int>>(emptyMap())
+    /** A counter per server; it goes up each time that server's library should reload. */
+    val requests: kotlinx.coroutines.flow.StateFlow<Map<dev.arrhub.auth.ArrService, Int>> = _requests
+    private val seen = HashMap<dev.arrhub.auth.ArrService, Set<String>>()
+
+    fun request(service: dev.arrhub.auth.ArrService) {
+        _requests.value = _requests.value + (service to ((_requests.value[service] ?: 0) + 1))
+    }
+
+    /** A fresh read of [service]'s queue: reloads the library if an item joined, left or finished importing. */
+    fun queueSeen(service: dev.arrhub.auth.ArrService, entries: List<dev.arrhub.api.QueueEntry>) {
+        val now = entries.mapTo(HashSet()) { e ->
+            e.id.toString() + if (e.phase == QueuePhase.IMPORTED || e.phase == QueuePhase.COMPLETED) "+" else ""
+        }
+        val changed = synchronized(seen) {
+            val before = seen.put(service, now)
+            before != null && before != now
+        }
+        if (changed) request(service)
+    }
+}
+
+/** Reloads [loader] in the background whenever [LibraryRefresh] asks for [service]'s library. */
+@Composable
+fun RefreshOnQueueChange(service: dev.arrhub.auth.ArrService, loader: Loader<*>?) {
+    if (loader == null) return
+    val requests by LibraryRefresh.requests.collectAsState()
+    val n = requests[service] ?: 0
+    val current by androidx.compose.runtime.rememberUpdatedState(loader)
+    // Several changes close together (a season pack, "Upgrade all") make one reload.
+    LaunchedEffect(n) { if (n > 0) { delay(1_500); current.refresh() } }
+}
+
+/** Light background poll (every 10 s while the app is open) so the badge, and the libraries, stay current on any tab. */
 @Composable
 fun rememberQueueSummary(client: ArrClient): QueueSummary {
     var summary by remember(client) { mutableStateOf(QueueSummary()) }
@@ -55,6 +95,7 @@ fun rememberQueueSummary(client: ArrClient): QueueSummary {
             while (true) {
                 try {
                     val q = client.queue()
+                    LibraryRefresh.queueSeen(client.service, q)
                     summary = QueueSummary(
                         downloading = q.count { it.phase == QueuePhase.DOWNLOADING },
                         attention = q.count { it.phase.needsAttention },
@@ -66,7 +107,7 @@ fun rememberQueueSummary(client: ArrClient): QueueSummary {
                 } catch (_: Exception) {
                     // Keep the last known badge; the Queue screen itself reports connection problems.
                 }
-                delay(15_000)
+                delay(10_000)
             }
         }
     }

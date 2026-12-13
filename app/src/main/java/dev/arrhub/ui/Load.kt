@@ -34,24 +34,32 @@ sealed interface Load<out T> {
     data class Failed(val message: String) : Load<Nothing>
 }
 
-class Loader<T>(val state: Load<T>, val reload: () -> Unit)
+/**
+ * [reload] loads again and shows an error if that fails. [refresh] is the background kind (something
+ * changed on the server): if it fails, the list already on screen stays.
+ */
+class Loader<T>(val state: Load<T>, val reload: () -> Unit, val refresh: () -> Unit = reload)
 
 /** Runs [block] when a key changes or when reload() is called. Keeps the last value while reloading. */
 @Composable
 fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
     var tick by remember { mutableIntStateOf(0) }
+    var quiet by remember { mutableStateOf(false) }
     var state by remember(*keys) { mutableStateOf<Load<T>>(Load.Loading) }
     LaunchedEffect(*keys, tick) {
         if (state !is Load.Ok) state = Load.Loading
+        val keepOnError = quiet && state is Load.Ok
+        quiet = false
         state = try {
             Load.Ok(block())
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (keepOnError) return@LaunchedEffect
             Load.Failed(e.message ?: e::class.simpleName ?: "Something went wrong")
         }
     }
-    return Loader(state) { tick++ }
+    return Loader(state, reload = { tick++ }, refresh = { quiet = true; tick++ })
 }
 
 @Composable

@@ -80,7 +80,14 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun jfFor(item: MediaItem) = matches?.forItem(client.service, item)
     val playScope = androidx.compose.runtime.rememberCoroutineScope()
+    // When the page moves by itself (the "Continue watching" shelf appearing or reordering after you
+    // watch something, a title joining the library) the poster under your finger changes just as you tap.
+    // That used to start the wrong title, most often the one you'd just watched. Taps on posters are
+    // ignored for a moment after such a move.
+    val settleUntil = remember { longArrayOf(0L) }
+    fun settling() = android.os.SystemClock.uptimeMillis() < settleUntil[0]
     fun play(item: MediaItem) {
+        if (settling()) return
         val jf = jfFor(item) ?: return
         val m = matches ?: return
         when {
@@ -132,6 +139,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     androidx.activity.compose.BackHandler(enabled = openCol != null && !selecting) { openCol = null }
     /** A tap on a poster or row: a collection opens to its movies, a title to its details. */
     fun tap(item: MediaItem) {
+        if (settling() && !selecting) return
         val g = item.groupId
         when {
             selecting -> toggle(item)
@@ -265,6 +273,12 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             // "Continue watching" arrives a moment after the library (once Jellyfin answers). The list keeps
             // its place by item, so the shelf would appear above the top, out of sight: if you were at the top,
             // stay at the very top so it shows.
+            // Taps wait a moment after the shelf or the list changes under them (see settleUntil).
+            val resumeOrder = remember(resume) { resume.map { it.id ?: it.title.hashCode() } }
+            val entryOrder = remember(entries) { entries.map { it.id ?: it.title.hashCode() } }
+            androidx.compose.runtime.LaunchedEffect(resumeOrder, entryOrder) {
+                settleUntil[0] = android.os.SystemClock.uptimeMillis() + 700
+            }
             val hasResume = resume.isNotEmpty()
             androidx.compose.runtime.LaunchedEffect(hasResume, layout.view) {
                 if (!hasResume) return@LaunchedEffect
@@ -294,7 +308,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     }
                     if (resume.isNotEmpty()) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "resume") {
-                            ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }, inGrid = true)
+                            ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { if (!settling()) open = it }, inGrid = true)
                         }
                     }
                     // contentType: a tile leaving the screen is reused for the next one instead of built from scratch.
@@ -322,7 +336,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         if (entries.isEmpty()) item { NoMatches() }
                     }
                     if (resume.isNotEmpty()) {
-                        item(contentType = "resume") { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { open = it }) }
+                        item(contentType = "resume") { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { if (!settling()) open = it }) }
                     }
                     items(entries, key = { it.id ?: it.title.hashCode() }, contentType = { "row" }) { item ->
                         val jf = jfFor(item)

@@ -212,6 +212,22 @@ export class ArrClient {
     return this.call('POST', 'command', null, { name: 'RefreshMonitoredDownloads' });
   }
 
+  /**
+   * Same, then waits (up to 2.5 s) for the server to finish, so a queue read right after has the download
+   * clients' latest progress. Radarr/Sonarr only update queue progress when this runs (once a minute on their own).
+   */
+  async refreshDownloadsAndWait() {
+    const cmd = await this.refreshDownloads();
+    if (!cmd || cmd.id == null) return;
+    const deadline = Date.now() + 2500;
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 250));
+      let s = null;
+      try { s = await this.call('GET', 'command/' + cmd.id); } catch (e) { /* try again */ }
+      if (s && ['completed', 'failed', 'aborted', 'cancelled', 'orphaned'].indexOf(s.status) >= 0) return;
+    }
+  }
+
   searchNow(item) {
     if (!item.id) return Promise.resolve();
     const cmd = this.service === 'RADARR'

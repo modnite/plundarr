@@ -33,6 +33,8 @@ MOVIES.forEach((m, i) => {
 });
 // Upgrade test: movie 1 has a better release Radarr refuses only because upgrades are off; movie 5 has none.
 const grabbed = [];
+const refreshedAt = { radarr: Date.now(), sonarr: Date.now() };
+let commandIds = 0;
 function releasesFor(id) {
   const rel = (title, q, rejections, weight) => ({ guid: 'g-' + id + '-' + weight, indexerId: 7, title, releaseWeight: weight, downloadAllowed: true,
     quality: { quality: q }, rejections, rejected: rejections.length > 0, size: 2e9, protocol: 'usenet' });
@@ -77,8 +79,21 @@ function arr(service, port) {
   http.createServer(async (req, res) => {
     if (req.method === 'OPTIONS') return send(res, 204, '');
     const u = url.parse(req.url, true);
-    if (req.headers['x-api-key'] !== KEY) return send(res, 401, { message: 'Unauthorized' });
     const p = u.pathname.replace(/^\/api\/v3\//, '');
+    // Test hooks (no key): /mock/grab?id=7 puts that title in the queue, /mock/import?id=7 finishes it.
+    if (p === '/mock/grab') {
+      const it = lib.find((x) => x.id === Number(u.query.id));
+      grabbed.push({ svc: service, id: 100 + grabbed.length, movieId: it.id, movie: it, series: it, episode: { seasonNumber: 1, episodeNumber: 1, title: 'Pilot' }, title: it.title + '.1080p', size: 2e9, sizeleft: 2e9, status: 'downloading', timeleft: '00:05:00', trackedDownloadState: 'downloading', at: Date.now() });
+      return send(res, 200, { ok: true });
+    }
+    if (p === '/mock/import') {
+      const i = grabbed.findIndex((g) => g.svc === service && g.movieId === Number(u.query.id));
+      if (i >= 0) grabbed.splice(i, 1);
+      const it = lib.find((x) => x.id === Number(u.query.id));
+      if (it) { it.hasFile = true; if (it.statistics) it.statistics.episodeFileCount = it.statistics.episodeCount; }
+      return send(res, 200, { ok: true });
+    }
+    if (req.headers['x-api-key'] !== KEY) return send(res, 401, { message: 'Unauthorized' });
     if (p === 'system/status') return send(res, 200, { version: '5.0' });
     if (p === 'movie' || p === 'series') {
       if (req.method === 'POST') { const b = await readBody(req); b.id = lib.length + 1; lib.push(b); return send(res, 201, b); }
@@ -111,11 +126,17 @@ function arr(service, port) {
       grabbed.push({ id: 30 + grabbed.length, movieId, movie: MOVIES[movieId - 1], title: b.guid, size: 2e9, sizeleft: 2e9, status: 'downloading', timeleft: '00:20:00', trackedDownloadState: 'downloading' });
       return send(res, 200, b);
     }
-    if (p === 'command') return send(res, 201, { id: 1 });
+    // Like the real servers, queue progress only moves when RefreshMonitoredDownloads runs.
+    if (p === 'command' && req.method === 'POST') {
+      const b = await readBody(req);
+      if (b && b.name === 'RefreshMonitoredDownloads') refreshedAt[service] = Date.now();
+      return send(res, 201, { id: ++commandIds, name: b && b.name, status: 'started' });
+    }
+    if (/^command\/\d+$/.test(p)) return send(res, 200, { id: Number(p.split('/')[1]), name: 'RefreshMonitoredDownloads', status: 'completed' });
     if (p === 'queue') {
       return send(res, 200, { records: service === 'radarr'
-        ? [{ id: 11, movie: MOVIES[3], title: 'Midnight.Tide.2022.1080p.WEB', size: 4e9, sizeleft: 4e9 * (1 - ((Date.now() / 1000) % 120) / 120), status: 'downloading', timeleft: '00:12:30', trackedDownloadState: 'downloading' }].concat(grabbed)
-        : [{ id: 21, series: SERIES[0], episode: { seasonNumber: 2, episodeNumber: 3, title: 'Low Tide' }, size: 1e9, sizeleft: 0, status: 'completed', trackedDownloadState: 'importPending', trackedDownloadStatus: 'warning' }] });
+        ? [{ id: 11, movie: MOVIES[3], title: 'Midnight.Tide.2022.1080p.WEB', size: 4e9, sizeleft: 4e9 * (1 - ((refreshedAt[service] / 1000) % 120) / 120), status: 'downloading', timeleft: '00:12:30', trackedDownloadState: 'downloading' }].concat(grabbed.filter((g) => (g.svc || 'radarr') === 'radarr').map((g) => Object.assign({}, g, { sizeleft: Math.max(0, g.size - (refreshedAt[service] - g.at) * 2e7) })))
+        : grabbed.filter((g) => g.svc === 'sonarr').concat([{ id: 21, series: SERIES[0], episode: { seasonNumber: 2, episodeNumber: 3, title: 'Low Tide' }, size: 1e9, sizeleft: 0, status: 'completed', trackedDownloadState: 'importPending', trackedDownloadStatus: 'warning' }]) });
     }
     if (p === 'calendar') {
       const d = (n) => new Date(Date.now() + n * 864e5).toISOString();
@@ -164,7 +185,7 @@ http.createServer(async (req, res) => {
   const auth = String(req.headers.authorization || '');
   const authed = auth.indexOf('Token="' + JF_TOKEN + '"') >= 0 || u.query.api_key === JF_TOKEN;
   console.log('JF', req.method, p, authed ? '' : '(anon)');
-  if (p === 'System/Info/Public') return send(res, 200, { ServerName: 'Test Jellyfin', Version: '10.10.0' });
+  if (p === 'System/Info/Public') return send(res, 200, { ServerName: 'Test Jellyfin', Version: '10.10.0', Id: 'mockserver', ProductName: 'Jellyfin Server' });
   if (p === 'QuickConnect/Initiate') { qcApproved = false; setTimeout(() => { qcApproved = true; }, 6000); return send(res, 200, { Code: '482913', Secret: 'sec' }); }
   if (p === 'QuickConnect/Connect') return send(res, 200, { Authenticated: qcApproved });
   if (p === 'QuickConnect/Authorize') { qcApproved = true; return send(res, 200, true); }

@@ -19,6 +19,20 @@ interface ArrClient {
     suspend fun grabPending(id: Int) { ArrHttp.post(config, "queue/grab/$id", kotlinx.serialization.json.JsonObject(emptyMap())) }
     /** Asks the server to re-check its download clients now instead of on its own ~1 minute timer. */
     suspend fun refreshDownloads() { runCommand(config, "RefreshMonitoredDownloads") }
+    /**
+     * Same, then waits (up to [maxMs]) for the server to finish, so the queue read right after has the
+     * download clients' latest progress. Radarr/Sonarr only update queue progress when this runs, which
+     * on their own is once a minute. Usually takes well under a second.
+     */
+    suspend fun refreshDownloadsAndWait(maxMs: Long = 2_500) {
+        val id = runCommand(config, "RefreshMonitoredDownloads") ?: return
+        val deadline = System.currentTimeMillis() + maxMs
+        while (System.currentTimeMillis() < deadline) {
+            kotlinx.coroutines.delay(250)
+            val s = runCatching { commandStatus(id) }.getOrNull() ?: continue
+            if (s.finished) return
+        }
+    }
     suspend fun commandStatus(id: Int): CommandStatus? = dev.arrhub.api.commandStatus(config, id)
     suspend fun recentCommands(name: String): List<CommandStatus> = dev.arrhub.api.recentCommands(config, name)
     /** Files in a finished download that can be imported by hand (for "import blocked" and friends). */

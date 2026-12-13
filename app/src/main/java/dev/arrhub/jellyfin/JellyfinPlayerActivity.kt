@@ -46,6 +46,8 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         private const val CMD_BACK = 1
         private const val CMD_TOGGLE = 2
         private const val CMD_FORWARD = 3
+        /** The player on screen (or in the small window), so starting another one closes it. */
+        private var current: java.lang.ref.WeakReference<JellyfinPlayerActivity>? = null
 
         /** Intent that resumes [itemId] in Plundarr's player (used by "Ready to watch" notifications). */
         fun intent(context: Context, itemId: String): Intent =
@@ -95,6 +97,10 @@ class JellyfinPlayerActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.init(this)
+        // One player at a time: a player left in the small picture-in-picture window (or playing in the
+        // background) closes when you start another title, instead of both playing and saving progress.
+        current?.get()?.takeIf { it !== this && !it.isFinishing }?.finish()
+        current = java.lang.ref.WeakReference(this)
         // Started straight from a notification or cast session the main screen may not have run yet.
         dev.arrhub.ui.ThemePrefs.init(this)
         controller = PlayerController(this)
