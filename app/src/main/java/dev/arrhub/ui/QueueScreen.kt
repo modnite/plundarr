@@ -81,8 +81,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private const val POLL_MS = 3_000L          // re-read the queue this often while it's on screen
-private const val NUDGE_EVERY = 10          // ...and ask the server to re-check clients every 10th poll (30 s)
+// Every 3 s while it's on screen: ask the server to re-check its download clients, wait for that (well
+// under a second), then read the queue. Radarr/Sonarr only update queue progress when they re-check, which
+// on their own is once a minute, so a plain re-read every 3 s showed the same numbers for up to a minute.
+private const val POLL_MS = 3_000L
 
 private enum class QueueFilter(val label: String) {
     ALL("All"), ATTENTION("Needs attention"), ACTIVE("Downloading");
@@ -116,7 +118,9 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
 
     suspend fun load() {
         try {
-            entries = client.queue()
+            val q = client.queue()
+            entries = q
+            LibraryRefresh.queueSeen(client.service, q)
             error = null
             updatedAt = System.currentTimeMillis()
         } catch (e: CancellationException) {
@@ -129,12 +133,11 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
     // Live polling, only while the app is in the foreground. Restarts immediately when pollNow changes.
     LaunchedEffect(client, pollNow) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            var n = 0
             while (true) {
-                if (n % NUDGE_EVERY == 0) runCatching { client.refreshDownloads() }
+                val started = System.currentTimeMillis()
+                try { client.refreshDownloadsAndWait() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
                 load()
-                n++
-                delay(POLL_MS)
+                delay((POLL_MS - (System.currentTimeMillis() - started)).coerceAtLeast(1_000))
             }
         }
     }
@@ -144,8 +147,7 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
     fun refreshNow() {
         scope.launch {
             refreshing = true
-            runCatching { client.refreshDownloads() }
-            delay(1_200)   // give the server a moment to talk to the download client
+            try { client.refreshDownloadsAndWait() } catch (e: CancellationException) { throw e } catch (_: Exception) {}
             load()
             refreshing = false
         }

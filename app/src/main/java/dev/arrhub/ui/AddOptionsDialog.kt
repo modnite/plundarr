@@ -85,7 +85,10 @@ fun AddOptionsDialog(
                     busy = true; error = null
                     scope.launch {
                         try {
-                            onDone(onConfirm(AddOptions(profile!!.id, folder!!.path, searchNow = searchNow)))
+                            val msg = onConfirm(AddOptions(profile!!.id, folder!!.path, searchNow = searchNow))
+                            // The new title shows in the library straight away, on every screen.
+                            LibraryRefresh.request(client.service)
+                            onDone(msg)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {

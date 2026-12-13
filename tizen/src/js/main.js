@@ -1,7 +1,7 @@
 // Plundarr for Samsung TVs: side menu, poster rows, full-screen details and a built-in Jellyfin player.
 import './compat.js';
 import { store } from './store.js';
-import { data, onData, offData, loadAll, reloadLibrary, jfFor, allTitles } from './data.js';
+import { data, onData, offData, loadAll, reloadLibrary, reloadMatches, jfFor, allTitles } from './data.js';
 import { KEY, move, focus, preferred, topScope, registerTvKeys } from './nav.js';
 import { h, clear, icon, button, setLabel, poster, spinner, field, runtimeText, toast } from './ui.js';
 import { lowQuality } from './arr.js';
@@ -271,7 +271,17 @@ function renderLibrary(service) {
     };
     v._refresh = draw;
     // Redraw when data arrives, but not under the viewer's feet (unless there was nothing to show yet).
-    onData(() => { if (!v.contains(document.activeElement) || !rows.querySelector('.poster')) draw(); });
+    // When you're browsing it, the redraw waits until the remote has been still for 3 s (the remote stays
+    // on the same title), so the library still follows the queue without moving under your feet.
+    let waitTimer = 0;
+    const whenStill = () => {
+      clearTimeout(waitTimer);
+      if (lastVersion === data.version) return;
+      const quiet = Date.now() - lastKeyAt;
+      if (quiet < 3000 && v.contains(document.activeElement)) { waitTimer = setTimeout(whenStill, 3000 - quiet + 50); return; }
+      draw();
+    };
+    onData(() => { if (!v.contains(document.activeElement) || !rows.querySelector('.poster')) draw(); else whenStill(); });
     draw();
   };
 }
@@ -415,7 +425,7 @@ function startQueueBadge() {
     // The Queue screen keeps the badge current itself while it's open.
     const work = section === 'queue' || !keys.length ? Promise.resolve()
       : Promise.all(keys.map((k) => data.clients[k].queue().then((q) => setBadge(k, q), () => {})));
-    work.then(() => { badgeTimer = setTimeout(tick, 15000); });
+    work.then(() => { badgeTimer = setTimeout(tick, 10000); });
   };
   tick();
 }
@@ -426,7 +436,24 @@ function attentionReason(entries) {
   return order.sort((a, b) => counts[b] - counts[a]).map((k) => counts[k] + ' ' + k.toLowerCase()).join(' · ');
 }
 
+// Libraries follow the queue, like the phone app: when a title joins the queue (grabbed), leaves it
+// (imported) or finishes importing, that library reloads, and Jellyfin's matches a little later.
+const queueSeen = {};
+const libraryTimers = {};
+let matchesTimer = 0;
+function queueChanged(service, entries) {
+  const sig = entries.filter((e) => !e.error).map((e) => e.key + (e.phase === 'imported' || e.phase === 'completed' ? '+' : '')).sort().join('|');
+  const before = queueSeen[service];
+  queueSeen[service] = sig;
+  if (before == null || before === sig) return;
+  clearTimeout(libraryTimers[service]);
+  libraryTimers[service] = setTimeout(() => reloadLibrary(service), 1500);
+  clearTimeout(matchesTimer);
+  matchesTimer = setTimeout(() => reloadMatches(), 10000);
+}
+
 function setBadge(service, entries) {
+  queueChanged(service, entries);
   badge[service] = {
     downloading: entries.filter((e) => e.phase === 'downloading').length,
     attention: entries.filter((e) => e.attention).length,
@@ -463,8 +490,10 @@ function drawBadge() {
 
 // ---------- Queue ----------
 
-const QUEUE_POLL_MS = 3000;   // same pace as the phone app
-const QUEUE_NUDGE_EVERY = 10; // and ask the servers to re-check the download clients every 30 s
+// Every 3 s while it's open, like the phone app: ask the servers to re-check the download clients, wait for
+// that (well under a second), then read the queue. Radarr/Sonarr only update queue progress when they
+// re-check, once a minute on their own, so a plain re-read showed the same numbers for up to a minute.
+const QUEUE_POLL_MS = 3000;
 
 function timeLeftText(t) {
   // Radarr/Sonarr send "hh:mm:ss" or "d.hh:mm:ss".
@@ -485,7 +514,7 @@ function renderQueue(v) {
   v.appendChild(banner);
   v.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
   const rows = {};
-  let timer = 0, polls = 0, busy = false, firstLoad = true;
+  let timer = 0, busy = false, firstLoad = true;
 
   const rowFor = (e) => {
     let r = rows[e.key];
@@ -528,9 +557,10 @@ function renderQueue(v) {
     clearTimeout(timer);
     if (section !== 'queue' && !firstLoad) return Promise.resolve();
     const keys = Object.keys(data.clients);
-    if (nudge) keys.forEach((k) => data.clients[k].refreshDownloads().catch(() => {}));
+    const started = Date.now();
     if (firstLoad && !list.children.length) list.appendChild(spinner());
-    return Promise.all(keys.map((k) => data.clients[k].queue().catch((e) => [{ error: e.message, service: k }])))
+    const fresh = nudge ? Promise.all(keys.map((k) => data.clients[k].refreshDownloadsAndWait().catch(() => {}))) : Promise.resolve();
+    return fresh.then(() => Promise.all(keys.map((k) => data.clients[k].queue().catch((e) => [{ error: e.message, service: k }]))))
       .then((parts) => {
         firstLoad = false;
         parts.forEach((p, i) => { if (!(p[0] && p[0].error)) setBadge(keys[i], p); });
@@ -545,7 +575,7 @@ function renderQueue(v) {
         const d = new Date();
         stamp.textContent = 'Updated ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
       })
-      .then(() => { if (section === 'queue') timer = setTimeout(() => { polls++; load(polls % QUEUE_NUDGE_EVERY === 0); }, QUEUE_POLL_MS); });
+      .then(() => { if (section === 'queue') timer = setTimeout(() => load(true), Math.max(1000, QUEUE_POLL_MS - (Date.now() - started))); });
   };
 
   function refreshNow() {
@@ -553,13 +583,11 @@ function renderQueue(v) {
     busy = true;
     clearTimeout(timer);
     stamp.textContent = 'Checking downloads…';
-    Promise.all(Object.keys(data.clients).map((k) => data.clients[k].refreshDownloads().catch(() => {})))
-      .then(() => new Promise((r) => setTimeout(r, 1200)))   // give the server a moment to talk to the download client
-      .then(() => load(false))
+    load(true)
       .then(() => { busy = false; }, () => { busy = false; });
   }
 
-  v._refresh = () => { polls = 0; load(true); };
+  v._refresh = () => load(true);
   load(true);
 }
 
@@ -633,7 +661,10 @@ const renderers = {
 let moveBusy = false;
 const raf2 = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : (f) => setTimeout(f, 16);
 
+let lastKeyAt = 0;   // when the remote was last pressed, so redraws can wait until you pause
+
 function onKey(e) {
+  lastKeyAt = Date.now();
   const k = e.keyCode;
   const scope = topScope();
   // The player handles its own keys.

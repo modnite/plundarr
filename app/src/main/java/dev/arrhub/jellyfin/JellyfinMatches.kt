@@ -263,6 +263,13 @@ fun rememberJellyfinMatches(): JellyfinMatches? {
             }
         }
     }
+    // Something was imported or added: Jellyfin picks it up a few seconds later, then it can play here.
+    val libraryChanges by dev.arrhub.ui.LibraryRefresh.requests.collectAsState()
+    LaunchedEffect(c, libraryChanges) {
+        if (c == null || libraryChanges.isEmpty()) return@LaunchedEffect
+        delay(10_000)
+        MatchCache.refresh(c)
+    }
     return cached?.takeIf { c != null && it.first == c }?.second
 }
 

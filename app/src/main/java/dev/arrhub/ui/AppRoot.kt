@@ -175,6 +175,9 @@ private fun Home(
     // One background summary per configured server, so both counts show whichever is selected.
     val radarrSummary = radarrClient?.let { rememberQueueSummary(it) }
     val sonarrSummary = sonarrClient?.let { rememberQueueSummary(it) }
+    // Libraries follow the queue: a grab, an import or an add shows without pulling to refresh.
+    RefreshOnQueueChange(ArrService.RADARR, radarrLib)
+    RefreshOnQueueChange(ArrService.SONARR, sonarrLib)
     NotificationsWhileOpen()
     val queueBadges = listOfNotNull(
         radarrSummary?.let { ArrService.RADARR.accent() to it },
