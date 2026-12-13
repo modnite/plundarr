@@ -143,6 +143,8 @@ data class JfPlayback(
     val transcodeReasons: List<String> = emptyList(),
     /** The video's file name without folders (e.g. Dune.2021.1080p.BluRay.x264-GROUP.mkv), for matching subtitles. */
     val fileName: String? = null,
+    /** The file's size in bytes, when Jellyfin knows it. */
+    val sizeBytes: Long? = null,
 )
 
 /**
@@ -159,8 +161,10 @@ suspend fun JellyfinClient.playbackInfo(
     audioIndex: Int? = null,
     subtitleIndex: Int? = null,
     withToken: Boolean = false,
+    /** Overrides the quality setting (downloads of a smaller copy). */
+    maxBitrateOverride: Int? = null,
 ): JfPlayback {
-    val maxBitrate = config.maxBitrate ?: 120_000_000
+    val maxBitrate = maxBitrateOverride ?: config.maxBitrate ?: 120_000_000
     val body = buildJsonObject {
         put("UserId", userId)
         put("MaxStreamingBitrate", maxBitrate)
@@ -224,6 +228,7 @@ suspend fun JellyfinClient.playbackInfo(
         subtitleIndex = subtitleIndex ?: source.int("DefaultSubtitleStreamIndex"),
         transcodeReasons = if (method == "Transcode") transcodingUrl?.let(::reasonsFrom).orEmpty() else emptyList(),
         fileName = (source.str("Path") ?: source.str("Name"))?.substringAfterLast('/')?.substringAfterLast('\\'),
+        sizeBytes = source.long("Size"),
     )
 }
 

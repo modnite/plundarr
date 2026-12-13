@@ -150,7 +150,7 @@ internal fun PhonePlayerControls(
                     Pill(Icons.Filled.Subtitles, "Subtitles") { onMenu(Menu.SUBTITLES) }
                     Pill(Icons.Filled.Audiotrack, "Audio") { onMenu(Menu.AUDIO) }
                     Pill(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
-                    Pill(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
+                    if (!c.local) Pill(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
                 }
                 val ends = DateFormat.getTimeInstance(DateFormat.SHORT)
                     .format(Date(System.currentTimeMillis() + (remaining / c.speed.coerceAtLeast(0.1f)).toLong()))

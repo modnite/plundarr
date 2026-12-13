@@ -32,6 +32,15 @@ class SubtitleTrack private constructor(private val cues: List<CuesWithTiming>) 
     }
 
     companion object {
+        /** A WebVTT file saved with a download. */
+        suspend fun loadFile(file: java.io.File): SubtitleTrack = withContext(Dispatchers.IO) { parse(file.readBytes()) }
+
+        private fun parse(bytes: ByteArray): SubtitleTrack {
+            val list = ArrayList<CuesWithTiming>()
+            WebvttParser().parse(bytes, SubtitleParser.OutputOptions.allCues()) { list.add(it) }
+            return SubtitleTrack(list.sortedBy { it.startTimeUs })
+        }
+
         /** Jellyfin converts the track on the fly, and the first time it may read the whole film to pull it out. */
         private val client by lazy { ArrHttp.client.newBuilder().readTimeout(120, java.util.concurrent.TimeUnit.SECONDS).build() }
 

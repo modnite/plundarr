@@ -10,6 +10,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.DownloadForOffline
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Search
@@ -48,7 +49,7 @@ enum class Tab(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", Icons.Filled.Settings),
 }
 
-private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR, COPY_HERE }
+private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR, COPY_HERE, DOWNLOADS }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -65,6 +66,20 @@ fun AppRoot(store: CredentialStore) {
     val prowlarr by store.prowlarr.collectAsState(initial = null)
     // Details pages open over everything (tabs and nav bar included), whichever screen asked.
     val details = remember { DetailsHost() }
+    // Offline downloads (phone, Jellyfin user): a header button once something is downloaded, also with no network.
+    val offlineUser = dev.arrhub.jellyfin.rememberOfflineUser()
+    val downloads = dev.arrhub.jellyfin.rememberOfflineEntries(offlineUser)
+    val openDownloads by PendingSettings.downloads.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(openDownloads, offlineUser) {
+        if (openDownloads && offlineUser != null) { PendingSettings.downloads.value = false; overlay = Overlay.DOWNLOADS }
+    }
+    // Signed in as another Jellyfin user: the previous user's downloads are theirs, so they are deleted.
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val all by dev.arrhub.jellyfin.Offline.entries.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(offlineUser, all.size) {
+        val uid = offlineUser ?: return@LaunchedEffect
+        all.values.filter { it.info.userId != uid }.forEach { dev.arrhub.jellyfin.Offline.remove(ctx, it.info.itemId) }
+    }
 
     val current = configs
     // Same accent tint as the TV app (tvTinted): backgrounds about 9%, panels about 13%, so the accent colours
@@ -111,6 +126,10 @@ fun AppRoot(store: CredentialStore) {
             BackHandler { overlay = Overlay.NONE }
             ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.NONE })
         }
+        overlay == Overlay.DOWNLOADS && offlineUser != null -> {
+            BackHandler { overlay = Overlay.NONE }
+            Box(Modifier.fillMaxSize().readableWidth(960.dp)) { dev.arrhub.jellyfin.DownloadsScreen(onBack = { overlay = Overlay.NONE }) }
+        }
         overlay == Overlay.NOTIFICATIONS -> {
             BackHandler { overlay = Overlay.NONE }
             NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = Overlay.NONE })
@@ -121,6 +140,7 @@ fun AppRoot(store: CredentialStore) {
                 tab = tab,
                 onTab = { tab = it },
                 onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
+                onOpenDownloads = if (downloads.isNotEmpty()) ({ overlay = Overlay.DOWNLOADS }) else null,
                 settings = {
                     SettingsScreen(
                         store = store,
@@ -153,6 +173,7 @@ private fun Home(
     tab: Tab,
     onTab: (Tab) -> Unit,
     onOpenRemote: (() -> Unit)? = null,
+    onOpenDownloads: (() -> Unit)? = null,
     settings: @Composable () -> Unit,
 ) {
     val available = ArrService.entries.filter { it in configs && it != ArrService.PROWLARR }
@@ -218,6 +239,7 @@ private fun Home(
             if (tab == Tab.LIBRARY || tab == Tab.QUEUE || tab == Tab.CALENDAR) AppHeader(
                 leading = { switcher(false) },
                 actions = {
+                    if (onOpenDownloads != null) HeaderIconButton(Icons.Filled.DownloadForOffline, "Downloads", onOpenDownloads)
                     if (onOpenRemote != null) HeaderIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote)
                     HeaderIconButton(Icons.Filled.Search, "Search and add", { searching = true })
                 },
@@ -296,4 +318,6 @@ private fun NotificationsWhileOpen() {
 /** Set by a notification tap that should land in Settings (e.g. "Plundarr X is out"). */
 object PendingSettings {
     val open = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Set by a download notification tap: open the Downloads page. */
+    val downloads = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

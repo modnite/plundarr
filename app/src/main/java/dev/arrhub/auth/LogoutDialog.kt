@@ -17,15 +17,18 @@ import kotlinx.coroutines.withTimeoutOrNull
 @Composable
 fun LogoutDialog(store: CredentialStore, onDismiss: () -> Unit, onLoggedOut: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Log out?") },
-        text = { Text("This removes the saved addresses and keys for Radarr, Sonarr and Jellyfin from this device.") },
+        text = { Text("This removes the saved addresses and keys for Radarr, Sonarr and Jellyfin from this device, and deletes downloaded videos.") },
         confirmButton = {
             TextButton(onClick = { scope.launch {
                     // Jellyfin is optional: end its sign-in on the server (best effort), then forget it too.
                     // Capped so an unreachable Jellyfin server can't stall logout; local data is wiped regardless.
                     runCatching { withTimeoutOrNull(3_000) { AppGraph.jellyfinStore.current()?.let { JellyfinClient(it).signOut() } } }
+                    // Downloads for offline viewing belong to that sign-in, so they go too.
+                    dev.arrhub.jellyfin.Offline.removeAll(context)
                     AppGraph.jellyfinStore.clear()
                     store.clearAll()
                     onLoggedOut()

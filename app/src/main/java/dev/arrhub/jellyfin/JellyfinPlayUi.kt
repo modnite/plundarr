@@ -111,6 +111,11 @@ private fun ItemPlay(matches: JellyfinMatches, jf: JfItem, accent: Color) {
         )
         Spacer(Modifier.width(10.dp))
         PlayOnDevice(matches, jf)
+        // Phone with a Jellyfin user: save it for offline viewing.
+        if (rememberOfflineUser() != null) {
+            Spacer(Modifier.width(10.dp))
+            DownloadButton(matches.client, jf)
+        }
     }
     jf.progress?.let { dev.arrhub.ui.ThinProgress(it, accent, height = 4.dp) }
     if (jf.canResume) dev.arrhub.ui.SecondaryPill("Restart", onClick = { playJellyfin(context, jf, resume = false) }, icon = Icons.Filled.Replay, height = 40.dp)
@@ -136,6 +141,10 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem, episodesToggle:
             )
             Spacer(Modifier.width(10.dp))
             PlayOnDevice(matches, ep)
+            if (rememberOfflineUser() != null) {
+                Spacer(Modifier.width(10.dp))
+                DownloadButton(client, ep)
+            }
         }
         Text(
             "Next up: " + ep.name + (if (ep.canResume) " · ${clock(ep.positionTicks)} in" else ""),
@@ -201,6 +210,7 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
+                            DownloadButton(client, ep, size = 40.dp, plain = true)
                         }
                     }
                 }

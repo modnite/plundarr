@@ -76,6 +76,11 @@ class MainActivity : ComponentActivity() {
             intent.removeExtra(dev.arrhub.notify.Notifier.EXTRA_OPEN_SETTINGS)
             dev.arrhub.ui.PendingSettings.open.value = true
         }
+        // Download notification: open the Downloads page.
+        if (intent?.action == dev.arrhub.jellyfin.DownloadNotices.ACTION_OPEN_DOWNLOADS) {
+            intent.action = null
+            dev.arrhub.ui.PendingSettings.downloads.value = true
+        }
         if (intent?.action != Intent.ACTION_SEARCH && intent?.action != "com.google.android.gms.actions.SEARCH_ACTION") return
         val q = intent.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
         PendingSearch.post(if (q.isNotEmpty()) SearchRequest.Query(q) else SearchRequest.Listen)
