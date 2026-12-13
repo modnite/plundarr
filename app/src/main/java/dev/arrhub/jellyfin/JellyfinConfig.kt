@@ -52,6 +52,8 @@ data class JellyfinConfig(
     val swipeBrightnessVolume: Boolean = true,
     /** Phone only: swipe left and right to seek. */
     val swipeSeek: Boolean = true,
+    /** Phone only: downloads for offline viewing wait for Wi-Fi (or any unmetered network). */
+    val downloadWifiOnly: Boolean = true,
 ) {
     val isReady: Boolean get() = token.isNotBlank()
 
@@ -63,6 +65,7 @@ data class JellyfinConfig(
         audioLanguage = old.audioLanguage,
         backgroundPlay = old.backgroundPlay, fullBrightness = old.fullBrightness,
         swipeBrightnessVolume = old.swipeBrightnessVolume, swipeSeek = old.swipeSeek,
+        downloadWifiOnly = old.downloadWifiOnly,
     )
 
     /** e.g. https://jf.example.com:8920/jellyfin (no trailing slash). */

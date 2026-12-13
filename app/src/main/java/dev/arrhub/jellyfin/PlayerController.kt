@@ -118,6 +118,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var hasNext by mutableStateOf(false); private set
     /** Changes whenever the active player is swapped, so the view rebinds. */
     var playerVersion by mutableIntStateOf(0); private set
+    /** Playing a copy downloaded to this phone (offline viewing) instead of streaming from Jellyfin. */
+    var local by mutableStateOf(false); private set
 
     val castAvailable: Boolean get() = castContext != null
 
@@ -177,11 +179,23 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 if (exo == null) exo = createExo(c)
                 if (config.auth != JellyfinAuth.USER) {
                     sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Jellyfin.")
-                }
+                } else if (local && !sync.inGroup) sync = SyncUi()
+                local = false
                 if (castPlayer == null) castContext?.let { ctx ->
                     castPlayer = CastPlayer(ctx, CastSubtitleConverter()).apply {
                         addListener(listener)
                         setSessionAvailabilityListener(castListener)
+                    }
+                }
+                // A copy downloaded to this phone plays from storage: no network needed, no data used.
+                if (Offline.supported(activity)) {
+                    Offline.init(activity)
+                    // Resume points saved while offline go to Jellyfin once it can be reached.
+                    reportScope.launch { runCatching { Offline.syncPending(c) } }
+                    Offline.completed(itemId, uid)?.let { saved ->
+                        startLocal(c, uid, saved, startTicks)
+                        if (castPlayer?.isCastSessionAvailable == true) castListener.onCastSessionAvailable()
+                        return@launch
                     }
                 }
                 // Fetch the item (for the resume point) and Jellyfin's playback plan at the same time.
@@ -203,6 +217,28 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     }
 
     private fun fail(message: String) { loading = false; error = message }
+
+    private suspend fun startLocal(c: JellyfinClient, uid: String, saved: OfflineInfo, startTicks: Long?) {
+        local = true
+        if (!sync.inGroup) sync = SyncUi(available = false, unavailableReason = "Watch together streams from the server, so it isn't available for downloads.")
+        Log.i(TAG, "playing the download of ${saved.itemId}")
+        // A spot saved on this phone that Jellyfin hasn't heard about yet wins. Otherwise Jellyfin's own (it may have
+        // been watched on the TV since), if it answers quickly; offline, the spot saved here.
+        val start = startTicks
+            ?: (if (saved.unsynced) null else kotlinx.coroutines.withTimeoutOrNull(2_500) { runCatching { c.item(uid, saved.itemId) }.getOrNull() })
+                ?.let { if (it.canResume) it.positionTicks else 0L }
+            ?: if (saved.played) 0L else saved.positionTicks
+        load(saved.toItem(), start, prefetched = localPlan(saved))
+    }
+
+    /** A downloaded copy as a playback plan: its tracks as Jellyfin numbered them, subtitles from the saved files. */
+    private fun localPlan(s: OfflineInfo) = JfPlayback(
+        itemId = s.itemId, mediaSourceId = s.mediaSourceId, playSessionId = null, url = "", isHls = s.converted,
+        playMethod = "DirectPlay",
+        audioStreams = s.audio.map { it.toStream(isText = false) },
+        subtitleStreams = s.subtitles.filter { it.file != null }.map { it.toStream(isText = true) },
+        audioIndex = s.audioIndex, subtitleIndex = null,
+    )
 
     /** (Re)loads [target] on the active player. Also used to switch audio or burn in subtitles. */
     private suspend fun load(
@@ -240,9 +276,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 } else p.copy(subtitleIndex = idx)
             }
             if ((p.subtitleIndex ?: -1) >= 0 && toast?.startsWith("Picture subtitles are off") == true) toast = null
-            searchOnline = autoSubs && autoDownload && !subsOff && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
+            searchOnline = !local && autoSubs && autoDownload && !subsOff && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
             // Subtitles off and the file has no foreign-parts track: look for one online (matched files only).
-            searchForced = (!autoSubs || subsOff) && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
+            searchForced = !local && (!autoSubs || subsOff) && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
         }
         playback = p
         hasNext = target.isEpisode && target.seriesId != null
@@ -264,7 +300,16 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
         // Casting: text subtitles go to the TV as their own track (see CastSubtitleConverter), not burned in.
         val castSub = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.takeIf { casting && it.isText }
-        val media = MediaItem.Builder()
+        val media = if (local) {
+            val saved = Offline.mediaItem(target.id) ?: run { fail("This download is missing. Remove it and download it again."); return }
+            saved.buildUpon().setMediaMetadata(
+                MediaMetadata.Builder().setTitle(title()).apply {
+                    // The system can't read app-private files, so hand it the picture itself.
+                    runCatching { Offline.posterFile(target.id).readBytes() }.getOrNull()
+                        ?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+                }.build()
+            ).build()
+        } else MediaItem.Builder()
             .setUri(p.url)
             .apply {
                 if (castSub != null) setSubtitleConfigurations(listOf(
@@ -344,8 +389,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun createExo(c: JellyfinClient): ExoPlayer {
         // Auth in a header, so the token never shows up in stream URLs or logs.
         val http = OkHttpDataSource.Factory(ArrHttp.client).setDefaultRequestProperties(mapOf("Authorization" to c.authorization))
+        // Phones can also read their downloads (offline viewing); anything not downloaded streams as usual.
+        val source = if (Offline.supported(activity)) Offline.playbackFactory(http) else http
         return ExoPlayer.Builder(activity)
-            .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(http))
+            .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(source))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
             // Start after 1 s of video instead of ExoPlayer's default 2.5 s; keep a deeper buffer once playing.
@@ -410,7 +457,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         override fun onPlayerError(error: PlaybackException) {
             val target = item ?: return
             // The phone couldn't play the original file: ask Jellyfin to convert it, from the same spot.
-            Log.w(TAG, "playback error ${error.errorCodeName} via ${playback?.playMethod}", error)
+            Log.w(TAG, "playback error ${error.errorCodeName} via ${playback?.playMethod}" + if (local) " (download)" else "", error)
+            if (local) { fail("Couldn't play the download (${error.errorCodeName}). Remove it and download it again."); return }
             if (casting && castHevc) {
                 // An older Chromecast without HEVC: have Jellyfin convert to H.264 instead, from the same spot.
                 castHevc = false
@@ -465,6 +513,20 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val sid = cur.seriesId ?: return
         scope.launch {
             safely {
+                if (local) {
+                    // The next episode is downloaded too: keep watching offline.
+                    Offline.nextDownloaded(cur, uid)?.let { n ->
+                        triedTranscode = false
+                        load(n.toItem(), if (n.played) 0L else n.positionTicks, prefetched = localPlan(n))
+                        return@safely
+                    }
+                    val online = runCatching { c.nextEpisode(uid, sid, cur.id) }.getOrNull()
+                        ?: run { toast = "That was the last downloaded episode."; return@safely }
+                    local = false
+                    triedTranscode = false
+                    load(online, 0L)
+                    return@safely
+                }
                 val next = c.nextEpisode(uid, sid, cur.id) ?: run { toast = "That was the last episode."; return@safely }
                 triedTranscode = false
                 if (sync.inGroup) syncPlay?.setQueue(next.id, 0L) else load(next, 0L)
@@ -586,6 +648,12 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         // A delay set earlier for this video's track comes back, so an out-of-sync file only needs fixing once.
         subtitleDelayMs = delayKey(stream)?.let { subMemory.getLong(it, 0L) } ?: 0L
         if (!stream.isText || casting) return
+        if (local) {
+            subtitleTrack = runCatching { SubtitleTrack.loadFile(java.io.File(stream.path ?: return)) }
+                .onFailure { Log.w(TAG, "saved subtitle ${stream.index} unreadable: ${it.message}"); toast = "Couldn't read those subtitles." }
+                .getOrNull()
+            return
+        }
         // Jellyfin may need a while to pull a track out of a big file the first time, and the network can drop
         // while the phone sleeps or another app is in front: try a few times before giving up for now.
         val url = c.subtitleUrl(p, stream.index)
@@ -685,6 +753,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     /** Searches the server's subtitle providers in [subLanguage] (the menu's "Find online"). */
     fun searchOnline() {
+        if (local) return
         onlineJob?.cancel()
         onlineJob = scope.launch { findOnline(auto = false) }
     }
@@ -896,7 +965,14 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 delay(10_000)
                 val player = activePlayer ?: break
                 val pos = ticks(); val paused = !player.isPlaying
-                report { c, p -> c.reportProgress(p, pos, paused) }
+                if (local) {
+                    // Also kept on the phone, so an offline session resumes in the right place and reaches Jellyfin later.
+                    val c = client; val p = playback
+                    if (c != null && p != null) reportScope.launch {
+                        val ok = runCatching { c.reportProgress(p, pos, paused) }.isSuccess
+                        Offline.savePosition(p.itemId, pos, synced = ok)
+                    }
+                } else report { c, p -> c.reportProgress(p, pos, paused) }
             }
         }
     }
@@ -909,7 +985,13 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val c = client ?: return
         val p = playback ?: return
         val at = ticks()
-        reportScope.launch { withContext(NonCancellable) { runCatching { c.reportStopped(p, at) } } }
+        val wasLocal = local
+        reportScope.launch {
+            withContext(NonCancellable) {
+                val ok = runCatching { c.reportStopped(p, at) }.isSuccess
+                if (wasLocal) Offline.savePosition(p.itemId, at, synced = ok)
+            }
+        }
     }
 
     fun reportPausedNow() {
@@ -924,6 +1006,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             val at = ticks()
             exo?.pause()
             if (sync.inGroup) leaveGroup()
+            // The TV fetches the video from Jellyfin itself, even when this phone has it downloaded.
+            local = false
             casting = true; playerVersion++
             cues = emptyList()
             scope.launch { safely { load(target, at, audio = playback?.audioIndex, subtitle = subtitleIndex) } }

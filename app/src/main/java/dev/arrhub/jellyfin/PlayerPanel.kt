@@ -164,7 +164,8 @@ private fun SubtitlesPanel(c: PlayerController, first: FocusRequester) {
     }
 
     // Find online: Jellyfin's subtitle downloader (Open Subtitles plugin or similar).
-    OnlineSection(c)
+    // A download plays offline with the subtitles saved beside it.
+    if (!c.local) OnlineSection(c)
 
     // The TV draws cast subtitles itself, so delay, size and style only apply on this device.
     if (c.casting) { Spacer(Modifier.height(4.dp)); return }

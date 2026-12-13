@@ -38,6 +38,7 @@ import java.net.URI
 @Composable
 fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
+    val context = androidx.compose.ui.platform.LocalContext.current
     val existing by store.config.collectAsState(initial = null)
     var loaded by rememberSaveable { mutableStateOf(false) }
 
@@ -355,12 +356,13 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         AlertDialog(
             onDismissRequest = { confirmRemove = false },
             title = { Text("Remove Jellyfin?") },
-            text = { Text("Play buttons and the remote go away, and Jellyfin's address and sign-in are deleted from this device. Radarr and Sonarr stay signed in.") },
+            text = { Text("Play buttons and the remote go away, and Jellyfin's address, sign-in and downloads are deleted from this device. Radarr and Sonarr stay signed in.") },
             confirmButton = {
                 TextButton(onClick = {
                     confirmRemove = false
                     scope.launch {
                         existing?.let { JellyfinClient(it).signOut() }
+                        Offline.removeAll(context)
                         store.clear()
                         onDone()
                     }
@@ -477,6 +479,19 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
                 "Keeps the sound playing when the screen turns off or you switch apps, with controls in the notification.",
                 config.backgroundPlay,
             ) { onChange(config.copy(backgroundPlay = it)) }
+            // Offline downloads come with a username sign-in only.
+            if (config.auth == JellyfinAuth.USER) {
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                ToggleRow(
+                    "Download on Wi-Fi only",
+                    "Downloads for offline viewing wait for Wi-Fi, so they don't use mobile data.",
+                    config.downloadWifiOnly,
+                ) {
+                    val next = config.copy(downloadWifiOnly = it)
+                    onChange(next)
+                    Offline.applyRequirements(ctx, next)
+                }
+            }
         }
     }
 }
