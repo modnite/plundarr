@@ -154,6 +154,13 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private var audioLang: SubLanguage? = SubtitleLanguages.all.first()
     /** Direct play: the Jellyfin audio index to switch to once the player has read the file's tracks. */
     private var pendingAudio: Int? = null
+    /**
+     * Per show: the audio language and subtitle choice the viewer last picked in one of its episodes, so the
+     * next episode (also days later, or autoplayed) starts the same way. Keys audio:<seriesId>, sub:<seriesId>.
+     */
+    private val seriesTracks = activity.getSharedPreferences("series_tracks", android.content.Context.MODE_PRIVATE)
+    /** The kind of subtitle ("full", "sdh", "forced") picked for this show's episodes, or null when nothing was picked. */
+    private var seriesSubKind: String? = null
 
     val activePlayer: Player? get() = if (casting) castPlayer else exo
 
@@ -250,6 +257,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         stopReport()
         loading = true; error = null
         if (target.id != item?.id) { onlineJob?.cancel(); online = OnlineSubs.Idle }
+        // A fresh start of an episode: use what the viewer picked for this show before.
+        if (audio == null && subtitle == null) applySeriesMemory(target)
         item = target
         var p = prefetched ?: fetchPlan(target.id, forceTranscode, audio, subtitle)
         // Audio in the chosen language: on a fresh start only (a reload for subtitles or casting keeps the track).
@@ -276,9 +285,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 } else p.copy(subtitleIndex = idx)
             }
             if ((p.subtitleIndex ?: -1) >= 0 && toast?.startsWith("Picture subtitles are off") == true) toast = null
-            searchOnline = !local && autoSubs && autoDownload && !subsOff && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
+            val wantSubs = !subsOff && (seriesSubKind?.let { it != "forced" } ?: autoSubs)
+            searchOnline = !local && wantSubs && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
             // Subtitles off and the file has no foreign-parts track: look for one online (matched files only).
-            searchForced = !local && (!autoSubs || subsOff) && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
+            searchForced = !local && !wantSubs && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
         }
         playback = p
         hasNext = target.isEpisode && target.seriesId != null
@@ -553,7 +563,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         // only" track, so lines spoken in another language in an English film aren't left untranslated.
         // Off picked during this film stays fully off until the next one.
         if (subsOff) return forcedPick(p) ?: -1
-        if (!autoSubs) {
+        // An episode of a show the viewer picked subtitles for before: the same kind of track (full, SDH or forced)
+        // in the same language, even when the setting is off.
+        seriesSubKind?.let { kind ->
+            val same = p.subtitleStreams.filter { subLanguage.matches(it.language) && kindOf(it) == kind }
+                .sortedWith(compareByDescending<JfMediaStream> { it.isText }.thenByDescending { it.isDefault }.thenBy { it.isExternal }.thenByDescending { it.index })
+                .firstOrNull()
+            if (same != null) return same.index
+            // Only the foreign-language parts were wanted: never a full track instead.
+            if (kind == "forced") return forcedPick(p) ?: -1
+        }
+        if (!autoSubs && seriesSubKind == null) {
             // Jellyfin may have turned on another language's forced track (Italian "forced" on an English film).
             val wrongForced = current != null && forcedLike(current) && !spokenLanguage(p).matches(current.language)
             return when {
@@ -570,6 +590,39 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         return inLanguage.filter { it.isText }.sortedWith(order).firstOrNull()?.index
             ?: inLanguage.filter { !it.isText && !forcedLike(it) }.sortedWith(order).firstOrNull()?.index
             ?: forcedPick(p)
+    }
+
+    private fun kindOf(s: JfMediaStream) = when {
+        forcedLike(s) -> "forced"
+        hearingImpairedLike(s) -> "sdh"
+        else -> "full"
+    }
+
+    /** Loads this show's remembered picks (see [seriesTracks]) before an episode starts. Films keep the settings. */
+    private fun applySeriesMemory(target: JfItem) {
+        seriesSubKind = null
+        val sid = target.seriesId?.takeIf { target.isEpisode } ?: return
+        if (!seriesTracks.contains("audio:$sid") && !seriesTracks.contains("sub:$sid")) return
+        seriesTracks.getString("audio:$sid", null)?.let { code ->
+            audioLang = code.takeIf { it.isNotBlank() }?.let { SubtitleLanguages.byCode(it) }
+        }
+        when (val s = seriesTracks.getString("sub:$sid", null)) {
+            null -> Unit
+            "off" -> subsOff = true
+            else -> {
+                subLanguage = SubtitleLanguages.byCode(s.substringBefore(':'))
+                seriesSubKind = s.substringAfter(':', "full")
+                subsOff = false
+            }
+        }
+        Log.i(TAG, "show $sid remembered: audio ${audioLang?.code ?: "file default"}, subtitles " + if (subsOff) "off" else (seriesSubKind?.let { "${subLanguage.code} $it" } ?: "from settings"))
+    }
+
+    /** Remembers the viewer's own pick for the rest of this show (episodes only). */
+    private fun rememberForSeries(key: String, value: String) {
+        val i = item ?: return
+        val sid = i.seriesId?.takeIf { i.isEpisode } ?: return
+        seriesTracks.edit().putString("$key:$sid", value).apply()
     }
 
     /** The language the film is being heard in (the playing audio track), else the subtitle language. */
@@ -615,12 +668,19 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     }
 
     /** -1 turns subtitles off. Text subtitles switch instantly; image ones are burned in by Jellyfin. */
-    fun selectSubtitle(index: Int) {
+    fun selectSubtitle(index: Int, byViewer: Boolean = true) {
         val p = playback ?: return
         val target = item ?: return
         val stream = p.subtitleStreams.firstOrNull { it.index == index }
         subsOff = index < 0
         stream?.language?.let { tag -> SubtitleLanguages.all.firstOrNull { it.matches(tag) }?.let { subLanguage = it } }
+        if (byViewer) {
+            val lang = stream?.language?.let { tag -> SubtitleLanguages.all.firstOrNull { it.matches(tag) } }
+            when {
+                index < 0 -> { seriesSubKind = null; rememberForSeries("sub", "off") }
+                stream != null && lang != null -> { seriesSubKind = kindOf(stream); rememberForSeries("sub", "${lang.code}:${kindOf(stream)}") }
+            }
+        }
         val burnedIn = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.let { !it.isText } == true
         val needsReload = casting || burnedIn || (stream != null && !stream.isText)
         subtitleIndex = index
@@ -734,7 +794,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 if (subtitleIndex == index) {
                     // Turn on the next best track in the same language, if there is one.
                     val next = playback?.let { autoPickAfterDelete(it) } ?: -1
-                    selectSubtitle(next)
+                    selectSubtitle(next, byViewer = false)
                     subsOff = false
                 }
                 toast = "Subtitle file removed from the server"
@@ -849,7 +909,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                         toast = "Subtitles for the foreign-language parts turned on"
                         return
                     }
-                    selectSubtitle(pick.index)
+                    selectSubtitle(pick.index, byViewer = !auto)
                     toast = "${subLanguage.name} subtitles downloaded" + (if (auto) " and turned on" else "")
                     return
                 }
@@ -896,6 +956,16 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         pendingAudio = null
         val i = p.audioStreams.indexOfFirst { it.index == want }
         // Only when the player sees the same tracks Jellyfin lists; otherwise keep the file's default.
+        if (groups.size != p.audioStreams.size && i >= 0) {
+            // The player sees a different number of tracks than Jellyfin lists: find the wanted one by language.
+            val lang = SubtitleLanguages.all.firstOrNull { it.matches(p.audioStreams[i].language) }
+            val g = lang?.let { l -> groups.firstOrNull { l.matches(it.getTrackFormat(0).language?.substringBefore('-')) && it.isSupported } }
+            if (g != null) {
+                player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                    .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
+                return
+            }
+        }
         if (groups.size != p.audioStreams.size || i < 0) {
             // Can't tell the tracks apart: keep what the player chose, which is the file's default.
             playback = p.copy(audioIndex = (p.audioStreams.firstOrNull { it.isDefault } ?: p.audioStreams.firstOrNull())?.index)
@@ -933,7 +1003,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     fun selectAudio(option: AudioOption) {
         val p = playback ?: return
         p.audioStreams.firstOrNull { it.index == option.jfIndex }?.language?.let { tag ->
-            SubtitleLanguages.all.firstOrNull { it.matches(tag) }?.let { audioLang = it }
+            SubtitleLanguages.all.firstOrNull { it.matches(tag) }?.let { audioLang = it; rememberForSeries("audio", it.code) }
         }
         val target = item ?: return
         val player = exo

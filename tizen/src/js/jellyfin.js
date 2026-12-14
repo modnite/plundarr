@@ -203,7 +203,10 @@ export class Jellyfin {
     if (!src) throw new Error("Jellyfin couldn't find a playable file for this.");
     // The TV's video element can't switch audio tracks inside a file, so a track other than the file's
     // default is played through Jellyfin (video copied as is, only the audio picked).
-    const want = opts.audioIndex != null ? opts.audioIndex : preferredAudio(src, language(this.cfg.audioLanguage));
+    // An episode of a show the viewer picked tracks for before starts the same way (opts.series, kept by the player).
+    const series = opts.series || {};
+    const audioPref = series.audio != null ? series.audio : this.cfg.audioLanguage;
+    const want = opts.audioIndex != null ? opts.audioIndex : preferredAudio(src, language(audioPref));
     // Compare with the track the file itself starts on: a direct stream always plays that one, whatever was asked.
     const audioStreams = (src.MediaStreams || []).filter((x) => x.Type === 'Audio');
     const fileAudio = (audioStreams.filter((x) => x.IsDefault)[0] || audioStreams[0] || {}).Index;
@@ -217,9 +220,14 @@ export class Jellyfin {
     const spoken = (audioNow && LANGUAGES.filter((l) => languageMatches(l, audioNow.Language))[0]) || language(this.cfg.subtitleLanguage);
     let subWant = opts.subtitleIndex;
     let autoSearch = null;
+    const seriesSub = typeof series.sub === 'string' && series.sub !== 'off' ? series.sub.split(':') : null;
+    const subLang = (seriesSub && language(seriesSub[0])) || language(this.cfg.subtitleLanguage);
+    const kind = seriesSub ? (seriesSub[1] || 'full') : null;
+    const subsOff = !!opts.subsOff || series.sub === 'off';
+    const wantSubs = !subsOff && (kind ? kind !== 'forced' : this.cfg.autoSubtitles);
     if (subWant == null) {
       const pick = autoSubtitle(src, {
-        on: this.cfg.autoSubtitles, off: !!opts.subsOff, lang: language(this.cfg.subtitleLanguage), spoken,
+        on: this.cfg.autoSubtitles || !!kind, off: subsOff, lang: subLang, spoken, kind,
       });
       if (pick != null) subWant = pick;
       else {
@@ -227,7 +235,7 @@ export class Jellyfin {
         if (def && !def.IsTextSubtitleStream) subWant = -1;
       }
       const chosen = subWant != null ? subWant : (src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1);
-      if (chosen < 0 && this.cfg.downloadSubtitles) autoSearch = this.cfg.autoSubtitles && !opts.subsOff ? 'full' : 'forced';
+      if (chosen < 0 && this.cfg.downloadSubtitles) autoSearch = wantSubs ? 'full' : 'forced';
     }
     const subStream = subs.filter((x) => x.Index === subWant)[0];
     const burn = !!subStream && !subStream.IsTextSubtitleStream;
@@ -265,7 +273,7 @@ export class Jellyfin {
       url, method,
       playSessionId: res.PlaySessionId,
       mediaSourceId: src.Id,
-      audio: streams.filter((s) => s.Type === 'Audio').map((s) => ({ index: s.Index, label: s.DisplayTitle || s.Language || 'Track ' + s.Index })),
+      audio: streams.filter((s) => s.Type === 'Audio').map((s) => ({ index: s.Index, label: s.DisplayTitle || s.Language || 'Track ' + s.Index, language: s.Language || '' })),
       subtitles: streams.filter((s) => s.Type === 'Subtitle').map((s) => ({
         index: s.Index,
         label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
@@ -274,12 +282,14 @@ export class Jellyfin {
         picture: s.IsTextSubtitleStream === false,
         path: s.Path || null,
         external: !!s.IsExternal,
+        language: s.Language || '',
+        kind: subtitleKind(s),
       })),
       audioIndex: src.DefaultAudioStreamIndex,
       subtitleIndex: src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1,
       // Nothing on: look online (matched files only). 'full' in the subtitle language, 'forced' in the spoken one.
       autoSearch,
-      searchLanguage: autoSearch === 'forced' ? (spoken && spoken.code) : this.cfg.subtitleLanguage,
+      searchLanguage: autoSearch === 'forced' ? (spoken && spoken.code) : (subLang ? subLang.code : this.cfg.subtitleLanguage),
       fileName: String(src.Path || src.Name || '').split(/[\\/]/).pop(),
       transcodeOffsetTicks: method === 'Transcode' ? (opts.startTicks || 0) : 0,
     };
@@ -329,6 +339,7 @@ export class Jellyfin {
       path: s.Path || null,
       external: !!s.IsExternal,
       language: s.Language || '',
+      kind: subtitleKind(s),
     }));
   }
 
@@ -366,6 +377,8 @@ const forcedLike = (s) => !!s.IsForced || /forced|foreign|signs/.test(label(s) +
 const namedForced = (s) => /forced|foreign|signs/.test(label(s));
 /** SDH by flag, or named that way ("SDH", "for Deaf", "Hearing impaired"). */
 const hearingImpairedLike = (s) => !!s.IsHearingImpaired || /sdh|deaf|hearing/.test(label(s));
+/** 'forced', 'sdh' or 'full': what the player remembers per show, with the language. */
+function subtitleKind(s) { return forcedLike(s) ? 'forced' : hearingImpairedLike(s) ? 'sdh' : 'full'; }
 
 /** A forced ("foreign parts only") subtitle in the spoken language: text first, else a picture one (burned in). */
 function forcedPick(subs, spoken) {
@@ -389,6 +402,14 @@ function autoSubtitle(src, o) {
   if (cur && !cur.IsTextSubtitleStream) cur = null;
   // Off picked earlier this session: only the forced track in the spoken language, else nothing.
   if (o.off) { const f = forcedPick(subs, o.spoken); return f != null ? f : -1; }
+  // A show the viewer picked subtitles for: the same kind (full, SDH or forced) in the same language.
+  if (o.kind && o.lang) {
+    const same = subs.filter((s) => languageMatches(o.lang, s.Language) && subtitleKind(s) === o.kind).sort((a, b) =>
+      (b.IsTextSubtitleStream ? 1 : 0) - (a.IsTextSubtitleStream ? 1 : 0) || (b.IsDefault ? 1 : 0) - (a.IsDefault ? 1 : 0)
+      || (a.IsExternal ? 1 : 0) - (b.IsExternal ? 1 : 0) || b.Index - a.Index)[0];
+    if (same) return same.Index;
+    if (o.kind === 'forced') { const f = forcedPick(subs, o.spoken); return f != null ? f : -1; }
+  }
   if (!o.on) {
     if (!cur) return forcedPick(subs, o.spoken);
     // Jellyfin may have turned on another language's forced track (Italian "forced" on an English film).
