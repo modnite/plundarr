@@ -32,6 +32,22 @@ const subMemory = {
   },
   blocked(itemId) { return this.get('blocked:' + itemId) || []; },
 };
+// Per show, kept on the TV: the audio language and subtitle choice last picked in one of its episodes
+// ({ audio: 'eng', sub: 'off' | 'eng:full' | 'eng:sdh' | 'eng:forced' }), so the next episode starts the same way.
+const SERIES_TRACKS = 'plundarr.seriesTracks';
+const seriesTracks = {
+  read() {
+    try { const m = JSON.parse(localStorage.getItem(SERIES_TRACKS) || 'null'); if (m && typeof m === 'object') return m; } catch (e) { /* reset */ }
+    return {};
+  },
+  get(seriesId) { return seriesId ? this.read()[seriesId] : null; },
+  set(item, key, value) {
+    if (!item || item.type !== 'Episode' || !item.seriesId) return;
+    const m = this.read();
+    m[item.seriesId] = Object.assign({}, m[item.seriesId], { [key]: value });
+    try { localStorage.setItem(SERIES_TRACKS, JSON.stringify(m)); } catch (e) { /* storage full */ }
+  },
+};
 const fileOf = (path) => String(path || '').split(/[\\/]/).pop();
 const delayKey = (itemId, s) => 'delay:' + itemId + ':' + (s.path ? fileOf(s.path) : '#' + s.index);
 
@@ -151,6 +167,11 @@ export function playJellyfin(item, resume) {
       loading.style.display = '';
       opts = opts || {};
       if (opts.subtitleIndex == null && subsOff) opts = Object.assign({ subsOff: true }, opts);
+      // A fresh start of an episode: the tracks picked for this show before.
+      if (opts.audioIndex == null && opts.subtitleIndex == null && cur.type === 'Episode') {
+        const remembered = seriesTracks.get(cur.seriesId);
+        if (remembered) opts = Object.assign({ series: remembered }, opts);
+      }
       return jf.playbackInfo(cur.id, Object.assign({ startTicks }, opts)).then((p) => {
         info = p;
         offset = p.transcodeOffsetTicks;
@@ -279,16 +300,20 @@ export function playJellyfin(item, resume) {
     };
     const subtitleMenu = () => {
       if (!info) return;
+      const playing = cur;
       // A picture subtitle is part of the video Jellyfin sends, so leaving it needs a new stream.
       const cur = info.subtitles.filter((s) => s.index === info.subtitleIndex)[0];
       const burned = !!cur && (cur.picture || !cur.url);
       const rows = [{ label: 'Off', on: info.subtitleIndex === -1, pick: () => {
         subsOff = true;
+        seriesTracks.set(playing, 'sub', 'off');
         if (burned) choose({ subtitleIndex: -1 }); else { info.subtitleIndex = -1; applySubs(); }
       } }];
       info.subtitles.forEach((s) => rows.push({ label: s.label + (s.picture ? ' (picture)' : ''), on: s.index === info.subtitleIndex, pick: () => {
         if (s.index === info.subtitleIndex) return;
         subsOff = false;
+        const lang = language(s.language);
+        if (lang) seriesTracks.set(playing, 'sub', lang.code + ':' + (s.kind || 'full'));
         if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
       } }));
       if (rows.length === 1) { toast('This video has no subtitles.'); return; }
@@ -359,7 +384,11 @@ export function playJellyfin(item, resume) {
     const audioMenu = () => {
       if (!info) return;
       if (info.audio.length < 2) { toast(info.audio.length ? 'This video has one audio track: ' + info.audio[0].label : 'No other audio tracks.'); return; }
-      menu('Audio', info.audio.map((a) => ({ label: a.label, on: a.index === info.audioIndex, pick: () => { if (a.index !== info.audioIndex) choose({ audioIndex: a.index }); } })));
+      menu('Audio', info.audio.map((a) => ({ label: a.label, on: a.index === info.audioIndex, pick: () => {
+        const lang = language(a.language);
+        if (lang) seriesTracks.set(cur, 'audio', lang.code);
+        if (a.index !== info.audioIndex) choose({ audioIndex: a.index });
+      } })));
     };
     const speedMenu = () => {
       menu('Speed', [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => ({ label: r === 1 ? 'Normal' : r + '\u00d7', on: r === speed, pick: () => {
