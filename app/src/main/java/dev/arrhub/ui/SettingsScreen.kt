@@ -183,16 +183,19 @@ private fun AppearanceSection() {
                 val fill = if (ac == Accent.DYNAMIC) androidx.compose.ui.graphics.Brush.sweepGradient(
                     listOf(Color(0xFFFF7A59), Color(0xFFFFC230), Color(0xFF2ECC8F), Color(0xFF35C5F4), Color(0xFF9B5CF6), Color(0xFFFF7A59)),
                 ) else androidx.compose.ui.graphics.SolidColor(ac.seed)
-                Box(
-                    Modifier.weight(1f).height(44.dp).clip(CircleShape)
-                        .clickable { ThemePrefs.set(a.copy(accent = ac)) }
-                        .semantics { contentDescription = ac.label; selected = on },
-                    contentAlignment = Alignment.Center,
-                ) {
+                // The clickable part is a 48dp circle, so the TV focus ring is round like the swatch.
+                Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        Modifier.size(40.dp).border(2.dp, if (on) cs.onSurface else Color.Transparent, CircleShape),
+                        Modifier.size(48.dp).clip(CircleShape)
+                            .clickable { ThemePrefs.set(a.copy(accent = ac)) }
+                            .semantics { contentDescription = ac.label; selected = on },
                         contentAlignment = Alignment.Center,
-                    ) { Box(Modifier.size(30.dp).clip(CircleShape).background(fill)) }
+                    ) {
+                        Box(
+                            Modifier.size(40.dp).border(2.dp, if (on) cs.onSurface else Color.Transparent, CircleShape),
+                            contentAlignment = Alignment.Center,
+                        ) { Box(Modifier.size(30.dp).clip(CircleShape).background(fill)) }
+                    }
                 }
             }
         }

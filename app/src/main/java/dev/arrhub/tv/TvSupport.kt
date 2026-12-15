@@ -160,8 +160,8 @@ fun Context.isTv(): Boolean {
 }
 
 /**
- * On a TV, makes the focused item easy to see from the sofa: anything clickable gets an accent
- * outline when the remote's focus is on it, and Material buttons get a stronger focus tint.
+ * On a TV, makes the focused item easy to see from the sofa: anything clickable gets a white
+ * ring when the remote's focus is on it (never a fill). Material buttons get the same ring from tvFocusRing().
  * On phones and tablets nothing changes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -181,7 +181,7 @@ fun TvProviders(content: @Composable () -> Unit) {
     val ripple = remember(ring) {
         RippleConfiguration(
             color = ring,
-            rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0.22f, hoveredAlpha = 0.08f, pressedAlpha = 0.24f),
+            rippleAlpha = RippleAlpha(draggedAlpha = 0.16f, focusedAlpha = 0f, hoveredAlpha = 0.08f, pressedAlpha = 0.24f),
         )
     }
     CompositionLocalProvider(
