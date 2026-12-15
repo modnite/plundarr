@@ -13,8 +13,8 @@ android {
         applicationId = "dev.arrhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.3.1"
+        versionCode = 28
+        versionName = "1.3.2"
     }
 
     // Release key: set plundarr.storeFile/storePassword/keyAlias/keyPassword in ~/.gradle/gradle.properties
