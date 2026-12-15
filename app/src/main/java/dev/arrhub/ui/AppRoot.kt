@@ -44,10 +44,10 @@ import dev.arrhub.jellyfin.JellyfinRemoteScreen
 import dev.arrhub.jellyfin.JellyfinSetupScreen
 
 enum class Tab(val title: String, val icon: ImageVector) {
-    LIBRARY("Library", Icons.Filled.VideoLibrary),
-    QUEUE("Queue", Icons.Filled.Download),
-    CALENDAR("Calendar", Icons.Filled.CalendarMonth),
-    SETTINGS("Settings", Icons.Filled.Settings),
+    LIBRARY("Library", dev.arrhub.ui.Glyph.Jellyfin),
+    QUEUE("Queue", dev.arrhub.ui.Glyph.Downloads),
+    CALENDAR("Calendar", dev.arrhub.ui.Glyph.Calendar),
+    SETTINGS("Settings", dev.arrhub.ui.Glyph.Settings),
 }
 
 private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR, COPY_HERE, DOWNLOADS }
@@ -272,8 +272,8 @@ private fun Home(
             LibraryHeader(
                 title = { TitleSwitch(available, selected, { selected = it }) },
                 actions = {
-                    if (onOpenRemote != null) PlainIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote)
-                    if (onOpenDownloads != null) PlainIconButton(Icons.Filled.DownloadForOffline, "Downloads", onOpenDownloads)
+                    if (onOpenRemote != null) PlainIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote)
+                    if (onOpenDownloads != null) PlainIconButton(dev.arrhub.ui.Glyph.Downloads, "Downloads", onOpenDownloads)
                 },
             )
             Box(Modifier.weight(1f).fillMaxSize()) {

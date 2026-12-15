@@ -44,8 +44,24 @@ val LocalIsDark = staticCompositionLocalOf { true }
 
 private fun onColorFor(c: Color) = if (c.luminance() > 0.45f) Color(0xFF15120A) else Color.White
 
-/** Mixes [t] of [a] into [b], like the mockups' mix(). */
-fun mix(a: Color, b: Color, t: Float): Color = lerp(b, a, t)
+/**
+ * Mixes [t] of [a] into [b] channel by channel in plain sRGB, exactly like the mockups' mix(). Compose's
+ * lerp() mixes in Oklab, which came out greyer and muddier than the approved mockups.
+ */
+fun mix(a: Color, b: Color, t: Float): Color = Color(
+    red = a.red * t + b.red * (1 - t),
+    green = a.green * t + b.green * (1 - t),
+    blue = a.blue * t + b.blue * (1 - t),
+    alpha = 1f,
+)
+
+/** Inter, the mockups' typeface (SIL Open Font License 1.1), in the four weights they use. */
+val Inter = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_400, FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_500, FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_600, FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_700, FontWeight.Bold),
+)
 
 /**
  * Builds a full scheme from one accent colour (the minimalist redesign, 2026-12): the accent tints every
@@ -109,7 +125,7 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
 val LocalAccent = staticCompositionLocalOf { Color(0xFFFFC230) }
 
 /** Overview and body copy: between full-strength text and the muted grey (the mockups' "sub"). */
-val ColorScheme.subText: Color get() = lerp(onSurface, onSurfaceVariant, 0.45f)
+val ColorScheme.subText: Color get() = if (onSurface.luminance() > 0.5f) Color(0xFFC9CBD6) else Color(0xFF3A3D48)
 
 private val PlundarrShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),   // text fields, menus
@@ -121,17 +137,26 @@ private val PlundarrShapes = Shapes(
 
 private fun typography(): Typography {
     val t = Typography()
-    // Streaming-app type: heavy titles, plain body text.
+    fun androidx.compose.ui.text.TextStyle.inter(size: Int, weight: FontWeight, spacing: Float = 0f, line: Float = 1.3f) =
+        copy(fontFamily = Inter, fontSize = size.sp, fontWeight = weight, letterSpacing = (size * spacing).sp, lineHeight = (size * line).sp)
+    // The mockups' type scale (Inter): 32 bold page titles, 24 bold screen titles, 16 medium rows,
+    // 15 semibold item titles, 14 body, 13 chips and small labels, 12 captions.
     return t.copy(
-        displaySmall = t.displaySmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
-        headlineLarge = t.headlineLarge.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.4).sp),
-        headlineMedium = t.headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.3).sp),
-        headlineSmall = t.headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.2).sp),
-        titleLarge = t.titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.2).sp),
-        titleMedium = t.titleMedium.copy(fontWeight = FontWeight.Bold),
-        titleSmall = t.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-        labelLarge = t.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-        labelMedium = t.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+        displayLarge = t.displayLarge.inter(40, FontWeight.Bold, -0.02f, 1.15f),
+        displayMedium = t.displayMedium.inter(36, FontWeight.Bold, -0.02f, 1.15f),
+        displaySmall = t.displaySmall.inter(32, FontWeight.Bold, -0.02f, 1.15f),
+        headlineLarge = t.headlineLarge.inter(30, FontWeight.Bold, -0.02f, 1.2f),
+        headlineMedium = t.headlineMedium.inter(28, FontWeight.Bold, -0.015f, 1.2f),
+        headlineSmall = t.headlineSmall.inter(24, FontWeight.Bold, -0.01f, 1.25f),
+        titleLarge = t.titleLarge.inter(20, FontWeight.Bold, -0.01f, 1.25f),
+        titleMedium = t.titleMedium.inter(16, FontWeight.SemiBold),
+        titleSmall = t.titleSmall.inter(15, FontWeight.SemiBold),
+        bodyLarge = t.bodyLarge.inter(16, FontWeight.Normal, 0f, 1.45f),
+        bodyMedium = t.bodyMedium.inter(14, FontWeight.Normal, 0f, 1.45f),
+        bodySmall = t.bodySmall.inter(13, FontWeight.Normal, 0f, 1.4f),
+        labelLarge = t.labelLarge.inter(14, FontWeight.SemiBold),
+        labelMedium = t.labelMedium.inter(13, FontWeight.Medium),
+        labelSmall = t.labelSmall.inter(12, FontWeight.Medium),
     )
 }
 

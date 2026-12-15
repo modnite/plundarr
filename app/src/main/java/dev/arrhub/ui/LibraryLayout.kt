@@ -103,29 +103,33 @@ fun LayoutMenuButton(
     var menu by remember { mutableStateOf(false) }
     Box(modifier) {
         RoundOutlineButton("Layout and item size", { menu = true }, size = 36.dp) {
-            Icon(if (layout.view == LibraryView.GRID) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList, null, Modifier.size(20.dp))
+            Icon(if (layout.view == LibraryView.GRID) dev.arrhub.ui.Glyph.Layout else dev.arrhub.ui.Glyph.ListView, null, Modifier.size(20.dp))
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        DropdownMenu(
+            expanded = menu, onDismissRequest = { menu = false },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             LibraryView.entries.forEach { v ->
                 DropdownMenuItem(
                     text = { Text(if (v == LibraryView.GRID) "Show as grid" else "Show as list") },
-                    leadingIcon = { RadioButton(selected = v == layout.view, onClick = null) },
+                    trailingIcon = { if (v == layout.view) Icon(dev.arrhub.ui.Glyph.Check, null, tint = LocalAccent.current) },
                     onClick = { menu = false; if (v != layout.view) onChange(LibraryLayout(v, prefs.sizeFor(v))) },
                 )
             }
-            androidx.compose.material3.HorizontalDivider()
+            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
             Text("Item size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             ItemSize.entries.forEach { s ->
                 DropdownMenuItem(
                     text = { Text(s.label) },
-                    leadingIcon = { RadioButton(selected = s == layout.size, onClick = null) },
+                    trailingIcon = { if (s == layout.size) Icon(dev.arrhub.ui.Glyph.Check, null, tint = LocalAccent.current) },
                     onClick = { menu = false; onChange(layout.copy(size = s)) },
                 )
             }
-            androidx.compose.material3.HorizontalDivider()
-            DropdownMenuItem(text = { Text("Filter by name") }, leadingIcon = { Icon(Icons.Filled.Search, null) }, onClick = { menu = false; onFilter() })
-            DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(Icons.Filled.Refresh, null) }, onClick = { menu = false; onRefresh() })
+            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            DropdownMenuItem(text = { Text("Filter by name") }, leadingIcon = { Icon(dev.arrhub.ui.Glyph.Search, null) }, onClick = { menu = false; onFilter() })
+            DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(dev.arrhub.ui.Glyph.Refresh, null) }, onClick = { menu = false; onRefresh() })
         }
     }
 }
@@ -144,7 +148,7 @@ fun MediaTile(
     val cs = MaterialTheme.colorScheme
     Column(
         Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // Smooth scrolling on slower phones: no clipping per poster. The rounded corners are painted into the
         // poster once when it loads (BakedPoster, as on the TV), so each frame draws one opaque image, and the
@@ -190,7 +194,7 @@ fun MediaTile(
                             .background(Color.White, CircleShape)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
+                    ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
                 }
             } else if (count != null) {
                 CountBadge(count, Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -201,7 +205,7 @@ fun MediaTile(
         }
         if (size != ItemSize.SMALL) {
             // Title and status written under the poster.
-            androidx.compose.foundation.layout.Spacer(Modifier.size(4.dp))
+            androidx.compose.foundation.layout.Spacer(Modifier.size(2.dp))
             Text(
                 item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleSmall.copy(
@@ -233,7 +237,7 @@ fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
             .border(2.dp, if (selected) cs.primary else Color.White.copy(alpha = 0.85f), androidx.compose.foundation.shape.CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
+        if (selected) androidx.compose.material3.Icon(dev.arrhub.ui.Glyph.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
     }
 }
 

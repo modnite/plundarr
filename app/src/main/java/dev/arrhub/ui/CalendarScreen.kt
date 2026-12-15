@@ -47,7 +47,7 @@ fun CalendarScreen(client: ArrClient) {
 
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { startEpochDay -= 7 }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Previous week") }
+            IconButton(onClick = { startEpochDay -= 7 }) { Icon(dev.arrhub.ui.Glyph.Back, "Previous week") }
             Text(
                 "${start.format(rangeFormat)} – ${end.format(rangeFormat)}",
                 style = MaterialTheme.typography.titleMedium,
@@ -55,19 +55,26 @@ fun CalendarScreen(client: ArrClient) {
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
-            IconButton(onClick = { startEpochDay += 7 }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Next week") }
+            IconButton(onClick = { startEpochDay += 7 }) { Icon(dev.arrhub.ui.Glyph.ChevronRight, "Next week") }
         }
         LoadContent(loader) { entries ->
-            if (entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", androidx.compose.material.icons.Icons.Filled.EventAvailable)
+            if (entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", dev.arrhub.ui.Glyph.Calendar)
             else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
-                entries.groupBy { it.date }.forEach { (date, day) ->
-                    item(key = "h$date") {
+                // Grouped by week as in the mockup ("This week", "Next week"); each row carries its own day.
+                val thisWeek = LocalDate.now().with(java.time.temporal.WeekFields.of(java.util.Locale.getDefault()).dayOfWeek(), 1)
+                entries.groupBy { it.date.with(java.time.temporal.WeekFields.of(java.util.Locale.getDefault()).dayOfWeek(), 1) }.forEach { (week, day) ->
+                    item(key = "h$week") {
                         SectionLabel(
-                            if (date == LocalDate.now()) "Today" else date.format(dayFormat),
-                            Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 4.dp),
+                            when (week) {
+                                thisWeek -> "This week"
+                                thisWeek.plusWeeks(1) -> "Next week"
+                                else -> "Week of ${week.format(rangeFormat)}"
+                            },
+                            Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
                         )
                     }
                     items(day) { e ->
+                        val date = e.date
                         // Day column (weekday over date), then the title and detail; a hairline under each.
                         Column(Modifier.padding(horizontal = 20.dp)) {
                             Row(Modifier.fillMaxWidth().tvFocusable().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -78,14 +85,14 @@ fun CalendarScreen(client: ArrClient) {
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(e.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     val time = e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)
+                                        ?.let { if (date == LocalDate.now()) "Today $it" else it }
                                     Text(
-                                        listOfNotNull(time, e.detail).joinToString(" · "),
+                                        listOfNotNull(e.detail.ifBlank { null }, if (e.hasFile) "Downloaded" else time).joinToString(" · "),
                                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     )
                                 }
-                                if (e.hasFile) Icon(Icons.Filled.CheckCircle, "Downloaded", tint = LocalAccent.current)
                             }
                             androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         }

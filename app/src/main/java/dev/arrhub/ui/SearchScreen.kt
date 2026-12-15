@@ -2,6 +2,7 @@ package dev.arrhub.ui
 
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -94,7 +95,7 @@ fun SearchScreen(
     }
     VoiceListeningDialog(voice)
     val mic: (@Composable () -> Unit)? = voice.start?.let { start ->
-        @Composable { IconButton(onClick = start) { Icon(Icons.Filled.Mic, "Voice search", tint = MaterialTheme.colorScheme.onSurfaceVariant) } }
+        @Composable { IconButton(onClick = start) { Icon(dev.arrhub.ui.Glyph.Mic, "Voice search", tint = MaterialTheme.colorScheme.onSurfaceVariant) } }
     }
 
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
@@ -105,14 +106,14 @@ fun SearchScreen(
     val resultList: @Composable () -> Unit = {
         SnackbarHost(snackbar)
         if (submitted.isBlank()) {
-            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).", androidx.compose.material.icons.Icons.Filled.Search)
+            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).", dev.arrhub.ui.Glyph.Search)
         } else {
             LoadContent(results) { list ->
-                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
+                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".", dev.arrhub.ui.Glyph.Search)
                 else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
                     itemsIndexed(list) { _, item ->
                         val already = item.inLibrary || item.title + item.year in added
-                        MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }) {
+                        MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }, compact = true) {
                             if (already) {
                                 InLibraryPill()
                             } else {
@@ -126,7 +127,8 @@ fun SearchScreen(
     }
 
     if (bottomBar != null) {
-        Column {
+        // imePadding keeps the bar (and the field being typed in) above the keyboard.
+        Column(Modifier.imePadding()) {
             Column(Modifier.weight(1f)) { resultList() }
             bottomBar { m ->
                 BarSearchField(
@@ -167,8 +169,9 @@ fun SearchScreen(
         AddOptionsDialog(
             client = client,
             title = "Add ${item.title}",
+            subtitle = listOfNotNull(if (isMovies) "Movie" else "Show", item.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
             extra = if (radarr != null && collectionTitle != null) {
-                { CheckRow("Also add the rest of $collectionTitle", withCollection) { withCollection = it } }
+                { dev.arrhub.ui.SwitchLine("Also add the rest of $collectionTitle", withCollection, { withCollection = it }) }
             } else null,
             onDismiss = { adding = null },
             onConfirm = { opts ->

@@ -112,3 +112,6 @@ Plundarr is an independent project and isn't affiliated with or endorsed by the 
 
 ## License
 [MIT](LICENSE)
+
+The Android app uses the [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt).
+

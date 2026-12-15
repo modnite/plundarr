@@ -1,5 +1,10 @@
 package dev.arrhub.jellyfin
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
 import dev.arrhub.ui.TextButton
 
 import androidx.compose.material.icons.filled.Cast
@@ -101,9 +106,9 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
     Scaffold(
         topBar = {
             dev.arrhub.ui.BackHeader(
-                selected?.deviceName ?: "Jellyfin remote",
+                "Jellyfin remote",
                 onBack = { if (selectedId != null) selectedId = null else onBack() },
-                actions = { dev.arrhub.ui.HeaderIconButton(Icons.Filled.Settings, "Jellyfin settings", onEditSetup) },
+                actions = { dev.arrhub.ui.HeaderIconButton(dev.arrhub.ui.Glyph.Settings, "Jellyfin settings", onEditSetup) },
             )
         },
         snackbarHost = {
@@ -127,7 +132,7 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
                         Button(onClick = { selectedId = null }, contentPadding = ButtonPadding) { ButtonLabel("Other players") }
                     }
                 }
-                selected != null -> PlayerControls(selected, client, loadError, ::send)
+                selected != null -> PlayerControls(selected, client, loadError, ::send, onOtherPlayers = { selectedId = null })
                 else -> SessionList(list, loadError) { selectedId = it.id }
             }
         }
@@ -137,38 +142,36 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
 @Composable
 private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: (JfSession) -> Unit) {
     if (sessions.isEmpty()) {
-        EmptyBox("No Jellyfin players are active right now. Open Jellyfin on your TV or computer and it will show up here.", androidx.compose.material.icons.Icons.Filled.Cast)
+        EmptyBox("No Jellyfin players are active right now. Open Jellyfin on your TV or computer and it will show up here.", dev.arrhub.ui.Glyph.Cast)
         return
     }
-    LazyColumn(Modifier.fillMaxSize().readableWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (staleError != null) item { Text(staleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-        items(sessions, key = { it.id }) { s ->
-            Card(
-                Modifier.fillMaxWidth().then(if (s.controllable) Modifier.clickable { onPick(s) } else Modifier),
-            ) {
-                ListItem(
-                    leadingContent = { Icon(deviceIcon(s), null) },
-                    headlineContent = { Text(s.deviceName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = {
-                        Column {
-                            Text(listOfNotNull(s.client.ifBlank { null }, s.userName).joinToString(" · "), style = MaterialTheme.typography.bodySmall)
-                            s.nowPlaying?.let { np ->
-                                Text(
-                                    (if (s.isPaused) "Paused: " else "Playing: ") + listOfNotNull(np.title, np.subtitle).joinToString(" · "),
-                                    maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                )
-                            }
-                            if (!s.controllable) Text(
-                                "This app doesn't accept remote control",
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    },
-                    trailingContent = {
-                        if (s.nowPlaying != null) Icon(if (s.isPaused) Icons.Filled.Pause else Icons.Filled.PlayArrow, null)
-                    },
-                )
+    val cs = MaterialTheme.colorScheme
+    LazyColumn(Modifier.fillMaxSize().readableWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
+        if (staleError != null) item { Text(staleError, color = cs.error, style = MaterialTheme.typography.bodySmall) }
+        itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
+            Column {
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp).then(if (s.controllable) Modifier.clickable { onPick(s) } else Modifier).padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer), contentAlignment = Alignment.Center) {
+                        Icon(deviceIcon(s), null, Modifier.size(22.dp))
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(s.deviceName, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            when {
+                                !s.controllable -> "This app doesn't accept remote control"
+                                s.nowPlaying != null -> (if (s.isPaused) "Paused: " else "Playing: ") + listOfNotNull(s.nowPlaying!!.title, s.nowPlaying!!.subtitle).joinToString(" · ")
+                                else -> listOfNotNull(s.client.ifBlank { null }, s.userName).joinToString(" · ")
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium), color = cs.onSurfaceVariant,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (s.controllable) Icon(dev.arrhub.ui.Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                }
+                if (i < sessions.lastIndex) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
             }
         }
     }
@@ -177,9 +180,9 @@ private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: 
 private fun deviceIcon(s: JfSession): ImageVector {
     val text = (s.client + " " + s.deviceName).lowercase()
     return when {
-        listOf("tv", "android tv", "roku", "fire", "webos", "tizen", "kodi").any { it in text } -> Icons.Filled.Tv
-        listOf("android", "ios", "iphone", "phone").any { it in text } -> Icons.Filled.PhoneAndroid
-        else -> Icons.Filled.Computer
+        listOf("tv", "android tv", "roku", "fire", "webos", "tizen", "kodi").any { it in text } -> dev.arrhub.ui.Glyph.Tv
+        listOf("android", "ios", "iphone", "phone").any { it in text } -> dev.arrhub.ui.Glyph.Devices
+        else -> dev.arrhub.ui.Glyph.Tv
     }
 }
 
@@ -189,34 +192,51 @@ private fun PlayerControls(
     client: JellyfinClient,
     staleError: String?,
     send: (suspend JellyfinClient.() -> Unit) -> Unit,
+    onOtherPlayers: () -> Unit,
 ) {
     // Ticks twice a second so the progress bar moves between polls.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
-
+    val cs = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
+    var navOpen by rememberSaveable(s.id) { mutableStateOf(false) }
     val np = s.nowPlaying
     val run = np?.runTimeTicks?.takeIf { it > 0 }
     val pos = s.positionAt(now)
 
     Column(
-        Modifier.fillMaxSize().readableWidth(560.dp).verticalScroll(rememberScrollState()).padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        Modifier.fillMaxSize().readableWidth(560.dp).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (staleError != null) Text(staleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+        // Which player this controls; "Other players" goes back to the list.
+        Row(
+            Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(14.dp))
+                .clickable(onClick = onOtherPlayers).padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(s.deviceName, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text("Other players", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
+        }
+        if (staleError != null) Text(staleError, color = cs.error, style = MaterialTheme.typography.bodySmall)
 
         if (np != null) {
+            var wideFailed by remember(np.id) { mutableStateOf(false) }
             AsyncImage(
-                model = client.imageUrl(np.id),
+                model = if (wideFailed) client.imageUrl(np.id) else client.backdropUrl(np.id),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier.height(220.dp).aspectRatio(if (np.type == "Audio") 1f else 2f / 3f).clip(RoundedCornerShape(12.dp)),
+                onError = { wideFailed = true },
+                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 8.2f).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer),
             )
-            Text(np.title, style = MaterialTheme.typography.titleLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            np.subtitle?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-
-            if (run != null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(if (s.isPaused) cs.onSurfaceVariant else dev.arrhub.ui.LocalAccent.current, CircleShape))
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    (if (s.isPaused) "Paused: " else "Playing: ") + listOfNotNull(np.title, np.subtitle).joinToString(" · "),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (run != null) Column {
                 val shown = dragging ?: (pos.toFloat() / run).coerceIn(0f, 1f)
                 PlainSlider(
                     value = shown,
@@ -230,117 +250,92 @@ private fun PlayerControls(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Row(Modifier.fillMaxWidth()) {
-                    Text(formatTicks((shown * run).toLong()), style = MaterialTheme.typography.labelMedium)
+                    Text(formatTicks((shown * run).toLong()), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
                     Spacer(Modifier.weight(1f))
-                    Text("-" + formatTicks(run - (shown * run).toLong()), style = MaterialTheme.typography.labelMedium)
+                    Text(formatTicks(run), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
                 }
             }
-
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                IconButton(onClick = { send { playstate(s.id, "PreviousTrack") } }) { Icon(Icons.Filled.SkipPrevious, "Previous") }
-                IconButton(onClick = { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) - 10_000 * TICKS_PER_MS) } }) {
-                    Icon(Icons.Filled.Replay10, "Back 10 seconds")
+            // The mockup's transport row: small skip ends, ±seconds, and the big white play/pause.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                dev.arrhub.ui.RoundOutlineButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
+                dev.arrhub.ui.RoundOutlineButton("Back 10 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) - 10_000 * TICKS_PER_MS) } }) {
+                    Text("−10", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
-                FilledIconButton(
-                    onClick = { send { playstate(s.id, if (s.isPaused) "Unpause" else "Pause") } },
-                    modifier = Modifier.size(64.dp), shape = CircleShape,
+                Box(
+                    Modifier.size(76.dp).clip(CircleShape).background(cs.onSurface)
+                        .clickable(onClickLabel = if (s.isPaused) "Play" else "Pause") { send { playstate(s.id, if (s.isPaused) "Unpause" else "Pause") } },
+                    contentAlignment = Alignment.Center,
                 ) {
-                    Icon(if (s.isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause, if (s.isPaused) "Play" else "Pause", Modifier.size(36.dp))
+                    Icon(if (s.isPaused) dev.arrhub.ui.Glyph.Play else dev.arrhub.ui.Glyph.Pause, if (s.isPaused) "Play" else "Pause", Modifier.size(30.dp), tint = cs.surface)
                 }
-                IconButton(onClick = { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + 30_000 * TICKS_PER_MS) } }) {
-                    Icon(Icons.Filled.Forward30, "Forward 30 seconds")
+                dev.arrhub.ui.RoundOutlineButton("Forward 30 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + 30_000 * TICKS_PER_MS) } }) {
+                    Text("+30", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
-                IconButton(onClick = { send { playstate(s.id, "NextTrack") } }) { Icon(Icons.Filled.SkipNext, "Next") }
+                dev.arrhub.ui.RoundOutlineButton("Next", { send { playstate(s.id, "NextTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
             }
-            OutlinedButton(onClick = { send { playstate(s.id, "Stop") } }, contentPadding = ButtonPadding) {
-                Icon(Icons.Filled.Stop, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); ButtonLabel("Stop")
-            }
-
-            TrackPickers(s, np, send)
         } else {
-            Text("Nothing is playing on ${s.deviceName}.", style = MaterialTheme.typography.bodyLarge)
+            Text("Nothing is playing on ${s.deviceName}.", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
             Text(
-                "Start something on the player, or use the arrows below to browse.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                "Start something on the player, or use Navigation to browse.",
+                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
             )
         }
 
-        VolumeRow(s, send)
-
-        if (s.supports("MoveUp") || s.supports("Select")) {
-            HorizontalDivider()
-            DPad(s, send, startExpanded = np == null)
+        // Buttons in rows of three, like the mockup.
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val canSet = s.supports("SetVolume") && s.volume != null
+            val canStep = s.supports("VolumeUp") || canSet
+            if (canStep || s.supports("ToggleMute")) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                RemoteButton("Vol −", Modifier.weight(1f), enabled = canStep) {
+                    if (canSet) send { setVolume(s.id, ((s.volume ?: 0) - 10).coerceAtLeast(0)) } else send { command(s.id, "VolumeDown") }
+                }
+                RemoteButton(if (s.isMuted) "Unmute" else "Mute", Modifier.weight(1f), enabled = s.supports("ToggleMute")) { send { command(s.id, "ToggleMute") } }
+                RemoteButton("Vol +", Modifier.weight(1f), enabled = canStep) {
+                    if (canSet) send { setVolume(s.id, ((s.volume ?: 0) + 10).coerceAtMost(100)) } else send { command(s.id, "VolumeUp") }
+                }
+            }
+            if (np != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                val showAudio = np.audio.size > 1 && s.supports("SetAudioStreamIndex")
+                val showSubs = np.subtitles.isNotEmpty() && s.supports("SetSubtitleStreamIndex")
+                StreamMenu("Audio", np.audio, s.audioIndex, includeOff = false, enabled = showAudio, modifier = Modifier.weight(1f)) { idx -> send { setAudio(s.id, idx) } }
+                StreamMenu("Subtitles", np.subtitles, s.subtitleIndex, includeOff = true, enabled = showSubs, modifier = Modifier.weight(1f)) { idx -> send { setSubtitles(s.id, idx) } }
+                RemoteButton("Stop", Modifier.weight(1f)) { send { playstate(s.id, "Stop") } }
+            }
+            if (s.supports("MoveUp") || s.supports("Select")) {
+                // With nothing playing the arrows are the whole point, so they stay open.
+                if (np != null) RemoteButton(if (navOpen) "Hide navigation" else "Navigation", Modifier.fillMaxWidth()) { navOpen = !navOpen }
+                if (navOpen || np == null) DPad(s, send)
+            }
         }
     }
 }
 
 @Composable
-private fun VolumeRow(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
-    val canSet = s.supports("SetVolume") && s.volume != null
-    val canStep = s.supports("VolumeUp") || canSet
-    if (!canStep && !s.supports("ToggleMute")) return
-    var local by remember(s.volume) { mutableStateOf(s.volume?.toFloat()) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = { send { command(s.id, "ToggleMute") } }) {
-            Icon(if (s.isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp, if (s.isMuted) "Unmute" else "Mute")
-        }
-        if (canSet && local != null) {
-            PlainSlider(
-                value = local!!, onValueChange = { local = it }, valueRange = 0f..100f,
-                onValueChangeFinished = { local?.let { v -> send { setVolume(s.id, v.toInt()) } } },
-                modifier = Modifier.weight(1f),
-            )
-            Text("${local!!.toInt()}", Modifier.width(32.dp), style = MaterialTheme.typography.labelMedium)
-        } else {
-            Spacer(Modifier.weight(1f))
-            IconButton(onClick = { send { command(s.id, "VolumeDown") } }) { Icon(Icons.Filled.Remove, "Volume down") }
-            IconButton(onClick = { send { command(s.id, "VolumeUp") } }) { Icon(Icons.Filled.Add, "Volume up") }
-        }
-    }
-}
-
-@Composable
-private fun TrackPickers(s: JfSession, np: JfNowPlaying, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
-    val showAudio = np.audio.size > 1 && s.supports("SetAudioStreamIndex")
-    val showSubs = np.subtitles.isNotEmpty() && s.supports("SetSubtitleStreamIndex")
-    if (!showAudio && !showSubs) return
-    // Track names can be long ("English - Dolby Digital+ 5.1"): let the second chip move to its own line.
-    @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-    androidx.compose.foundation.layout.FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        if (showAudio) StreamMenu(
-            icon = Icons.Filled.Audiotrack, label = np.audio.firstOrNull { it.index == s.audioIndex }?.title ?: "Audio",
-            options = np.audio, selected = s.audioIndex, includeOff = false,
-        ) { idx -> send { setAudio(s.id, idx) } }
-        if (showSubs) StreamMenu(
-            icon = Icons.Filled.Subtitles, label = np.subtitles.firstOrNull { it.index == s.subtitleIndex }?.title ?: "Subtitles off",
-            options = np.subtitles, selected = s.subtitleIndex, includeOff = true,
-        ) { idx -> send { setSubtitles(s.id, idx) } }
-    }
+private fun RemoteButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
+    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { ButtonLabel(label) }
 }
 
 @Composable
 private fun StreamMenu(
-    icon: ImageVector, label: String, options: List<JfStream>, selected: Int?, includeOff: Boolean, onPick: (Int) -> Unit,
+    label: String, options: List<JfStream>, selected: Int?, includeOff: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onPick: (Int) -> Unit,
 ) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        AssistChip(
-            onClick = { open = true },
-            label = { ButtonLabel(label) },
-            leadingIcon = { Icon(icon, null, Modifier.size(18.dp)) },
-        )
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+    val cs = MaterialTheme.colorScheme
+    Box(modifier) {
+        RemoteButton(label, Modifier.fillMaxWidth(), enabled = enabled) { open = true }
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false },
+            shape = RoundedCornerShape(14.dp), containerColor = cs.surfaceContainer, tonalElevation = 0.dp, shadowElevation = 0.dp,
+            border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
+        ) {
             if (includeOff) DropdownMenuItem(
                 text = { Text("Off") }, onClick = { open = false; onPick(-1) },
-                trailingIcon = { if (selected == null || selected < 0) Icon(Icons.Filled.Check, null) },
+                trailingIcon = { if (selected == null || selected < 0) Icon(dev.arrhub.ui.Glyph.Check, null, tint = dev.arrhub.ui.LocalAccent.current) },
             )
             options.forEach { o ->
                 DropdownMenuItem(
                     text = { Text(o.title) }, onClick = { open = false; onPick(o.index) },
-                    trailingIcon = { if (selected == o.index) Icon(Icons.Filled.Check, null) },
+                    trailingIcon = { if (selected == o.index) Icon(dev.arrhub.ui.Glyph.Check, null, tint = dev.arrhub.ui.LocalAccent.current) },
                 )
             }
         }
@@ -348,26 +343,20 @@ private fun StreamMenu(
 }
 
 @Composable
-private fun DPad(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit, startExpanded: Boolean) {
-    var open by rememberSaveable(s.id) { mutableStateOf(startExpanded) }
-    TextButton(onClick = { open = !open }, contentPadding = TextButtonPadding) {
-        Icon(Icons.Filled.Gamepad, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp))
-        ButtonLabel(if (open) "Hide navigation" else "Navigation")
-    }
-    if (!open) return
+private fun DPad(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
     fun c(name: String) = send { command(s.id, name) }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = { c("MoveUp") }) { Icon(Icons.Filled.KeyboardArrowUp, "Up", Modifier.size(36.dp)) }
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        IconButton(onClick = { c("MoveUp") }) { Icon(dev.arrhub.ui.Glyph.ChevronUp, "Up", Modifier.size(36.dp)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { c("MoveLeft") }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowLeft, "Left", Modifier.size(36.dp)) }
-            FilledTonalButton(onClick = { c("Select") }, shape = CircleShape, modifier = Modifier.size(72.dp), contentPadding = PaddingValues(0.dp)) { ButtonLabel("OK") }
-            IconButton(onClick = { c("MoveRight") }) { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, "Right", Modifier.size(36.dp)) }
+            IconButton(onClick = { c("MoveLeft") }) { Icon(dev.arrhub.ui.Glyph.Back, "Left", Modifier.size(36.dp)) }
+            dev.arrhub.ui.RoundOutlineButton("OK", { c("Select") }, size = 72.dp) { ButtonLabel("OK") }
+            IconButton(onClick = { c("MoveRight") }) { Icon(dev.arrhub.ui.Glyph.ChevronRight, "Right", Modifier.size(36.dp)) }
         }
-        IconButton(onClick = { c("MoveDown") }) { Icon(Icons.Filled.KeyboardArrowDown, "Down", Modifier.size(36.dp)) }
+        IconButton(onClick = { c("MoveDown") }) { Icon(dev.arrhub.ui.Glyph.ChevronDown, "Down", Modifier.size(36.dp)) }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { c("Back") }, contentPadding = ButtonPadding) { ButtonLabel("Back") }
-            OutlinedButton(onClick = { c("GoHome") }) { Icon(Icons.Filled.Home, "Home") }
-            if (s.supports("ToggleOsdMenu")) OutlinedButton(onClick = { c("ToggleOsdMenu") }) { Icon(Icons.Filled.Menu, "Menu") }
+            OutlinedButton(onClick = { c("Back") }, contentPadding = ButtonPadding, modifier = Modifier.height(48.dp)) { ButtonLabel("Back") }
+            OutlinedButton(onClick = { c("GoHome") }, modifier = Modifier.height(48.dp)) { Icon(dev.arrhub.ui.Glyph.Layout, "Home") }
+            if (s.supports("ToggleOsdMenu")) OutlinedButton(onClick = { c("ToggleOsdMenu") }, modifier = Modifier.height(48.dp)) { Icon(dev.arrhub.ui.Glyph.ListView, "Menu") }
         }
     }
 }

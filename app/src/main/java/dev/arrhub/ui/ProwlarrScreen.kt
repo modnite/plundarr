@@ -64,6 +64,15 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.lazy.itemsIndexed
 import dev.arrhub.api.IndexerEdit
 import dev.arrhub.api.IndexerTemplate
 import dev.arrhub.api.PROWLARR_HIDDEN
@@ -103,6 +112,7 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
             client, id,
             onBack = { editing = null },
             onSaved = { name -> editing = null; version++; notice = "Saved $name" },
+            onRemoved = { name -> editing = null; version++; notice = "Removed $name" },
         )
         return
     }
@@ -116,24 +126,21 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
         return
     }
     LaunchedEffect(notice) { notice?.let { snackbar.showSnackbar(it); notice = null } }
-    Scaffold(
-        topBar = {
-            BackHeader("Prowlarr", onBack, actions = {
-                HeaderIconButton(Icons.Filled.Add, "Add indexer") { adding = true }
-            })
-        },
-        snackbarHost = { SnackbarHost(snackbar) },
-        containerColor = MaterialTheme.colorScheme.background,
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize().readableWidth()) { IndexerList(client, version, snackbar, onEdit = { editing = it }) }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize()) {
+            BackHeader("Prowlarr", onBack)
+            Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
+                IndexerList(client, version, snackbar, onEdit = { editing = it }, onAdd = { adding = true })
+            }
+        }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
     }
 }
 
 // ---- Indexer list ----
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit) {
+private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit, onAdd: () -> Unit) {
     val loader = rememberLoader(client, version) { client.indexers() }
     val health = rememberLoader(client, version) { runCatching { client.health() }.getOrDefault(emptyList()) }
     val apps = rememberLoader(client) { runCatching { client.apps() }.getOrDefault(emptyList()) }
@@ -141,135 +148,89 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
     val busyIds = remember(client) { mutableStateMapOf<Int, Boolean>() }
     var testing by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
-    var removing by remember { mutableStateOf<ProwlarrIndexer?>(null) }
     val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
 
-    fun reloadAll() { loader.reload(); health.reload() }
+    fun reloadAll() { loader.reload(); health.reload(); apps.reload() }
 
-    LoadContent(loader) { list ->
-        LazyColumn(Modifier.fillMaxSize()) {
-            val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
-            if (warnings.isNotEmpty()) item { HealthCard(warnings) }
-            item {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    val on = list.count { it.enabled }
-                    val paused = list.count { it.disabledTill != null }
-                    Text(
-                        "${list.size} indexers · $on on" + if (paused > 0) " · $paused paused" else "",
-                        style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilledTonalButton(
-                            enabled = !testing, contentPadding = ButtonPadding,
-                            onClick = {
-                                testing = true
+    // The mockup: a status line, the indexers as switch rows, then Add / Test all / Sync apps at the bottom.
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f)) {
+            LoadContent(loader) { list ->
+                val appNames = apps.state.let { if (it is Load.Ok) it.value else emptyList() }.map { it.name }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp)) {
+                    item {
+                        val failing = list.count { it.disabledTill != null || tests[it.id]?.ok == false }
+                        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(8.dp).background(if (failing > 0) StatusColors.warn else LocalAccent.current, CircleShape))
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                "${list.size} indexer${if (list.size == 1) "" else "s"}" + if (failing > 0) " · $failing failing" else "",
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f),
+                            )
+                            RoundOutlineButton("Refresh", { reloadAll() }, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(18.dp)) }
+                        }
+                    }
+                    val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
+                    items(warnings) { h ->
+                        Text(h.message, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, modifier = Modifier.padding(vertical = 4.dp))
+                    }
+                    if (list.isEmpty()) item { Text("No indexers yet.", Modifier.padding(vertical = 16.dp), color = cs.onSurfaceVariant) }
+                    itemsIndexed(list, key = { _, it -> it.id }) { i, ix ->
+                        IndexerRow(
+                            ix, tests[ix.id], busy = busyIds[ix.id] == true, apps = appNames,
+                            onToggle = { on ->
+                                busyIds[ix.id] = true
                                 scope.launch {
-                                    val msg = runCatching { client.testAll() }.fold(
-                                        { r ->
-                                            tests.clear(); r.forEach { tests[it.id] = it }
-                                            val bad = r.count { !it.ok }
-                                            if (bad == 0) "All ${r.size} indexers passed" else "$bad of ${r.size} failed"
-                                        },
-                                        { "Test failed: ${it.message}" },
-                                    )
-                                    testing = false
-                                    reloadAll()
-                                    snackbar.showSnackbar(msg)
+                                    runCatching { client.setEnabled(ix, on) }
+                                        .onFailure { snackbar.showSnackbar("Couldn't change ${ix.name}: ${it.message}") }
+                                    busyIds.remove(ix.id)
+                                    loader.reload()
                                 }
                             },
-                        ) {
-                            if (testing) { CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)) }
-                            ButtonLabel(if (testing) "Testing" else "Test all")
-                        }
-                        FilledTonalButton(
-                            enabled = !syncing, contentPadding = ButtonPadding,
-                            onClick = {
-                                syncing = true
-                                scope.launch {
-                                    val msg = runCatching { client.syncApps() }.fold({ "Sync started" }, { "Sync failed: ${it.message}" })
-                                    syncing = false
-                                    snackbar.showSnackbar(msg)
-                                }
-                            },
-                        ) { ButtonLabel("Sync apps") }
-                        FilledTonalButton(onClick = { reloadAll(); apps.reload() }, contentPadding = ButtonPadding) {
-                            Icon(Icons.Filled.Refresh, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); ButtonLabel("Refresh")
-                        }
+                            onEdit = { onEdit(ix.id) },
+                            divider = i < list.lastIndex,
+                        )
                     }
                 }
             }
-            if (list.isEmpty()) item { Text("No indexers yet. Use + to add one.", Modifier.padding(16.dp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            else item {
-                Text(
-                    "Select an indexer to edit it.",
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
-            }
-            items(list, key = { it.id }) { ix ->
-                IndexerRow(
-                    ix, tests[ix.id], busy = busyIds[ix.id] == true,
-                    onToggle = { on ->
-                        busyIds[ix.id] = true
+        }
+        Column(
+            Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(
+                    enabled = !testing, contentPadding = ButtonPadding, modifier = Modifier.weight(1f).height(48.dp),
+                    onClick = {
+                        testing = true
                         scope.launch {
-                            runCatching { client.setEnabled(ix, on) }
-                                .onFailure { snackbar.showSnackbar("Couldn't change ${ix.name}: ${it.message}") }
-                            busyIds.remove(ix.id)
-                            loader.reload()
+                            val msg = runCatching { client.testAll() }.fold(
+                                { r ->
+                                    tests.clear(); r.forEach { tests[it.id] = it }
+                                    val bad = r.count { !it.ok }
+                                    if (bad == 0) "All ${r.size} indexers passed" else "$bad of ${r.size} failed"
+                                },
+                                { "Test failed: ${it.message}" },
+                            )
+                            testing = false
+                            reloadAll()
+                            snackbar.showSnackbar(msg)
                         }
                     },
-                    onRemove = { removing = ix },
-                    onEdit = { onEdit(ix.id) },
-                )
-                HorizontalDivider()
-            }
-            val appList = apps.state.let { if (it is Load.Ok) it.value else emptyList() }
-            if (appList.isNotEmpty()) item {
-                Text(
-                    "Synced to " + appList.joinToString(", ") { it.name },
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-            item { Spacer(Modifier.padding(bottom = 24.dp)) }
-        }
-    }
-
-    removing?.let { ix ->
-        AlertDialog(
-            onDismissRequest = { removing = null },
-            title = { Text("Remove ${ix.name}?") },
-            text = { Text("Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.") },
-            confirmButton = {
-                TextButton(contentPadding = TextButtonPadding, onClick = {
-                    removing = null
-                    busyIds[ix.id] = true
-                    scope.launch {
-                        val msg = runCatching { client.deleteIndexer(ix.id) }.fold({ "Removed ${ix.name}" }, { "Couldn't remove ${ix.name}: ${it.message}" })
-                        busyIds.remove(ix.id)
-                        reloadAll()
-                        snackbar.showSnackbar(msg)
-                    }
-                }) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { removing = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun HealthCard(entries: List<ProwlarrHealth>) {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        Modifier.padding(horizontal = 16.dp, vertical = 8.dp).fillMaxWidth()
-            .background(cs.errorContainer, RoundedCornerShape(16.dp)).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        entries.forEach { h ->
-            Row(verticalAlignment = Alignment.Top) {
-                Icon(if (h.type == "error") Icons.Filled.Error else Icons.Filled.Warning, null, Modifier.size(18.dp), tint = cs.onErrorContainer)
-                Spacer(Modifier.width(8.dp))
-                Text(h.message, style = MaterialTheme.typography.bodySmall, color = cs.onErrorContainer)
+                ) { ButtonLabel(if (testing) "Testing…" else "Test all") }
+                OutlinedButton(
+                    enabled = !syncing, contentPadding = ButtonPadding, modifier = Modifier.weight(1f).height(48.dp),
+                    onClick = {
+                        syncing = true
+                        scope.launch {
+                            val msg = runCatching { client.syncApps() }.fold({ "Sync started" }, { "Sync failed: ${it.message}" })
+                            syncing = false
+                            snackbar.showSnackbar(msg)
+                        }
+                    },
+                ) { ButtonLabel(if (syncing) "Syncing…" else "Sync apps") }
             }
         }
     }
@@ -278,49 +239,42 @@ private fun HealthCard(entries: List<ProwlarrHealth>) {
 private val timeFmt = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(ZoneId.systemDefault())
 
 @Composable
-private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, onToggle: (Boolean) -> Unit, onRemove: () -> Unit, onEdit: () -> Unit) {
+private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, apps: List<String>, onToggle: (Boolean) -> Unit, onEdit: () -> Unit, divider: Boolean) {
     val cs = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        // The name and stats open the edit page; the switch and bin keep their own jobs.
-        Column(
-            Modifier.weight(1f).clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)
-                .padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 65.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            // The name and details open the edit page (which also removes it); the switch turns it on or off.
+            Column(
+                Modifier.weight(1f).clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit).padding(vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
                 Text(
-                    ix.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (ix.enabled) cs.onSurface else cs.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false),
+                    ix.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (ix.enabled) cs.onSurface else cs.onSurfaceVariant,
                 )
-                if (test != null) {
-                    Spacer(Modifier.width(6.dp))
-                    Icon(
-                        if (test.ok) Icons.Filled.CheckCircle else Icons.Filled.Error,
-                        if (test.ok) "Test passed" else "Test failed", Modifier.size(16.dp),
-                        tint = if (test.ok) Color(0xFF3DBE6B) else cs.error,
-                    )
+                Text(
+                    listOfNotNull(
+                        ix.privacy?.let { privacyLabel(it) },
+                        apps.takeIf { it.isNotEmpty() }?.let { "Synced to ${it.joinToString(", ")}" } ?: ix.protocol.replaceFirstChar { it.uppercase() },
+                    ).joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                when {
+                    test?.ok == false && test.problem != null -> Text(test.problem!!, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    ix.disabledTill != null -> Text("Paused after errors until ${timeFmt.format(ix.disabledTill)}", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
                 }
             }
-            Text(
-                listOfNotNull(
-                    ix.protocol.replaceFirstChar { it.uppercase() },
-                    ix.privacy?.let { privacyLabel(it) },
-                    "${ix.queries} queries",
-                    "${ix.grabs} grabs",
-                    ix.avgResponseMs?.let { "$it ms" },
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
             when {
-                test?.ok == false -> Text(test.problem ?: "Test failed", style = MaterialTheme.typography.bodySmall, color = cs.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                ix.disabledTill != null -> Text("Paused after errors until ${timeFmt.format(ix.disabledTill)}", style = MaterialTheme.typography.bodySmall, color = cs.error)
+                test?.ok == false -> Text("Test failed", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = StatusColors.warn)
+                ix.disabledTill != null -> Text("Paused", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = StatusColors.warn)
+                test?.ok == true -> Text("Passed", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = cs.onSurfaceVariant)
+            }
+            Box(Modifier.size(width = 56.dp, height = 48.dp), contentAlignment = Alignment.Center) {
+                if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else AppSwitch(checked = ix.enabled, onCheckedChange = onToggle)
             }
         }
-        Box(Modifier.size(width = 64.dp, height = 48.dp), contentAlignment = Alignment.Center) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else AppSwitch(checked = ix.enabled, onCheckedChange = onToggle)
-        }
-        IconButton(onClick = onRemove, enabled = !busy) { Icon(Icons.Filled.Delete, "Remove ${ix.name}", tint = cs.onSurfaceVariant) }
+        if (divider) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
     }
 }
 
@@ -336,14 +290,36 @@ private fun privacyLabel(p: String) = when (p) {
 /** Prowlarr's edit dialog on one page: name, on/off, priority, sync profile, download client, tags and the site's own fields. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditIndexerScreen(client: ProwlarrClient, id: Int, onBack: () -> Unit, onSaved: (String) -> Unit) {
+private fun EditIndexerScreen(client: ProwlarrClient, id: Int, onBack: () -> Unit, onSaved: (String) -> Unit, onRemoved: (String) -> Unit) {
     val loader = rememberLoader(client, id) { client.editInfo(id) }
     val title = (loader.state as? Load.Ok)?.value?.name ?: "Edit indexer"
-    Scaffold(topBar = { BackHeader(title, onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize().readableWidth()) {
+    var removing by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    Column(Modifier.fillMaxSize().imePadding()) {
+        BackHeader(title, onBack, actions = {
+            // Removing lives here, so the list stays one switch per indexer.
+            HeaderIconButton(dev.arrhub.ui.Glyph.Trash, "Remove $title") { removing = true }
+        })
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
+        Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
             LoadContent(loader) { edit -> EditIndexerForm(client, edit, onSaved) }
         }
     }
+    if (removing) AlertDialog(
+        onDismissRequest = { removing = false },
+        title = { Text("Remove $title?") },
+        text = { Text("Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.") },
+        confirmButton = {
+            TextButton(contentPadding = TextButtonPadding, onClick = {
+                removing = false
+                scope.launch {
+                    runCatching { client.deleteIndexer(id) }.fold({ onRemoved(title) }, { error = "Couldn't remove $title: ${it.message}" })
+                }
+            }) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
+        },
+        dismissButton = { TextButton(onClick = { removing = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+    )
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -399,7 +375,7 @@ private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: 
         listOfNotNull(edit.definition?.takeIf { !it.equals(edit.name, ignoreCase = true) }, edit.description).joinToString(" · ").ifBlank { null }?.let {
             Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
         }
-        OutlinedTextField(
+        dev.arrhub.ui.AppField(
             value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true,
             keyboardOptions = tvKeyboard(KeyboardOptions()),
             modifier = Modifier.fillMaxWidth().tvTextInput(nameSrc), interactionSource = nameSrc,
@@ -409,7 +385,7 @@ private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: 
             SwitchRow("Redirect", "Send grabs straight to the site instead of through Prowlarr.", redirect) { redirect = it }
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            OutlinedTextField(
+            dev.arrhub.ui.AppField(
                 value = priority, onValueChange = { priority = it.filter(Char::isDigit).take(2) },
                 label = { Text("Priority") }, singleLine = true, isError = !prioOk,
                 keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number)),
@@ -458,33 +434,25 @@ private fun EditField(f: TemplateField, secret: Boolean, value: JsonElement?, on
 
 @Composable
 private fun SwitchRow(label: String, help: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(label)
-            help?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onChange(!checked) }.padding(vertical = if (help != null) 8.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
+                help?.let { Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            }
+            Spacer(Modifier.width(16.dp))
+            AppSwitch(checked = checked, onCheckedChange = null)
         }
-        Spacer(Modifier.width(12.dp))
-        AppSwitch(checked = checked, onCheckedChange = onChange)
+        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
 @Composable
 private fun Choice(label: String, options: List<Pair<Int, String>>, selected: Int?, onPick: (Int) -> Unit) {
-    Column {
-        Text(label, style = MaterialTheme.typography.labelLarge)
-        options.forEach { (v, text) ->
-            Row(
-                Modifier.fillMaxWidth().clickable { onPick(v) }.padding(vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = selected == v, onClick = { onPick(v) })
-                Text(text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-        }
-    }
+    ChoiceRow(label, options.firstOrNull { it.first == selected }?.second ?: "Choose", options, { it.second }, { onPick(it.first) }, divider = true)
 }
 
 // ---- Add an indexer ----
@@ -501,29 +469,33 @@ private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded
         IndexerForm(client, t, onBack = { picked = null }, onAdded = onAdded)
         return
     }
-    Scaffold(topBar = { BackHeader("Add indexer", onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize().readableWidth()) {
-            PillSearchField(
-                value = filter, onValueChange = { filter = it }, placeholder = "Find an indexer",
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+    Column(Modifier.fillMaxSize().imePadding()) {
+        BackHeader("Add indexer", onBack)
+        Column(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
+            val findSrc = remember { MutableInteractionSource() }
+            dev.arrhub.ui.AppField(
+                value = filter, onValueChange = { filter = it }, label = { Text("Find an indexer") },
+                placeholder = { Text("Search by name") }, singleLine = true,
+                keyboardOptions = tvKeyboard(KeyboardOptions()),
+                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp).tvTextInput(findSrc), interactionSource = findSrc,
             )
             LoadContent(templates) { all ->
                 val q = filter.trim()
                 val shown = if (q.isEmpty()) all else all.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true }
-                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
-                else LazyColumn {
+                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".", dev.arrhub.ui.Glyph.Search)
+                else LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp)) {
                     items(shown) { t ->
-                        Column(Modifier.fillMaxWidth().clickable { picked = t }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                            Text(t.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Column(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { picked = t }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(t.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 listOfNotNull(
                                     t.protocol.replaceFirstChar { it.uppercase() }.ifBlank { null },
                                     t.privacy?.let { privacyLabel(it) }, t.language,
                                 ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
                     }
                 }
             }
@@ -548,21 +520,24 @@ private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBac
     val scope = rememberCoroutineScope()
     val nameSrc = remember { MutableInteractionSource() }
 
-    Scaffold(topBar = { BackHeader(template.name, onBack) }, containerColor = MaterialTheme.colorScheme.background) { padding ->
+    Column(Modifier.fillMaxSize().imePadding()) {
+        BackHeader(template.name, onBack)
         Column(
-            Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            template.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            OutlinedTextField(
-                value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true,
+            template.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            dev.arrhub.ui.AppField(
+                value = name, onValueChange = { name = it }, label = { Text("Name") }, placeholder = { Text("Shown in your list") }, singleLine = true,
                 keyboardOptions = tvKeyboard(KeyboardOptions()),
                 modifier = Modifier.fillMaxWidth().tvTextInput(nameSrc), interactionSource = nameSrc,
             )
             fields.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+        }
+        Column(Modifier.navigationBarsPadding().readableWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)) {
             Button(
-                enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth(),
+                enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth().height(52.dp),
                 onClick = {
                     saving = true; error = null
                     scope.launch {
@@ -585,25 +560,13 @@ private fun FieldInput(f: TemplateField, value: JsonElement?, onChange: (JsonEle
     val cs = MaterialTheme.colorScheme
     when (f.type) {
         "info" -> Text(dev.arrhub.api.plainText(value.text()).ifBlank { f.helpText ?: f.label }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-        "checkbox" -> Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(f.label)
-                f.helpText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
-            }
-            AppSwitch(checked = (value as? JsonPrimitive)?.booleanOrNull == true, onCheckedChange = { onChange(JsonPrimitive(it)) })
-        }
+        "checkbox" -> SwitchRow(f.label, f.helpText, (value as? JsonPrimitive)?.booleanOrNull == true) { onChange(JsonPrimitive(it)) }
         "select" -> if (f.options.isEmpty()) TextInput(f, value, onChange) else Column {
-            Text(f.label, style = MaterialTheme.typography.labelLarge)
-            f.options.forEach { (label, v) ->
-                Row(
-                    Modifier.fillMaxWidth().clickable { onChange(v) }.padding(vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = value == v, onClick = { onChange(v) })
-                    Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                }
+            ChoiceRow(f.label, f.options.firstOrNull { it.second == value }?.first ?: "Choose", f.options, { it.first }, { onChange(it.second) }, divider = f.helpText == null)
+            f.helpText?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
+                HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
             }
-            f.helpText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
         }
         else -> TextInput(f, value, onChange)
     }
@@ -616,7 +579,7 @@ private fun TextInput(f: TemplateField, value: JsonElement?, onChange: (JsonElem
     val src = remember { MutableInteractionSource() }
     // Help goes underneath as plain text, lined up with the other fields' help (supportingText is indented).
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    OutlinedTextField(
+    dev.arrhub.ui.AppField(
         value = value.text(),
         onValueChange = { t ->
             onChange(

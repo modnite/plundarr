@@ -194,7 +194,7 @@ fun InfoCard(facts: List<Pair<String, String>>, modifier: Modifier = Modifier) {
                 Text(v, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f))
             }
-            if (i < facts.lastIndex) androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
+            androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
         }
     }
 }
@@ -210,7 +210,7 @@ fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Mo
         contentColor = if (selected) cs.surface else cs.onSurface, modifier = modifier,
         border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
     ) {
-        Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
             ButtonLabel(label, style = MaterialTheme.typography.labelLarge.copy(
                 fontSize = 13.sp, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
             ))

@@ -48,6 +48,14 @@ data class QueueEntry(
     val mediaId: Int?,              // movieId or seriesId
     val raw: JsonObject,
 ) {
+    /** The movie's or series' poster, when the queue read included it. */
+    val posterUrl: String?
+        get() = ((raw["movie"] as? JsonObject) ?: (raw["series"] as? JsonObject))?.posterUrl()
+
+    /** "Harbour S02E04" for an episode, the movie's title otherwise. */
+    val rowTitle: String
+        get() = Regex("^S\\d+E\\d+").find(detail)?.let { "$title ${it.value}" } ?: title
+
     val canManualImport: Boolean
         get() = downloadId != null && phase in setOf(
             QueuePhase.IMPORT_BLOCKED, QueuePhase.IMPORT_PENDING, QueuePhase.WARNING, QueuePhase.COMPLETED, QueuePhase.FAILED_PENDING,
@@ -61,7 +69,7 @@ data class RemoveOptions(
     val skipRedownload: Boolean = false,
 )
 
-data class EpisodeRef(val id: Int, val season: Int, val number: Int, val title: String, val hasFile: Boolean) {
+data class EpisodeRef(val id: Int, val season: Int, val number: Int, val title: String, val hasFile: Boolean, val airDateUtc: String? = null) {
     val label get() = "S%02dE%02d · %s".format(season, number, title)
 }
 

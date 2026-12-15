@@ -134,13 +134,13 @@ fun LibraryHeader(title: @Composable () -> Unit, actions: @Composable RowScope.(
 @Composable
 fun ScreenHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 8.dp, end = 12.dp, top = 12.dp).heightIn(min = 44.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 12.dp).heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        PlainIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
+        PlainIconButton(dev.arrhub.ui.Glyph.Back, "Back", onBack)
         Text(
-            title, style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.24).sp),
+            title, style = MaterialTheme.typography.headlineSmall,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         Row(verticalAlignment = Alignment.CenterVertically, content = actions)
@@ -149,7 +149,7 @@ fun ScreenHeader(title: String, onBack: () -> Unit, actions: @Composable RowScop
 
 /** Two to four options in one soft track; the chosen one is drawn inverted (light on dark, dark on light). */
 @Composable
-fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, fontSize: TextUnit = 15.sp) {
     val cs = MaterialTheme.colorScheme
     Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainer).padding(4.dp)) {
         options.forEachIndexed { i, label ->
@@ -162,7 +162,7 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
             ) {
                 ButtonLabel(
                     label, color = if (on) cs.surface else cs.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold),
                 )
             }
         }
@@ -188,19 +188,19 @@ fun BarSearchField(
     val shape = RoundedCornerShape(28.dp)
     val frame = Modifier.height(56.dp).clip(shape).background(cs.surfaceContainer).border(2.dp, accent, shape)
     val row: @Composable (@Composable () -> Unit) -> Unit = { text ->
-        Row(Modifier.fillMaxWidth().fillMaxHeight().padding(start = 18.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Search, null, Modifier.size(22.dp), tint = ink)
-            Spacer(Modifier.width(10.dp))
+        Row(Modifier.fillMaxWidth().fillMaxHeight().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(dev.arrhub.ui.Glyph.Search, null, Modifier.size(22.dp), tint = ink)
+            Spacer(Modifier.width(8.dp))
             Box(Modifier.weight(1f)) { text() }
-            if (value.isNotEmpty() && onOpen == null) PlainIconButton(Icons.Filled.Close, "Clear", { onValueChange("") }, tint = cs.onSurfaceVariant)
-            else if (onMic != null) PlainIconButton(Icons.Filled.Mic, "Voice search", onMic, tint = ink)
+            if (value.isNotEmpty() && onOpen == null) PlainIconButton(dev.arrhub.ui.Glyph.Close, "Clear", { onValueChange("") }, tint = cs.onSurfaceVariant)
+            else if (onMic != null) PlainIconButton(dev.arrhub.ui.Glyph.Mic, "Voice search", onMic, tint = ink)
             else Spacer(Modifier.width(12.dp))
         }
     }
-    val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, color = cs.onSurface)
+    val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = cs.onSurface)
     if (onOpen != null) {
         Box(modifier.then(frame).clickable(role = Role.Button, onClickLabel = "Search and add", onClick = onOpen)) {
-            row { Text(placeholder, style = textStyle, color = cs.onSurfaceVariant, maxLines = 1) }
+            row { FittingPlaceholder(placeholder, textStyle) }
         }
         return
     }
@@ -213,10 +213,21 @@ fun BarSearchField(
             .let { if (focusRequester != null) it.focusRequester(focusRequester) else it },
         decorationBox = { inner ->
             row {
-                if (value.isEmpty()) Text(placeholder, style = textStyle, color = cs.onSurfaceVariant, maxLines = 1)
+                if (value.isEmpty()) FittingPlaceholder(placeholder, textStyle)
                 inner()
             }
         },
+    )
+}
+
+/** The field's placeholder, never cut off: with big system fonts or a narrow phone it drops to "Search". */
+@Composable
+private fun FittingPlaceholder(text: String, style: androidx.compose.ui.text.TextStyle) {
+    val short = remember(text) { androidx.compose.runtime.mutableStateOf(false) }
+    Text(
+        if (short.value) text.substringBefore(' ') else text, style = style, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        maxLines = 1, softWrap = false,
+        onTextLayout = { if (!short.value && it.hasVisualOverflow) short.value = true },
     )
 }
 
@@ -238,21 +249,21 @@ fun PhoneBottomBar(
     Row(
         Modifier.fillMaxWidth().background(cs.background)
             .drawBehind { drawLine(cs.outlineVariant, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-            .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+            .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         field(Modifier.weight(1f))
         Box {
             RoundOutlineButton(activityDescription, onActivity) { activityIcon() }
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 4.dp, y = (-4).dp)) { activityBadge() }
+            Box(Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)) { activityBadge() }
         }
-        RoundOutlineButton("Settings", onSettings) { Icon(Icons.Filled.Tune, null, Modifier.size(24.dp)) }
+        RoundOutlineButton("Settings", onSettings) { Icon(dev.arrhub.ui.Glyph.Settings, null, Modifier.size(24.dp)) }
     }
 }
 
 /** The Activity button's icon: a list with a clock. */
-val ActivityIcon: ImageVector get() = Icons.AutoMirrored.Filled.ViewList
+val ActivityIcon: ImageVector get() = dev.arrhub.ui.Glyph.Activity
 
 /** Small grey section title, e.g. "Downloading", "This week", "Appearance". */
 @Composable
@@ -276,6 +287,7 @@ fun SettingsRow(
     titleColor: Color = Color.Unspecified,
     supportingColor: Color = Color.Unspecified,
     divider: Boolean = true,
+    icon: ImageVector? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -287,17 +299,61 @@ fun SettingsRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), color = titleColor)
+            if (icon != null) Icon(icon, null, Modifier.size(24.dp), tint = if (titleColor == Color.Unspecified) cs.onSurface else titleColor)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 20.sp), color = titleColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (supporting != null) Text(
-                    supporting, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    supporting, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
                     color = if (supportingColor == Color.Unspecified) cs.onSurfaceVariant else supportingColor,
                 )
             }
             if (value != null) Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, maxLines = 1, softWrap = false)
             trailing?.invoke()
         }
-        if (divider) HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = cs.outlineVariant)
+        // The hairline starts under the label when there is a glyph, like a plain list.
+        if (divider) HorizontalDivider(Modifier.padding(start = if (icon != null) 60.dp else 20.dp, end = 20.dp), thickness = 1.dp, color = cs.outlineVariant)
+    }
+}
+
+/**
+ * The Settings list row from the mockup: a 40dp soft tile holding the glyph, the title with a one-line
+ * muted description under it, and a chevron. 64dp high, a hairline under it unless it is the last.
+ */
+@Composable
+fun SettingsNavRow(
+    icon: ImageVector,
+    title: String,
+    description: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    glyphColor: Color = Color.Unspecified,
+    descriptionColor: Color = Color.Unspecified,
+    divider: Boolean = true,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(
+                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer),
+                contentAlignment = Alignment.Center,
+            ) { Icon(icon, null, Modifier.size(22.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurface else glyphColor) }
+            Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (description != null) Text(
+                    description, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp),
+                    color = if (descriptionColor == Color.Unspecified) cs.onSurfaceVariant else descriptionColor,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (trailing != null) trailing()
+            else Icon(Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+        }
+        if (divider) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
     }
 }
 

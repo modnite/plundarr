@@ -91,7 +91,7 @@ internal fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismis
                     items(c.movies, key = { it.tmdbId }) { m ->
                         Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(
-                                if (m.inLibrary) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                if (m.inLibrary) dev.arrhub.ui.Glyph.Downloaded else Icons.Filled.RadioButtonUnchecked, null,
                                 tint = if (m.inLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(titleWithYear(m.title, m.year), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

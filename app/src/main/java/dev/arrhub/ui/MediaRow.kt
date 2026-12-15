@@ -34,15 +34,17 @@ fun MediaRow(
     jf: dev.arrhub.jellyfin.JfItem? = null,
     onLongClick: (() -> Unit)? = null,
     selected: Boolean? = null,
+    /** Search results as in the mockup: a 44dp thumbnail, the title, then "year · status"; no summary. */
+    compact: Boolean = false,
     trailing: @Composable () -> Unit = {},
 ) {
-    val w = size.posterWidth
+    val w = if (compact) 44.dp else size.posterWidth
     val h = w * 1.5f
     Row(
         Modifier
             .let { if (onClick != null) it.combinedClickable(onClick = onClick, onLongClick = onLongClick) else it }
             .let { if (selected == true) it.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else it }
-            .padding(horizontal = 20.dp, vertical = if (size == ItemSize.SMALL) 6.dp else 10.dp),
+            .padding(horizontal = 20.dp, vertical = if (size == ItemSize.SMALL) 6.dp else if (compact) 8.dp else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -62,9 +64,9 @@ fun MediaRow(
             }
             if (jf != null) dev.arrhub.jellyfin.JellyfinPosterBadge(jf, Modifier.matchParentSize())
         }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 2.dp)) {
             Text(
-                titleWithYear(item.title, item.year),
+                if (compact) item.title else titleWithYear(item.title, item.year),
                 style = MaterialTheme.typography.titleMedium.copy(
                     fontSize = if (size == ItemSize.SMALL) 15.sp else 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 ),
@@ -80,10 +82,11 @@ fun MediaRow(
                 // Jellyfin purple is a little light for small text on the light theme: a deeper shade there.
                 Text(state, style = MaterialTheme.typography.labelMedium, color = if (LocalIsDark.current) dev.arrhub.jellyfin.JellyfinAccent else androidx.compose.ui.graphics.Color(0xFF7E3F96))
             }
-            if (item.status.isNotBlank()) {
-                Text(item.status, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            val line = if (compact) listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.ifBlank { null }).joinToString(" · ") else item.status
+            if (line.isNotBlank()) {
+                Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (size.overviewLines > 0) item.overview?.let {
+            if (!compact && size.overviewLines > 0) item.overview?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.subText, maxLines = size.overviewLines, overflow = TextOverflow.Ellipsis)
             }
         }

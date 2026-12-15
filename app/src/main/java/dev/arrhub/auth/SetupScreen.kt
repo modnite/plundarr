@@ -86,80 +86,75 @@ fun SetupScreen(
         )
     }
 
-    Scaffold(
-        topBar = {
-            // Same header as the other secondary screens; first-run setup has nowhere to go back to.
-            if (onBack != null) dev.arrhub.ui.BackHeader("Connect your servers", onBack)
-            else Column(Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 36.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                // First run: the app's name in the accent over a large title.
-                Text("Plundarr", style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
-                Text("Connect your servers", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp))
-            }
-        },
-    ) { padding ->
+    // The mockup's layout: one segmented switch for the four servers, the chosen one's fields under it,
+    // the main button, and Copy / Restore at the bottom. No cards.
+    val tabs = ArrService.entries.filter { it.isLibrary } + listOf<ArrService?>(null) + ArrService.entries.filter { !it.isLibrary }
+    var tab by rememberSaveable { mutableStateOf(0) }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        // Same header as the other secondary screens; first-run setup has nowhere to go back to.
+        if (onBack != null) dev.arrhub.ui.BackHeader("Connect your servers", onBack)
+        // Copy / Restore sit at the bottom of the screen when there is room, and scroll with the rest when not.
+        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+        val viewport = maxHeight
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         Column(
             Modifier
-                .padding(padding)
-                .fillMaxSize()
+                .heightIn(min = viewport)
+                .fillMaxWidth()
                 .readableWidth()
-                .verticalScroll(rememberScrollState())
-                .imePadding()
-                .padding(horizontal = 20.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+                .padding(start = 20.dp, end = 20.dp, top = if (onBack != null) 12.dp else 0.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
         ) {
+        Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+            if (onBack == null) Column(Modifier.statusBarsPadding().padding(top = 36.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                // First run: the app's name in the accent over a large title.
+                Text("Plundarr", style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = dev.arrhub.ui.LocalAccent.current)
+                Text("Connect your servers", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp))
+            }
             Text(
-                "Add Radarr, Sonarr or both, and Prowlarr if you use it. Open a card to fill it in. Find each API key " +
-                    "in the server's Settings > General. You'll stay signed in until you log out.",
+                "Add Radarr, Sonarr or both. Jellyfin and Prowlarr are optional. You'll stay signed in until you log out.",
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
                 color = MaterialTheme.colorScheme.subText,
             )
-            // Phones and TVs alike: the new device shows a QR code and a phone that's set up scans it and sends.
-            OutlinedButton(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Copy from another device") }
-            RestoreFromBackupButton(onRestored = vm::applyRestore, modifier = Modifier.fillMaxWidth())
-            state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
+            dev.arrhub.ui.SegmentedSwitch(
+                tabs.map { it?.displayName ?: "Jellyfin" }, tab, { tab = it },
+                fontSize = 14.sp,
+            )
+            state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = dev.arrhub.ui.LocalAccent.current) }
 
-            ArrService.entries.forEach { svc ->
-                ServiceCard(
-                    form = state.forms.getValue(svc),
-                    onToggleExpanded = { vm.toggleExpanded(svc) },
-                    onEdit = { change -> vm.edit(svc, change) },
-                    onHost = { vm.onHostChanged(svc, it) },
-                    onPort = { vm.onPortChanged(svc, it) },
-                    onHttps = { vm.onHttpsChanged(svc, it) },
-                    onTest = { vm.test(svc) },
-                )
-            }
-
-            // Same card style as the server cards above it.
-            Card(Modifier.fillMaxWidth().clickable { showJellyfin = true }) {
-                ListItem(
-                    colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
-                    leadingContent = { Icon(Icons.Filled.Dns, null, tint = dev.arrhub.jellyfin.JellyfinAccent) },
-                    headlineContent = { Text("Jellyfin (optional)") },
-                    supportingContent = {
-                        val jf = jellyfin
-                        Text(
-                            when {
-                                jf == null -> "Watch your library and control Jellyfin players. Skip this if you don't use Jellyfin."
-                                !jf.isReady -> "${jf.host} · tap to sign in"
-                                else -> "Connected to ${jf.serverName ?: jf.host}"
-                            }
-                        )
+            val svc = tabs[tab.coerceIn(0, tabs.lastIndex)]
+            if (svc != null) ServiceForm(
+                form = state.forms.getValue(svc),
+                onEdit = { change -> vm.edit(svc, change) },
+                onHost = { vm.onHostChanged(svc, it) },
+                onPort = { vm.onPortChanged(svc, it) },
+                onHttps = { vm.onHttpsChanged(svc, it) },
+                onTest = { vm.test(svc) },
+            ) else {
+                // Jellyfin has its own sign-in screen; this tab says where it stands and opens it.
+                val jf = jellyfin
+                Text(
+                    when {
+                        jf == null -> "Watch your library and control Jellyfin players. Skip this if you don't use Jellyfin."
+                        !jf.isReady -> "${jf.host} · sign in to turn it on."
+                        else -> "Connected to ${jf.serverName ?: jf.host}."
                     },
-                    trailingContent = { if (jellyfin?.isReady == true) StatusIcon(FieldStatus.OK) },
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                OutlinedButton(onClick = { showJellyfin = true }, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) {
+                    ButtonLabel(when { jf == null -> "Set up Jellyfin"; !jf.isReady -> "Sign in"; else -> "Change Jellyfin" })
+                }
             }
 
             state.error?.let {
                 Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
-
             Button(
                 onClick = { vm.save(onDone) },
                 enabled = !state.saving,
-                modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) {
+                modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) {
                 if (state.saving) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
                     Spacer(Modifier.width(8.dp))
                     ButtonLabel("Testing…")
                 } else ButtonLabel("Test and save")
@@ -174,6 +169,14 @@ fun SetupScreen(
                 }
             }
         }
+            // Phones and TVs alike: the new device shows a QR code and a phone that's set up scans it and sends.
+            Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedButton(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Copy from another device") }
+                RestoreFromBackupButton(onRestored = vm::applyRestore, modifier = Modifier.fillMaxWidth().height(48.dp))
+            }
+        }
+        }
+        }
     }
 }
 
@@ -181,16 +184,15 @@ fun SetupScreen(
 @Composable
 private fun StatusIcon(status: FieldStatus, modifier: Modifier = Modifier) {
     when (status) {
-        FieldStatus.OK -> Icon(Icons.Filled.CheckCircle, "OK", tint = Green, modifier = modifier.size(22.dp))
-        FieldStatus.ERROR -> Icon(Icons.Filled.Cancel, "Needs fixing", tint = MaterialTheme.colorScheme.error, modifier = modifier.size(22.dp))
+        FieldStatus.OK -> Icon(dev.arrhub.ui.Glyph.Downloaded, "OK", tint = Green, modifier = modifier.size(22.dp))
+        FieldStatus.ERROR -> Icon(dev.arrhub.ui.Glyph.Close, "Needs fixing", tint = MaterialTheme.colorScheme.error, modifier = modifier.size(22.dp))
         FieldStatus.NONE -> Unit
     }
 }
 
 @Composable
-private fun ServiceCard(
+private fun ServiceForm(
     form: ServiceForm,
-    onToggleExpanded: () -> Unit,
     onEdit: ((ServiceForm) -> ServiceForm) -> Unit,
     onHost: (String) -> Unit,
     onPort: (String) -> Unit,
@@ -198,141 +200,84 @@ private fun ServiceCard(
     onTest: () -> Unit,
 ) {
     var showKey by rememberSaveable(form.service) { mutableStateOf(false) }
-
-    Card(Modifier.fillMaxWidth()) {
-        // Header: always visible. Tap to expand or collapse.
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clickable {
-                    // Always reachable with a remote: on an off card (Prowlarr starts off) it turns the card on.
-                    if (form.enabled) onToggleExpanded() else onEdit { it.copy(enabled = true, expanded = true) }
-                }
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
+    var showBase by rememberSaveable(form.service) { mutableStateOf(false) }
+    val name = form.service.displayName
+    Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        // Whether this server is used at all: Radarr and Sonarr start on, Prowlarr off.
+        dev.arrhub.ui.SwitchLine("Use $name", form.enabled, { on -> onEdit { it.copy(enabled = on, expanded = on) } })
+        if (!form.enabled) {
+            Text(form.summary, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            return@Column
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
+                value = form.host,
+                onValueChange = onHost,
+                label = { Text("Public address or IP") },
+                placeholder = { Text("${form.service.name.lowercase()}.example.com") },
+                supportingText = if (form.hostStatus == FieldStatus.ERROR) ({ Text(form.hostError ?: "") }) else null,
+                isError = form.hostStatus == FieldStatus.ERROR,
+                trailingIcon = if (form.hostStatus == FieldStatus.NONE) null else ({ StatusIcon(form.hostStatus, Modifier.padding(end = 12.dp)) }),
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)),
+                modifier = Modifier.weight(1f).tvTextInput(tvSrc), interactionSource = tvSrc,
+            ) }
+            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
+                value = form.port,
+                onValueChange = onPort,
+                label = { Text("Port") },
+                isError = form.portStatus == FieldStatus.ERROR,
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)),
+                modifier = Modifier.width(96.dp).tvTextInput(tvSrc), interactionSource = tvSrc,
+            ) }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            dev.arrhub.ui.SwitchLine("HTTPS", form.useHttps, onHttps)
+            if (!form.useHttps && form.host.isNotBlank()) Text(
+                "Without HTTPS your API key is sent unencrypted over the internet.",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = dev.arrhub.ui.StatusColors.warn,
+            )
+        }
+        run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
+            value = form.apiKey,
+            onValueChange = { v -> onEdit { it.copy(apiKey = v.trim()) } },
+            label = { Text("API key") },
+            placeholder = { Text("From Settings, General") },
+            isError = form.apiKeyStatus == FieldStatus.ERROR,
+            supportingText = when {
+                form.apiKeyStatus == FieldStatus.ERROR && form.apiKeyError != null -> ({ Text(form.apiKeyError!!) })
+                form.apiKeyLooksOdd -> ({ Text("Keys are 32 letters and numbers. Check for a missing character.") })
+                else -> null
+            },
+            visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+            keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
+            trailingIcon = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(if (form.service.isLibrary) form.service.displayName else "${form.service.displayName} (optional)", style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.width(8.dp))
-                    if (form.enabled) {
-                        if (form.test == TestState.Running) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                        else StatusIcon(form.cardStatus)
-                    }
-                }
-                Text(
-                    if (form.enabled && form.host.isNotBlank() && !form.expanded) "${form.summary} · ${form.host.trim()}" else form.summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            dev.arrhub.ui.AppSwitch(checked = form.enabled, onCheckedChange = { on -> onEdit { it.copy(enabled = on, expanded = on) } })
-            if (form.enabled) {
-                IconButton(onClick = onToggleExpanded) {
-                    Icon(
-                        if (form.expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                        contentDescription = if (form.expanded) "Collapse" else "Expand",
+                    StatusIcon(form.apiKeyStatus)
+                    dev.arrhub.ui.PlainIconButton(
+                        if (showKey) dev.arrhub.ui.Glyph.EyeOff else dev.arrhub.ui.Glyph.Eye,
+                        if (showKey) "Hide API key" else "Show API key", { showKey = !showKey },
                     )
                 }
-            }
+            },
+            modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc,
+        ) }
+        // Rarely needed, so it stays out of the way until asked for (or already set).
+        if (showBase || form.urlBase.isNotBlank() || form.urlBaseStatus == FieldStatus.ERROR) {
+            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
+                value = form.urlBase,
+                onValueChange = { v -> onEdit { it.copy(urlBase = v.trim()) } },
+                label = { Text("URL base (optional)") },
+                placeholder = { Text("/${form.service.name.lowercase()}") },
+                supportingText = { Text("Leave empty unless you set one in Settings > General") },
+                isError = form.urlBaseStatus == FieldStatus.ERROR,
+                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)),
+                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc,
+            ) }
         }
-
-        AnimatedVisibility(visible = form.enabled && form.expanded) {
-            Column(
-                Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
-                    value = form.host,
-                    onValueChange = onHost,
-                    label = { Text("Public address or IP") },
-                    placeholder = { Text("r.example.com or 203.0.113.5") },
-                    supportingText = {
-                        Text(
-                            if (form.hostStatus == FieldStatus.ERROR) form.hostError ?: ""
-                            else "No http:// needed. You can also paste a full URL."
-                        )
-                    },
-                    isError = form.hostStatus == FieldStatus.ERROR,
-                    trailingIcon = { StatusIcon(form.hostStatus) },
-                    singleLine = true,
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
-                        value = form.port,
-                        onValueChange = onPort,
-                        label = { Text("Port") },
-                        isError = form.portStatus == FieldStatus.ERROR,
-                        trailingIcon = { StatusIcon(form.portStatus) },
-                        singleLine = true,
-                        keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)),
-                        modifier = Modifier.weight(1f).tvTextInput(tvSrc), interactionSource = tvSrc
-                    ) }
-                    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Text("HTTPS", Modifier.weight(1f))
-                        dev.arrhub.ui.AppSwitch(checked = form.useHttps, onCheckedChange = onHttps)
-                    }
-                }
-                if (!form.useHttps && form.host.isNotBlank()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Warning, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.tertiary)
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "Without HTTPS your API key is sent unencrypted over the internet.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.tertiary,
-                        )
-                    }
-                }
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
-                    value = form.apiKey,
-                    onValueChange = { v -> onEdit { it.copy(apiKey = v.trim()) } },
-                    label = { Text("API key") },
-                    isError = form.apiKeyStatus == FieldStatus.ERROR,
-                    supportingText = {
-                        when {
-                            form.apiKeyStatus == FieldStatus.ERROR && form.apiKeyError != null -> Text(form.apiKeyError!!)
-                            form.apiKeyLooksOdd -> Text("Keys are 32 letters and numbers. Check for a missing character.")
-                            else -> Text("${form.service.displayName} > Settings > General > API Key")
-                        }
-                    },
-                    singleLine = true,
-                    visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
-                    trailingIcon = {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            StatusIcon(form.apiKeyStatus)
-                            IconButton(onClick = { showKey = !showKey }) {
-                                Icon(
-                                    if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                                    contentDescription = if (showKey) "Hide API key" else "Show API key",
-                                )
-                            }
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
-                    value = form.urlBase,
-                    onValueChange = { v -> onEdit { it.copy(urlBase = v.trim()) } },
-                    label = { Text("URL base (optional)") },
-                    placeholder = { Text("/${form.service.name.lowercase()}") },
-                    supportingText = { Text("Leave empty unless you set one in Settings > General") },
-                    isError = form.urlBaseStatus == FieldStatus.ERROR,
-                    trailingIcon = { StatusIcon(form.urlBaseStatus) },
-                    singleLine = true,
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-
-                OutlinedButton(
-                    onClick = onTest,
-                    enabled = form.test != TestState.Running,
-                    modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Test connection") }
-                TestResult(form.test)
-            }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Box(Modifier.weight(1f)) { TestResult(form.test) }
+            if (!showBase && form.urlBase.isBlank()) TextButton(onClick = { showBase = true }, contentPadding = TextButtonPadding) { ButtonLabel("URL base") }
+            TextButton(onClick = onTest, enabled = form.test != TestState.Running, contentPadding = TextButtonPadding) { ButtonLabel("Test $name") }
         }
     }
 }

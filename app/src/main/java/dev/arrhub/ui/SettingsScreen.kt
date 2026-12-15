@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
@@ -76,49 +77,58 @@ fun SettingsScreen(
         else if (showBack) ScreenHeader("Settings", onBack)
         else AppHeader(leading = { Text("Settings", style = MaterialTheme.typography.headlineSmall) })
         Column(Modifier.weight(1f).readableWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
-            // Plain rows: the name on the left, what it's set to on the right, a hairline under each.
+            // The mockup's rows: a glyph tile, the name with what it is set to under it, a chevron.
             if (tvList) {
                 val look by ThemePrefs.appearance.collectAsState()
-                SettingsRow("Appearance", onAppearance, value = look.mode.label)
+                SettingsNavRow(Glyph.Appearance, "Appearance", look.mode.label, onAppearance)
             }
-            SettingsRow(
-                "Edit servers", onEditServers,
-                supporting = "Change an address, port or API key, or add the other server",
-                value = ArrService.entries.filter { it.isLibrary && all[it] != null }.joinToString(", ") { it.displayName }.ifEmpty { null },
+            val libs = ArrService.entries.filter { it.isLibrary && all[it] != null }
+            SettingsNavRow(
+                Glyph.Servers, "Edit servers",
+                when (libs.size) {
+                    0 -> "Add Radarr or Sonarr"
+                    else -> libs.joinToString(" and ") { it.displayName } + " connected"
+                },
+                onEditServers, glyphColor = LocalAccent.current,
             )
             // A 401 never deletes the saved sign-in; it only shows here until the user signs in again.
             val rejectedToken by dev.arrhub.jellyfin.JellyfinAuthState.rejectedToken.collectAsState()
             val jellyfinSignedOut = dev.arrhub.jellyfin.JellyfinAuthState.needsSignIn(jellyfin, rejectedToken)
-            SettingsRow(
-                "Jellyfin", onJellyfin,
-                supporting = when {
-                    jellyfin == null -> "Optional. Watch your library and control Jellyfin players"
-                    !jellyfin.isReady -> "${jellyfin.baseUrl} · sign in to turn on"
-                    jellyfinSignedOut -> "Jellyfin signed this device out" + (jellyfin.userName?.let { " ($it)" } ?: "")
-                    else -> jellyfin.baseUrl + (jellyfin.userName?.let { " · $it" } ?: "")
+            SettingsNavRow(
+                Glyph.Jellyfin, "Jellyfin",
+                "Playback and remote · " + when {
+                    jellyfin == null -> "Not set up"
+                    !jellyfin.isReady -> "Sign in to turn on"
+                    jellyfinSignedOut -> "Signed out by Jellyfin"
+                    else -> "Signed in"
                 },
-                supportingColor = if (jellyfinSignedOut) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+                onJellyfin, glyphColor = SettingsGlyph.jellyfin(),
+                descriptionColor = if (jellyfinSignedOut) MaterialTheme.colorScheme.error else Color.Unspecified,
                 trailing = if (jellyfinSignedOut) ({
                     TextButton(onClick = onJellyfin, contentPadding = dev.arrhub.ui.TextButtonPadding) { dev.arrhub.ui.ButtonLabel("Sign in") }
                 }) else null,
             )
             ArrService.entries.filter { !it.isLibrary }.forEach { s ->
                 val c = all[s]
-                SettingsRow(
-                    s.displayName, if (c == null) onEditServers else onProwlarr,
-                    supporting = if (c == null) "Optional. Manage your indexers" else "Indexers: add, edit, remove, test and sync",
+                SettingsNavRow(
+                    Glyph.Indexers, s.displayName,
+                    if (c == null) "Optional · Manage your indexers" else prowlarrSummary(c),
+                    if (c == null) onEditServers else onProwlarr, glyphColor = SettingsGlyph.prowlarr(),
                 )
             }
-            SettingsRow("Notifications", onNotifications, supporting = "Downloads, failures, import problems, Jellyfin ready…")
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val notifyOn = remember {
+                val p = dev.arrhub.notify.NotifyPrefs(ctx)
+                val kinds = dev.arrhub.notify.NotifyKind.entries
+                if (!p.masterEnabled) "Off" else "${kinds.count { p.isOn(it) }} of ${kinds.size} on"
+            }
+            SettingsNavRow(Glyph.Bell, "Notifications", notifyOn, onNotifications)
             dev.arrhub.auth.CopyBetweenDevicesRow(onCopyHere = onCopyHere)
-            HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            SettingsRow("Back up", onBackup, supporting = "Save servers, Jellyfin and app settings to a file you can restore later")
+            SettingsNavRow(Glyph.Backup, "Back up", "Save or restore servers and settings", onBackup)
             dev.arrhub.update.UpdateRow()
-            HorizontalDivider(Modifier.padding(horizontal = 20.dp), color = MaterialTheme.colorScheme.outlineVariant)
-            SettingsRow(
-                "Log out", { confirmLogout = true },
-                supporting = "Forget all servers and their keys on this device",
-                titleColor = MaterialTheme.colorScheme.error, divider = false,
+            SettingsNavRow(
+                Glyph.LogOut, "Log out", "Removes your servers from this " + if (dev.arrhub.tv.LocalIsTv.current) "TV" else "phone",
+                { confirmLogout = true }, divider = false,
             )
             if (!tvList) { AppearanceSection(); AboutSection() }
         }
@@ -126,6 +136,26 @@ fun SettingsScreen(
     if (confirmLogout) {
         LogoutDialog(store = store, onDismiss = { confirmLogout = false }, onLoggedOut = { confirmLogout = false; onLoggedOut() })
     }
+}
+
+/** Glyph colours for the Jellyfin and Prowlarr rows, darker on the light theme so they keep contrast. */
+private object SettingsGlyph {
+    @Composable fun light() = MaterialTheme.colorScheme.background.luminance() > 0.5f
+    @Composable fun jellyfin() = if (light()) Color(0xFF8A3DB0) else Color(0xFFC08BE6)
+    @Composable fun prowlarr() = if (light()) Color(0xFFC2521A) else Color(0xFFFF8A4C)
+}
+
+/** "14 indexers · 1 failing", read once when Settings opens. */
+@Composable
+private fun prowlarrSummary(config: ServerConfig): String {
+    val text by androidx.compose.runtime.produceState("Indexers", config) {
+        value = runCatching {
+            val list = dev.arrhub.api.ProwlarrClient(config).indexers()
+            val failing = list.count { it.disabledTill != null }
+            "${list.size} indexer${if (list.size == 1) "" else "s"}" + if (failing > 0) " · $failing failing" else ""
+        }.getOrDefault("Indexers: add, edit, remove, test and sync")
+    }
+    return text
 }
 
 /** TV settings: the Appearance and About part, shown beside the list. */
@@ -140,27 +170,29 @@ fun SettingsAppearance() {
 private fun AppearanceSection() {
     val a by ThemePrefs.appearance.collectAsState()
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-        SectionLabel("Appearance", Modifier.padding(top = 12.dp, bottom = 12.dp))
+    Column(Modifier.padding(horizontal = 20.dp)) {
+        SectionLabel("Appearance", Modifier.padding(top = 16.dp, bottom = 10.dp))
         // One segmented switch so all four modes always fit on a single line.
-        SegmentedSwitch(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(a.mode), { ThemePrefs.set(a.copy(mode = ThemeMode.entries[it])) })
-        SectionLabel("Accent colour", Modifier.padding(top = 16.dp, bottom = 10.dp))
+        SegmentedSwitch(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(a.mode), { ThemePrefs.set(a.copy(mode = ThemeMode.entries[it])) }, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp))
+        SectionLabel("Accent colour", Modifier.padding(top = 16.dp, bottom = 4.dp))
         val accents = Accent.entries.filter { it != Accent.DYNAMIC || android.os.Build.VERSION.SDK_INT >= 31 }
-        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 30dp swatches in equal columns; the chosen one gets a 2dp ring 3dp out.
+        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
             accents.forEach { ac ->
                 val on = a.accent == ac
                 val fill = if (ac == Accent.DYNAMIC) androidx.compose.ui.graphics.Brush.sweepGradient(
                     listOf(Color(0xFFFF7A59), Color(0xFFFFC230), Color(0xFF2ECC8F), Color(0xFF35C5F4), Color(0xFF9B5CF6), Color(0xFFFF7A59)),
                 ) else androidx.compose.ui.graphics.SolidColor(ac.seed)
                 Box(
-                    Modifier.size(44.dp).clip(CircleShape)
-                        .border(if (on) 3.dp else 0.dp, if (on) cs.onSurface else Color.Transparent, CircleShape)
-                        .padding(if (on) 5.dp else 0.dp).clip(CircleShape).background(fill)
+                    Modifier.weight(1f).height(44.dp).clip(CircleShape)
                         .clickable { ThemePrefs.set(a.copy(accent = ac)) }
-                        .semantics { contentDescription = ac.label },
+                        .semantics { contentDescription = ac.label; selected = on },
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (on) Icon(Icons.Filled.Check, null, Modifier.size(20.dp), tint = if (ac.seed.luminance() > 0.45f) Color(0xFF17130A) else Color.White)
+                    Box(
+                        Modifier.size(40.dp).border(2.dp, if (on) cs.onSurface else Color.Transparent, CircleShape),
+                        contentAlignment = Alignment.Center,
+                    ) { Box(Modifier.size(30.dp).clip(CircleShape).background(fill)) }
                 }
             }
         }

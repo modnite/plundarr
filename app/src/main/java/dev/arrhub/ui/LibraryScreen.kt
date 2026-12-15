@@ -165,7 +165,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
         Column {
             if (selecting) {
                 Row(Modifier.padding(horizontal = edge, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selecting = false; picked.clear() }) { Icon(Icons.Filled.Close, "Cancel selection") }
+                    IconButton(onClick = { selecting = false; picked.clear() }) { Icon(dev.arrhub.ui.Glyph.Close, "Cancel selection") }
                     Text("${picked.size} selected", style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     TextButton(onClick = {
                         val ids = all.mapNotNull { it.id }
@@ -185,7 +185,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                 val c = colInfo[openCol]
                 val name = c?.title ?: all.firstOrNull { it.collectionTmdbId == openCol }?.raw?.obj("collection")?.str("title") ?: "Collection"
                 Row(Modifier.padding(horizontal = edge, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { openCol = null }) { Icon(androidx.compose.material.icons.Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+                    IconButton(onClick = { openCol = null }) { Icon(dev.arrhub.ui.Glyph.Back, "Back") }
                     Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
@@ -197,7 +197,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     placeholder = "Filter ${client.service.label().lowercase()}",
                     modifier = Modifier.weight(1f).focusRequester(filterFocus),
                 )
-                IconButton(onClick = { query = ""; filterOpen = false }) { Icon(Icons.Filled.Close, "Close filter") }
+                IconButton(onClick = { query = ""; filterOpen = false }) { Icon(dev.arrhub.ui.Glyph.Close, "Close filter") }
                 androidx.compose.runtime.LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { filterFocus.requestFocus() } }
             }
             notice?.let {
@@ -207,7 +207,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             // Filter chips, then the layout button (list or grid, item size, filter by name, refresh).
             if (openCol == null && !selecting) Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Row(
-                    Modifier.weight(1f).horizontalScroll(chipScroll).padding(start = edge, end = 8.dp),
+                    Modifier.weight(1f).horizontalScroll(chipScroll).padding(start = edge),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
                 ) {
                     LibFilter.entries.filter { it != LibFilter.LOW }.forEach { f ->
@@ -223,6 +223,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         PillChip("Collections", showCollections, { showCollections = !showCollections })
                     }
                 }
+                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
                 LayoutMenuButton(
                     layout, layoutPrefs, { layout = it; layoutPrefs.save(it) },
                     onFilter = { filterOpen = true }, onRefresh = loader.reload,
@@ -317,7 +318,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         inCollections && groups.members.isEmpty() -> "No collections yet. Radarr lists a collection once a movie from it is in your library (Radarr v4.3 or newer)."
                         else -> "No matches."
                     },
-                    if (all.isEmpty()) androidx.compose.material.icons.Icons.Filled.VideoLibrary else androidx.compose.material.icons.Icons.Filled.SearchOff,
+                    if (all.isEmpty()) dev.arrhub.ui.Glyph.Jellyfin else dev.arrhub.ui.Glyph.Search,
                 )
             } else if (layout.view == LibraryView.GRID) {
                 LazyVerticalGrid(
@@ -325,7 +326,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     columns = GridCells.Adaptive(layout.size.gridMin),
                     modifier = Modifier.fillMaxWidth(),
                     // Posters with their title and status underneath, 20 dp from the edges (2 columns at Large on phones).
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(layout.size.gridGap),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
@@ -374,7 +375,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         ) {
                             if (jf != null && !selecting) {
                                 IconButton(onClick = { play(item) }) {
-                                    Icon(androidx.compose.material.icons.Icons.Filled.PlayArrow, "Play")
+                                    Icon(dev.arrhub.ui.Glyph.Play, "Play")
                                 }
                             }
                         }
@@ -469,7 +470,7 @@ private fun ResumeCard(item: MediaItem, jf: dev.arrhub.jellyfin.JfItem?, onPlay:
         Box(Modifier.width(96.dp).height(64.dp).background(cs.surfaceContainerHigh)) {
             if (picture != null) coil3.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp)) {
             Text("Continue watching", style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), color = cs.onSurfaceVariant, maxLines = 1)
             Text(item.title, style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
@@ -482,7 +483,7 @@ private fun ResumeCard(item: MediaItem, jf: dev.arrhub.jellyfin.JfItem?, onPlay:
             Modifier.padding(end = 12.dp).size(36.dp).background(accent, androidx.compose.foundation.shape.CircleShape)
                 .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
             contentAlignment = Alignment.Center,
-        ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }
+        ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }
     }
 }
 
