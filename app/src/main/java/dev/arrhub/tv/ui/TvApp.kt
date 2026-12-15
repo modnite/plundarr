@@ -109,13 +109,18 @@ fun TvApp(store: CredentialStore) {
     // The TV leans harder on the chosen accent than the phone: backgrounds and panels take a visible tint of it.
     val base = MaterialTheme.colorScheme
     val tinted = remember(base) { tvTinted(base) }
+    // MaterialTheme puts its ripple back as the default indication, which fills a focused row grey. Keep the
+    // TV's ring (no fill) from TvProviders instead.
+    val tvIndication = androidx.compose.foundation.LocalIndication.current
     MaterialTheme(colorScheme = tinted) {
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides tvIndication) {
     // A Surface sets the default text colour (onBackground); without it Compose text falls back to black.
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         current.isEmpty() -> SetupScreen(store = store, onDone = {})
         else -> TvHome(store, current)
+    }
     }
     }
     }

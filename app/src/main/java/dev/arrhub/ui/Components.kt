@@ -148,7 +148,7 @@ fun PillSearchField(
         decorationBox = { inner ->
             Row(
                 Modifier.fillMaxWidth().fillMaxHeight().clip(CircleShape).background(cs.surfaceContainerHigh)
-                    .then(if (focusRing) Modifier.border(3.dp, cs.primary, CircleShape) else Modifier)
+                    .then(if (focusRing) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
                     .padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
