@@ -26,6 +26,7 @@ class MainActivity : ComponentActivity() {
         dev.arrhub.notify.Notifier.createChannels(this)
         dev.arrhub.notify.Notifier.schedule(this)
         handleSearchIntent(intent)
+        dev.arrhub.update.UpdateNotice.showIfUpdated(applicationContext)
         enableEdgeToEdge()
         // The Compose page paints its own background edge to edge (TvApp's Surface, AppRoot's root box on
         // phones), so the window's background would only be painted over: one full-screen fill less per frame

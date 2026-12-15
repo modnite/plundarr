@@ -7,6 +7,7 @@ import { h, clear, icon, button, setLabel, poster, spinner, field, runtimeText, 
 import { lowQuality } from './arr.js';
 import { openDetails, playItem, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
+import { APP_VERSION } from './jellyfin.js';
 
 const SECTIONS = [
   { id: 'search', label: 'Search', icon: 'search' },
@@ -28,6 +29,17 @@ function start() {
   store.onChange(() => { if (!store.servers.length) showWelcome(); });
   if (!store.servers.length) showWelcome();
   else openMain();
+  updateNotice();
+}
+
+// A brief "Plundarr updated to X" the first time the app opens after an update was installed.
+// Installs from before 1.0.10 kept no version, so a set-up app with none stored counts as updated.
+function updateNotice() {
+  const SEEN = 'plundarr.lastVersion';
+  let last = null;
+  try { last = localStorage.getItem(SEEN); localStorage.setItem(SEEN, APP_VERSION); } catch (e) { return; }
+  if (last === APP_VERSION || (!last && !store.servers.length)) return;
+  setTimeout(() => toast('Plundarr updated to ' + APP_VERSION), 800);
 }
 
 function showWelcome() {

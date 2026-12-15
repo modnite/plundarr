@@ -4,7 +4,8 @@ import { json, query } from './http.js';
 import { baseUrl, deviceId } from './store.js';
 import { LANGUAGES, language, languageMatches } from './languages.js';
 
-export const APP_VERSION = '1.0.0';
+// Filled in from package.json by build.js.
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 
 function authHeader(token) {
   let h = 'MediaBrowser Client="Plundarr", Device="Samsung TV", DeviceId="' + deviceId() + '", Version="' + APP_VERSION + '"';
