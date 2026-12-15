@@ -16,6 +16,7 @@ esbuild.buildSync({
   minify: process.argv.includes('--min'),
   sourcemap: false,
   outfile: path.join(out, 'app.js'),
+  define: { __APP_VERSION__: JSON.stringify(require('./package.json').version) },
   logLevel: 'info',
 });
 for (const f of ['index.html', 'style.css']) fs.copyFileSync(path.join(__dirname, 'src', f), path.join(out, f));
