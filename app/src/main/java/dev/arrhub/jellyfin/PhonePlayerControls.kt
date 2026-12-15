@@ -68,28 +68,33 @@ internal fun PhonePlayerControls(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 4.dp, vertical = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BareIcon(Icons.AutoMirrored.Filled.ArrowBack, "Back", onClick = onBack)
-            Column(Modifier.weight(1f).padding(start = 4.dp, end = 8.dp)) {
+            // Mockup XPlayer: every control sits on its own dark backing, so it reads on any picture.
+            BareIcon(dev.arrhub.ui.Glyph.Back, "Back", onClick = onBack)
+            Column(
+                Modifier.padding(start = 10.dp, end = 8.dp).weight(1f, fill = false).clip(RoundedCornerShape(10.dp))
+                    .background(Backing).padding(horizontal = 12.dp, vertical = 5.dp),
+            ) {
                 Text(
                     c.title(), color = white, style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 c.subtitleLine()?.let {
                     Text(it, color = white.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+            Spacer(Modifier.weight(1f))
             if (fullBrightness != null) BareIcon(
                 if (fullBrightness) Icons.Filled.BrightnessHigh else Icons.Filled.BrightnessMedium,
                 if (fullBrightness) "Full brightness on" else "Full brightness off",
                 tint = if (fullBrightness) playerAccent else Color.White, onClick = onToggleBrightness,
             )
-            if (c.castAvailable) CastButton(Modifier.size(40.dp), connected = c.casting) { onMenu(Menu.CAST) }
-            if (pipSupported) BareIcon(Icons.Filled.PictureInPictureAlt, "Picture in picture", onClick = onPip)
+            if (c.castAvailable) Pill("Cast", Modifier.padding(start = 8.dp), tint = if (c.casting) playerAccent else null) { onMenu(Menu.CAST) }
+            if (pipSupported) Pill("PiP", Modifier.padding(start = 8.dp)) { onPip() }
             val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }
             Text(
                 DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(now)),
-                Modifier.padding(start = 6.dp, end = 8.dp), color = white.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
+                Modifier.padding(start = 8.dp, end = 8.dp).clip(RoundedCornerShape(10.dp)).background(Backing).padding(horizontal = 10.dp, vertical = 6.dp),
+                color = white.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
             )
         }
 
@@ -98,16 +103,16 @@ internal fun PhonePlayerControls(
             Modifier.align(Alignment.Center),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp),
         ) {
-            CenterButton(skipIcon(back = true, c.skipBackMs), "Back ${c.skipBackMs / 1000} s", 48.dp, 30.dp) { c.skipBack(); onInteract() }
+            SkipButton("\u2212${c.skipBackMs / 1000}", "Back ${c.skipBackMs / 1000} s") { c.skipBack(); onInteract() }
             CenterButton(
                 if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play",
-                64.dp, 40.dp, Modifier.focusRequester(playFocus), filled = true,
+                72.dp, 40.dp, Modifier.focusRequester(playFocus), filled = true,
             ) { c.togglePlay(); onInteract() }
-            CenterButton(skipIcon(back = false, c.skipForwardMs), "Forward ${c.skipForwardMs / 1000} s", 48.dp, 30.dp) { c.skipForward(); onInteract() }
+            SkipButton("+${c.skipForwardMs / 1000}", "Forward ${c.skipForwardMs / 1000} s") { c.skipForward(); onInteract() }
         }
         if (c.hasNext) {
             // Kept apart from the transport so it is not hit by accident.
-            Pill(Icons.Filled.SkipNext, "Next", Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp)) { c.nextEpisode(); onInteract() }
+            Pill("Next", Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp)) { c.nextEpisode(); onInteract() }
         }
 
         // Bottom: seek line, then the menu pills and "Ends at".
@@ -117,7 +122,10 @@ internal fun PhonePlayerControls(
             val fraction = dragging ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
             val shown = (fraction * duration).toLong()
             val remaining = (duration - shown).coerceAtLeast(0)
-            Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(Backing).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
                     clockMs(shown), color = if (dragging != null) playerAccent else white.copy(alpha = 0.9f),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
@@ -147,15 +155,16 @@ internal fun PhonePlayerControls(
                     Modifier.weight(1f).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Pill(Icons.Filled.Subtitles, "Subtitles") { onMenu(Menu.SUBTITLES) }
-                    Pill(Icons.Filled.Audiotrack, "Audio") { onMenu(Menu.AUDIO) }
-                    Pill(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
-                    if (!c.local) Pill(Icons.Filled.Groups, "Together", tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
+                    Pill("Subtitles") { onMenu(Menu.SUBTITLES) }
+                    Pill("Audio") { onMenu(Menu.AUDIO) }
+                    Pill(if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
+                    if (!c.local) Pill("Together", tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
                 }
                 val ends = DateFormat.getTimeInstance(DateFormat.SHORT)
                     .format(Date(System.currentTimeMillis() + (remaining / c.speed.coerceAtLeast(0.1f)).toLong()))
                 Text(
-                    "Ends at $ends", Modifier.padding(start = 8.dp), color = white.copy(alpha = 0.75f),
+                    "Ends at $ends", Modifier.padding(start = 8.dp).clip(RoundedCornerShape(10.dp)).background(Backing).padding(horizontal = 10.dp, vertical = 6.dp),
+                    color = white.copy(alpha = 0.85f),
                     style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
                 )
             }
@@ -178,25 +187,36 @@ private fun CenterButton(
     }
 }
 
-/** Small pill with an icon and a one-line label, for the menus along the bottom. */
+/** The dark backing every control sits on (mockup XPlayer), so it reads on bright and dark pictures alike. */
+private val Backing = Color(0xD90B0B10)
+
+/** Small text pill, for the menus along the bottom and Cast, PiP and Next. [tint] colours the label (on). */
 @Composable
-private fun Pill(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color? = null, onClick: () -> Unit) {
-    Row(
-        modifier.height(34.dp).focusRing(CircleShape).clip(CircleShape).background(Color(0x990B0B10))
-            .clickable(onClick = onClick).padding(horizontal = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+private fun Pill(label: String, modifier: Modifier = Modifier, tint: Color? = null, onClick: () -> Unit) {
+    Box(
+        modifier.height(36.dp).focusRing(CircleShape).clip(CircleShape).background(Backing)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Icon(icon, null, Modifier.size(18.dp), tint = tint ?: Color.White)
-        Spacer(Modifier.width(6.dp))
-        Text(label, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+        Text(label, color = tint ?: Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
     }
 }
 
-/** Icon-only button with no background, for the top bar. */
+/** The skip buttons: a dark circle with the seconds, e.g. "\u221210" and "+30". */
+@Composable
+private fun SkipButton(text: String, label: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(56.dp).focusRing().clip(CircleShape).background(Backing)
+            .clickable(onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) { Text(text, color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
+}
+
+/** Round icon button on a dark backing, for back and full brightness in the top bar. */
 @Composable
 private fun BareIcon(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
     Box(
-        Modifier.size(40.dp).focusRing().clip(CircleShape).clickable(onClick = onClick),
+        Modifier.size(44.dp).focusRing().clip(CircleShape).background(Backing).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
     ) { Icon(icon, label, Modifier.size(22.dp), tint = tint) }
 }
