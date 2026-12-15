@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.graphics.vector.ImageVector
 import dev.arrhub.api.ArrClient
@@ -43,10 +44,10 @@ import dev.arrhub.jellyfin.JellyfinRemoteScreen
 import dev.arrhub.jellyfin.JellyfinSetupScreen
 
 enum class Tab(val title: String, val icon: ImageVector) {
-    LIBRARY("Library", Icons.Filled.VideoLibrary),
-    QUEUE("Queue", Icons.Filled.Download),
-    CALENDAR("Calendar", Icons.Filled.CalendarMonth),
-    SETTINGS("Settings", Icons.Filled.Settings),
+    LIBRARY("Library", dev.arrhub.ui.Glyph.Jellyfin),
+    QUEUE("Queue", dev.arrhub.ui.Glyph.Downloads),
+    CALENDAR("Calendar", dev.arrhub.ui.Glyph.Calendar),
+    SETTINGS("Settings", dev.arrhub.ui.Glyph.Settings),
 }
 
 private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR, COPY_HERE, DOWNLOADS }
@@ -154,7 +155,7 @@ fun AppRoot(store: CredentialStore) {
                         jellyfin = jellyfin,
                         onJellyfin = { jellyfinSetupReturn = Overlay.NONE; overlay = Overlay.JELLYFIN_SETUP },
                         onLoggedOut = { overlay = Overlay.NONE; tab = Tab.LIBRARY },
-                        showBack = false,
+                        showBack = true,
                     )
                 },
             )
@@ -166,7 +167,6 @@ fun AppRoot(store: CredentialStore) {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun Home(
     configs: Map<ArrService, dev.arrhub.auth.ServerConfig>,
@@ -204,85 +204,88 @@ private fun Home(
         radarrSummary?.let { ArrService.RADARR.accent() to it },
         sonarrSummary?.let { ArrService.SONARR.accent() to it },
     )
-    val switcher: @Composable (Boolean) -> Unit = { overImage ->
-        if (available.size > 1) {
-            ServiceSwitcher(available, selected, { selected = it }, overImage = overImage)
-        } else {
-            Text(
-                if (selected == ArrService.RADARR) "Movies" else "Shows",
-                style = androidx.compose.material3.MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.padding(start = 4.dp),
-            )
-        }
-    }
+    // Activity = Queue + Calendar on one screen; which half is open.
+    val activityTab = if (tab == Tab.CALENDAR) Tab.CALENDAR else Tab.QUEUE
+    val selectedSummary = if (selected == ArrService.RADARR) radarrSummary else sonarrSummary
+    val queueCount = queueBadges.sumOf { it.second.downloading + it.second.attention }
+    val activityIcon: @Composable () -> Unit = { Icon(ActivityIcon, null) }
+    val activityBadge: @Composable () -> Unit = { QueueBadges(queueBadges) }
+    val activityLabel = "Queue and calendar" + if (queueCount > 0) ", $queueCount in queue" else ""
+    // Voice search from the bar's mic: open Search and add and listen there.
+    val startVoice = { dev.arrhub.tv.PendingSearch.request.value = dev.arrhub.tv.SearchRequest.Listen; searching = true }
 
     if (searching) {
         BackHandler { searching = false }
-        // Its own Surface: without it the page sat on the window's grey and the title took the default black.
-        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
-            androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-                BackHeader(if (selected == ArrService.RADARR) "Add movies" else "Add shows", { searching = false })
-                Box(Modifier.weight(1f).readableWidth(960.dp)) {
-                    tabStates.SaveableStateProvider("search" + selected.name) { SearchScreen(client) }
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            ScreenHeader("Search and add", { searching = false })
+            if (available.size > 1) SegmentedSwitch(
+                available.map { it.label() }, available.indexOf(selected), { selected = available[it] },
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp).readableWidth(560.dp),
+            )
+            Box(Modifier.weight(1f).readableWidth(960.dp)) {
+                tabStates.SaveableStateProvider("search" + selected.name) {
+                    SearchScreen(client, bottomBar = { field ->
+                        PhoneBottomBar(
+                            field = field, activityIcon = activityIcon, activityDescription = activityLabel, activityBadge = activityBadge,
+                            onActivity = { searching = false; onTab(Tab.QUEUE) },
+                            onSettings = { searching = false; onTab(Tab.SETTINGS) },
+                        )
+                    })
                 }
             }
         }
         return
     }
-    // Back from another tab goes to the library first, then leaves the app.
+    // Back from Activity or Settings goes to the library first, then leaves the app.
     BackHandler(enabled = tab != Tab.LIBRARY) { onTab(Tab.LIBRARY) }
 
-    Scaffold(
-        // AppRoot's root Surface already paints the page: a second full-screen fill would be overdraw.
-        containerColor = androidx.compose.ui.graphics.Color.Transparent,
-        topBar = {
-            if (tab == Tab.LIBRARY || tab == Tab.QUEUE || tab == Tab.CALENDAR) AppHeader(
-                leading = { switcher(false) },
-                actions = {
-                    if (onOpenDownloads != null) HeaderIconButton(Icons.Filled.DownloadForOffline, "Downloads", onOpenDownloads)
-                    if (onOpenRemote != null) HeaderIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote)
-                    HeaderIconButton(Icons.Filled.Search, "Search and add", { searching = true })
-                },
+    when (tab) {
+        Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { tabStates.SaveableStateProvider("settings") { settings() } }
+        Tab.QUEUE, Tab.CALENDAR -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            ScreenHeader("Activity", { onTab(Tab.LIBRARY) }) {
+                // Which server's queue and calendar: the same Movies / Shows words, smaller.
+                if (available.size > 1) TitleSwitch(available, selected, { selected = it }, size = 17.sp, gap = 12.dp, modifier = Modifier.padding(end = 8.dp))
+            }
+            val ownCount = selectedSummary?.let { it.downloading + it.attention } ?: 0
+            SegmentedSwitch(
+                listOf(if (ownCount > 0) "Queue $ownCount" else "Queue", "Calendar"),
+                if (activityTab == Tab.QUEUE) 0 else 1,
+                { onTab(if (it == 0) Tab.QUEUE else Tab.CALENDAR) },
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp).readableWidth(560.dp),
             )
-        },
-        bottomBar = {
-            FloatingNavBar(
-                items = Tab.entries.map { t ->
-                    NavItem(t.title) { _ ->
-                        if (t == Tab.QUEUE) QueueTabIcon(t.icon, queueBadges)
-                        else Icon(t.icon, contentDescription = null)
-                    }
-                },
-                selected = tab.ordinal,
-                onSelect = { onTab(Tab.entries[it]) },
-            )
-        },
-    ) { padding ->
-        // Every tab sits between the bars.
-        // consumeWindowInsets: the bars are already accounted for, so inner navigationBarsPadding() adds nothing twice.
-        val box = Modifier.padding(padding).consumeWindowInsets(padding).fillMaxSize()
-        Box(box) {
-            // Keeps each tab's saved state (search text, scroll position) while you visit other tabs.
-            tabStates.SaveableStateProvider(tab.name + selected.name) {
-                // The poster grid uses the whole width; lists keep a readable width on DeX and tablets.
-                Box(if (tab == Tab.LIBRARY) Modifier.fillMaxSize() else Modifier.fillMaxSize().readableWidth(960.dp)) {
-                when (tab) {
-                    Tab.LIBRARY -> LibraryScreen(client, library)
-                    Tab.QUEUE -> QueueScreen(
+            Box(Modifier.weight(1f).fillMaxSize().readableWidth(960.dp)) {
+                tabStates.SaveableStateProvider(activityTab.name + selected.name) {
+                    if (activityTab == Tab.QUEUE) QueueScreen(
                         client,
-                        // The tab badge counts both servers; say so here when the other one raised it.
+                        // The badge counts both servers; say so here when the other one raised it.
                         elsewhere = listOfNotNull(
                             radarrSummary?.takeIf { selected != ArrService.RADARR && it.attention > 0 }
                                 ?.let { QueueElsewhere("Movies", it) { selected = ArrService.RADARR } },
                             sonarrSummary?.takeIf { selected != ArrService.SONARR && it.attention > 0 }
                                 ?.let { QueueElsewhere("Shows", it) { selected = ArrService.SONARR } },
                         ),
-                    )
-                    Tab.CALENDAR -> CalendarScreen(client)
-                    Tab.SETTINGS -> settings()
-                }
+                    ) else CalendarScreen(client)
                 }
             }
+        }
+        Tab.LIBRARY -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            LibraryHeader(
+                title = { TitleSwitch(available, selected, { selected = it }) },
+                actions = {
+                    if (onOpenRemote != null) PlainIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote)
+                    if (onOpenDownloads != null) PlainIconButton(dev.arrhub.ui.Glyph.Downloads, "Downloads", onOpenDownloads)
+                },
+            )
+            Box(Modifier.weight(1f).fillMaxSize()) {
+                // Keeps each server's saved state (filter, scroll position) while you visit other screens.
+                tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) { LibraryScreen(client, library) }
+            }
+            PhoneBottomBar(
+                field = { m -> BarSearchField("", {}, m, onOpen = { searching = true }, onMic = startVoice) },
+                activityIcon = activityIcon, activityDescription = activityLabel, activityBadge = activityBadge,
+                onActivity = { onTab(Tab.QUEUE) },
+                onSettings = { onTab(Tab.SETTINGS) },
+            )
         }
     }
 }

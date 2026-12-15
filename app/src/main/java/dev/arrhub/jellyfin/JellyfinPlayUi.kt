@@ -1,11 +1,14 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.TextButton
+
 import androidx.compose.runtime.LaunchedEffect
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,7 +66,7 @@ fun JellyfinPosterBadge(
             jf.played -> Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp).clip(CircleShape).background(JellyfinAccent),
                 contentAlignment = Alignment.Center,
-            ) { Icon(Icons.Filled.Check, "Watched", Modifier.size(14.dp), tint = Color.White) }
+            ) { Icon(dev.arrhub.ui.Glyph.Check, "Watched", Modifier.size(14.dp), tint = Color.White) }
             jf.isSeries && (jf.unplayed ?: 0) > 0 -> Box(
                 Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(10.dp)).background(JellyfinAccent)
                     .padding(horizontal = 6.dp, vertical = 1.dp),
@@ -107,7 +110,7 @@ private fun ItemPlay(matches: JellyfinMatches, jf: JfItem, accent: Color) {
         dev.arrhub.ui.PrimaryPill(
             if (jf.canResume) "Resume ${clock(jf.positionTicks)}" else if (jf.played) "Play again" else "Play",
             onClick = { playJellyfin(context, jf, resume = jf.canResume) },
-            icon = Icons.Filled.PlayArrow, height = 48.dp, modifier = Modifier.weight(1f),
+            icon = dev.arrhub.ui.Glyph.Play, height = 48.dp, modifier = Modifier.weight(1f),
         )
         Spacer(Modifier.width(10.dp))
         PlayOnDevice(matches, jf)
@@ -118,7 +121,7 @@ private fun ItemPlay(matches: JellyfinMatches, jf: JfItem, accent: Color) {
         }
     }
     jf.progress?.let { dev.arrhub.ui.ThinProgress(it, accent, height = 4.dp) }
-    if (jf.canResume) dev.arrhub.ui.SecondaryPill("Restart", onClick = { playJellyfin(context, jf, resume = false) }, icon = Icons.Filled.Replay, height = 40.dp)
+    if (jf.canResume) dev.arrhub.ui.SecondaryPill("Restart", onClick = { playJellyfin(context, jf, resume = false) }, icon = dev.arrhub.ui.Glyph.Restart, height = 40.dp)
 }
 
 @Composable
@@ -137,7 +140,7 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem, episodesToggle:
             dev.arrhub.ui.PrimaryPill(
                 (if (ep.canResume) "Resume " else "Play ") + (ep.episodeLabel ?: "next"),
                 onClick = { playJellyfin(context, ep, resume = true) },
-                icon = Icons.Filled.PlayArrow, height = 48.dp, modifier = Modifier.weight(1f),
+                icon = dev.arrhub.ui.Glyph.Play, height = 48.dp, modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(10.dp))
             PlayOnDevice(matches, ep)
@@ -156,7 +159,7 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem, episodesToggle:
     }
     if (!episodesToggle) return
     TextButton(onClick = { showEpisodes = !showEpisodes }, contentPadding = TextButtonPadding) {
-        Icon(if (showEpisodes) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, Modifier.size(20.dp))
+        Icon(if (showEpisodes) dev.arrhub.ui.Glyph.ChevronUp else dev.arrhub.ui.Glyph.ChevronDown, null, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp)); ButtonLabel(if (showEpisodes) "Hide episodes" else "Episodes")
     }
     if (showEpisodes) EpisodePicker(matches, series)
@@ -178,7 +181,7 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
             var selected by remember(list) { mutableIntStateOf(list.indexOfFirst { (it.unplayed ?: 0) > 0 }.coerceAtLeast(0)) }
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 list.forEachIndexed { i, s ->
-                    dev.arrhub.ui.PillChip(s.name, i == selected, { selected = i })
+                    dev.arrhub.ui.PillChip(s.name.replace("Season 0", "Specials"), i == selected, { selected = i })
                 }
             }
             val season = list[selected.coerceIn(0, list.lastIndex)]
@@ -186,32 +189,24 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
             when (val st = episodes.state) {
                 Load.Loading -> dev.arrhub.ui.ProgressBar(Modifier.fillMaxWidth(), color = JellyfinAccent)
                 is Load.Failed -> Text(st.message, color = MaterialTheme.colorScheme.error)
-                is Load.Ok -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    st.value.forEach { ep ->
+                is Load.Ok -> Column {
+                    val cs = MaterialTheme.colorScheme
+                    // The mockup's rows: number, title, and Watched / In progress on the right; tap to play.
+                    st.value.forEachIndexed { i, ep ->
                         Row(
-                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { playJellyfin(context, ep, resume = true) },
+                            Modifier.fillMaxWidth().heightIn(min = 58.dp).clickable { playJellyfin(context, ep, resume = true) }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(10.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
-                                AsyncImage(
-                                    model = client.imageUrl(ep.id, 240), contentDescription = null,
-                                    contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
-                                )
-                                JellyfinPosterBadge(ep, Modifier.matchParentSize())
-                                Icon(Icons.Filled.PlayArrow, null, Modifier.align(Alignment.Center).size(28.dp), tint = Color.White)
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                Text(listOfNotNull(ep.episode?.let { "$it." }, ep.name).joinToString(" "), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                    style = MaterialTheme.typography.bodyMedium)
-                                Text(
-                                    listOfNotNull(ep.runTimeTicks?.let(::minutes), if (ep.canResume) "${clock(ep.positionTicks)} watched" else null)
-                                        .joinToString(" · "),
-                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
+                            Text("${ep.episode ?: ""}", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, modifier = Modifier.width(38.dp))
+                            Text(ep.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                when { ep.played -> "Watched"; ep.canResume -> "In progress"; else -> ep.runTimeTicks?.let(::minutes) ?: "" },
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = cs.onSurfaceVariant,
+                            )
                             DownloadButton(client, ep, size = 40.dp, plain = true)
                         }
+                        if (i < st.value.lastIndex) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
                     }
                 }
             }
@@ -227,11 +222,15 @@ private fun PlayOnDevice(matches: JellyfinMatches, jf: JfItem) {
     var players by remember { mutableStateOf<List<JfSession>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     Box {
-        dev.arrhub.ui.RoundIconButton(Icons.Filled.Cast, "Play on another device", onClick = {
+        dev.arrhub.ui.RoundIconButton(dev.arrhub.ui.Glyph.Cast, "Play on another device", onClick = {
             open = true; players = null; message = null
             scope.launch { players = runCatching { matches.client.sessions().filter { it.controllable } }.getOrDefault(emptyList()) }
         }, size = 48.dp)
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        DropdownMenu(
+            expanded = open, onDismissRequest = { open = false },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
             val list = players
             when {
                 list == null -> DropdownMenuItem(text = { Text("Looking for players…") }, onClick = {}, enabled = false)

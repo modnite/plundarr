@@ -62,7 +62,7 @@ object StatusColors {
     val warn = Color(0xFFE9B04A)
 }
 
-/** Primary pill: white on the dark theme (near-black on light), like a streaming app's Play button. */
+/** Primary button: the accent filled, dark label (the one filled button of a screen, e.g. Play). */
 @Composable
 fun PrimaryPill(
     label: String,
@@ -70,19 +70,20 @@ fun PrimaryPill(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     enabled: Boolean = true,
-    height: Dp = 46.dp,
+    height: Dp = 52.dp,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val accent = LocalAccent.current
+    val ink = if (accent.luminance() > 0.45f) Color(0xFF0B0B10) else Color.White
     Surface(
-        onClick = onClick, enabled = enabled, shape = CircleShape,
-        color = if (enabled) cs.onSurface else cs.onSurface.copy(alpha = 0.4f), contentColor = cs.surface,
+        onClick = onClick, enabled = enabled, shape = appButtonShape(),
+        color = if (enabled) accent else accent.copy(alpha = 0.4f), contentColor = ink,
         modifier = modifier,
     ) {
         PillContent(label, icon, height, FontWeight.Bold)
     }
 }
 
-/** Secondary pill: translucent, sits on backdrops and the page alike. */
+/** Secondary button: a hairline outline with no fill. */
 @Composable
 fun SecondaryPill(
     label: String,
@@ -94,8 +95,8 @@ fun SecondaryPill(
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
 ) {
     Surface(
-        onClick = onClick, enabled = enabled, shape = CircleShape,
-        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f), contentColor = contentColor,
+        onClick = onClick, enabled = enabled, shape = appButtonShape(),
+        color = Color.Transparent, contentColor = contentColor, border = appHairline(),
         modifier = modifier,
     ) {
         PillContent(label, icon, height, FontWeight.SemiBold)
@@ -113,7 +114,7 @@ private fun PillContent(label: String, icon: ImageVector?, height: Dp, weight: F
     }
 }
 
-/** Round icon button: translucent over pictures, a card fill elsewhere. */
+/** Round icon button: solid dark over pictures (readable on any backdrop), a hairline outline elsewhere. */
 @Composable
 fun RoundIconButton(
     icon: ImageVector,
@@ -127,8 +128,10 @@ fun RoundIconButton(
     val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick, shape = CircleShape,
-        color = if (overImage) cs.background.copy(alpha = 0.55f) else cs.surfaceContainerHigh,
-        contentColor = cs.onSurface, modifier = modifier.size(size),
+        color = if (overImage) Color(0xFF0B0B10) else Color.Transparent,
+        contentColor = if (overImage) Color(0xFFF4F4F6) else cs.onSurface,
+        border = if (overImage) null else appHairline(),
+        modifier = modifier.size(size),
     ) {
         Box(contentAlignment = Alignment.Center) { content?.invoke() ?: Icon(icon, description, Modifier.size(21.dp)) }
     }
@@ -146,23 +149,22 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: String
     }
 }
 
-/** Icon-over-label tile for the details page action grid (Search, Files, Monitor, Remove). */
+/** Outline action button for the details page row (Monitored, Search, Files, Remove): label only, 48 dp. */
 @Composable
 fun ActionTile(
-    icon: ImageVector,
+    @Suppress("UNUSED_PARAMETER") icon: ImageVector,
     label: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     color: Color = MaterialTheme.colorScheme.onSurface,
     enabled: Boolean = true,
 ) {
-    Surface(onClick = onClick, enabled = enabled, shape = Stream.card, color = cardColor(), contentColor = color, modifier = modifier.height(64.dp)) {
-        Column(
-            Modifier.fillMaxSize().padding(horizontal = 4.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-        ) {
-            Icon(icon, null, Modifier.size(21.dp), tint = if (enabled) color else color.copy(alpha = 0.4f))
-            ButtonLabel(label, color = if (enabled) color else color.copy(alpha = 0.4f), style = MaterialTheme.typography.labelMedium)
+    Surface(
+        onClick = onClick, enabled = enabled, shape = appButtonShape(), color = Color.Transparent, contentColor = color,
+        border = appHairline(), modifier = modifier.height(48.dp),
+    ) {
+        Box(Modifier.fillMaxSize().padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
+            ButtonLabel(label, color = if (enabled) color else color.copy(alpha = 0.4f), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
         }
     }
 }
@@ -179,22 +181,20 @@ fun StatusChip(text: String, color: Color = MaterialTheme.colorScheme.onSurfaceV
     )
 }
 
-/** Two-column facts card (QUALITY / SIZE / VIDEO / AUDIO). */
-@OptIn(ExperimentalLayoutApi::class)
+/** Facts as hairline rows: the name in grey on the left, the value on the right (Quality, Size, Video, Audio…). */
 @Composable
 fun InfoCard(facts: List<Pair<String, String>>, modifier: Modifier = Modifier) {
     if (facts.isEmpty()) return
-    Column(modifier.fillMaxWidth().clip(Stream.card).background(cardColor()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        facts.chunked(2).forEach { pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                pair.forEach { (k, v) ->
-                    Column(Modifier.weight(1f)) {
-                        Text(k.uppercase(), style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(v, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
+    val cs = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth()) {
+        androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
+        facts.forEachIndexed { i, (k, v) ->
+            Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                Text(k, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
+                Text(v, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f))
             }
+            androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
         }
     }
 }
@@ -203,14 +203,17 @@ fun InfoCard(facts: List<Pair<String, String>>, modifier: Modifier = Modifier) {
 @Composable
 fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
+    // Minimalist chips: the chosen one inverted (light on dark), the others a hairline outline with no fill.
     Surface(
         onClick = onClick, shape = CircleShape,
-        // Off: the accent-tinted container, as the TV's season tabs (and opaque, so nothing to blend).
-        color = if (selected) cs.onSurface else cs.secondaryContainer,
-        contentColor = if (selected) cs.surface else cs.onSecondaryContainer, modifier = modifier,
+        color = if (selected) cs.onSurface else androidx.compose.ui.graphics.Color.Transparent,
+        contentColor = if (selected) cs.surface else cs.onSurface, modifier = modifier,
+        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
     ) {
-        Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
-            ButtonLabel(label, style = MaterialTheme.typography.labelLarge)
+        Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
+            ButtonLabel(label, style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = 13.sp, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
+            ))
         }
     }
 }

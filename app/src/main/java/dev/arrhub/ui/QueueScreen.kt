@@ -1,5 +1,9 @@
 package dev.arrhub.ui
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.filled.DownloadDone
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -29,10 +33,10 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
+import dev.arrhub.ui.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -50,7 +54,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +73,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -87,7 +92,7 @@ import kotlinx.coroutines.launch
 private const val POLL_MS = 3_000L
 
 private enum class QueueFilter(val label: String) {
-    ALL("All"), ATTENTION("Needs attention"), ACTIVE("Downloading");
+    ALL("All"), ACTIVE("Downloading"), ATTENTION("Needs attention");
 
     fun matches(e: QueueEntry) = when (this) {
         ALL -> true
@@ -228,14 +233,12 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
         Column {
             val list = entries
             val attention = list?.count { it.phase.needsAttention } ?: 0
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        if (list == null) "Queue" else "${list.size} in queue" + if (attention > 0) " · $attention need attention" else "",
-                        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                    UpdatedLabel(updatedAt, error)
+            // As in the mockup: the filter chips, with Select and Refresh at the end of the same row.
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    QueueFilter.entries.forEach { f -> PillChip(f.label, filter == f, { filter = f }) }
                 }
+                Spacer(Modifier.width(8.dp))
                 val visible = list.orEmpty().filter { filter.matches(it) }
                 if (selecting) {
                     val allPicked = visible.isNotEmpty() && visible.all { it.id in picked }
@@ -251,14 +254,11 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
                             picked.addAll(visible.filter { it.phase.needsAttention }.map { it.id })
                         }, contentPadding = TextButtonPadding) { ButtonLabel("Select") }
                     }
-                    IconButton(onClick = ::refreshNow) { Icon(Icons.Filled.Refresh, "Refresh now") }
+                    RoundOutlineButton("Refresh now", ::refreshNow, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(20.dp)) }
                 }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                QueueFilter.entries.forEach { f ->
-                    PillChip(f.label, filter == f, { filter = f })
-                }
-            }
+            // Only when the server can't be reached: the live updates say nothing otherwise.
+            if (error != null) Box(Modifier.padding(horizontal = 20.dp)) { UpdatedLabel(updatedAt, error) }
             elsewhere.forEach { ElsewhereBanner(it) }
             PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshNow, modifier = Modifier.fillMaxSize()) {
                 when {
@@ -273,14 +273,28 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
                                     Box(Modifier.fillParentMaxSize()) {
                                         EmptyBox(
                                             if (list.isEmpty()) "The queue is empty." else "Nothing ${filter.label.lowercase()} right now.",
-                                            androidx.compose.material.icons.Icons.Filled.DownloadDone,
+                                            dev.arrhub.ui.Glyph.Downloaded,
                                         )
                                     }
                                 }
                             }
                         } else {
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (selecting) 140.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                items(shown, key = { it.id }) { e ->
+                            // Grouped like the mockup: what is downloading, what needs a hand, then the rest.
+                            val groups = listOf(
+                                "Downloading" to shown.filter { it.phase == QueuePhase.DOWNLOADING },
+                                "Needs attention" to shown.filter { it.phase.needsAttention },
+                                "In queue" to shown.filter { it.phase != QueuePhase.DOWNLOADING && !it.phase.needsAttention },
+                            ).filter { it.second.isNotEmpty() }
+                            LazyColumn(
+                                Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = if (selecting) 140.dp else 24.dp),
+                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                            ) {
+                                groups.forEachIndexed { gi, (heading, rows) ->
+                                item(key = "h:$heading", contentType = "heading") {
+                                    SectionLabel(heading, Modifier.padding(top = if (gi == 0) 0.dp else 12.dp))
+                                }
+                                items(rows, key = { it.id }, contentType = { "row" }) { e ->
                                     QueueCard(
                                         e,
                                         selecting = selecting,
@@ -292,7 +306,10 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
                                         },
                                         onLongClick = { selecting = true; if (e.id !in picked) picked += e.id },
                                         onManualImport = { importing = listOf(e) },
+                                        onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
+                                        onRemove = { removing = listOf(e) },
                                     )
+                                }
                                 }
                             }
                         }
@@ -319,7 +336,11 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
     }
 
     selected?.let { e ->
-        ModalBottomSheet(onDismissRequest = { selected = null }) {
+        ModalBottomSheet(
+            onDismissRequest = { selected = null },
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp,
+            dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp))) },
+        ) {
             QueueDetails(
                 e,
                 onManualImport = { selected = null; importing = listOf(e) },
@@ -340,7 +361,7 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
     confirmBlocklistSearch?.let { items ->
         AlertDialog(
             onDismissRequest = { confirmBlocklistSearch = null },
-            icon = { Icon(Icons.Filled.Block, null) },
+            icon = { Icon(dev.arrhub.ui.Glyph.Block, null) },
             title = { Text("Blocklist and search?") },
             text = {
                 Text(
@@ -395,12 +416,14 @@ data class QueueElsewhere(val label: String, val summary: QueueSummary, val onSh
 @Composable
 private fun ElsewhereBanner(e: QueueElsewhere) {
     val tint = if (e.summary.serious) MaterialTheme.colorScheme.error else Color(0xFFE69500)
-    Card(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+    // Flat: a hairline outline, no fill.
+    androidx.compose.material3.Surface(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.5f)),
     ) {
         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = tint)
+            Icon(dev.arrhub.ui.Glyph.Warning, null, Modifier.size(18.dp), tint = tint)
             Text(
                 "${e.label}: ${e.summary.reason.ifBlank { "${e.summary.attention} need attention" }}",
                 style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -408,6 +431,19 @@ private fun ElsewhereBanner(e: QueueElsewhere) {
             )
             TextButton(onClick = e.onShow, contentPadding = TextButtonPadding) { ButtonLabel("View") }
         }
+    }
+}
+
+/** Radarr/Sonarr's "1.02:05:00" or "00:12:30" time left as "1 d 2 h", "12 min". */
+internal fun friendlyLeft(raw: String): String {
+    val m = Regex("^(?:(\\d+)\\.)?(\\d+):(\\d+):(\\d+)").find(raw.trim()) ?: return raw
+    val d = m.groupValues[1].toIntOrNull() ?: 0
+    val h = m.groupValues[2].toInt(); val min = m.groupValues[3].toInt()
+    return when {
+        d > 0 -> if (h > 0) "$d d $h h" else "$d d"
+        h > 0 -> if (min > 0) "$h h $min min" else "$h h"
+        min > 0 -> "$min min"
+        else -> "under a minute"
     }
 }
 
@@ -429,44 +465,56 @@ private fun QueueCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onManualImport: () -> Unit,
+    onBlocklistSearch: () -> Unit,
+    onRemove: () -> Unit,
 ) {
+    val cs = MaterialTheme.colorScheme
     val color = phaseColor(e.phase)
-    Card(
-        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        colors = if (e.phase.needsAttention) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)) else CardDefaults.cardColors(),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (selecting) Checkbox(checked = picked, onCheckedChange = { onClick() })
-                Text(e.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(e.phase.label, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold)
+    // The mockup's row: a small poster, the title, one grey line of facts and a thin bar while it downloads.
+    // Rows that need a hand get their three actions right under them.
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (selecting) Checkbox(checked = picked, onCheckedChange = { onClick() })
+            Box(Modifier.size(width = 44.dp, height = 66.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
+                e.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
-            if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) {
-                ProgressBar(progress = { e.progress }, modifier = Modifier.fillMaxWidth(), color = color)
-            }
-            Text(
-                listOfNotNull(
-                    if (e.size > 0 && e.sizeLeft > 0) "${formatBytes(e.size - e.sizeLeft)} of ${formatBytes(e.size)}" else if (e.size > 0) formatBytes(e.size) else null,
-                    e.timeLeft?.let { "$it left" },
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(e.rowTitle, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                val facts = if (e.phase.needsAttention || e.phase !in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED)) {
+                    listOfNotNull(e.phase.label, e.messages.firstOrNull()?.trim()?.trimEnd('.'))
+                } else listOfNotNull(
                     e.quality,
-                    e.downloadClient,
-                ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            e.messages.take(3).forEach { m ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(Icons.Filled.ErrorOutline, null, Modifier.size(14.dp).padding(top = 2.dp), tint = color)
-                    Text(m, style = MaterialTheme.typography.bodySmall, color = if (e.phase.needsAttention) color else MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (e.size > 0) formatBytes(e.size) else null,
+                    e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: e.phase.label.takeIf { e.phase != QueuePhase.DOWNLOADING },
+                )
+                Text(
+                    facts.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    color = cs.onSurfaceVariant,
+                )
+                if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) {
+                    ThinProgress(e.progress, if (e.phase.needsAttention) color else LocalAccent.current, height = 4.dp)
                 }
             }
-            if (!selecting && e.canManualImport && e.phase.needsAttention) {
-                AssistChip(
-                    onClick = onManualImport,
-                    label = { ButtonLabel("Manual import") },
-                    leadingIcon = { Icon(Icons.Filled.FileOpen, null, Modifier.size(AssistChipDefaults.IconSize)) },
-                )
+        }
+        if (!selecting && e.phase.needsAttention) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val h = Modifier.weight(1f).height(44.dp)
+                val shape = RoundedCornerShape(12.dp)
+                val small = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp)
+                if (e.canManualImport) {
+                    // The one filled action of the row: inverted, as in the mockup.
+                    androidx.compose.material3.Button(
+                        onClick = onManualImport, modifier = h, shape = shape, contentPadding = PaddingValues(horizontal = 4.dp),
+                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = cs.onSurface, contentColor = cs.surface),
+                    ) { ButtonLabel("Manual import", style = small.copy(fontWeight = FontWeight.Bold)) }
+                }
+                OutlinedButton(onClick = onBlocklistSearch, modifier = h, shape = shape, contentPadding = PaddingValues(horizontal = 4.dp)) { ButtonLabel("Block & search", style = small) }
+                OutlinedButton(onClick = onRemove, modifier = h, shape = shape, contentPadding = PaddingValues(horizontal = 4.dp)) { ButtonLabel("Remove", style = small) }
             }
         }
     }
@@ -480,9 +528,8 @@ private fun QueueDetails(
     onRemove: () -> Unit,
     onBlocklistSearch: () -> Unit,
 ) {
-    // Text lines up with the action icons below (ListItem has its own 16dp inset).
     Column(Modifier.navigationBarsPadding()) {
-        Column(Modifier.padding(horizontal = 16.dp)) {
+        Column(Modifier.padding(horizontal = 20.dp)) {
         Text(e.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
         if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodyMedium)
         Text(e.phase.label, color = phaseColor(e.phase), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 4.dp))
@@ -504,34 +551,15 @@ private fun QueueDetails(
             }
         }
         }
-        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+        HorizontalDivider(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
         if (e.canManualImport) {
-            ListItem(
-                modifier = Modifier.clickable(onClick = onManualImport),
-                leadingContent = { Icon(Icons.Filled.FileOpen, null) },
-                headlineContent = { Text("Manual import") },
-                supportingContent = { Text("Pick the files, check the match, import") },
-            )
+            SettingsRow("Manual import", onManualImport, supporting = "Pick the files, check the match, import", icon = dev.arrhub.ui.Glyph.Folder)
         }
         if (e.phase == QueuePhase.DELAYED) {
-            ListItem(
-                modifier = Modifier.clickable(onClick = onGrab),
-                leadingContent = { Icon(Icons.Filled.Download, null) },
-                headlineContent = { Text("Grab now") },
-                supportingContent = { Text("Skip the delay profile and send it to the download client") },
-            )
+            SettingsRow("Grab now", onGrab, supporting = "Skip the delay profile and send it to the download client", icon = dev.arrhub.ui.Glyph.Downloads)
         }
-        ListItem(
-            modifier = Modifier.clickable(onClick = onBlocklistSearch),
-            leadingContent = { Icon(Icons.Filled.Block, null, tint = MaterialTheme.colorScheme.error) },
-            headlineContent = { Text("Blocklist and search") },
-            supportingContent = { Text("Drop this release and look for a different one") },
-        )
-        ListItem(
-            modifier = Modifier.clickable(onClick = onRemove),
-            leadingContent = { Icon(Icons.Filled.Delete, null, tint = MaterialTheme.colorScheme.error) },
-            headlineContent = { Text("Remove…", color = MaterialTheme.colorScheme.error) },
-        )
+        SettingsRow("Blocklist and search", onBlocklistSearch, supporting = "Drop this release and look for a different one", icon = dev.arrhub.ui.Glyph.Block)
+        SettingsRow("Remove…", onRemove, titleColor = MaterialTheme.colorScheme.error, icon = dev.arrhub.ui.Glyph.Trash, divider = false)
         Spacer(Modifier.size(16.dp))
     }
 }
@@ -544,7 +572,7 @@ private fun RemoveDialog(items: List<QueueEntry>, onDismiss: () -> Unit, onConfi
     var skipRedownload by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(Icons.Filled.Delete, null) },
+        icon = { Icon(dev.arrhub.ui.Glyph.Trash, null) },
         title = { Text(if (items.size == 1) "Remove from queue" else "Remove ${items.size} from queue") },
         text = {
             Column {
@@ -580,17 +608,18 @@ private fun BulkActionBar(
 ) {
     val importable = chosen.count { it.canManualImport }
     val delayed = chosen.count { it.phase == QueuePhase.DELAYED }
-    Surface(modifier.fillMaxWidth(), tonalElevation = 6.dp, shadowElevation = 6.dp) {
+    // Flat bar on the page colour with a hairline above (no shadow).
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(
                 "${chosen.size} selected", style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
             )
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                BulkButton(Icons.Filled.FileOpen, "Import${if (importable > 0) " ($importable)" else ""}", importable > 0, onImport)
-                BulkButton(Icons.Filled.Block, "Block & search", chosen.isNotEmpty(), onBlocklistSearch)
-                BulkButton(Icons.Filled.Delete, "Remove", chosen.isNotEmpty(), onRemove)
-                if (delayed > 0) BulkButton(Icons.Filled.Download, "Grab ($delayed)", true, onGrab)
+                BulkButton(dev.arrhub.ui.Glyph.Folder, "Import${if (importable > 0) " ($importable)" else ""}", importable > 0, onImport)
+                BulkButton(dev.arrhub.ui.Glyph.Block, "Block & search", chosen.isNotEmpty(), onBlocklistSearch)
+                BulkButton(dev.arrhub.ui.Glyph.Trash, "Remove", chosen.isNotEmpty(), onRemove)
+                if (delayed > 0) BulkButton(dev.arrhub.ui.Glyph.Downloads, "Grab ($delayed)", true, onGrab)
             }
         }
     }

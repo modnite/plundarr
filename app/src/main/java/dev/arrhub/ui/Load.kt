@@ -2,6 +2,7 @@ package dev.arrhub.ui
 
 import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.material.icons.filled.Inbox
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,7 +12,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
-import androidx.compose.material3.Button
+import dev.arrhub.ui.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -94,7 +95,7 @@ fun ErrorBox(message: String, retry: () -> Unit) {
  * so "nothing here" never reads as "still loading" or "broken".
  */
 @Composable
-fun EmptyBox(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector = androidx.compose.material.icons.Icons.Filled.Inbox) {
+fun EmptyBox(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector = dev.arrhub.ui.Glyph.Activity) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
@@ -112,8 +113,8 @@ fun EmptyBox(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector
 @Composable
 private fun StateIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color) {
     Box(
-        Modifier.size(64.dp).clip(androidx.compose.foundation.shape.CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+        // A hairline ring, no fill: the same family as the bar's round buttons.
+        Modifier.size(56.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.CircleShape),
         contentAlignment = Alignment.Center,
-    ) { androidx.compose.material3.Icon(icon, null, Modifier.size(30.dp), tint = tint) }
+    ) { androidx.compose.material3.Icon(icon, null, Modifier.size(26.dp), tint = tint) }
 }

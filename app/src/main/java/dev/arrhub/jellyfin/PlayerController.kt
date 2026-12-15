@@ -1202,8 +1202,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
 /** Material has numbered icons for 5, 10 and 30 seconds; other amounts use the plain arrows (the label says the time). */
 fun skipIcon(back: Boolean, ms: Long): ImageVector = when ((ms / 1000).toInt()) {
-    5 -> if (back) Icons.Filled.Replay5 else Icons.Filled.Forward5
-    10 -> if (back) Icons.Filled.Replay10 else Icons.Filled.Forward10
-    30 -> if (back) Icons.Filled.Replay30 else Icons.Filled.Forward30
-    else -> if (back) Icons.Filled.Replay else Icons.Filled.FastForward
+    5 -> if (back) androidx.compose.material.icons.Icons.Filled.Replay5 else androidx.compose.material.icons.Icons.Filled.Forward5
+    10 -> if (back) androidx.compose.material.icons.Icons.Filled.Replay10 else androidx.compose.material.icons.Icons.Filled.Forward10
+    30 -> if (back) androidx.compose.material.icons.Icons.Filled.Replay30 else androidx.compose.material.icons.Icons.Filled.Forward30
+    else -> if (back) dev.arrhub.ui.Glyph.Restart else Icons.Filled.FastForward
 }

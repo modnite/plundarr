@@ -17,8 +17,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.arrhub.ui.AlertDialog
+import dev.arrhub.ui.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,7 +34,7 @@ import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.background
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import dev.arrhub.api.ArrClient
@@ -104,63 +109,24 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
     val ready = files.indices.filter { checked.getOrElse(it) { false } && files[it].matched }
     val matchedCount = files.count { it.matched }
 
-    Dialog(onDismissRequest = { if (!busy) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Surface(Modifier.fillMaxSize()) {
-            Scaffold(
-                topBar = {
-                    TopAppBar(
-                        title = {
-                            Text(if (entries.size == 1) "Manual import" else "Manual import · ${entries.size} downloads", maxLines = 1)
-                        },
-                        navigationIcon = { IconButton(onClick = onDismiss, enabled = !busy) { Icon(Icons.Filled.Close, "Close") } },
-                    )
-                },
-                bottomBar = {
-                    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                            ImportMode.entries.forEachIndexed { i, m ->
-                                SegmentedButton(
-                                    selected = mode == m, onClick = { mode = m },
-                                    shape = SegmentedButtonDefaults.itemShape(i, ImportMode.entries.size),
-                                ) { ButtonLabel(m.label) }
-                            }
-                        }
-                        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                        Button(
-                            modifier = Modifier.fillMaxWidth(),
-                            enabled = !busy && ready.isNotEmpty(),
-                            onClick = {
-                                busy = true; error = null
-                                scope.launch {
-                                    val started = System.currentTimeMillis()
-                                    runCatching { client.manualImport(ready.map { files[it] }, mode.api) }
-                                        .onSuccess { onImported(ready.size, it) }
-                                        .onFailure { ex ->
-                                            // The request may have reached the server even though we got an error
-                                            // (e.g. a timeout). Look for a ManualImport queued since we pressed Import.
-                                            delay(1_500)
-                                            val accepted = runCatching { client.recentCommands("ManualImport") }.getOrNull()
-                                                ?.firstOrNull { (it.queuedAt?.toEpochMilli() ?: 0) >= started - 5_000 }
-                                            if (accepted != null) onImported(ready.size, accepted.id)
-                                            else { error = (ex.message ?: "Import failed") + " (nothing was started on the server)"; busy = false }
-                                        }
-                                }
-                            }, contentPadding = ButtonPadding) { ButtonLabel(if (busy) "Importing…" else "Import ${ready.size} file${if (ready.size == 1) "" else "s"}") }
-                    }
-                },
-            ) { padding ->
-                Box(Modifier.padding(padding).fillMaxSize()) {
+    FullPage({ if (!busy) onDismiss() }) {
+        run {
+            // The mockup's page: back header, a soft card per file with its match as plain rows,
+            // "When importing" as a segmented switch, then Import and Cancel at the bottom.
+            Column(Modifier.fillMaxSize()) {
+                BackHeader(if (entries.size == 1) "Manual import" else "Manual import · ${entries.size} downloads", { if (!busy) onDismiss() })
+                Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                         files.isEmpty() -> EmptyBox(
                             (failures + "The server found no importable files in ${if (entries.size == 1) "this download" else "these downloads"}.").joinToString("\n"),
                         )
-                        else -> LazyColumn(contentPadding = PaddingValues(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            item {
+                        else -> LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (files.size > 1) item {
                                 val allOn = ready.size == matchedCount && matchedCount > 0
-                                CheckRow("Select all matched files ($matchedCount of ${files.size})", allOn) { on ->
+                                SwitchLine("All matched files ($matchedCount of ${files.size})", allOn, { on ->
                                     files.indices.forEach { checked[it] = on && files[it].matched }
-                                }
+                                })
                             }
                             failures.forEach { f ->
                                 item { Text(f, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -168,31 +134,57 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
                             entries.forEachIndexed { idx, e ->
                                 val mine = files.indices.filter { owner[it] == idx }
                                 if (mine.isEmpty()) return@forEachIndexed
-                                item(key = "h${e.id}") {
-                                    val on = mine.filter { files[it].matched }.let { m -> m.isNotEmpty() && m.all { checked[it] } }
-                                    Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        Checkbox(on, { v -> mine.forEach { checked[it] = v && files[it].matched } })
-                                        Column(Modifier.weight(1f)) {
-                                            Text(e.title, style = MaterialTheme.typography.titleSmall)
-                                            Text(
-                                                e.releaseName, style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                            )
-                                        }
+                                if (entries.size > 1) item(key = "h${e.id}") {
+                                    Column(Modifier.padding(top = 8.dp)) {
+                                        Text(e.title, style = MaterialTheme.typography.titleSmall)
+                                        Text(e.releaseName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
                                 }
                                 mine.forEach { i ->
                                     item(key = "f$i") {
                                         CandidateCard(
                                             client.service, files[i], checked.getOrElse(i) { false },
+                                            selectable = files.size > 1,
                                             onCheck = { checked[i] = it },
                                             onEdit = { editing = i },
                                         )
                                     }
                                 }
                             }
+                            item {
+                                SectionLabel("When importing", Modifier.padding(top = 8.dp, bottom = 4.dp))
+                                SegmentedSwitch(ImportMode.entries.map { it.label }, ImportMode.entries.indexOf(mode), { mode = ImportMode.entries[it] })
+                            }
                         }
                     }
+                }
+                Column(
+                    Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Button(
+                        modifier = Modifier.fillMaxWidth().height(52.dp),
+                        enabled = !busy && ready.isNotEmpty(),
+                        onClick = {
+                            busy = true; error = null
+                            scope.launch {
+                                val started = System.currentTimeMillis()
+                                runCatching { client.manualImport(ready.map { files[it] }, mode.api) }
+                                    .onSuccess { onImported(ready.size, it) }
+                                    .onFailure { ex ->
+                                        // The request may have reached the server even though we got an error
+                                        // (e.g. a timeout). Look for a ManualImport queued since we pressed Import.
+                                        delay(1_500)
+                                        val accepted = runCatching { client.recentCommands("ManualImport") }.getOrNull()
+                                            ?.firstOrNull { (it.queuedAt?.toEpochMilli() ?: 0) >= started - 5_000 }
+                                        if (accepted != null) onImported(ready.size, accepted.id)
+                                        else { error = (ex.message ?: "Import failed") + " (nothing was started on the server)"; busy = false }
+                                    }
+                            }
+                        }, contentPadding = ButtonPadding,
+                    ) { ButtonLabel(if (busy) "Importing…" else if (files.size > 1) "Import ${ready.size} file${if (ready.size == 1) "" else "s"}" else "Import") }
+                    OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Cancel") }
                 }
             }
         }
@@ -209,36 +201,54 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
 }
 
 @Composable
-private fun CandidateCard(service: ArrService, f: ImportCandidate, checked: Boolean, onCheck: (Boolean) -> Unit, onEdit: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Row(Modifier.padding(8.dp), verticalAlignment = Alignment.Top) {
-            Checkbox(checked, onCheck, enabled = f.matched)
-            Column(Modifier.weight(1f).padding(top = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(f.relativePath, style = MaterialTheme.typography.bodyMedium, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                Text(
-                    listOfNotNull(formatBytes(f.size), f.qualityName, f.releaseGroup).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                val match = when (service) {
-                    ArrService.RADARR -> f.movieTitle
-                    ArrService.SONARR -> f.seriesTitle?.let { s ->
-                        if (f.episodes.isEmpty()) "$s · no episode" else "$s · " + f.episodes.joinToString(", ") { "S%02dE%02d".format(it.season, it.number) }
+private fun CandidateCard(service: ArrService, f: ImportCandidate, checked: Boolean, selectable: Boolean, onCheck: (Boolean) -> Unit, onEdit: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // The file in a soft card: label, name, size and quality.
+        Column(
+            Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(cs.surfaceContainer).padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            Text("File", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant)
+            Text(f.relativePath, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(formatBytes(f.size), f.releaseGroup).joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
+        }
+        // What it matched, as rows; tap one to change the match.
+        SectionLabel("Match", Modifier.padding(top = 8.dp))
+        val rows = buildList {
+            when (service) {
+                ArrService.RADARR -> add("Movie" to (f.movieTitle ?: "Not matched"))
+                ArrService.SONARR -> {
+                    add("Series" to (f.seriesTitle ?: "Not matched"))
+                    if (f.seriesTitle != null) {
+                        add("Season" to (f.episodes.map { it.season }.distinct().joinToString(", ").ifEmpty { "–" }))
+                        add("Episode" to (if (f.episodes.isEmpty()) "No episode" else f.episodes.joinToString(", ") { "${it.number}" + (if (it.title.isNotBlank()) " · ${it.title}" else "") }))
                     }
-                    ArrService.PROWLARR -> null
                 }
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Icon(
-                        if (f.matched) Icons.Filled.CheckCircle else Icons.Filled.Warning, null,
-                        tint = if (f.matched) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                ArrService.PROWLARR -> Unit
+            }
+            f.qualityName?.let { add("Quality" to it) }
+        }
+        Column {
+            rows.forEachIndexed { i, (k, v) ->
+                Row(
+                    Modifier.fillMaxWidth().height(56.dp).clickable(onClick = onEdit),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Text(k, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                    Text(
+                        v, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        color = if (v == "Not matched" || v == "No episode") cs.error else cs.onSurfaceVariant,
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f),
                     )
-                    Text(match ?: "Not matched", style = MaterialTheme.typography.labelLarge, modifier = Modifier.weight(1f))
-                    TextButton(onClick = onEdit, contentPadding = TextButtonPadding) { ButtonLabel(if (f.matched) "Change" else "Match") }
                 }
-                f.rejections.forEach {
-                    Text("• $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-                }
+                if (i < rows.lastIndex) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
             }
         }
+        f.rejections.forEach {
+            Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error)
+        }
+        if (selectable) SwitchLine("Import this file", checked && f.matched, { if (f.matched) onCheck(it) })
     }
 }
 
@@ -259,7 +269,7 @@ private fun MatchPicker(client: ArrClient, current: ImportCandidate, onDismiss: 
         title = { Text(if (client.service == ArrService.RADARR) "Which movie?" else "Which series?") },
         text = {
             Column {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(query, { query = it }, singleLine = true, placeholder = { Text("Filter") }, modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), keyboardOptions = dev.arrhub.tv.tvKeyboard(), interactionSource = tvSrc) }
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(query, { query = it }, singleLine = true, placeholder = { Text("Filter") }, modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), keyboardOptions = dev.arrhub.tv.tvKeyboard(), interactionSource = tvSrc) }
                 Box(Modifier.heightIn(max = 380.dp)) {
                     LoadContent(library) { all ->
                         val shown = all.filter { query.isBlank() || it.title.contains(query, true) }.take(200)

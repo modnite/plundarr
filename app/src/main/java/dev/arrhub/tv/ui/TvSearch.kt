@@ -96,7 +96,8 @@ fun TvSearch(
     VoiceListeningDialog(voice)
 
     // Top and sides inside the TV-safe area (about 5% of the screen).
-    Column(Modifier.fillMaxSize().padding(top = 27.dp)) {
+    // The page title and the search pill are in the top row above.
+    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = TvDims.edge),
             horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
@@ -110,9 +111,9 @@ fun TvSearch(
                 onSearch = { state.submitted = state.term.trim(); state.openedKey = null; focus.clearFocus() },
             )
             if (clients.size > 1) {
-                // The one being searched shows a tick.
-                TvButton("Movies", { state.service = ArrService.RADARR; state.openedKey = null }, icon = if (isMovies) Icons.Filled.Check else Icons.Filled.Movie)
-                TvButton("Shows", { state.service = ArrService.SONARR; state.openedKey = null }, icon = if (!isMovies) Icons.Filled.Check else Icons.Filled.Tv)
+                // The one being searched is the filled chip.
+                TvChip("Movies", isMovies, { state.service = ArrService.RADARR; state.openedKey = null })
+                TvChip("Shows", !isMovies, { state.service = ArrService.SONARR; state.openedKey = null })
             }
         }
         val where = if (isMovies) "movies" else "shows"
@@ -126,22 +127,30 @@ fun TvSearch(
             LoadContent(loader) { results ->
                 if (results.isEmpty()) EmptyBox("No $where found for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
                 else BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val perRow = ((maxWidth - TvDims.edge * 2 + TvDims.rowGap) / (TvDims.posterW + TvDims.rowGap)).toInt().coerceAtLeast(3)
-                    val rows = results.chunked(perRow)
+                    val perRow = ((maxWidth - TvDims.edge * 2 + SearchGap) / (TvDims.posterW + SearchGap)).toInt().coerceAtLeast(3)
+                    // What you already have first, then what you can add, each under its own heading.
+                    val lines = remember(results, perRow) {
+                        val (have, add) = results.partition { it.inLibrary }
+                        buildList {
+                            if (have.isNotEmpty()) { add("In library" to emptyList<MediaItem>()); have.chunked(perRow).forEach { add(null to it) } }
+                            if (add.isNotEmpty()) { add("Add" to emptyList<MediaItem>()); add.chunked(perRow).forEach { add(null to it) } }
+                        }
+                    }
                     val back = state.openedKey
                     val list = androidx.compose.foundation.lazy.rememberLazyListState(
-                        initialFirstVisibleItemIndex = back?.let { k -> rows.indexOfFirst { r -> r.any { resultKey(it) == k } } }?.coerceAtLeast(0) ?: 0,
+                        initialFirstVisibleItemIndex = back?.let { k -> lines.indexOfFirst { r -> r.second.any { resultKey(it) == k } } }?.coerceAtLeast(0) ?: 0,
                     )
-                    LazyColumn(state = list, contentPadding = PaddingValues(top = 24.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                        itemsIndexed(rows) { _, row ->
-                            Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = TvRowArrangement) {
+                    LazyColumn(state = list, contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                        itemsIndexed(lines) { _, (label, row) ->
+                            if (label != null) TvLabel(label, Modifier.padding(start = TvDims.edge, top = 6.dp))
+                            else Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = Arrangement.spacedBy(SearchGap)) {
                                 row.forEach { m ->
                                     val key = resultKey(m)
                                     PosterCard(
                                         m,
                                         onClick = { state.openedKey = key; onOpen(client, m) },
                                         modifier = if (key == back) Modifier.focusRequester(restore) else Modifier,
-                                        badge = if (m.inLibrary) ({ TvInLibraryBadge() }) else null,
+                                        status = posterStatus(m),
                                     )
                                 }
                             }
@@ -159,18 +168,5 @@ fun TvSearch(
     LaunchedEffect(Unit) { if (takeFocus && state.openedKey == null) runCatching { micFocus.requestFocus() } }
 }
 
-/** On a search result you already have: a pill across the bottom of the poster, so it stands apart. */
-@Composable
-private fun TvInLibraryBadge() {
-    val cs = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxSize().padding(6.dp), contentAlignment = Alignment.BottomCenter) {
-        Row(
-            Modifier.background(cs.primary, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 8.dp, vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(Icons.Filled.Check, null, Modifier.size(14.dp), tint = cs.onPrimary)
-            Spacer(Modifier.width(3.dp))
-            Text("In library", style = MaterialTheme.typography.labelSmall, color = cs.onPrimary, maxLines = 1, softWrap = false)
-        }
-    }
-}
+/** Space between search results (24 px of the 1280 px mockup). */
+private val SearchGap = 18.dp

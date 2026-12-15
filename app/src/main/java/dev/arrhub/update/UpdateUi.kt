@@ -4,14 +4,17 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SystemUpdate
-import androidx.compose.material3.FilledTonalButton
+import dev.arrhub.ui.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import dev.arrhub.ui.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,39 +72,65 @@ fun UpdateRow() {
     LaunchedEffect(Unit) { check() }
 
     val s = state
-    ListItem(
-        leadingContent = { Icon(Icons.Filled.SystemUpdate, null) },
-        headlineContent = {
+    val installed = Updater.installedVersion(context)
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    if (open) dev.arrhub.ui.FullPage({ open = false }) {
+        UpdatesPage(s, installed, onBack = { open = false }, onUpdate = ::install, onCheck = ::check)
+    }
+    // One row like the others: the state under the name; tapping it checks again or installs.
+    dev.arrhub.ui.SettingsNavRow(
+        dev.arrhub.ui.Glyph.Update, "Updates",
+        when (s) {
+            UpdateState.Idle, UpdateState.Checking -> "Version $installed · Checking…"
+            UpdateState.UpToDate -> "Version $installed · Up to date"
+            is UpdateState.Available -> "Version ${s.release.version} is out · Tap to update"
+            is UpdateState.Downloading -> "Downloading ${s.release.version}… ${(s.progress * 100).toInt()}%"
+            is UpdateState.Failed -> s.message
+        },
+        onClick = { open = true },
+        glyphColor = if (s is UpdateState.Available) dev.arrhub.ui.LocalAccent.current else androidx.compose.ui.graphics.Color.Unspecified,
+        descriptionColor = if (s is UpdateState.Available) dev.arrhub.ui.LocalAccent.current else androidx.compose.ui.graphics.Color.Unspecified,
+    )
+}
+
+/** The mockup's Updates page: what's out (or that you're current), Update, and Check again. */
+@Composable
+private fun UpdatesPage(s: UpdateState, installed: String, onBack: () -> Unit, onUpdate: (Release) -> Unit, onCheck: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize()) {
+        dev.arrhub.ui.BackHeader("Updates", onBack)
+        Column(Modifier.padding(horizontal = 20.dp).padding(top = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(
                 when (s) {
-                    is UpdateState.Available -> "Version ${s.release.version} is available"
-                    is UpdateState.Downloading -> "Downloading ${s.release.version}… ${(s.progress * 100).toInt()}%"
-                    else -> "Updates"
+                    is UpdateState.Available -> "Plundarr ${s.release.version} is out"
+                    is UpdateState.Downloading -> "Downloading ${s.release.version}…"
+                    UpdateState.UpToDate -> "You're up to date"
+                    is UpdateState.Failed -> "Couldn't check"
+                    else -> "Checking GitHub…"
                 },
+                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 26.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
             )
-        },
-        supportingContent = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    when (s) {
-                        UpdateState.Idle, UpdateState.Checking -> "Checking GitHub…"
-                        UpdateState.UpToDate -> "You're on the latest version (${Updater.installedVersion(context)})."
-                        is UpdateState.Available -> s.release.notes.lineSequence().firstOrNull { it.isNotBlank() }
-                            ?: "Android will ask you to confirm the update."
-                        is UpdateState.Downloading -> "Android will ask you to confirm when it's ready."
-                        is UpdateState.Failed -> s.message
-                    },
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    when (s) {
-                        is UpdateState.Available -> FilledTonalButton(onClick = { install(s.release) }, contentPadding = ButtonPadding) { ButtonLabel("Update") }
-                        UpdateState.UpToDate, is UpdateState.Failed ->
-                            OutlinedButton(onClick = ::check, contentPadding = ButtonPadding) { ButtonLabel("Check again") }
-                        else -> Unit
-                    }
-                }
+            Text(
+                when (s) {
+                    is UpdateState.Available -> "You have $installed. Android will ask you to confirm the update."
+                    is UpdateState.Downloading -> "${(s.progress * 100).toInt()}%. Android will ask you to confirm when it's ready."
+                    UpdateState.UpToDate -> "Version $installed is the latest."
+                    is UpdateState.Failed -> s.message
+                    else -> "Version $installed."
+                },
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp), color = cs.onSurfaceVariant,
+            )
+            (s as? UpdateState.Available)?.release?.notes?.lineSequence()?.map { it.trim().trimStart('-', '*', ' ') }?.filter { it.isNotBlank() }?.take(6)?.toList()?.takeIf { it.isNotEmpty() }?.let { notes ->
+                Text(notes.joinToString("\n") { "· $it" }, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp), color = cs.onSurfaceVariant)
             }
-        },
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-    )
+            Column(Modifier.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (s is UpdateState.Available) dev.arrhub.ui.Button(onClick = { onUpdate(s.release) }, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Update") }
+                if (s is UpdateState.Downloading) dev.arrhub.ui.ThinProgress(s.progress, dev.arrhub.ui.LocalAccent.current, height = 4.dp)
+                OutlinedButton(
+                    onClick = onCheck, enabled = s !is UpdateState.Checking && s !is UpdateState.Downloading,
+                    modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding,
+                ) { ButtonLabel("Check again") }
+            }
+        }
+    }
 }

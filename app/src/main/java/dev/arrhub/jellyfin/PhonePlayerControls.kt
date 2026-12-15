@@ -182,7 +182,7 @@ private fun CenterButton(
 @Composable
 private fun Pill(icon: ImageVector, label: String, modifier: Modifier = Modifier, tint: Color? = null, onClick: () -> Unit) {
     Row(
-        modifier.height(34.dp).focusRing(CircleShape).clip(CircleShape).background(Color.White.copy(alpha = 0.14f))
+        modifier.height(34.dp).focusRing(CircleShape).clip(CircleShape).background(Color(0x990B0B10))
             .clickable(onClick = onClick).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

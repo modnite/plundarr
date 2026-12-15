@@ -58,6 +58,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
@@ -143,62 +146,116 @@ fun DetailsPage(r: DetailsRequest) {
     var upgrading by remember(item.id) { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
+    val isShow = service == ArrService.SONARR && item.inLibrary
 
     Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
         Box(Modifier.fillMaxSize()) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 28.dp),
             ) {
-                // Backdrop with the poster and title overlapping its faded bottom.
-                Box(Modifier.fillMaxWidth().height(358.dp)) {
-                    BackdropImage(facts.fanartUrl ?: item.posterUrl, Modifier.fillMaxWidth().height(300.dp), fade = 0.35f)
-                    Row(
-                        Modifier.align(Alignment.BottomStart).padding(horizontal = Stream.edge).widthIn(max = 720.dp).fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        PosterImage(item, Modifier.width(104.dp).height(154.dp).shadow(16.dp, Stream.poster))
-                        Column(Modifier.weight(1f).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(item.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            val meta = listOfNotNull(
-                                item.year?.toString(),
-                                facts.runtimeMinutes?.let(::runtimeText),
-                                facts.certification,
-                                facts.extra,
-                            )
-                            // Facts line in the accent colour, as on the TV.
-                            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = cs.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            ChipFlow {
-                                statusChip(item, service)?.let { (t, c) -> StatusChip(t, c) }
-                                qualityName(item)?.let { StatusChip(it, cs.onSurface) }
-                                facts.rating?.let { StatusChip("★ %.1f".format(it), StatusColors.warn) }
-                                if (item.inLibrary && !monitored) StatusChip("Unmonitored", StatusColors.idle)
-                            }
-                        }
+                // Shows (XShow): a page header, then the poster beside the facts. Movies (XMovie): a flat
+                // backdrop (no fades), then the title, facts and status line on the page.
+                if (isShow) {
+                    BackHeader(item.title, r.onDismiss)
+                } else Box(Modifier.fillMaxWidth().height(200.dp).background(cs.surfaceContainerHigh)) {
+                    val pic = facts.fanartUrl ?: item.posterUrl
+                    if (pic != null) AsyncImage(pic, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                }
+                Row(
+                    Modifier.padding(horizontal = Stream.edge).padding(top = if (isShow) 8.dp else 20.dp).widthIn(max = 720.dp).fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                if (isShow) {
+                    Box(Modifier.width(96.dp).height(144.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(cs.surfaceContainerHigh)) {
+                        item.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
                     }
+                    Spacer(Modifier.width(16.dp))
+                }
+                Column(
+                    Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (!isShow) Text(
+                        item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp),
+                    )
+                    val meta = listOfNotNull(
+                        item.year?.toString(),
+                        facts.runtimeMinutes?.let(::runtimeText),
+                        facts.certification,
+                        facts.extra,
+                    ) + facts.genres.take(2)
+                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // Status line: a dot in the status colour, then status · quality · rating.
+                    val status = statusChip(item, service)
+                    val parts = listOfNotNull(
+                        status?.first, qualityName(item), facts.rating?.let { "★ %.1f".format(it) },
+                        if (item.inLibrary && !monitored) "Unmonitored" else null,
+                    )
+                    if (parts.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(status?.second?.takeIf { it != StatusColors.good } ?: LocalAccent.current))
+                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                    }
+                }
                 }
 
                 Column(
                     Modifier.padding(horizontal = Stream.edge).padding(top = 18.dp).widthIn(max = 720.dp).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     // Main button: play (Jellyfin) for library titles, or the screen's own action (Add) for search results.
                     if (jf != null) dev.arrhub.jellyfin.JellyfinPlaySection(service, item, jf, accent = service.accent(), episodesToggle = false)
                     r.action?.let { (label, onClick) ->
-                        PrimaryPill(label, onClick, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else Icons.Filled.Add, height = 48.dp)
+                        PrimaryPill(label, onClick, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else dev.arrhub.ui.Glyph.Plus, height = 52.dp)
+                    }
+                    // XShow: the season pills and episodes come straight after Play.
+                    if (isShow) {
+                        if (jf != null) dev.arrhub.jellyfin.JellyfinEpisodes(jf)
+                        else item.id?.let { SonarrEpisodes(client, it) }
                     }
 
                     if (item.inLibrary && item.id != null) {
                         val radarr = client as? dev.arrhub.api.RadarrClient
                         val low = item.lowQuality
-                        if (radarr != null && low != null) {
-                            // A cam or telesync copy: offer to swap it for a proper release.
-                            Row(
-                                Modifier.fillMaxWidth().background(StatusColors.warn.copy(alpha = 0.14f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(start = 14.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text("This copy is a $low.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                androidx.compose.material3.Button(
-                                    enabled = !upgrading,
+                        // A cam or telesync copy: said in one line, with Upgrade among the buttons below.
+                        if (radarr != null && low != null) Text("This copy is a $low.", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = StatusColors.warn)
+                        // The mockup's row of equal outline buttons (four to a row).
+                        val tiles = buildList<@Composable (Modifier) -> Unit> {
+                            add { m ->
+                                ActionTile(
+                                    if (monitored) dev.arrhub.ui.Glyph.BookmarkFilled else dev.arrhub.ui.Glyph.Bookmark,
+                                    if (monitored) "Monitored" else "Monitor",
+                                    onClick = {
+                                        val want = !monitored
+                                        monitored = want
+                                        scope.launch {
+                                            note = try {
+                                                client.setMonitored(item, want)
+                                                if (want) "Monitoring on: it gets downloaded when a release is found." else "Monitoring off: it won't be downloaded or upgraded."
+                                            } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
+                                        }
+                                    },
+                                    modifier = m,
+                                )
+                            }
+                            add { m ->
+                                ActionTile(
+                                    dev.arrhub.ui.Glyph.Search, if (searching) "Searching" else "Search",
+                                    onClick = {
+                                        searching = true
+                                        scope.launch {
+                                            note = try {
+                                                if (client.searchNow(item) != null) "Search started. It shows in the Queue if a release is found." else "Couldn't start a search."
+                                            } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
+                                            searching = false
+                                        }
+                                    },
+                                    enabled = !searching, modifier = m,
+                                )
+                            }
+                            if (radarr != null && low != null) add { m ->
+                                ActionTile(
+                                    dev.arrhub.ui.Glyph.Upgrade, if (upgrading) "Searching" else "Upgrade",
                                     onClick = {
                                         upgrading = true
                                         scope.launch {
@@ -207,75 +264,53 @@ fun DetailsPage(r: DetailsRequest) {
                                             upgrading = false
                                         }
                                     },
-                                    contentPadding = ButtonPadding,
-                                ) { ButtonLabel(if (upgrading) "Searching…" else "Upgrade") }
+                                    enabled = !upgrading, modifier = m,
+                                )
                             }
+                            if (r.onDelete != null) add { m -> ActionTile(dev.arrhub.ui.Glyph.Trash, "Remove", r.onDelete, m) }
                         }
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ActionTile(
-                                Icons.Filled.Search, if (searching) "Searching" else "Search",
-                                onClick = {
-                                    searching = true
-                                    scope.launch {
-                                        note = try {
-                                            if (client.searchNow(item) != null) "Search started. It shows in the Queue if a release is found." else "Couldn't start a search."
-                                        } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
-                                        searching = false
-                                    }
-                                },
-                                enabled = !searching, modifier = Modifier.weight(1f),
-                            )
-                            if (r.onFiles != null) ActionTile(Icons.Filled.FolderOpen, "Files", r.onFiles, Modifier.weight(1f))
-                            ActionTile(
-                                if (monitored) Icons.Filled.Bookmark else Icons.Filled.BookmarkBorder,
-                                if (monitored) "Monitored" else "Monitor",
-                                onClick = {
-                                    val want = !monitored
-                                    monitored = want
-                                    scope.launch {
-                                        note = try {
-                                            client.setMonitored(item, want)
-                                            if (want) "Monitoring on: it gets downloaded when a release is found." else "Monitoring off: it won't be downloaded or upgraded."
-                                        } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
-                                    }
-                                },
-                                modifier = Modifier.weight(1f),
-                            )
-                            if (r.onDelete != null) ActionTile(Icons.Filled.DeleteOutline, "Remove", r.onDelete, Modifier.weight(1f), color = cs.error)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            tiles.chunked(4).forEach { row ->
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    row.forEach { it(Modifier.weight(1f)) }
+                                    repeat(if (tiles.size > 4) 4 - row.size else 0) { Spacer(Modifier.weight(1f)) }
+                                }
+                            }
                         }
                         note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
                     }
 
                     Overview(item.overview?.ifBlank { null } ?: "No summary available.")
-                    if (facts.genres.isNotEmpty()) {
-                        Text(facts.genres.take(5).joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
-                    }
 
+                    // Facts as plain rows between hairlines (the mockup's Cast / File / Studio list).
                     val info = remember(item) { infoFacts(item, service, facts.studioOrNetwork) }
-                    if (info.isNotEmpty()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(if (service == ArrService.RADARR) "File" else "Series", style = MaterialTheme.typography.titleSmall)
-                            InfoCard(info)
+                    Column {
+                        InfoCard(info)
+                        // Files sits with the facts (the button row keeps the mockup's four).
+                        r.onFiles?.let { open ->
+                            if (info.isEmpty()) androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
+                            Row(
+                                Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text("Files", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                Text("On disk", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp))
+                                Icon(dev.arrhub.ui.Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                            }
+                            androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
                         }
                     }
 
-                    if (service == ArrService.SONARR && item.inLibrary) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Episodes", style = MaterialTheme.typography.titleSmall)
-                            if (jf != null) dev.arrhub.jellyfin.JellyfinEpisodes(jf)
-                            else item.id?.let { SonarrEpisodes(client, it) }
-                        }
-                    }
                 }
                 CastSection(client, item)
             }
             // Once scrolled, a band behind the status bar keeps the clock readable over the page.
-            if (scroll.value > 0) Box(
+            if (scroll.value > 0 && !isShow) Box(
                 Modifier.fillMaxWidth().windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
                     .background(cs.background.copy(alpha = 0.9f)),
             )
-            RoundIconButton(
-                Icons.AutoMirrored.Filled.ArrowBack, "Back", r.onDismiss,
+            if (!isShow) RoundIconButton(
+                dev.arrhub.ui.Glyph.Back, "Back", r.onDismiss,
                 Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp), overImage = true,
             )
         }
@@ -289,8 +324,8 @@ private fun Overview(text: String) {
     var long by remember(text) { mutableStateOf(false) }
     Column(Modifier.animateContentSize()) {
         Text(
-            text, style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+            color = MaterialTheme.colorScheme.subText,
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) long = it.hasVisualOverflow },
             modifier = Modifier.clickable(enabled = long || open) { open = !open },
@@ -378,21 +413,32 @@ private fun SonarrEpisodes(client: ArrClient, seriesId: Int) {
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     seasons.forEachIndexed { i, n -> PillChip(if (n == 0) "Specials" else "Season $n", i == selected, { selected = i }) }
                 }
-                bySeason[seasons[selected.coerceIn(0, seasons.lastIndex)]].orEmpty().sortedBy { it.number }.forEach { EpisodeLine(it) }
+                val eps = bySeason[seasons[selected.coerceIn(0, seasons.lastIndex)]].orEmpty().sortedBy { it.number }
+                Column { eps.forEachIndexed { i, e -> EpisodeLine(e, divider = i < eps.lastIndex) } }
             }
         }
     }
 }
 
 @Composable
-private fun EpisodeLine(ep: EpisodeRef) {
-    Row(
-        Modifier.fillMaxWidth().clip(Stream.card).background(cardColor()).padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text("${ep.number}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 22.dp))
-        Text(ep.title, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-        if (ep.hasFile) StatusChip("On disk", StatusColors.good) else StatusChip("Missing", StatusColors.bad)
+private fun EpisodeLine(ep: EpisodeRef, divider: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    // The mockup's row: number, title, and one word on the right (Downloaded, Missing, or the air date).
+    val air = remember(ep.airDateUtc) { ep.airDateUtc?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() } }
+    val upcoming = air != null && air.isAfter(java.time.Instant.now())
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("${ep.number}", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onSurfaceVariant, modifier = Modifier.width(38.dp))
+            Text(ep.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Spacer(Modifier.width(12.dp))
+            val (word, color) = when {
+                ep.hasFile -> "Downloaded" to cs.onSurfaceVariant
+                upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air) to cs.onSurfaceVariant
+                else -> "Missing" to StatusColors.warn
+            }
+            Text(word, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium), color = color)
+        }
+        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
     }
 }
 

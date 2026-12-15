@@ -7,12 +7,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -23,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.arrhub.api.AddOptions
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.QualityProfile
@@ -39,6 +40,8 @@ fun AddOptionsDialog(
     client: ArrClient,
     title: String,
     confirmLabel: String = "Add",
+    /** Grey line under the title, e.g. "Movie · 2026". */
+    subtitle: String? = null,
     extra: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: suspend (AddOptions) -> String,
@@ -65,13 +68,13 @@ fun AddOptionsDialog(
                     val (profiles, folders) = s.value
                     if (profile == null) profile = profiles.firstOrNull()
                     if (folder == null) folder = folders.firstOrNull()
-                    LazyColumn(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        item { Text("Quality profile", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant) }
-                        itemsIndexed(profiles) { _, p -> Choice(p.name, profile == p) { profile = p } }
-                        item { Text("Folder", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
-                        if (folders.isEmpty()) item { Text("No root folders are set up on the server. Add one in its web UI first.") }
-                        itemsIndexed(folders) { _, f -> Choice(f.path, folder == f) { folder = f } }
-                        item { CheckRow("Start searching now", searchNow) { searchNow = it } }
+                    // The mockup's three lines: profile and folder with their value on the right, then a switch.
+                    LazyColumn {
+                        if (subtitle != null) item { Text(subtitle, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp)) }
+                        item { ChoiceRow("Quality profile", profile?.name ?: "", profiles, { it.name }, { profile = it }) }
+                        if (folders.isEmpty()) item { Text("No root folders are set up on the server. Add one in its web UI first.", modifier = Modifier.padding(vertical = 12.dp)) }
+                        else item { ChoiceRow("Folder", folder?.path ?: "", folders, { it.path }, { folder = it }) }
+                        item { SwitchLine("Start searching now", searchNow, { searchNow = it }) }
                         if (extra != null) item { extra() }
                         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
                     }
@@ -101,10 +104,3 @@ fun AddOptionsDialog(
     )
 }
 
-@Composable
-private fun Choice(label: String, selected: Boolean, onClick: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
-        RadioButton(selected, onClick)
-        Text(label, maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-    }
-}

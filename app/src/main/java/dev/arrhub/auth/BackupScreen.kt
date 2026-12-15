@@ -1,5 +1,7 @@
 package dev.arrhub.auth
 
+import dev.arrhub.ui.TextButton
+
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.draw.clip
 
@@ -19,6 +21,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
+import dev.arrhub.ui.AlertDialog
+import dev.arrhub.ui.Button
+import dev.arrhub.ui.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -26,6 +31,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -85,115 +91,102 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(topBar = { dev.arrhub.ui.BackHeader("Back up", onBack) }) { padding ->
+    // The mockup: switch lines for what goes in the file, the passphrase, then Save and Restore at the bottom.
+    Column(Modifier.fillMaxSize().imePadding()) {
+        dev.arrhub.ui.BackHeader("Back up", onBack)
         Column(
-            Modifier.padding(padding).fillMaxSize().readableWidth().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp),
         ) {
-            Text("Choose what to back up", style = MaterialTheme.typography.titleMedium)
-            if (saved.isEmpty() && jellyfin == null) Text("No servers are set up yet.")
+            dev.arrhub.ui.SectionLabel("Choose what to back up", Modifier.padding(bottom = 4.dp))
+            if (saved.isEmpty() && jellyfin == null) Text("No servers are set up yet.", modifier = Modifier.padding(vertical = 12.dp))
             ArrService.entries.filter { it in saved }.forEach { svc ->
-                val cfg = saved.getValue(svc)
-                Row(
-                        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                            .toggleable(value = svc in selected, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { on -> selected = if (on) selected + svc else selected - svc }).padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = svc in selected, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(svc.displayName)
-                        Text(cfg.baseUrl, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                Line(svc.displayName, null, svc in selected) { on -> selected = if (on) selected + svc else selected - svc }
             }
-            jellyfin?.let { jf ->
-                Row(
-                        Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                            .toggleable(value = includeJellyfin, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { includeJellyfin = it }).padding(vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Checkbox(checked = includeJellyfin, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("Jellyfin")
-                        Text(jf.baseUrl, style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+            if (jellyfin != null) Line("Jellyfin", null, includeJellyfin) { includeJellyfin = it }
+            Line("App settings", "Theme, accent, layout, notifications", includeSettings) { includeSettings = it }
+            Line(
+                if (jellyfinChosen) "Include API keys and Jellyfin sign-in" else "Include API keys",
+                if (includeKeys) "Restoring signs you straight back in" else "Only addresses are saved; you re-enter keys when restoring",
+                includeKeys,
+            ) { includeKeys = it }
+            Line(
+                "Protect with a passphrase",
+                if (protect) "Can't be recovered if forgotten" else "No passphrase: restoring is one tap",
+                protect, divider = false,
+            ) { protect = it }
+            if (!protect && includeKeys) Text(
+                "Your API keys will be readable by anyone who gets this file, such as through a shared Drive " +
+                    "folder or email. With a key, someone can control your Radarr and Sonarr" +
+                    (if (jellyfinChosen) ", and your Jellyfin server and players. " else ". ") +
+                    "Store it somewhere private, or turn off \"Include API keys\".",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            if (protect) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
+                    value = pass, onValueChange = { pass = it }, label = { Text("Passphrase") },
+                    placeholder = { Text("Enter it twice to confirm") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
+                if (pass.isNotEmpty()) run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
+                    value = confirm, onValueChange = { confirm = it },
+                    placeholder = { Text("Again, to confirm") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    isError = passError != null, supportingText = passError?.let { e -> { Text(e) } },
+                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
+                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
+                ) }
             }
-            Row(
-                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .toggleable(value = includeSettings, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { includeSettings = it }).padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = includeSettings, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("App settings")
-                    Text("Theme, accent colour, library layout and notification choices",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-            Row(
-                    Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp))
-                        .toggleable(value = includeKeys, role = androidx.compose.ui.semantics.Role.Checkbox, onValueChange = { includeKeys = it }).padding(vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(checked = includeKeys, onCheckedChange = null, modifier = Modifier.padding(horizontal = 12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (jellyfinChosen) "Include API keys and Jellyfin sign-in" else "Include API keys")
-                    Text(
-                        if (includeKeys) "Restoring signs you straight back in."
-                        else "Only addresses are saved. You'll re-enter keys when restoring.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            HorizontalDivider()
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Protect with a passphrase", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        if (protect) "The file is encrypted. You'll need the passphrase to restore, and it can't be recovered if forgotten."
-                        else "No passphrase: restoring is one tap.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                dev.arrhub.ui.AppSwitch(checked = protect, onCheckedChange = { protect = it })
-            }
-            if (!protect && includeKeys) {
-                Row(verticalAlignment = Alignment.Top) {
-                    Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Your API keys will be readable by anyone who gets this file, such as through a shared Drive " +
-                            "folder or email. With a key, someone can control your Radarr and Sonarr" +
-                            (if (jellyfinChosen) ", and your Jellyfin server and players. " else ". ") +
-                            "Store it somewhere private, or turn off \"Include API keys\".",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error,
-                    )
-                }
-            }
-            if (protect) run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
-                value = pass, onValueChange = { pass = it }, label = { Text("Passphrase") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
-                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-            ) }
-            if (protect) run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
-                value = confirm, onValueChange = { confirm = it }, label = { Text("Confirm passphrase") },
-                singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                isError = passError != null, supportingText = { passError?.let { Text(it) } },
-                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
-                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-            ) }
+            message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp)) }
+            Spacer(Modifier.height(24.dp))
+        }
+        Column(
+            Modifier.fillMaxWidth().readableWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             Button(
                 onClick = { createFile.launch("plundarr-backup-${LocalDate.now()}.json") },
-                enabled = canBackup, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel(if (busy) "Saving…" else "Save backup") }
-            message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                enabled = canBackup, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel(if (busy) "Saving…" else "Save backup") }
+            // Restoring here saves straight away what the file holds (servers without a key wait in Edit servers).
+            RestoreFromBackupButton(
+                onRestored = { contents ->
+                    scope.launch {
+                        val ready = contents.servers.filter { it.apiKey.isNotBlank() }
+                        ready.forEach { store.save(it) }
+                        contents.jellyfin?.let { AppGraph.jellyfinStore.save(it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())) }
+                        val noKey = contents.servers.filter { it.apiKey.isBlank() }.map { it.service.displayName }
+                        message = buildString {
+                            append("Restored ")
+                            append((ready.map { it.service.displayName } + listOfNotNull(contents.jellyfin?.let { "Jellyfin" }, contents.settings?.let { "app settings" })).joinToString(", ").ifEmpty { "nothing" })
+                            append(".")
+                            if (noKey.isNotEmpty()) append(" Add the API key for ${noKey.joinToString(" and ")} in Edit servers.")
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+            )
         }
+    }
+}
+
+/** A switch line with an optional grey detail under the name, and a hairline. */
+@Composable
+private fun Line(title: String, detail: String?, checked: Boolean, divider: Boolean = true, onChange: (Boolean) -> Unit) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 51.dp).toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+                .padding(vertical = if (detail != null) 10.dp else 0.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            dev.arrhub.ui.AppSwitch(checked = checked, onCheckedChange = null)
+        }
+        if (divider) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -269,7 +262,7 @@ fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modi
             onDismissRequest = { if (!busy) { fileBytes = null; pass = ""; error = null } },
             title = { Text("Enter backup passphrase") },
             text = {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; OutlinedTextField(
+                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
                     value = pass, onValueChange = { pass = it; error = null }, label = { Text("Passphrase") },
                     singleLine = true, visualTransformation = PasswordVisualTransformation(),
                     isError = error != null, supportingText = { error?.let { Text(it) } },

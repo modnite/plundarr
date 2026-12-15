@@ -97,7 +97,7 @@ class SonarrClient(override val config: ServerConfig) : ArrClient {
 
     private fun JsonObject.toEpisode(): EpisodeRef? {
         val id = int("id") ?: return null
-        return EpisodeRef(id, int("seasonNumber") ?: 0, int("episodeNumber") ?: 0, str("title") ?: "TBA", bool("hasFile") == true)
+        return EpisodeRef(id, int("seasonNumber") ?: 0, int("episodeNumber") ?: 0, str("title") ?: "TBA", bool("hasFile") == true, str("airDateUtc"))
     }
 
     override suspend fun episodes(seriesId: Int): List<EpisodeRef> =

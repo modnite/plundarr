@@ -78,8 +78,13 @@ class LibraryPlace {
     var inside = LibraryPlace.Inner()
     /** Radarr's collections, kept so a page rebuilt on return (from a title's details) has them at once. */
     var collections: Map<Int, MovieCollection> = emptyMap()
+    /** The filter chip chosen above the grid. */
+    var filter by mutableStateOf(TvFilter.ALL)
     class Inner { val list = LazyListState(); var focusedKey: String? = null }
 }
+
+/** The chips above the TV library's grid; the same names as the phone's. */
+enum class TvFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk"), UNWATCHED("Unwatched"), LOW("Cam/TS"), COLLECTIONS("Collections") }
 
 /** The list scrolls itself to whole rows (see TvLibrary), so it skips the default nudge scrolling. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -89,9 +94,15 @@ internal object NoAutoScroll : BringIntoViewSpec {
 
 private data class Shelf(val title: String, val items: List<MediaItem>, val key: String)
 
+/** Posters across the TV library grid. */
+private const val GRID_COLUMNS = 6
+/** Space between posters across and down (24 and 28 px of the 1280 px mockup). */
+private val GridGapX = 18.dp
+private val GridGapY = 16.dp
+
 /**
- * TV library for one server: the focused title's backdrop and summary on top, and rows of posters
- * underneath ("Continue watching", "Recently added", "Not downloaded yet", then everything A to Z).
+ * TV library for one server: filter chips, then "Continue watching" and "Recently added" rows when they
+ * have something, then every title in a six-column grid with its title and status under each poster.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -101,15 +112,15 @@ fun TvLibrary(
     matches: JellyfinMatches?,
     place: LibraryPlace,
     takeFocus: Boolean = true,
-    /** Movies: adds a Collections row, each poster opening to that collection's movies. */
+    /** Movies: adds a Collections chip, each poster opening to that collection's movies. */
     radarr: RadarrClient? = null,
     /** False while the page is kept in the background (another section is showing). */
     active: Boolean = true,
     onOpen: (MediaItem) -> Unit,
 ) {
     // Switching between the library and a collection removes the poster that has focus. Without a place to
-    // hold it, focus fell to the side menu for a moment and the menu opened. This invisible spot takes it
-    // until the new page puts it on a poster; it can only be focused during that switch.
+    // hold it, focus fell out of the page for a moment. This invisible spot takes it until the new page puts
+    // it on a poster; it can only be focused during that switch.
     val holder = remember { FocusRequester() }
     var holding by remember { mutableStateOf(false) }
     fun hold() { holding = true; runCatching { holder.requestFocus() } }
@@ -133,7 +144,7 @@ fun TvLibrary(
             val missing = remember(info) { info?.missing?.map { it.asItem() }.orEmpty() }
             androidx.compose.runtime.key(col) {
                 ShelfPage(
-                    place.inside.list, { place.inside.focusedKey }, { place.inside.focusedKey = it }, takeFocus, members, matches, missing,
+                    place.inside.list, { place.inside.focusedKey }, { place.inside.focusedKey = it }, takeFocus, all, matches, missing,
                     makeShelves = { perRow -> collectionShelves(name, members, missing, perRow) },
                     onFocusTaken = { holding = false },
                     onOpen = { m -> if (m.inLibrary) onOpen(m) else scope.launch { onOpen(radarr.lookupMovie(m)) } },
@@ -141,21 +152,40 @@ fun TvLibrary(
             }
         } else androidx.compose.runtime.key("library") {
             val grouped = radarr != null
+            val low = remember(all) { if (radarr != null) all.filter { it.lowQuality != null } else emptyList() }
+            val cols = remember(all, colInfo) { if (grouped) collectionEntries(all, colInfo).entries else emptyList() }
+            val filters = TvFilter.entries.filter {
+                when (it) {
+                    TvFilter.UNWATCHED -> matches != null
+                    TvFilter.LOW -> low.isNotEmpty() || place.filter == TvFilter.LOW
+                    TvFilter.COLLECTIONS -> grouped
+                    else -> true
+                }
+            }
+            val filter = place.filter.takeIf { it in filters } ?: TvFilter.ALL
             ShelfPage(
-                place.list, { place.focusedKey }, { place.focusedKey = it }, takeFocus, all, matches, colInfo,
-                makeShelves = { perRow -> shelves(service, all, matches, perRow, if (grouped) colInfo else null) },
+                place.list, { place.focusedKey }, { place.focusedKey = it }, takeFocus, all, matches, Triple(colInfo, filter, cols.size),
+                makeShelves = { perRow -> shelves(service, all, matches, perRow, filter, low, cols) },
                 onFocusTaken = { holding = false },
                 onOpen = { m ->
                     val g = m.groupId
                     if (g != null) { hold(); place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
                 },
-                lead = { shelf -> if (radarr != null) UpgradeAllButton(radarr, shelf.items) },
+                lead = { if (radarr != null && filter == TvFilter.LOW && low.isNotEmpty()) UpgradeAllButton(radarr, low) },
+                header = {
+                    Row(
+                        Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 8.dp, bottom = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        filters.forEach { f -> TvChip(f.label, f == filter, { place.filter = f }) }
+                    }
+                },
             )
         }
     }
 }
 
-/** The page itself, for the library and for a collection: the focused title's backdrop and summary on top, the shelves underneath. */
+/** The page itself, for the library and for a collection: chips (if any), then the rows and the grid. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ShelfPage(
@@ -169,71 +199,75 @@ private fun ShelfPage(
     makeShelves: (perRow: Int) -> List<Shelf>,
     onFocusTaken: () -> Unit,
     onOpen: (MediaItem) -> Unit,
-    /** Something to put before a row's posters (the "Upgrade all" button of the cam row), or nothing. */
-    lead: @Composable (Shelf) -> Unit = {},
+    /** Something to put beside the grid's heading (the "Upgrade all" button of Cam/TS), or nothing. */
+    lead: @Composable () -> Unit = {},
+    /** The filter chips, above everything else; scrolls away with the page. */
+    header: (@Composable () -> Unit)? = null,
 ) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-            val perRow = ((maxWidth - TvDims.edge * 2 + TvDims.rowGap) / (TvDims.posterW + TvDims.rowGap)).toInt().coerceAtLeast(3)
+            val perRow = GRID_COLUMNS
+            val tileW = (maxWidth - TvDims.edge * 2 - GridGapX * (perRow - 1)) / perRow
+            val tileH = tileW * 1.5f
             val shelves = remember(all, matches, perRow, shelfKey) { makeShelves(perRow) }
-            val byKey = remember(shelves) { shelves.flatMap { it.items }.associateBy { keyOf(it) } }
-            // Performance: these states are only written from focus callbacks and read inside the small
-            // hero/backdrop composables, so moving between posters doesn't recompose the rows.
-            val hero = remember(all) { mutableStateOf(getFocused()?.let { byKey[it.substringAfter(":")] } ?: shelves.first().items.first()) }
-            // Backdrop follows focus, but only once you stop on a poster for a moment (saves loads on slow TVs).
-            val heroShown = remember(all) { mutableStateOf(hero.value) }
-            LaunchedEffect(all) { snapshotFlow { hero.value }.collectLatest { delay(350); heroShown.value = it } }
+            val keys = remember(shelves) { shelves.flatMap { sh -> sh.items.map { sh.key + ":" + keyOf(it) } }.toHashSet() }
+            // A poster that's gone (another filter, or it left the library) hands the return spot to the first one.
+            val fallback = getFocused().let { it == null || it !in keys }
             val place = remember(list) { CardPlace(getFocused, setFocused) }
-            HeroBackdrop(heroShown)
-            val heroH = maxHeight * 0.42f
-            Column(Modifier.fillMaxSize()) {
-                Hero(heroShown, Modifier.height(heroH))
-                val restore = remember { FocusRequester() }
-                val first = shelves.first().key
-                // TV-style scrolling: the row you move onto settles exactly at the top of the list, title
-                // included, so no row is ever half cut (titles used to get clipped). The list itself
-                // ignores the default "scroll just enough" requests; rows still scroll sideways normally.
-                val rowSpec = LocalBringIntoViewSpec.current
-                val scope = rememberCoroutineScope()
-                CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
-                LazyColumn(
-                    state = list,
-                    // Room above the row at the top for the focused poster's ring (it grows 8% and the ring sits 7dp
-                    // outside it), so the ring isn't cut off where the list starts.
-                    contentPadding = PaddingValues(top = 12.dp, bottom = 300.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    itemsIndexed(shelves, key = { _, sh -> sh.key }) { index, shelf ->
-                        val grid = shelf.key.startsWith("all")
-                        Column(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(index) } }) {
-                            if (!grid || shelf.key == "all0") RowTitle(shelf.title, Modifier.padding(top = 6.dp))
-                            if (grid) {
-                                // A–Z grid, as plain rows so it scrolls cheaply.
-                                Row(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 10.dp, bottom = 6.dp), horizontalArrangement = TvRowArrangement) {
-                                    shelf.items.forEach { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
-                                }
-                            } else {
-                                CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
-                                    LazyRow(
-                                        // A LazyRow clips to its own bounds: 14dp on top keeps the focus ring whole.
-                                        contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 14.dp, bottom = 6.dp),
-                                        horizontalArrangement = TvRowArrangement,
-                                    ) {
-                                        if (shelf.key == LOW_SHELF) item(key = "lead") { lead(shelf) }
-                                        items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, place, restore, onOpen) { hero.value = m } }
-                                    }
+            val restore = remember { FocusRequester() }
+            val first = shelves.firstOrNull { it.items.isNotEmpty() }?.key
+            // TV-style scrolling: the row you move onto settles exactly at the top of the list, title
+            // included, so no row is ever half cut. The list itself ignores the default "scroll just enough"
+            // requests; rows still scroll sideways normally.
+            val rowSpec = LocalBringIntoViewSpec.current
+            val scope = rememberCoroutineScope()
+            val offset = if (header != null) 1 else 0
+            CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
+            LazyColumn(
+                state = list,
+                // Room above the top row for the focused poster's ring (it grows 8% and the ring sits 7dp
+                // outside it), so the ring isn't cut off where the list starts.
+                contentPadding = PaddingValues(top = 8.dp, bottom = 300.dp),
+                verticalArrangement = Arrangement.spacedBy(GridGapY),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                if (header != null) item(key = "chips") {
+                    androidx.compose.foundation.layout.Box(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(0) } }) { header() }
+                }
+                itemsIndexed(shelves, key = { _, sh -> sh.key }) { index, shelf ->
+                    val grid = shelf.key.startsWith("all")
+                    Column(Modifier.onFocusChanged { if (it.hasFocus) scope.launch { list.animateScrollToItem(if (index == 0) 0 else index + offset) } }) {
+                        if (shelf.items.isEmpty()) {
+                            RowTitle(shelf.title, Modifier.padding(top = 10.dp))
+                        } else if (grid) {
+                            if (shelf.key == "all0") Row(Modifier.padding(end = TvDims.edge), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                                RowTitle(shelf.title, Modifier.padding(top = 6.dp).weight(1f, fill = false))
+                                Spacer(Modifier.width(16.dp)); lead()
+                            }
+                            // The grid, as plain rows so it scrolls cheaply.
+                            Row(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 10.dp), horizontalArrangement = Arrangement.spacedBy(GridGapX)) {
+                                shelf.items.forEach { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, onOpen) }
+                            }
+                        } else {
+                            RowTitle(shelf.title, Modifier.padding(top = 6.dp))
+                            CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
+                                LazyRow(
+                                    // A LazyRow clips to its own bounds: 14dp on top keeps the focus ring whole.
+                                    contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 14.dp, bottom = 6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(GridGapX),
+                                ) {
+                                    items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, onOpen) }
                                 }
                             }
                         }
                     }
                 }
-                }
-                // Put the remote back on the poster you opened (or the first one when the app starts).
-                // Not when you just moved onto this page in the side menu: focus stays in the menu until you press Right.
-                // Keyed on takeFocus: the page can stay composed in the background, so Right from the menu re-asks.
-                LaunchedEffect(takeFocus) {
-                    if (takeFocus) { delay(80); if (runCatching { restore.requestFocus() }.isSuccess) onFocusTaken() }
-                }
+            }
+            }
+            // Put the remote back on the poster you opened (or the first one when the app starts).
+            // Not when you just moved onto this page from the top row: focus stays there until you press Down.
+            // Keyed on takeFocus: the page can stay composed in the background, so coming back re-asks.
+            LaunchedEffect(takeFocus) {
+                if (takeFocus) { delay(80); if (runCatching { restore.requestFocus() }.isSuccess) onFocusTaken() }
             }
         }
 }
@@ -247,17 +281,20 @@ private class CardPlace(val get: () -> String?, val set: (String) -> Unit) {
 
 @Composable
 private fun Card(
-    m: MediaItem, shelf: Shelf, firstShelf: String, place: CardPlace, restore: FocusRequester,
-    onOpen: (MediaItem) -> Unit, onFocused: () -> Unit,
+    m: MediaItem, shelf: Shelf, firstShelf: String?, fallback: Boolean, place: CardPlace, restore: FocusRequester,
+    width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp, onOpen: (MediaItem) -> Unit,
 ) {
     val key = shelf.key + ":" + keyOf(m)
-    val target = place.focusedKey == key || (place.focusedKey == null && shelf.items.firstOrNull() === m && shelf.key == firstShelf)
+    val target = place.focusedKey == key || (fallback && shelf.items.firstOrNull() === m && shelf.key == firstShelf)
+    val n = m.groupSize
     PosterCard(
         m,
         onClick = { place.focusedKey = key; onOpen(m) },
         modifier = if (target) Modifier.focusRequester(restore) else Modifier,
-        onFocused = { place.focusedKey = key; onFocused() },
-        badge = { val n = m.groupSize; if (n != null) TvCountBadge(n) else StatusDot(m) },
+        onFocused = { place.focusedKey = key },
+        badge = if (n != null) ({ TvCountBadge(n) }) else null,
+        width = width, height = height,
+        status = if (n != null) null else posterStatus(m),
     )
 }
 
@@ -272,7 +309,6 @@ private fun TvCountBadge(n: Int) {
     }
 }
 
-private const val LOW_SHELF = "lowq"
 
 /** Upgrades every cam/telesync movie in the row; the result shows as a toast. */
 @Composable
@@ -297,28 +333,33 @@ private fun UpgradeAllButton(radarr: RadarrClient, items: List<MediaItem>) {
 
 internal fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
 
-private fun shelves(service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int, collections: Map<Int, MovieCollection>?): List<Shelf> {
+private fun shelves(
+    service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int,
+    filter: TvFilter, low: List<MediaItem>, cols: List<MediaItem>,
+): List<Shelf> {
     val out = mutableListOf<Shelf>()
-    if (matches != null) {
-        val resume = all.filter { matches.inProgress(matches.forItem(service, it)) }
-            .sortedBy { matches.progressRank(matches.forItem(service, it)) }
-        if (resume.isNotEmpty()) out += Shelf("Continue watching", resume.take(30), "resume")
+    val az = compareBy<MediaItem> { it.title.lowercase().removePrefix("the ") }
+    val what = if (service == ArrService.RADARR) "movies" else "shows"
+    val (title, grid) = when (filter) {
+        TvFilter.ALL -> {
+            if (matches != null) {
+                val resume = all.filter { matches.inProgress(matches.forItem(service, it)) }
+                    .sortedBy { matches.progressRank(matches.forItem(service, it)) }
+                if (resume.isNotEmpty()) out += Shelf("Continue watching", resume.take(30), "resume")
+            }
+            out += Shelf("Recently added", all.sortedByDescending { it.raw.str("added") ?: "" }.take(30), "recent")
+            "All $what" to all.sortedWith(az)
+        }
+        TvFilter.MISSING -> "Missing" to all.filter { it.missing }.sortedWith(az)
+        TvFilter.HAVE -> "On disk" to all.filter { !it.missing }.sortedWith(az)
+        TvFilter.UNWATCHED -> "Unwatched" to all.filter { item ->
+            matches?.forItem(service, item)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } == true
+        }.sortedWith(az)
+        TvFilter.LOW -> "Cam and telesync copies" to low.sortedWith(az)
+        TvFilter.COLLECTIONS -> "Collections" to cols
     }
-    val recent = all.sortedByDescending { it.raw.str("added") ?: "" }.take(30)
-    out += Shelf("Recently added", recent, "recent")
-    val missing = all.filter { it.missing && it.monitored }
-    if (missing.isNotEmpty()) out += Shelf("Not downloaded yet", missing.take(60), "missing")
-    // Cam and telesync copies, with an "Upgrade all" button in front.
-    val low = all.filter { it.lowQuality != null }
-    if (low.isNotEmpty()) out += Shelf("Cam and telesync copies (${low.size})", low, LOW_SHELF)
-    // Collections as a category of their own: one poster each, opening to its movies.
-    if (collections != null) {
-        val cols = collectionEntries(all, collections).entries
-        if (cols.isNotEmpty()) out += Shelf("Collections (${cols.size})", cols, "collections")
-    }
-    all.sortedBy { it.title.lowercase().removePrefix("the ") }.chunked(perRow).forEachIndexed { i, chunk ->
-        out += Shelf("All ${if (service == ArrService.RADARR) "movies" else "shows"} (${all.size})", chunk, "all$i")
-    }
+    if (grid.isEmpty()) out += Shelf("Nothing here.", emptyList(), "empty")
+    else grid.chunked(perRow).forEachIndexed { i, chunk -> out += Shelf("$title (${grid.size})", chunk, "all$i") }
     return out
 }
 
@@ -327,35 +368,4 @@ private fun collectionShelves(name: String, members: List<MediaItem>, missing: L
     members.chunked(perRow).forEachIndexed { i, chunk -> out += Shelf("$name (${members.size})", chunk, "all$i") }
     if (missing.isNotEmpty()) out += Shelf("Not in your library (${missing.size})", missing, "missing")
     return out
-}
-
-@Composable
-private fun HeroBackdrop(shown: State<MediaItem>) {
-    val item = shown.value
-    val url = remember(item) { item.facts().fanartUrl }
-    Backdrop(url)
-}
-
-/** Title, facts and summary of the poster in focus. */
-@Composable
-private fun Hero(shown: State<MediaItem>, modifier: Modifier = Modifier) {
-    val item = shown.value
-    val f = remember(item) { item.facts() }
-    Column(modifier.fillMaxWidth().padding(start = TvDims.edge, top = 28.dp, end = TvDims.edge), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(item.title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        val meta = listOfNotNull(
-            item.year?.toString(),
-            f.runtimeMinutes?.let { if (it >= 60) "${it / 60}h ${it % 60}m" else "${it}m" },
-            f.certification, f.extra,
-            f.rating?.let { "★ %.1f".format(it) },
-            item.status.takeIf { it.isNotBlank() },
-        )
-        Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = metaColor(MaterialTheme.colorScheme.primary), maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(
-            item.overview?.ifBlank { null } ?: "No summary available.",
-            style = MaterialTheme.typography.bodyMedium, color = softText(),
-            maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(520.dp),
-        )
-        Spacer(Modifier.height(4.dp))
-    }
 }

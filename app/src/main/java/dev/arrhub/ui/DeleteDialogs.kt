@@ -14,8 +14,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.arrhub.ui.AlertDialog
+import dev.arrhub.ui.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
@@ -23,7 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +36,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.arrhub.api.long
+import dev.arrhub.api.obj
+import androidx.compose.foundation.layout.heightIn
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.DeleteOptions
 import dev.arrhub.api.MediaFile
@@ -71,7 +75,6 @@ fun DeleteMediaDialog(client: ArrClient, items: List<MediaItem>, onDismiss: () -
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        icon = { Icon(Icons.Filled.DeleteOutline, null, tint = err) },
         title = { Text(if (n == 1) "Remove ${items[0].title}?" else "Remove $n $what?") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -81,20 +84,24 @@ fun DeleteMediaDialog(client: ArrClient, items: List<MediaItem>, onDismiss: () -
                         style = MaterialTheme.typography.bodyMedium,
                     )
                 }
+                // The mockup: one grey line saying what happens, then two switch lines.
                 Text(
-                    "${if (n == 1) "It" else "They"}'ll be removed from ${client.service.displayName}.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    if (deleteFiles) "Video files and folders are permanently deleted."
+                    else "${if (n == 1) "It" else "They"}'ll be removed from ${client.service.displayName}. Files stay on disk, and Jellyfin keeps them.",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp),
+                    color = MaterialTheme.colorScheme.subText,
+                    modifier = Modifier.padding(bottom = 8.dp),
                 )
+                val size = items.sumOf { it.raw.long("sizeOnDisk") ?: it.raw.obj("statistics")?.long("sizeOnDisk") ?: 0L }
                 OptionRow(
                     checked = deleteFiles, onChange = { deleteFiles = it }, enabled = !busy,
                     title = "Delete files from disk",
-                    detail = if (deleteFiles) "Video files and folders are permanently deleted." else "Files stay on disk. Jellyfin keeps them.",
-                    detailColor = if (deleteFiles) err else MaterialTheme.colorScheme.onSurfaceVariant,
+                    detail = if (size > 0) formatBytesPublic(size) else null,
+                    divider = true,
                 )
                 OptionRow(
                     checked = exclude, onChange = { exclude = it }, enabled = !busy,
                     title = "Don't add again from lists",
-                    detail = "Adds an import exclusion so import lists skip ${if (n == 1) "it" else "them"}.",
                 )
                 if (busy && n > 1) Text("Removing $done of $n…", style = MaterialTheme.typography.labelMedium)
                 error?.let { Text(it, color = err, style = MaterialTheme.typography.bodySmall) }
@@ -124,18 +131,20 @@ fun DeleteMediaDialog(client: ArrClient, items: List<MediaItem>, onDismiss: () -
 
 @Composable
 private fun OptionRow(
-    checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean, title: String, detail: String,
-    detailColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    checked: Boolean, onChange: (Boolean) -> Unit, enabled: Boolean, title: String, detail: String? = null, divider: Boolean = false,
 ) {
-    Row(
-        Modifier.fillMaxWidth().clickable(enabled = enabled) { onChange(!checked) }.padding(vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Checkbox(checked = checked, onCheckedChange = onChange, enabled = enabled)
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(detail, style = MaterialTheme.typography.bodySmall, color = detailColor)
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled) { onChange(!checked) },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            AppSwitch(checked = checked, onCheckedChange = onChange, enabled = enabled)
         }
+        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -187,7 +196,7 @@ fun MediaFilesDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit) 
                                         )
                                     }
                                     IconButton(enabled = !busy, onClick = { confirm = f.label to listOf(f) }) {
-                                        Icon(Icons.Filled.DeleteOutline, "Delete file", tint = err)
+                                        Icon(dev.arrhub.ui.Glyph.Trash, "Delete file", tint = err)
                                     }
                                 }
                             }
@@ -202,7 +211,7 @@ fun MediaFilesDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit) 
     confirm?.let { (what, files) ->
         AlertDialog(
             onDismissRequest = { if (!busy) confirm = null },
-            icon = { Icon(Icons.Filled.WarningAmber, null, tint = err) },
+            icon = { Icon(dev.arrhub.ui.Glyph.Warning, null, tint = err) },
             title = { Text(if (files.size == 1) "Delete this file?" else "Delete ${files.size} files?") },
             text = {
                 Text(

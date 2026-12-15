@@ -7,6 +7,10 @@ import android.util.Base64
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,12 +20,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -325,11 +329,16 @@ object QrSync {
 /** Draws [text] as a QR code: black modules on white with a quiet zone, so phones read it off a dark TV screen. */
 @Composable
 fun QrCode(text: String, modifier: Modifier = Modifier) {
+    QrCode(text, modifier, 220.dp)
+}
+
+@Composable
+fun QrCode(text: String, modifier: Modifier, codeSize: androidx.compose.ui.unit.Dp) {
     val matrix: BitMatrix = remember(text) {
         QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, 0, 0, mapOf(EncodeHintType.MARGIN to 0))
     }
-    Box(modifier.clip(RoundedCornerShape(12.dp)).background(Color.White).padding(16.dp)) {
-        Canvas(Modifier.size(220.dp)) {
+    Box(modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(22.dp)) {
+        Canvas(Modifier.size(codeSize)) {
             val cell = size.width / matrix.width
             for (y in 0 until matrix.height) for (x in 0 until matrix.width) {
                 if (matrix[x, y]) drawRect(Color.Black, Offset(x * cell, y * cell), Size(cell + 0.5f, cell + 0.5f))
@@ -392,22 +401,52 @@ fun CopyFromDeviceDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> 
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Copy from another device") },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    "On a phone where Plundarr is set up, go to Settings > Copy between devices > Send, and scan this code. " +
+    // The mockup's page: the code, three steps, a note, the live status, and Cancel.
+    dev.arrhub.ui.FullPage(onDismiss) {
+        val cs = MaterialTheme.colorScheme
+        run {
+            Column(Modifier.fillMaxSize()) {
+                dev.arrhub.ui.BackHeader("Copy from another device", onDismiss)
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), contentAlignment = Alignment.Center) {
+                        val t = ticket
+                        if (t != null) QrCode(t.uri(), Modifier, 236.dp)
+                        else Box(Modifier.size(280.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer))
+                    }
+                    listOf(
+                        "On a phone where Plundarr is set up, open Settings.",
+                        "Pick Copy between devices, then Send.",
+                        "Scan this code.",
+                    ).forEachIndexed { i, step ->
+                        Row {
+                            Text("${i + 1}", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), modifier = Modifier.width(34.dp))
+                            Text(step, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.sp), color = cs.onSurface.copy(alpha = 0.9f))
+                        }
+                    }
+                    Text(
                         "Both need to be on the same Wi-Fi. This replaces the servers on this $here.",
-                    textAlign = TextAlign.Center,
-                )
-                if (status != null) Text(status!!, textAlign = TextAlign.Center) else ticket?.let { QrCode(it.uri()) }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp), color = cs.onSurfaceVariant,
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).background(if (error != null) cs.error else dev.arrhub.ui.LocalAccent.current, CircleShape))
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            error ?: status ?: if (ticket == null) "Getting ready…" else "Waiting for the other phone",
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                            color = if (error != null) cs.error else cs.onSurface,
+                        )
+                    }
+                }
+                dev.arrhub.ui.OutlinedButton(
+                    onClick = onDismiss, contentPadding = dev.arrhub.ui.ButtonPadding,
+                    modifier = Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp).fillMaxWidth().height(48.dp),
+                ) { ButtonLabel("Cancel") }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-    )
+        }
+    }
 }
 
 /**
@@ -456,31 +495,46 @@ fun CopyBetweenDevicesRow(onCopyHere: () -> Unit) {
             .addOnFailureListener { status = "The scanner couldn't start. Google Play services may still be downloading it; try again in a minute." }
     }
 
-    ListItem(
-        modifier = Modifier.clickable { if (isTv) onCopyHere() else choosing = true },
-        leadingContent = { Icon(if (isTv) Icons.Filled.QrCode2 else Icons.Filled.QrCodeScanner, null) },
-        headlineContent = { Text("Copy between devices") },
-        supportingContent = {
-            Text(status ?: if (isTv) "Show a code to scan with Plundarr on your phone"
-                else "Send this phone's servers, Jellyfin and settings to another phone or TV, or copy them here")
-        },
+    dev.arrhub.ui.SettingsNavRow(
+        dev.arrhub.ui.Glyph.Devices, "Copy between devices",
+        status ?: if (isTv) "Show a code to scan with your phone" else "Send this setup or copy it here",
+        onClick = { if (isTv) onCopyHere() else choosing = true },
     )
-    if (choosing) {
-        AlertDialog(
-            onDismissRequest = { choosing = false },
-            title = { Text("Copy between devices") },
-            text = {
-                Text(
-                    "Send: scan the code a new phone or TV shows under Copy from another device, to copy this phone's " +
-                        "setup to it.\n\nCopy here: show a code on this phone, and scan it with a phone that's already set up.",
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { choosing = false; scan() }, contentPadding = TextButtonPadding) { ButtonLabel("Send") }
-            },
-            dismissButton = {
-                TextButton(onClick = { choosing = false; onCopyHere() }, contentPadding = TextButtonPadding) { ButtonLabel("Copy here") }
-            },
-        )
+    // The mockup's Send page: Send / Copy here, a viewfinder that opens the scanner, and what happens.
+    if (choosing) dev.arrhub.ui.FullPage({ choosing = false }) {
+        val cs = MaterialTheme.colorScheme
+        run {
+            Column(Modifier.fillMaxSize()) {
+                dev.arrhub.ui.BackHeader("Copy between devices", { choosing = false })
+                Column(Modifier.padding(horizontal = 20.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                    dev.arrhub.ui.SegmentedSwitch(listOf("Send", "Copy here"), 0, { if (it == 1) { choosing = false; onCopyHere() } })
+                    Box(
+                        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(Color(0xFF050507))
+                            .clickable(enabled = !busy, onClickLabel = "Scan") { scan() },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Canvas(Modifier.fillMaxSize(0.66f)) {
+                            val len = size.width * 0.2f; val w = 3.dp.toPx(); val r = w / 2
+                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                            fun corner(x: Float, y: Float, dx: Float, dy: Float) {
+                                val p = androidx.compose.ui.graphics.Path().apply { moveTo(x + dx * len, y + r * dy); lineTo(x + r * dx, y + r * dy); lineTo(x + r * dx, y + dy * len) }
+                                drawPath(p, Color.White, style = stroke)
+                            }
+                            corner(0f, 0f, 1f, 1f); corner(size.width, 0f, -1f, 1f)
+                            corner(0f, size.height, 1f, -1f); corner(size.width, size.height, -1f, -1f)
+                        }
+                        if (busy) androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
+                        else Text("Tap to scan", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp))
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Scan the code on the new phone or TV", style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, lineHeight = 26.sp))
+                        Text(
+                            status ?: "It shows under Copy from another device. This phone sends its servers, Jellyfin and settings. The other device signs in to Jellyfin itself.",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp), color = cs.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
     }
 }

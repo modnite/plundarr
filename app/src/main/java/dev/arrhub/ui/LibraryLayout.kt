@@ -19,6 +19,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
@@ -52,25 +55,27 @@ import dev.arrhub.api.MediaItem
 enum class LibraryView { LIST, GRID }
 
 /** Small fits the most on screen, Large the fewest. */
-enum class ItemSize(val label: String, val gridMin: Dp, val posterWidth: Dp, val overviewLines: Int) {
-    SMALL("Small", 92.dp, 40.dp, 0),
-    MEDIUM("Medium", 124.dp, 56.dp, 2),
-    LARGE("Large", 168.dp, 80.dp, 4),
+/** Grid: on a 360-390 dp phone Small fits 4 columns, Medium 3 and Large 2 (the default). */
+enum class ItemSize(val label: String, val gridMin: Dp, val posterWidth: Dp, val overviewLines: Int, val gridGap: Dp) {
+    SMALL("Small", 70.dp, 40.dp, 0, 10.dp),
+    MEDIUM("Medium", 96.dp, 56.dp, 2, 12.dp),
+    LARGE("Large", 144.dp, 80.dp, 4, 16.dp),
 }
 
-data class LibraryLayout(val view: LibraryView = LibraryView.LIST, val size: ItemSize = ItemSize.MEDIUM)
+/** New installs start on the poster grid at Large. */
+data class LibraryLayout(val view: LibraryView = LibraryView.GRID, val size: ItemSize = ItemSize.LARGE)
 
 /** The chosen layout, kept between launches. Each of list and grid remembers its own size. */
 class LibraryLayoutPrefs(context: Context) {
     private val prefs = context.getSharedPreferences("library_layout", Context.MODE_PRIVATE)
 
     fun load(): LibraryLayout {
-        val view = runCatching { LibraryView.valueOf(prefs.getString("view", null)!!) }.getOrDefault(LibraryView.LIST)
+        val view = runCatching { LibraryView.valueOf(prefs.getString("view", null)!!) }.getOrDefault(LibraryView.GRID)
         return LibraryLayout(view, sizeFor(view))
     }
 
     fun sizeFor(view: LibraryView): ItemSize =
-        runCatching { ItemSize.valueOf(prefs.getString("size_${view.name}", null)!!) }.getOrDefault(ItemSize.MEDIUM)
+        runCatching { ItemSize.valueOf(prefs.getString("size_${view.name}", null)!!) }.getOrDefault(if (view == LibraryView.GRID) ItemSize.LARGE else ItemSize.MEDIUM)
 
     fun save(layout: LibraryLayout) {
         prefs.edit()
@@ -86,27 +91,45 @@ fun rememberLibraryLayoutPrefs(): LibraryLayoutPrefs {
     return remember(ctx) { LibraryLayoutPrefs(ctx) }
 }
 
-/** Toolbar buttons: switch list/grid, and pick the size from a menu. */
+/**
+ * The library's one layout button (a round outline button after the filter chips). Its menu: grid or list,
+ * the item size, Filter by name and Refresh.
+ */
 @Composable
-fun LayoutControls(layout: LibraryLayout, prefs: LibraryLayoutPrefs, onChange: (LibraryLayout) -> Unit) {
+fun LayoutMenuButton(
+    layout: LibraryLayout, prefs: LibraryLayoutPrefs, onChange: (LibraryLayout) -> Unit,
+    onFilter: () -> Unit, onRefresh: () -> Unit, modifier: Modifier = Modifier,
+) {
     var menu by remember { mutableStateOf(false) }
-    val other = if (layout.view == LibraryView.LIST) LibraryView.GRID else LibraryView.LIST
-    IconButton(onClick = { onChange(LibraryLayout(other, prefs.sizeFor(other))) }) {
-        Icon(
-            if (other == LibraryView.GRID) Icons.Filled.GridView else Icons.AutoMirrored.Filled.ViewList,
-            contentDescription = if (other == LibraryView.GRID) "Show as grid" else "Show as list",
-        )
-    }
-    Box {
-        IconButton(onClick = { menu = true }) { Icon(Icons.Filled.PhotoSizeSelectLarge, "Item size") }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+    Box(modifier) {
+        RoundOutlineButton("Layout and item size", { menu = true }, size = 36.dp) {
+            Icon(if (layout.view == LibraryView.GRID) dev.arrhub.ui.Glyph.Layout else dev.arrhub.ui.Glyph.ListView, null, Modifier.size(20.dp))
+        }
+        DropdownMenu(
+            expanded = menu, onDismissRequest = { menu = false },
+            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        ) {
+            LibraryView.entries.forEach { v ->
+                DropdownMenuItem(
+                    text = { Text(if (v == LibraryView.GRID) "Show as grid" else "Show as list") },
+                    trailingIcon = { if (v == layout.view) Icon(dev.arrhub.ui.Glyph.Check, null, tint = LocalAccent.current) },
+                    onClick = { menu = false; if (v != layout.view) onChange(LibraryLayout(v, prefs.sizeFor(v))) },
+                )
+            }
+            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            Text("Item size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             ItemSize.entries.forEach { s ->
                 DropdownMenuItem(
                     text = { Text(s.label) },
-                    leadingIcon = { RadioButton(selected = s == layout.size, onClick = null) },
+                    trailingIcon = { if (s == layout.size) Icon(dev.arrhub.ui.Glyph.Check, null, tint = LocalAccent.current) },
                     onClick = { menu = false; onChange(layout.copy(size = s)) },
                 )
             }
+            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            DropdownMenuItem(text = { Text("Filter by name") }, leadingIcon = { Icon(dev.arrhub.ui.Glyph.Search, null) }, onClick = { menu = false; onFilter() })
+            DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(dev.arrhub.ui.Glyph.Refresh, null) }, onClick = { menu = false; onRefresh() })
         }
     }
 }
@@ -124,7 +147,7 @@ fun MediaTile(
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick).padding(4.dp),
+        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // Smooth scrolling on slower phones: no clipping per poster. The rounded corners are painted into the
@@ -171,29 +194,34 @@ fun MediaTile(
                             .background(Color.White, CircleShape)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
+                    ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
                 }
             } else if (count != null) {
                 CountBadge(count, Modifier.align(Alignment.TopEnd).padding(6.dp))
-            } else if (item.inLibrary) {
+            } else if (item.inLibrary && size == ItemSize.SMALL) {
+                // Small has no text under the poster: the corner dot gives its state.
                 Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).background(dot, CircleShape))
             }
         }
         if (size != ItemSize.SMALL) {
+            // Title and status written under the poster.
+            androidx.compose.foundation.layout.Spacer(Modifier.size(2.dp))
             Text(
-                item.title, style = MaterialTheme.typography.labelLarge,
-                maxLines = if (size == ItemSize.LARGE) 2 else 1, overflow = TextOverflow.Ellipsis,
+                item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = if (size == ItemSize.LARGE) 15.sp else 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                ),
             )
-            if (size == ItemSize.LARGE) {
-                Row {
-                    Text(
-                        listOfNotNull(item.year?.toString(), item.status).joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            val status = listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.takeIf { it.isNotBlank() }).joinToString(" · ")
+            if (status.isNotEmpty()) Text(
+                status, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = if (size == ItemSize.LARGE) 13.sp else 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                color = when {
+                    !item.inLibrary -> cs.onSurfaceVariant
+                    item.missing && item.monitored -> cs.onSurfaceVariant
+                    else -> cs.onSurfaceVariant
+                },
+            )
         }
     }
 }
@@ -209,7 +237,7 @@ fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
             .border(2.dp, if (selected) cs.primary else Color.White.copy(alpha = 0.85f), androidx.compose.foundation.shape.CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        if (selected) androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
+        if (selected) androidx.compose.material3.Icon(dev.arrhub.ui.Glyph.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
     }
 }
 

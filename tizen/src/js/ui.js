@@ -29,6 +29,7 @@ export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild);
 
 // Material icons (Apache 2.0).
 const ICONS = {
+  mic: 'M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z',
   search: 'M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
   home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
   movie: 'M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z',
@@ -71,7 +72,7 @@ export function icon(name, cls) {
   return svg;
 }
 
-/** Pill button. kind: 'primary' (white streaming-look pill), 'accent' (Jellyfin purple) or default tonal. */
+/** Pill button. kind: 'primary' (the screen's main action, accent fill), 'accent' (Jellyfin purple) or default outline. */
 export function button(label, onClick, opts) {
   opts = opts || {};
   const el = h('div', { class: 'btn f' + (opts.kind ? ' ' + opts.kind : '') + (opts.cls ? ' ' + opts.cls : ''), tabindex: '-1' },
@@ -84,7 +85,10 @@ export function button(label, onClick, opts) {
 
 export function setLabel(btn, label) { btn.querySelector('.label').textContent = label; }
 
-/** Poster card. opts.lazy: the picture's address waits in data-src until the row is near (see main.js). */
+/**
+ * Poster card with its title under it. opts.lazy: the picture's address waits in data-src until the row is
+ * near (see main.js). opts.status: a grey year · status line under the title (then no corner dot).
+ */
 export function poster(item, onClick, onFocus, opts) {
   const card = h('div', { class: 'card' });
   const box = h('div', { class: 'poster f', tabindex: '-1' });
@@ -98,7 +102,7 @@ export function poster(item, onClick, onFocus, opts) {
   } else {
     box.appendChild(h('div', { class: 'ptitle', text: item.title }));
   }
-  if (item.inLibrary && item.missing) {
+  if (item.inLibrary && item.missing && !(opts && opts.status)) {
     box.appendChild(h('span', { class: 'dot ' + (item.monitored ? 'red' : 'grey') }));
   }
   if (item.count) box.appendChild(h('span', { class: 'count', text: String(item.count) }));
@@ -107,6 +111,10 @@ export function poster(item, onClick, onFocus, opts) {
   if (onFocus) box.addEventListener('focus', () => onFocus(item, box));
   card.appendChild(box);
   card.appendChild(h('div', { class: 'cardtitle', text: item.title }));
+  if (opts && opts.status) {
+    const st = [item.year, item.status].filter(Boolean).join(' · ');
+    if (st) card.appendChild(h('div', { class: 'cardstatus', text: st }));
+  }
   return card;
 }
 

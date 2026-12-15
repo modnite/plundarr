@@ -117,9 +117,9 @@ fun FocusBox(
 }
 
 /**
- * Pill button for TV: tonal (or filled with [color], e.g. Jellyfin's purple Play) and the same at rest
- * and in focus; focus adds the app's ring and a slight grow, never a fill, so the colours keep meaning
- * the same thing wherever the remote is.
+ * Pill button for TV: a hairline outline (or filled with [color], e.g. Jellyfin's purple Play, or the
+ * accent for the one [primary] action of a screen), the same at rest and in focus; focus adds the app's
+ * ring and a slight grow, never a fill, so the colours keep meaning the same thing wherever the remote is.
  */
 @Composable
 fun TvButton(
@@ -128,34 +128,65 @@ fun TvButton(
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
     color: Color? = null,
-    /** The white Play/Resume pill of the streaming look. */
+    /** The screen's main action (Play/Resume): filled with the accent. */
     primary: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
     FocusBox(onClick, modifier, shape = CircleShape, focusedScale = 1.06f) { focused ->
         val bg = when {
-            primary -> cs.onSurface
+            primary -> cs.primary
             color != null -> color
-            // Tonal pills carry a little of the theme accent (Material's secondary container).
-            focused -> cs.onSurface.copy(alpha = 0.08f).compositeOver(cs.secondaryContainer)
-            else -> cs.secondaryContainer
+            else -> Color.Transparent
         }
         val fg = when {
-            primary -> cs.surface
-            color != null -> if (bg.luminance() > 0.45f) Color(0xFF15120A) else Color.White
+            primary || color != null -> if (bg.luminance() > 0.45f) Color(0xFF0B0B10) else Color.White
             else -> cs.onSurface
         }
         CompositionLocalProvider(LocalContentColor provides fg) {
             Row(
-                Modifier.background(bg).padding(horizontal = 26.dp, vertical = 13.dp),
+                (if (bg == Color.Transparent) Modifier.border(1.dp, cs.outlineVariant, CircleShape) else Modifier.background(bg))
+                    .padding(horizontal = 24.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (icon != null) { Icon(icon, null, Modifier.size(20.dp)); Spacer(Modifier.width(8.dp)) }
-                ButtonLabel(label, color = fg, style = MaterialTheme.typography.titleSmall)
+                ButtonLabel(label, color = fg, style = MaterialTheme.typography.titleSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
             }
         }
     }
 }
+
+/** Filter chip for TV: the chosen one inverted (text colour fill), the others a hairline outline. */
+@Composable
+fun TvChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    FocusBox(onClick, modifier, shape = CircleShape, focusedScale = 1.05f) {
+        Box(
+            (if (selected) Modifier.background(cs.onSurface) else Modifier.border(1.dp, cs.outlineVariant, CircleShape))
+                .height(36.dp).padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            ButtonLabel(
+                label, color = if (selected) cs.surface else cs.onSurface,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
+                ),
+            )
+        }
+    }
+}
+
+/** Small grey heading over a part of a TV page ("Queue", "Calendar", "Add"). */
+@Composable
+fun TvLabel(text: String, modifier: Modifier = Modifier) = Text(
+    text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
+    style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+)
+
+/** "2024 · Downloaded": the line under a poster. */
+fun posterStatus(item: MediaItem): String =
+    listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.takeIf { it.isNotBlank() }).joinToString(" · ")
 
 /** Poster card with title under it. [badge] draws over the poster (e.g. a status dot). */
 @Composable
@@ -165,6 +196,10 @@ fun PosterCard(
     modifier: Modifier = Modifier,
     onFocused: (() -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
+    width: Dp = TvDims.posterW,
+    height: Dp = width * 1.5f,
+    /** Grey line under the title (year and status); none when null. */
+    status: String? = null,
 ) {
     // Performance on slow TVs (Chromecast): no clipping and no fill under the picture. The rounded corners
     // are painted into the poster once when it loads (BakedPoster), so each frame draws one opaque image per
@@ -174,12 +209,12 @@ fun PosterCard(
     val fill = MaterialTheme.colorScheme.surfaceVariant
     val density = androidx.compose.ui.platform.LocalDensity.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    Column(modifier.width(TvDims.posterW)) {
-        FocusBox(onClick, Modifier.width(TvDims.posterW).height(TvDims.posterH), shape = shape, onFocused = onFocused, clipContent = false) {
+    Column(modifier.width(width)) {
+        FocusBox(onClick, Modifier.width(width).height(height), shape = shape, focusedScale = 1.05f, onFocused = onFocused, clipContent = false) {
             val url = item.posterUrl
             if (url != null) {
-                val request = remember(url, bg, density) {
-                    val w = with(density) { TvDims.posterW.roundToPx() }; val h = with(density) { TvDims.posterH.roundToPx() }
+                val request = remember(url, bg, density, width, height) {
+                    val w = with(density) { width.roundToPx() }; val h = with(density) { height.roundToPx() }
                     coil3.request.ImageRequest.Builder(ctx).data(url).size(w, h)
                         .transformations(BakedPoster(bg.toArgb(), with(density) { 10.dp.toPx() }))
                         .build()
@@ -194,7 +229,14 @@ fun PosterCard(
             badge?.let { Box(Modifier.fillMaxSize()) { it() } }
         }
         Spacer(Modifier.height(14.dp))
-        Text(item.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(
+            item.title, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleSmall.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+        )
+        if (!status.isNullOrEmpty()) Text(
+            status, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
@@ -291,28 +333,8 @@ fun StatusDot(item: MediaItem) {
 val TvRowArrangement = Arrangement.spacedBy(TvDims.rowGap)
 fun Dp.half() = this / 2
 
-/**
- * TV colours: the phone scheme only hints at the accent (2-5%), which on a big screen reads as plain grey.
- * Here the background takes about 9% of the accent and panels about 13%, so changing the accent changes the
- * whole screen. Flat colours only, so it costs the GPU nothing extra. AMOLED keeps its pure black page.
- */
-fun tvTinted(cs: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme {
-    if (cs.background.luminance() > 0.3f) return cs
-    val seed = cs.surfaceTint
-    val amoled = cs.background == Color.Black
-    fun t(base: Color, amount: Float) = androidx.compose.ui.graphics.lerp(base, seed, amount)
-    val bg = if (amoled) Color.Black else t(Color(0xFF0B0B10), 0.09f)
-    fun s(i: Int) = t(androidx.compose.ui.graphics.lerp(if (amoled) Color(0xFF0B0B10) else bg, Color(0xFF2C2C38), i * 0.22f), 0.13f)
-    return cs.copy(
-        background = bg, surface = bg, surfaceDim = bg,
-        surfaceContainerLowest = if (amoled) t(Color.Black, 0.06f) else t(Color(0xFF060608), 0.08f),
-        surfaceContainerLow = s(1), surfaceContainer = androidx.compose.ui.graphics.lerp(s(1), s(2), 0.5f),
-        surfaceContainerHigh = s(2), surfaceContainerHighest = s(3), surfaceVariant = s(2), surfaceBright = s(4),
-        secondaryContainer = seed.copy(alpha = 0.22f).compositeOver(s(2)),
-        primaryContainer = seed.copy(alpha = 0.32f).compositeOver(s(1)),
-        outlineVariant = t(Color(0xFF34363F), 0.18f),
-    )
-}
+/** The scheme is accent-tinted at the source now (Theme.kt schemeFrom), for phones and TVs alike. */
+fun tvTinted(cs: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme = cs
 
 /** A filled rounded rectangle, for poster placeholders (drawn directly: no clipping). */
 internal class RoundRectPainter(private val color: Color, private val radius: Float) : androidx.compose.ui.graphics.painter.Painter() {

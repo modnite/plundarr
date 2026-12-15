@@ -146,6 +146,10 @@ class JellyfinClient(val config: JellyfinConfig) {
     }
 
     /** Poster for the item; Jellyfin serves images without auth. */
+    /** The wide picture (the first backdrop), for the remote's now-playing card. */
+    fun backdropUrl(itemId: String, maxWidth: Int = 1000): String =
+        url("Items/$itemId/Images/Backdrop/0", mapOf("fillWidth" to "$maxWidth", "quality" to "85")).toString()
+
     fun imageUrl(itemId: String, maxHeight: Int = 600): String =
         url("Items/$itemId/Images/Primary", mapOf("fillHeight" to "$maxHeight", "quality" to "90")).toString()
 

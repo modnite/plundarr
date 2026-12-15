@@ -61,7 +61,9 @@ export function reveal(el) {
       if (p.dataset.snapTop !== undefined) {
         // Rows of a library: the row in focus sits at the top of the list.
         const row = el.closest('[data-row]');
-        if (row && p.contains(row)) glide(p, 'scrollTop', row.getBoundingClientRect().top - pr.top + p.scrollTop - Number(p.dataset.snapTop || 0));
+        // The first row under the library's filter chips keeps the chips in view.
+        const underChips = row && row.previousElementSibling && row.previousElementSibling.dataset.row === 'chips';
+        if (row && p.contains(row)) glide(p, 'scrollTop', underChips ? 0 : row.getBoundingClientRect().top - pr.top + p.scrollTop - Number(p.dataset.snapTop || 0));
       } else {
         const m = Number(p.dataset.marginY || 80);
         const at = aim(p, 'scrollTop');

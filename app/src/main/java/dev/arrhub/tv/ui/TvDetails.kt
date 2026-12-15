@@ -60,6 +60,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.EpisodeRef
 import dev.arrhub.api.MediaItem
@@ -86,6 +90,7 @@ import kotlinx.coroutines.launch
  * Full-screen details for a movie or show. The remote starts on the main button (Play/Resume when
  * Jellyfin has it, Add for search results). Shows get season tabs and episode cards underneath.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 fun TvDetails(
     client: ArrClient, item: MediaItem, matches: JellyfinMatches?,
@@ -107,46 +112,49 @@ fun TvDetails(
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
+    // Flat page (no backdrop): the poster carries the colour.
     Box(Modifier.fillMaxSize()) {
-        Backdrop(f.fanartUrl)
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 28.dp, bottom = 36.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalAlignment = Alignment.Top) {
-                dev.arrhub.ui.PosterImage(item, Modifier.width(132.dp).height(198.dp))
-                Column(Modifier.width(560.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    // Kept compact so the buttons and the episode row fit on one TV screen.
-                    Text(item.title, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = Arrangement.spacedBy(36.dp), verticalAlignment = Alignment.Top) {
+                dev.arrhub.ui.PosterImage(item, Modifier.width(180.dp).height(270.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        item.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.displaySmall.copy(fontSize = 40.sp, lineHeight = 43.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.8).sp),
+                    )
                     val meta = listOfNotNull(
                         item.year?.toString(),
                         f.runtimeMinutes?.let { dev.arrhub.ui.runtimeText(it) },
                         f.certification, f.extra, f.studioOrNetwork,
                     )
-                    Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall, color = softText(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (item.inLibrary) {
-                            when {
-                                service == ArrService.RADARR && !item.missing -> dev.arrhub.ui.StatusChip("Downloaded", dev.arrhub.ui.StatusColors.good)
-                                service == ArrService.RADARR && item.monitored -> dev.arrhub.ui.StatusChip("Missing", dev.arrhub.ui.StatusColors.bad)
-                                service == ArrService.SONARR && item.status.isNotBlank() -> dev.arrhub.ui.StatusChip(item.status.substringBefore(" ·"), if (item.missing) dev.arrhub.ui.StatusColors.warn else dev.arrhub.ui.StatusColors.good)
-                            }
-                            if (!monitored) dev.arrhub.ui.StatusChip("Unmonitored", dev.arrhub.ui.StatusColors.idle)
-                        }
-                        dev.arrhub.ui.qualityName(item)?.let { dev.arrhub.ui.StatusChip(it, MaterialTheme.colorScheme.onSurface) }
-                        f.rating?.let { dev.arrhub.ui.StatusChip("★ %.1f".format(it), dev.arrhub.ui.StatusColors.warn) }
+                    Text(meta.joinToString(" · "), style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Normal), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // Status line: a dot in the status colour, then status · quality · rating.
+                    val status: Pair<String, Color>? = if (!item.inLibrary) null else when {
+                        service == ArrService.RADARR && !item.missing -> "Downloaded" to dev.arrhub.ui.StatusColors.good
+                        service == ArrService.RADARR && item.monitored -> "Missing" to dev.arrhub.ui.StatusColors.bad
+                        service == ArrService.SONARR && item.status.isNotBlank() -> item.status.substringBefore(" ·") to (if (item.missing) dev.arrhub.ui.StatusColors.warn else dev.arrhub.ui.StatusColors.good)
+                        else -> null
                     }
-                    if (f.genres.isNotEmpty()) Text(f.genres.take(4).joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = softText())
+                    val parts = listOfNotNull(
+                        status?.first, dev.arrhub.ui.qualityName(item), f.rating?.let { "★ %.1f".format(it) },
+                        if (item.inLibrary && !monitored) "Unmonitored" else null,
+                    )
+                    if (parts.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(status?.second ?: dev.arrhub.ui.LocalAccent.current))
+                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (f.genres.isNotEmpty()) Text(f.genres.take(4).joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Text(
                         item.overview?.ifBlank { null } ?: "No summary available.",
-                        style = MaterialTheme.typography.bodyLarge, color = softText(),
-                        maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 520.dp),
                     )
-                }
-            }
-            Spacer(Modifier.height(4.dp))
-            // Buttons
-            Row(Modifier.padding(horizontal = TvDims.edge).onFocusChanged { buttonsFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.height(4.dp))
+            // Buttons: the main one filled with the accent, the rest outlined.
+            androidx.compose.foundation.layout.FlowRow(Modifier.onFocusChanged { buttonsFocused = it.hasFocus }, horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 when {
                     !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, Modifier.focusRequester(first), icon = Icons.Filled.Add, primary = true)
                     !item.inLibrary -> TvButton("Added", {}, Modifier.focusRequester(first))
@@ -206,7 +214,10 @@ fun TvDetails(
                             else -> "Press to sign in to Jellyfin and play here."
                         },
                         style = MaterialTheme.typography.bodyMedium, color = softText(),
+                        modifier = Modifier.align(Alignment.CenterVertically),
                     )
+                }
+            }
                 }
             }
             if (item.inLibrary && service == ArrService.SONARR) {
@@ -342,7 +353,8 @@ private fun SeasonTabs(names: List<String>, selected: Int, tabs: FocusRequester,
                     names[i], maxLines = 1, softWrap = false,
                     color = if (on) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.onSurface,
                     style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.background(if (on) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.secondaryContainer)
+                    // Like the filter chips: the open season inverted, the others a hairline outline.
+                    modifier = (if (on) Modifier.background(MaterialTheme.colorScheme.onSurface) else Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape))
                         .padding(horizontal = 18.dp, vertical = 8.dp),
                 )
             }

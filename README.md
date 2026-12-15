@@ -42,21 +42,22 @@ Plundarr is a client. It doesn't download, store or stream anything on its own, 
 ## What it does
 
 - **Stays signed in.** Enter each server once. Plundarr tests the connection, then keeps the details encrypted on the device until you log out.
-- **Movies and shows side by side.** A switch at the top moves between Radarr and Sonarr. If you only use one, you only see one.
+- **Movies and shows side by side.** The page title is the switch: Movies or Shows at the top of the library moves between Radarr and Sonarr. If you only use one, you only see one.
+- **One bar to get around (phone).** At the bottom of the library: a "Search or add" field with a microphone for voice search, Activity (the queue and calendar on one screen, with the download count on it) and Settings.
 - **Library.** The app opens here, with whatever you were in the middle of watching at the top. Search, filter by unwatched, missing or on disk, and open any title for details and cast. The Collections chip shows your movies grouped by collection, as a separate view, so the main library stays as it is. Start a search for anything missing. Long-press to select and delete several at once.
 - **Cam and telesync copies.** Radarr's own search leaves a cam copy alone when the quality profile doesn't allow upgrades. Plundarr lists these under a Cam/TS filter and swaps one, or all of them, for a proper release when one is out.
 - **Add.** Search for a movie or show, pick a quality profile and folder, and start the search right away if you like. On Android TV you can search by voice from the remote.
-- **Queue.** Live progress for everything downloading, refreshed every 3 seconds, with remove, blocklist and manual import when something gets stuck. The libraries follow the queue: a title shows up or turns Downloaded by itself when it's grabbed, imported or added.
-- **Calendar.** Two weeks of upcoming movie releases and episode airings.
+- **Activity: queue.** Live progress for everything downloading, refreshed every 3 seconds, with remove, blocklist and manual import when something gets stuck. The libraries follow the queue: a title shows up or turns Downloaded by itself when it's grabbed, imported or added.
+- **Activity: calendar.** Two weeks of upcoming movie releases and episode airings.
 - **Notifications.** Grabs, finished and failed downloads, imports that need a hand, and new things ready to watch in Jellyfin. Server health alerts too: a server you can't reach, failing indexers, download client trouble, and missing or full media folders. Each kind can be turned off.
 - **Prowlarr.** Optional, under Settings. Add, edit and remove indexers, see which are failing or paused, test them, turn them on or off, and sync them to Radarr and Sonarr.
-- **Android TV.** The same APK has a TV layout with poster rows, a side menu and voice search from the remote.
+- **Android TV.** The same APK has a TV layout: a top row with Movies / Shows, a "Search or say a title" pill for voice search from the remote, Activity (queue beside calendar) and Settings, then filter chips and a six-column poster grid with each title's status under it.
 - **Samsung TV.** A separate app with the same TV layout, for Samsung TVs running Tizen. It covers the libraries, collections, cam upgrades, queue, calendar, Prowlarr indexers and Jellyfin playback. Notifications, adding new Prowlarr indexers and the accent colour picker are Android only. See [Samsung TV](#samsung-tv) below.
 - **Jellyfin.** Play and resume straight from your library, keep watched progress in sync, control other Jellyfin players, and cast to a Chromecast. Each phone and TV signs in to Jellyfin on its own, so signing in on one doesn't sign the other out.
 - **Player.** Audio and subtitles in your language are picked for you. In a show, the audio and subtitles you pick in one episode carry on to the next ones, also when you come back days later. If a film has no subtitles, Plundarr can fetch a matching one through Jellyfin's subtitle downloader (Open Subtitles, for example), and you can shift the timing for that film if it's off. On a phone, swipe up or down for brightness (left side) and volume (right side), swipe sideways to seek, hold for 2x speed and double-tap either side to skip. Brightness goes to full while you watch, and background play can keep the sound going with the screen off. Each of these can be switched off under Settings > Jellyfin.
 - **Offline downloads (phone).** Signed in to Jellyfin with a username, a phone can download movies and episodes to watch with no connection: the original file, or a smaller copy Jellyfin converts. Subtitles come along, Wi-Fi only by default, and where you stop watching reaches Jellyfin once you're back online. Not on TVs.
 - **Backup.** Save your servers and app settings to a passphrase-protected file and restore them on another phone or TV.
-- **Themes.** Light, dark or pure black, with a choice of accent colours. The accent carries into the video player, and on Android TV it tints the background too.
+- **Themes.** Light, dark or pure black, with a choice of accent colours. The accent tints every background a little, phone and TV alike, and carries into the video player.
 
 Plundarr only talks to your own servers, plus public lookups for cast details. No analytics and no tracking.
 
@@ -111,3 +112,6 @@ Plundarr is an independent project and isn't affiliated with or endorsed by the 
 
 ## License
 [MIT](LICENSE)
+
+The Android app uses the [Inter](https://github.com/rsms/inter) typeface by The Inter Project Authors, under the [SIL Open Font License 1.1](https://github.com/rsms/inter/blob/master/LICENSE.txt).
+

@@ -1,5 +1,8 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
@@ -23,6 +26,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -130,7 +137,7 @@ fun QueueTabIcon(icon: ImageVector, summaries: List<Pair<Color, QueueSummary>>) 
                 Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (attention > 0) {
                         Icon(
-                            Icons.Filled.Warning,
+                            dev.arrhub.ui.Glyph.Warning,
                             contentDescription = "$attention need attention",
                             modifier = Modifier.size(14.dp),
                             tint = if (serious) MaterialTheme.colorScheme.error else Color(0xFFE69500),
@@ -146,5 +153,37 @@ fun QueueTabIcon(icon: ImageVector, summaries: List<Pair<Color, QueueSummary>>) 
         },
     ) {
         Icon(icon, contentDescription = null)
+    }
+}
+
+/**
+ * The queue badge on its own (for the phone's round Activity button): a warning triangle when something
+ * needs you, then one count per server in its own colour (yellow = Radarr, blue = Sonarr). Nothing when idle.
+ */
+@Composable
+fun QueueBadges(summaries: List<Pair<Color, QueueSummary>>, modifier: Modifier = Modifier) {
+    // One count bubble, as in the mockups: what is downloading plus what needs a hand. It turns red (or amber)
+    // while something needs attention, so that still shows at a glance.
+    val attention = summaries.sumOf { it.second.attention }
+    val serious = summaries.any { it.second.serious }
+    val downloading = summaries.sumOf { it.second.downloading }
+    val total = downloading + attention
+    if (total == 0) return
+    val fill = when {
+        attention > 0 && serious -> Color(0xFFF2557A)
+        attention > 0 -> Color(0xFFFF9F43)
+        else -> LocalAccent.current
+    }
+    val label = buildString {
+        if (downloading > 0) append("$downloading downloading")
+        if (attention > 0) { if (isNotEmpty()) append(", "); append("$attention need attention") }
+    }
+    Box(
+        modifier.heightIn(min = 18.dp).background(fill, androidx.compose.foundation.shape.RoundedCornerShape(9.dp)).padding(horizontal = 5.dp)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(if (total > 99) "99+" else "$total", color = Color(0xFF0B0B10), maxLines = 1,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
     }
 }

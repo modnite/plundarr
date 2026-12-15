@@ -18,18 +18,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
+import dev.arrhub.ui.AlertDialog
+import dev.arrhub.ui.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import dev.arrhub.ui.OutlinedButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -91,7 +91,7 @@ internal fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismis
                     items(c.movies, key = { it.tmdbId }) { m ->
                         Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Icon(
-                                if (m.inLibrary) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked, null,
+                                if (m.inLibrary) dev.arrhub.ui.Glyph.Downloaded else Icons.Filled.RadioButtonUnchecked, null,
                                 tint = if (m.inLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             Text(titleWithYear(m.title, m.year), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)

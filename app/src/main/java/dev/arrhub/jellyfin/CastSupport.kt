@@ -44,7 +44,7 @@ fun castContextOrNull(context: Context): CastContext? =
 fun CastButton(modifier: Modifier = Modifier, connected: Boolean = false, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = modifier) {
         Icon(
-            if (connected) Icons.Filled.CastConnected else Icons.Filled.Cast,
+            if (connected) dev.arrhub.ui.Glyph.Cast else dev.arrhub.ui.Glyph.Cast,
             contentDescription = if (connected) "Casting" else "Cast",
             tint = if (connected) playerAccent else androidx.compose.ui.graphics.Color.White,
         )

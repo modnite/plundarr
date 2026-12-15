@@ -199,8 +199,8 @@ private fun Hero(
         ) {
             switcher()
             Spacer(Modifier.weight(1f))
-            if (onOpenRemote != null) RoundIconButton(Icons.Filled.SettingsRemote, "Jellyfin remote", onOpenRemote, overImage = true)
-            RoundIconButton(Icons.Filled.Search, "Search and add", onSearch, overImage = true)
+            if (onOpenRemote != null) RoundIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote, overImage = true)
+            RoundIconButton(dev.arrhub.ui.Glyph.Search, "Search and add", onSearch, overImage = true)
         }
         Column(
             Modifier.align(Alignment.BottomStart).padding(horizontal = Stream.edge).padding(top = 120.dp, bottom = 22.dp).widthIn(max = 720.dp).fillMaxWidth(),
@@ -224,10 +224,10 @@ private fun Hero(
                     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         if (jf != null) {
                             val resumeIt = jf.canResume || (matches?.inProgress(jf) == true)
-                            PrimaryPill(if (resumeIt) "Resume" else "Play", onPlay, icon = Icons.Filled.PlayArrow)
+                            PrimaryPill(if (resumeIt) "Resume" else "Play", onPlay, icon = dev.arrhub.ui.Glyph.Play)
                             SecondaryPill("Details", onDetails)
                         } else {
-                            PrimaryPill("Details", onDetails, icon = Icons.Filled.Info)
+                            PrimaryPill("Details", onDetails, icon = dev.arrhub.ui.Glyph.Info)
                         }
                     }
                 }
@@ -240,7 +240,7 @@ private fun Hero(
                 else -> {
                     Text("Nothing here yet", style = MaterialTheme.typography.headlineLarge)
                     Text("Find something to add to ${service.displayName}.", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
-                    PrimaryPill("Search", onSearch, Modifier.padding(top = 10.dp), icon = Icons.Filled.Search)
+                    PrimaryPill("Search", onSearch, Modifier.padding(top = 10.dp), icon = dev.arrhub.ui.Glyph.Search)
                 }
             }
         }

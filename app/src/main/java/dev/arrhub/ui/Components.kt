@@ -42,15 +42,18 @@ import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material3.Icon
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -61,6 +64,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.arrhub.auth.ArrService
 
 /**
@@ -96,40 +100,26 @@ fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect:
     }
 }
 
-/** Round tonal icon button used in headers. */
+/** Round icon button used in headers: no fill (minimalist redesign). */
 @Composable
-fun HeaderIconButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(44.dp)) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(22.dp)) }
-    }
-}
+fun HeaderIconButton(icon: ImageVector, description: String, onClick: () -> Unit) = PlainIconButton(icon, description, onClick)
 
 /** App header: replaces the stock top app bar. */
 @Composable
 fun AppHeader(modifier: Modifier = Modifier, leading: @Composable () -> Unit, actions: @Composable () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) { leading() }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
     }
 }
 
-/** Header with a round back button and a bold title, for secondary screens. */
+/** Header with a plain back arrow and a bold title, for secondary screens. */
 @Composable
-fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
-    AppHeader(
-        leading = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                HeaderIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
-                Spacer(Modifier.width(14.dp))
-                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        actions = actions,
-    )
-}
+fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) =
+    ScreenHeader(title, onBack) { actions() }
 
 /** Pill-shaped search field with a leading search icon and a clear button. */
 @Composable
@@ -162,14 +152,14 @@ fun PillSearchField(
                     .padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Search, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
+                Icon(dev.arrhub.ui.Glyph.Search, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
                 Spacer(Modifier.width(12.dp))
                 Box(Modifier.weight(1f)) {
                     if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, maxLines = 1)
                     inner()
                 }
                 if (value.isNotEmpty()) {
-                    IconButton(onClick = { onValueChange("") }) { Icon(Icons.Filled.Close, "Clear", tint = cs.onSurfaceVariant) }
+                    IconButton(onClick = { onValueChange("") }) { Icon(dev.arrhub.ui.Glyph.Close, "Clear", tint = cs.onSurfaceVariant) }
                 } else if (trailing != null) trailing()
                 else Spacer(Modifier.width(12.dp))
             }
@@ -227,8 +217,31 @@ fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit)
  * Material Switch with a clear focus ring on TV. On TV the switch itself is not focusable: a wrapper
  * takes focus and toggles it, and draws a pill-shaped ring that follows the switch (the app-wide ring
  * would otherwise draw a circle around it).
+ *
+ * Drawn like the mockup: on is an accent track with a dark 24dp knob; off is a grey ring with a grey knob.
  */
-@androidx.compose.runtime.Composable
+@Composable
+private fun SwitchTrack(checked: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val accent = LocalAccent.current
+    val x by animateDpAsState(if (checked) 24.dp else 4.dp, label = "knob")
+    val fade = if (enabled) 1f else 0.4f
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.size(52.dp, 32.dp).clip(pill)
+                .background(if (checked) accent.copy(alpha = fade) else Color.Transparent)
+                .border(2.dp, if (checked) Color.Transparent else cs.onSurfaceVariant.copy(alpha = fade), pill),
+        ) {
+            Box(
+                Modifier.offset(x = x, y = 4.dp).size(24.dp).clip(CircleShape)
+                    .background(if (checked) Color(0xFF0B0B10) else cs.onSurfaceVariant.copy(alpha = fade)),
+            )
+        }
+    }
+}
+
+@Composable
 fun AppSwitch(
     checked: Boolean,
     onCheckedChange: ((Boolean) -> Unit)?,
@@ -236,7 +249,15 @@ fun AppSwitch(
     enabled: Boolean = true,
 ) {
     if (!dev.arrhub.tv.LocalIsTv.current || onCheckedChange == null) {
-        androidx.compose.material3.Switch(checked = checked, onCheckedChange = onCheckedChange, modifier = modifier, enabled = enabled)
+        SwitchTrack(
+            checked, enabled,
+            modifier.minimumInteractiveComponentSize().let { m ->
+                if (onCheckedChange == null) m else m.toggleable(
+                    value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch,
+                    interactionSource = null, indication = null, onValueChange = onCheckedChange,
+                )
+            },
+        )
         return
     }
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
@@ -256,10 +277,7 @@ fun AppSwitch(
             )
             .padding(horizontal = 6.dp, vertical = 4.dp),
     ) {
-        androidx.compose.material3.Switch(
-            checked = checked, onCheckedChange = null, enabled = enabled,
-            modifier = Modifier.focusProperties { canFocus = false },
-        )
+        SwitchTrack(checked, enabled, Modifier.focusProperties { canFocus = false })
     }
 }
 
@@ -289,4 +307,151 @@ fun Modifier.tvFocusable(): Modifier = composed {
     if (!dev.arrhub.tv.LocalIsTv.current) return@composed this
     val src = remember { MutableInteractionSource() }
     this.indication(src, androidx.compose.foundation.LocalIndication.current).focusable(interactionSource = src)
+}
+
+/**
+ * The redesign's text field (mockup XSetup): the label above in 14 semibold muted, then a 52dp box with
+ * the soft fill, a hairline and 14dp corners (accent hairline while typing, red on error), then any help
+ * or error text under it. Same slots as Material's OutlinedTextField so screens swap one for the other.
+ */
+@Composable
+fun AppField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    readOnly: Boolean = false,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    singleLine: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+) {
+    val cs = MaterialTheme.colorScheme
+    val source = interactionSource ?: remember { MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val edge = when {
+        isError -> cs.error
+        focused && !readOnly -> LocalAccent.current
+        else -> cs.outlineVariant
+    }
+    val text = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
+    androidx.compose.foundation.layout.Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (label != null) androidx.compose.material3.ProvideTextStyle(
+            MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = if (isError) cs.error else cs.onSurfaceVariant),
+        ) { label() }
+        BasicTextField(
+            value = value, onValueChange = onValueChange, enabled = enabled, readOnly = readOnly,
+            singleLine = singleLine, textStyle = text, cursorBrush = SolidColor(LocalAccent.current),
+            visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+            interactionSource = source,
+            modifier = Modifier.fillMaxWidth(),
+            decorationBox = { inner ->
+                Row(
+                    Modifier.fillMaxWidth().height(52.dp).clip(shape).background(cs.surfaceContainer)
+                        .border(if (focused && !readOnly) 1.5.dp else 1.dp, edge, shape)
+                        .padding(start = 16.dp, end = if (trailingIcon != null) 4.dp else 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (value.isEmpty() && placeholder != null) androidx.compose.material3.ProvideTextStyle(text.copy(color = cs.onSurfaceVariant.copy(alpha = 0.7f))) { placeholder() }
+                        inner()
+                    }
+                    if (trailingIcon != null) androidx.compose.runtime.CompositionLocalProvider(
+                        androidx.compose.material3.LocalContentColor provides cs.onSurfaceVariant,
+                    ) { trailingIcon() }
+                }
+            },
+        )
+        if (supportingText != null) androidx.compose.material3.ProvideTextStyle(
+            MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, color = if (isError) cs.error else cs.onSurfaceVariant),
+        ) { supportingText() }
+    }
+}
+
+/**
+ * A setting picked from a short list (mockup ZAdd): the name on the left, the current choice in grey on
+ * the right, a hairline under it. Tapping opens a plain menu of the choices; one choice shows no menu.
+ */
+@Composable
+fun <T> ChoiceRow(label: String, value: String, options: List<T>, optionLabel: (T) -> String, onPick: (T) -> Unit, divider: Boolean = true) {
+    val cs = MaterialTheme.colorScheme
+    var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.foundation.layout.Column {
+        Box {
+            Row(
+                Modifier.fillMaxWidth().height(56.dp).let { if (options.size > 1) it.clickable { open = true } else it },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1, modifier = Modifier.weight(1f))
+                Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
+            }
+            androidx.compose.material3.DropdownMenu(
+                expanded = open, onDismissRequest = { open = false },
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = cs.surfaceContainer,
+                tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
+            ) {
+                options.forEach { o ->
+                    val on = optionLabel(o) == value
+                    androidx.compose.material3.DropdownMenuItem(
+                        text = { Text(optionLabel(o), fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else null) },
+                        trailingIcon = if (on) ({ Icon(Glyph.Check, null, Modifier.size(20.dp), tint = LocalAccent.current) }) else null,
+                        onClick = { open = false; onPick(o) },
+                    )
+                }
+            }
+        }
+        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+    }
+}
+
+/** A name with a switch at the end, 56dp high, optionally with a hairline under it. */
+@Composable
+fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = false) {
+    androidx.compose.foundation.layout.Column {
+        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), modifier = Modifier.weight(1f))
+            AppSwitch(checked = checked, onCheckedChange = onChange)
+        }
+        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+    }
+}
+
+/**
+ * A full-screen page drawn in its own window (for pages opened from a row, such as Updates or Copy between
+ * devices). Edge to edge like the app itself: no dim, no black bands under the status or navigation bar.
+ */
+@Composable
+fun FullPage(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onDismiss,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
+    ) {
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        androidx.compose.runtime.SideEffect {
+            window?.let {
+                it.setDimAmount(0f)
+                it.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS)
+                it.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+                androidx.core.view.WindowCompat.setDecorFitsSystemWindows(it, false)
+                @Suppress("DEPRECATION") it.statusBarColor = android.graphics.Color.TRANSPARENT
+                @Suppress("DEPRECATION") it.navigationBarColor = android.graphics.Color.TRANSPARENT
+                if (android.os.Build.VERSION.SDK_INT >= 28) it.attributes = it.attributes.apply {
+                    layoutInDisplayCutoutMode = android.view.WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+            }
+        }
+        val cs = MaterialTheme.colorScheme
+        // The dialog's layout can stop above the navigation bar; paint the background on past it.
+        androidx.compose.material3.Surface(
+            Modifier.fillMaxSize().drawBehind { drawRect(cs.background, size = size.copy(height = size.height + 200.dp.toPx())) },
+            color = cs.background, contentColor = cs.onBackground,
+        ) { content() }
+    }
 }

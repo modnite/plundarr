@@ -8,13 +8,20 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import dev.arrhub.ui.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -45,14 +52,15 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
         allowed = granted && Notifier.canPost(ctx)
     }
 
-    Scaffold(topBar = { BackTopBar("Notifications", onBack) }) { padding ->
+    // The mockup's list: one line per kind with its switch, hairlines between, "Server health" as a label.
+    Column(Modifier.fillMaxSize()) {
+        BackTopBar("Notifications", onBack)
         @Suppress("UNUSED_EXPRESSION") tick
-        Column(Modifier.padding(padding).readableWidth().verticalScroll(rememberScrollState())) {
+        Column(Modifier.weight(1f).readableWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 24.dp)) {
             if (!allowed) {
-                ListItem(
-                    headlineContent = { Text("Notifications are blocked for Plundarr", color = MaterialTheme.colorScheme.error) },
-                    supportingContent = { Text("Select to allow them") },
-                    modifier = Modifier.clickable {
+                SwitchRow(
+                    "Notifications are blocked", "Tap to allow them for Plundarr", titleColor = MaterialTheme.colorScheme.error,
+                    onClick = {
                         if (Build.VERSION.SDK_INT >= 33 && !prefs.askedPermission) {
                             prefs.askedPermission = true
                             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -61,57 +69,63 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
                         }
                     },
                 )
-                HorizontalDivider()
             }
-            ListItem(
-                headlineContent = { Text("Notifications") },
-                supportingContent = { Text("Checks every 15 minutes in the background, and every minute while Plundarr is open") },
-                trailingContent = {
-                    dev.arrhub.ui.AppSwitch(checked = prefs.masterEnabled, onCheckedChange = { on ->
-                        prefs.masterEnabled = on; tick++
-                        Notifier.schedule(ctx)
-                        if (on && !allowed && Build.VERSION.SDK_INT >= 33) {
-                            prefs.askedPermission = true
-                            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        }
-                    })
-                },
-            )
-            HorizontalDivider()
-            NotifyKind.entries.forEach { k ->
-                if (k == NotifyKind.UNREACHABLE) {
-                    HorizontalDivider()
-                    Text(
-                        "Server health", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 4.dp),
-                    )
+            SwitchRow("All notifications", "Checked every 15 minutes, and every minute while Plundarr is open", checked = prefs.masterEnabled, onChange = { on ->
+                prefs.masterEnabled = on; tick++
+                Notifier.schedule(ctx)
+                if (on && !allowed && Build.VERSION.SDK_INT >= 33) {
+                    prefs.askedPermission = true
+                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
+            })
+            NotifyKind.entries.forEach { k ->
+                if (k == NotifyKind.UNREACHABLE) SectionLabel("Server health", Modifier.padding(top = 20.dp, bottom = 2.dp))
                 val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
-                ListItem(
-                    headlineContent = { Text(k.title) },
-                    supportingContent = { Text(if (needsJellyfin) "Set up Jellyfin in Settings to use this" else k.description) },
-                    trailingContent = {
-                        dev.arrhub.ui.AppSwitch(
-                            checked = prefs.rawOn(k) && !needsJellyfin,
-                            enabled = prefs.masterEnabled && !needsJellyfin,
-                            onCheckedChange = { prefs.set(k, it); tick++ },
-                        )
-                    },
+                SwitchRow(
+                    k.title, if (needsJellyfin) "Set up Jellyfin in Settings to use this" else null,
+                    checked = prefs.rawOn(k) && !needsJellyfin,
+                    enabled = prefs.masterEnabled && !needsJellyfin,
+                    onChange = { prefs.set(k, it); tick++ },
+                    divider = k != NotifyKind.entries.last() && NotifyKind.entries.getOrNull(NotifyKind.entries.indexOf(k) + 1) != NotifyKind.UNREACHABLE,
                 )
             }
-            HorizontalDivider()
-            Column(Modifier.padding(16.dp)) {
-                OutlinedButton(onClick = {
+            OutlinedButton(
+                onClick = {
                     Notifier.post(ctx, NotifyKind.IMPORTED, "test", "Plundarr test notification", "If you can read this, notifications work.")
                     scope.launch { Notifier.runCheck(ctx) }
-                }, contentPadding = ButtonPadding) { ButtonLabel("Send test") }
-                Text(
-                    "Android groups these into channels, so you can also change sound and priority per kind in the phone's notification settings.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
+                },
+                modifier = Modifier.fillMaxWidth().padding(top = 32.dp).height(48.dp), contentPadding = ButtonPadding,
+            ) { ButtonLabel("Send test") }
         }
+    }
+}
+
+/** One line with a switch at the end (or a tap action), and a hairline under it. */
+@Composable
+private fun SwitchRow(
+    title: String,
+    detail: String? = null,
+    checked: Boolean? = null,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit = {},
+    onClick: (() -> Unit)? = null,
+    titleColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+    divider: Boolean = true,
+) {
+    Column {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 47.dp)
+                .let { m -> if (onClick != null) m.clickable(onClick = onClick) else if (checked != null && enabled) m.clickable { onChange(!checked) } else m }
+                .padding(vertical = if (detail != null) 8.dp else 0.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (enabled) titleColor else MaterialTheme.colorScheme.onSurfaceVariant)
+                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (checked != null) dev.arrhub.ui.AppSwitch(checked = checked, enabled = enabled, onCheckedChange = onChange)
+        }
+        if (divider) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
