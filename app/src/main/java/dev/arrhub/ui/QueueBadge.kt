@@ -23,6 +23,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -146,5 +150,39 @@ fun QueueTabIcon(icon: ImageVector, summaries: List<Pair<Color, QueueSummary>>) 
         },
     ) {
         Icon(icon, contentDescription = null)
+    }
+}
+
+/**
+ * The queue badge on its own (for the phone's round Activity button): a warning triangle when something
+ * needs you, then one count per server in its own colour (yellow = Radarr, blue = Sonarr). Nothing when idle.
+ */
+@Composable
+fun QueueBadges(summaries: List<Pair<Color, QueueSummary>>, modifier: Modifier = Modifier) {
+    val attention = summaries.sumOf { it.second.attention }
+    val serious = summaries.any { it.second.serious }
+    val active = summaries.filter { it.second.downloading > 0 }
+    if (active.isEmpty() && attention == 0) return
+    Row(modifier, horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (attention > 0) {
+            Box(
+                Modifier.size(18.dp).background(MaterialTheme.colorScheme.background, androidx.compose.foundation.shape.CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Filled.Warning, contentDescription = "$attention need attention", modifier = Modifier.size(14.dp),
+                    tint = if (serious) MaterialTheme.colorScheme.error else Color(0xFFE69500),
+                )
+            }
+        }
+        active.forEach { (color, sum) ->
+            Box(
+                Modifier.heightIn(min = 18.dp).background(color, androidx.compose.foundation.shape.RoundedCornerShape(9.dp)).padding(horizontal = 5.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (sum.downloading > 99) "99+" else "${sum.downloading}", color = Color(0xFF0B0B10), maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold))
+            }
+        }
     }
 }

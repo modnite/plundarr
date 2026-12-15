@@ -207,14 +207,18 @@ export function jellyfinSetup(onDone) {
 }
 
 export function settingsPage(onChanged) {
+  // As on Android TV: the list on the left, the row the remote is on explained on the right.
   const el = h('div', { class: 'settings' });
-  el.appendChild(h('div', { class: 'pagehead' }, h('h2', { text: 'Settings' })));
   const list = h('div', { class: 'list' });
   el.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
+  const sideTitle = h('h2'), sideText = h('p', { class: 'soft' });
+  el.appendChild(h('div', { class: 'sside' }, sideTitle, sideText, h('p', { class: 'soft small about', text: 'Plundarr ' + APP_VERSION + ' for Samsung TV' })));
   const row = (iconName, title, detail, onClick) => {
-    const r = h('div', { class: 'srow f', tabindex: '-1' }, icon(iconName), h('div', { class: 'stext' }, h('div', { class: 'stitle', text: title }), detail ? h('div', { class: 'soft', text: detail }) : null));
+    const r = h('div', { class: 'srow f', tabindex: '-1' }, h('div', { class: 'stext' }, h('div', { class: 'stitle', text: title }), detail ? h('div', { class: 'soft', text: detail }) : null));
     r.addEventListener('click', onClick);
+    r.addEventListener('focus', () => { sideTitle.textContent = title; sideText.textContent = detail || ''; });
     list.appendChild(r);
+    if (list.children.length === 1) { sideTitle.textContent = title; sideText.textContent = detail || ''; }
     return r;
   };
   const servers = store.servers.map((s) => SERVICES[s.service].name + ' · ' + s.host + ':' + s.port).join('   ');
@@ -268,6 +272,5 @@ export function settingsPage(onChanged) {
     if (j && j.token) new Jellyfin(j).signOut();
     store.logout();
   }));
-  list.appendChild(h('p', { class: 'soft small about', text: 'Plundarr ' + APP_VERSION + ' for Samsung TV' }));
   return el;
 }

@@ -1,5 +1,7 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.TextButton
+
 import androidx.compose.material.icons.filled.Cast
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
@@ -20,6 +22,9 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
+import dev.arrhub.ui.Button
+import dev.arrhub.ui.OutlinedButton
+import dev.arrhub.ui.FilledTonalButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -138,7 +143,7 @@ private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: 
     LazyColumn(Modifier.fillMaxSize().readableWidth(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (staleError != null) item { Text(staleError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
         items(sessions, key = { it.id }) { s ->
-            ElevatedCard(
+            Card(
                 Modifier.fillMaxWidth().then(if (s.controllable) Modifier.clickable { onPick(s) } else Modifier),
             ) {
                 ListItem(

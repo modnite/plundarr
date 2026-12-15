@@ -29,10 +29,10 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
+import dev.arrhub.ui.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
@@ -50,7 +50,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
@@ -228,7 +229,7 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
         Column {
             val list = entries
             val attention = list?.count { it.phase.needsAttention } ?: 0
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(
                         if (list == null) "Queue" else "${list.size} in queue" + if (attention > 0) " · $attention need attention" else "",
@@ -254,7 +255,7 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
                     IconButton(onClick = ::refreshNow) { Icon(Icons.Filled.Refresh, "Refresh now") }
                 }
             }
-            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 QueueFilter.entries.forEach { f ->
                     PillChip(f.label, filter == f, { filter = f })
                 }
@@ -279,7 +280,7 @@ fun QueueScreen(client: ArrClient, elsewhere: List<QueueElsewhere> = emptyList()
                                 }
                             }
                         } else {
-                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = if (selecting) 140.dp else 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = if (selecting) 140.dp else 16.dp)) {
                                 items(shown, key = { it.id }) { e ->
                                     QueueCard(
                                         e,
@@ -395,9 +396,11 @@ data class QueueElsewhere(val label: String, val summary: QueueSummary, val onSh
 @Composable
 private fun ElsewhereBanner(e: QueueElsewhere) {
     val tint = if (e.summary.serious) MaterialTheme.colorScheme.error else Color(0xFFE69500)
-    Card(
-        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)),
+    // Flat: a hairline outline, no fill.
+    androidx.compose.material3.Surface(
+        Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp),
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(1.dp, tint.copy(alpha = 0.5f)),
     ) {
         Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.Filled.Warning, null, Modifier.size(18.dp), tint = tint)
@@ -431,19 +434,17 @@ private fun QueueCard(
     onManualImport: () -> Unit,
 ) {
     val color = phaseColor(e.phase)
-    Card(
-        Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick),
-        colors = if (e.phase.needsAttention) CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.35f)) else CardDefaults.cardColors(),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+    // Flat row with a hairline under it; the phase name in its colour says what needs attention.
+    Column(Modifier.fillMaxWidth().combinedClickable(onClick = onClick, onLongClick = onLongClick)) {
+        Column(Modifier.padding(vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (selecting) Checkbox(checked = picked, onCheckedChange = { onClick() })
-                Text(e.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(e.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(e.phase.label, style = MaterialTheme.typography.labelMedium, color = color, fontWeight = FontWeight.SemiBold)
             }
             if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) {
-                ProgressBar(progress = { e.progress }, modifier = Modifier.fillMaxWidth(), color = color)
+                ThinProgress(e.progress, color, height = 4.dp)
             }
             Text(
                 listOfNotNull(
@@ -452,7 +453,7 @@ private fun QueueCard(
                     e.quality,
                     e.downloadClient,
                 ).joinToString(" · "),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             e.messages.take(3).forEach { m ->
@@ -462,13 +463,14 @@ private fun QueueCard(
                 }
             }
             if (!selecting && e.canManualImport && e.phase.needsAttention) {
-                AssistChip(
-                    onClick = onManualImport,
-                    label = { ButtonLabel("Manual import") },
-                    leadingIcon = { Icon(Icons.Filled.FileOpen, null, Modifier.size(AssistChipDefaults.IconSize)) },
-                )
+                OutlinedButton(onClick = onManualImport, contentPadding = ButtonPadding, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) {
+                    Icon(Icons.Filled.FileOpen, null, Modifier.size(18.dp))
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                    ButtonLabel("Manual import")
+                }
             }
         }
+        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     }
 }
 
@@ -580,7 +582,8 @@ private fun BulkActionBar(
 ) {
     val importable = chosen.count { it.canManualImport }
     val delayed = chosen.count { it.phase == QueuePhase.DELAYED }
-    Surface(modifier.fillMaxWidth(), tonalElevation = 6.dp, shadowElevation = 6.dp) {
+    // Flat bar on the page colour with a hairline above (no shadow).
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
         Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
             Text(
                 "${chosen.size} selected", style = MaterialTheme.typography.labelLarge,

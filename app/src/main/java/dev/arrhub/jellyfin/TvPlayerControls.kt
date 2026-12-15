@@ -108,7 +108,7 @@ private fun RoundButton(
     Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(if (big) 88.dp else 76.dp)) {
         Box(
             modifier.size(size).scale(scale).clip(CircleShape)
-                .background(if (focused) Color.White else Color.White.copy(alpha = 0.14f))
+                .background(if (focused) Color.White else Color(0x990B0B10))
                 .onFocusChanged { focused = it.isFocused }
                 .clickable(src, indication = null, onClick = onClick),
             contentAlignment = Alignment.Center,

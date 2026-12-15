@@ -25,14 +25,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +42,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import dev.arrhub.api.facts
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.ui.draw.clip
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.int
@@ -70,6 +77,8 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     var filter by rememberSaveable(client.service) { mutableStateOf(LibFilter.ALL) }
     var showCollections by rememberSaveable(client.service) { mutableStateOf(false) }
     var unwatchedOnly by rememberSaveable(client.service) { mutableStateOf(false) }
+    // The name filter opens from the layout menu (or stays open while it holds text).
+    var filterOpen by rememberSaveable(client.service) { mutableStateOf(false) }
     val radarr = client as? dev.arrhub.api.RadarrClient
     // The collection opened from the library (its TMDb id), when movies are grouped by collection.
     var openCol by rememberSaveable(client.service) { mutableStateOf<Int?>(null) }
@@ -162,7 +171,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         val ids = all.mapNotNull { it.id }
                         if (picked.size == ids.size) picked.clear() else { picked.clear(); picked.addAll(ids) }
                     }, contentPadding = TextButtonPadding) { ButtonLabel(if (picked.size == all.size) "None" else "All") }
-                    androidx.compose.material3.Button(
+                    dev.arrhub.ui.Button(
                         enabled = picked.isNotEmpty(),
                         onClick = { deleting = all.filter { it.id in picked } },
                         contentPadding = ButtonPadding,
@@ -181,29 +190,44 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
                 }
-            } else Row(Modifier.padding(horizontal = edge, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            } else if (filterOpen || query.isNotEmpty()) Row(Modifier.padding(start = edge, end = edge, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                val filterFocus = remember { androidx.compose.ui.focus.FocusRequester() }
                 PillSearchField(
                     value = query, onValueChange = { query = it },
                     placeholder = "Filter ${client.service.label().lowercase()}",
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.weight(1f).focusRequester(filterFocus),
                 )
-                LayoutControls(layout, layoutPrefs) { layout = it; layoutPrefs.save(it) }
-                IconButton(onClick = loader.reload) { Icon(Icons.Filled.Refresh, "Refresh") }
+                IconButton(onClick = { query = ""; filterOpen = false }) { Icon(Icons.Filled.Close, "Close filter") }
+                androidx.compose.runtime.LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { filterFocus.requestFocus() } }
             }
             notice?.let {
                 Text(it, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = edge + 4.dp, vertical = 2.dp))
+                    modifier = Modifier.padding(horizontal = edge, vertical = 2.dp).padding(top = 8.dp))
             }
-            if (openCol == null) Row(Modifier.fillMaxWidth().horizontalScroll(chipScroll).padding(horizontal = edge).padding(bottom = 6.dp), horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
-                if (matches != null) {
-                    PillChip("Unwatched", !showCollections && unwatchedOnly, { unwatchedOnly = !unwatchedOnly; showCollections = false })
+            // Filter chips, then the layout button (list or grid, item size, filter by name, refresh).
+            if (openCol == null && !selecting) Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    Modifier.weight(1f).horizontalScroll(chipScroll).padding(start = edge, end = 8.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+                ) {
+                    LibFilter.entries.filter { it != LibFilter.LOW }.forEach { f ->
+                        PillChip(f.label, !showCollections && filter == f, { filter = f; showCollections = false })
+                    }
+                    if (matches != null) {
+                        PillChip("Unwatched", !showCollections && unwatchedOnly, { unwatchedOnly = !unwatchedOnly; showCollections = false })
+                    }
+                    if (lowItems.isNotEmpty() || filter == LibFilter.LOW) {
+                        PillChip(LibFilter.LOW.label, !showCollections && filter == LibFilter.LOW, { filter = LibFilter.LOW; showCollections = false })
+                    }
+                    if (radarr != null) {
+                        PillChip("Collections", showCollections, { showCollections = !showCollections })
+                    }
                 }
-                LibFilter.entries.filter { it != LibFilter.LOW || lowItems.isNotEmpty() || filter == LibFilter.LOW }.forEach { f ->
-                    PillChip(f.label, !showCollections && filter == f, { filter = f; showCollections = false })
-                }
-                if (radarr != null) {
-                    PillChip("Collections", showCollections, { showCollections = !showCollections })
-                }
+                LayoutMenuButton(
+                    layout, layoutPrefs, { layout = it; layoutPrefs.save(it) },
+                    onFilter = { filterOpen = true }, onRefresh = loader.reload,
+                    modifier = Modifier.padding(end = edge),
+                )
             }
             if (openCol == null && !showCollections && filter == LibFilter.LOW && radarr != null && lowItems.isNotEmpty() && !selecting) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = edge + 4.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -212,7 +236,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
                         color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                     )
-                    androidx.compose.material3.Button(
+                    dev.arrhub.ui.Button(
                         enabled = upgrading == null,
                         onClick = {
                             upgrading = "1 of ${lowItems.size}"
@@ -249,7 +273,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     val inCollections = radarr != null && showCollections
 
     Column {
-        if (!inline) header(16.dp)
+        if (!inline) header(20.dp)
 
         LoadContent(loader) { all ->
             // Filtered once per change of library, filter or Jellyfin state, not on every recomposition
@@ -300,10 +324,13 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     state = if (openCol != null) colGrid else if (inCollections) colsGrid else gridState,
                     columns = GridCells.Adaptive(layout.size.gridMin),
                     modifier = Modifier.fillMaxWidth(),
-                    contentPadding = PaddingValues(8.dp),
+                    // Posters with their title and status underneath, 20 dp from the edges (2 columns at Large on phones).
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 20.dp),
+                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(layout.size.gridGap),
+                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
                     if (inline) {
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header(8.dp) }
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header(0.dp) }
                         if (entries.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { NoMatches() }
                     }
                     if (resume.isNotEmpty()) {
@@ -323,7 +350,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         )
                     }
                     if (colMissing.isNotEmpty()) {
-                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle("Not in your library (${colMissing.size})", 4.dp) }
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { SectionTitle("Not in your library (${colMissing.size})", 0.dp) }
                         gridItems(colMissing, key = { "missing" + it.raw.int("tmdbId") }, contentType = { "tile" }) { m ->
                             Box(Modifier.alpha(0.6f)) { MediaTile(m, layout.size, onClick = { managing = colInfo[openCol] }) }
                         }
@@ -332,7 +359,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             } else {
                 LazyColumn(Modifier.fillMaxWidth(), state = if (openCol != null) colList else if (inCollections) colsList else listState) {
                     if (inline) {
-                        item { header(16.dp) }
+                        item { header(20.dp) }
                         if (entries.isEmpty()) item { NoMatches() }
                     }
                     if (resume.isNotEmpty()) {
@@ -351,13 +378,13 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                                 }
                             }
                         }
-                        HorizontalDivider()
+                        HorizontalDivider(Modifier.padding(horizontal = 20.dp))
                     }
                     if (colMissing.isNotEmpty()) {
-                        item { SectionTitle("Not in your library (${colMissing.size})", 16.dp) }
+                        item { SectionTitle("Not in your library (${colMissing.size})", 20.dp) }
                         items(colMissing, key = { "missing" + it.raw.int("tmdbId") }, contentType = { "row" }) { m ->
                             Box(Modifier.alpha(0.6f)) { MediaRow(m, onClick = { managing = colInfo[openCol] }, size = layout.size) }
-                            HorizontalDivider()
+                            HorizontalDivider(Modifier.padding(horizontal = 20.dp))
                         }
                     }
                 }
@@ -399,35 +426,66 @@ private fun NoMatches() = Text(
     modifier = Modifier.fillMaxWidth().padding(24.dp), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
 )
 
-/** Jellyfin-style "Continue watching" shelf: in-progress items with their progress, tap to resume. */
+/**
+ * "Continue watching": one flat card per title in progress (picture, title, progress line and a round accent
+ * play button). One card fills the width; several scroll sideways. Tap the card for details, the button to resume.
+ */
 @Composable
 private fun ContinueWatching(
     list: List<MediaItem>,
     jfFor: (MediaItem) -> dev.arrhub.jellyfin.JfItem?,
     onPlay: (MediaItem) -> Unit,
     onOpen: (MediaItem) -> Unit,
-    /** In the poster grid the shelf already sits inside the grid's 8dp padding (and each tile has 4dp of its own). */
+    /** In the poster grid the shelf already sits inside the grid's own 20 dp padding. */
     inGrid: Boolean = false,
 ) {
-    // Title and first poster line up with the posters underneath (grid) or the list rows (list).
-    val edge = if (inGrid) 4.dp else 16.dp
-    Column(Modifier.padding(top = 8.dp, bottom = if (inGrid) 4.dp else 8.dp)) {
-        Text(
-            "Continue watching", style = androidx.compose.material3.MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(horizontal = edge, vertical = 4.dp),
-        )
-        androidx.compose.foundation.lazy.LazyRow(
-            contentPadding = PaddingValues(horizontal = edge - 4.dp),
-            horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-        ) {
-            items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item ->
-                Box(Modifier.width(120.dp)) {
-                    MediaTile(item, ItemSize.MEDIUM, onClick = { onOpen(item) }, jf = jfFor(item), onPlay = { onPlay(item) })
-                }
-            }
+    val edge = if (inGrid) 0.dp else 20.dp
+    if (list.size == 1) {
+        ResumeCard(list[0], jfFor(list[0]), { onPlay(list[0]) }, { onOpen(list[0]) },
+            Modifier.padding(horizontal = edge).padding(top = 4.dp, bottom = if (inGrid) 4.dp else 10.dp).fillMaxWidth())
+        return
+    }
+    androidx.compose.foundation.lazy.LazyRow(
+        Modifier.padding(top = 4.dp, bottom = if (inGrid) 4.dp else 10.dp),
+        contentPadding = PaddingValues(horizontal = edge),
+        horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
+    ) {
+        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item ->
+            ResumeCard(item, jfFor(item), { onPlay(item) }, { onOpen(item) }, Modifier.width(300.dp))
         }
     }
 }
+
+@Composable
+private fun ResumeCard(item: MediaItem, jf: dev.arrhub.jellyfin.JfItem?, onPlay: () -> Unit, onOpen: () -> Unit, modifier: Modifier) {
+    val cs = androidx.compose.material3.MaterialTheme.colorScheme
+    val accent = LocalAccent.current
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val picture = remember(item) { item.facts().fanartUrl ?: item.posterUrl }
+    Row(
+        modifier.height(64.dp).clip(shape).background(cs.surfaceContainer).clickable(onClick = onOpen),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.width(96.dp).height(64.dp).background(cs.surfaceContainerHigh)) {
+            if (picture != null) coil3.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+        }
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+            Text("Continue watching", style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), color = cs.onSurfaceVariant, maxLines = 1)
+            Text(item.title, style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            val p = jf?.progress
+            if (p != null) Box(Modifier.fillMaxWidth().height(4.dp).background(cs.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))) {
+                Box(Modifier.fillMaxWidth(p).height(4.dp).background(accent, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
+            }
+        }
+        Box(
+            Modifier.padding(end = 12.dp).size(36.dp).background(accent, androidx.compose.foundation.shape.CircleShape)
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
+            contentAlignment = Alignment.Center,
+        ) { Icon(Icons.Filled.PlayArrow, "Play", Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }
+    }
+}
+
 
 @Composable
 private fun SectionTitle(text: String, edge: androidx.compose.ui.unit.Dp) = Text(

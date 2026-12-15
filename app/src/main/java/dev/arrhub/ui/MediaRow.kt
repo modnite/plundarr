@@ -20,6 +20,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import dev.arrhub.api.MediaItem
 
@@ -41,13 +42,13 @@ fun MediaRow(
         Modifier
             .let { if (onClick != null) it.combinedClickable(onClick = onClick, onLongClick = onLongClick) else it }
             .let { if (selected == true) it.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else it }
-            .padding(horizontal = 16.dp, vertical = if (size == ItemSize.SMALL) 4.dp else 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = 20.dp, vertical = if (size == ItemSize.SMALL) 6.dp else 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (selected != null) SelectBadge(selected)
         Box(
-            Modifier.size(width = w, height = h).clip(RoundedCornerShape(10.dp))
+            Modifier.size(width = w, height = h).clip(RoundedCornerShape(if (size == ItemSize.LARGE) 10.dp else 6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .let { m -> if (onPosterClick != null) m.clickable(onClick = onPosterClick) else m },
         ) {
@@ -64,7 +65,9 @@ fun MediaRow(
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 titleWithYear(item.title, item.year),
-                style = if (size == ItemSize.LARGE) MaterialTheme.typography.titleMedium else MaterialTheme.typography.titleSmall,
+                style = MaterialTheme.typography.titleMedium.copy(
+                    fontSize = if (size == ItemSize.SMALL) 15.sp else 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                ),
                 maxLines = if (size == ItemSize.SMALL) 1 else 2, overflow = TextOverflow.Ellipsis,
             )
             if (jf != null) {
@@ -78,10 +81,10 @@ fun MediaRow(
                 Text(state, style = MaterialTheme.typography.labelMedium, color = if (LocalIsDark.current) dev.arrhub.jellyfin.JellyfinAccent else androidx.compose.ui.graphics.Color(0xFF7E3F96))
             }
             if (item.status.isNotBlank()) {
-                Text(item.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(item.status, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (size.overviewLines > 0) item.overview?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, maxLines = size.overviewLines, overflow = TextOverflow.Ellipsis)
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.subText, maxLines = size.overviewLines, overflow = TextOverflow.Ellipsis)
             }
         }
         trailing()

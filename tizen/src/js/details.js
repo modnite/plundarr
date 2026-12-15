@@ -25,27 +25,26 @@ export function openDetails(item, opts) {
   opts = opts || {};
   const client = data.clients[item.service];
   page('details', (el, close) => {
-    const bd = h('div', { class: 'backdrop' }, h('img', { alt: '', src: item.fanart || '' }), h('div', { class: 'fade' }));
-    if (!item.fanart) bd.querySelector('img').remove();
+    // Flat page (no backdrop): the poster carries the colour.
     const body = h('div', { class: 'dbody' });
     const scroller = h('div', { class: 'dscroll', dataset: { marginY: '160' } }, body);
-    el.appendChild(bd); el.appendChild(scroller);
+    el.appendChild(scroller);
 
     const draw = (cur) => {
       item = cur;
       clear(body);
       const jf = jfFor(item);
-      // Same layout as the Android TV details page: poster beside the facts, status chips, then the buttons.
+      // Same layout as the Android TV details page: poster beside the facts, the status line and the buttons.
       const facts = h('div', { class: 'dfacts' });
       body.appendChild(h('div', { class: 'dtop' }, detailPoster(item), facts));
       facts.appendChild(h('h1', { class: 'title', text: item.title }));
       facts.appendChild(h('div', { class: 'meta soft', text: [item.year, item.runtime ? runtimeText(item.runtime) : null, item.certification, item.network].filter(Boolean).join(' · ') }));
-      facts.appendChild(statusChips(item));
+      facts.appendChild(statusLine(item));
       if (item.genres && item.genres.length) facts.appendChild(h('div', { class: 'genres soft', text: item.genres.slice(0, 4).join(' · ') }));
       facts.appendChild(h('p', { class: 'overview clamp3', text: item.overview || 'No summary available.' }));
 
       const btns = h('div', { class: 'buttons' });
-      body.appendChild(btns);
+      facts.appendChild(btns);
       let first = null;
       if (jf && (jf.isPlayable || jf.isSeries)) {
         if (jf.isPlayable) {
@@ -181,19 +180,20 @@ function detailPoster(item) {
 }
 
 /** Downloaded / Missing / Unmonitored, quality and rating, as small coloured chips (Android's StatusChip). */
-function statusChips(item) {
-  const row = h('div', { class: 'schips' });
-  const chip = (text, cls) => row.appendChild(h('span', { class: 'schip ' + cls, text }));
+/** A dot in the status colour, then status · quality · rating, as on Android TV. */
+function statusLine(item) {
+  const parts = [];
+  let tone = 'idle';
   if (item.inLibrary) {
-    if (item.service === 'RADARR' && !item.missing) chip('Downloaded', 'good');
-    else if (item.service === 'RADARR' && item.monitored) chip('Missing', 'bad');
-    else if (item.service === 'SONARR' && item.status) chip(item.status.split(' ·')[0], item.missing ? 'warn' : 'good');
-    if (!item.monitored) chip('Unmonitored', 'idle');
-  } else chip('Not in your library', 'idle');
+    if (item.service === 'RADARR' && !item.missing) { parts.push('Downloaded'); tone = 'good'; }
+    else if (item.service === 'RADARR' && item.monitored) { parts.push('Missing'); tone = 'bad'; }
+    else if (item.service === 'SONARR' && item.status) { parts.push(item.status.split(' ·')[0]); tone = item.missing ? 'warn' : 'good'; }
+  } else parts.push('Not in your library');
   const q = item.raw && item.raw.movieFile && item.raw.movieFile.quality && item.raw.movieFile.quality.quality;
-  if (q && q.name) chip(q.name, 'plain');
-  if (item.rating) chip('★ ' + item.rating.toFixed(1), 'warn');
-  return row;
+  if (q && q.name) parts.push(q.name);
+  if (item.rating) parts.push('★ ' + item.rating.toFixed(1));
+  if (item.inLibrary && !item.monitored) parts.push('Unmonitored');
+  return h('div', { class: 'sline' }, h('span', { class: 'sdot ' + tone }), h('span', { text: parts.join(' · ') }));
 }
 
 function addFlow(client, item, onAdded) {

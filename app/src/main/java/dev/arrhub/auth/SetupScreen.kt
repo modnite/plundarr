@@ -1,5 +1,7 @@
 package dev.arrhub.auth
 
+import dev.arrhub.ui.TextButton
+
 import dev.arrhub.tv.tvTextInput
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.readableWidth
@@ -20,6 +22,8 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
+import dev.arrhub.ui.Button
+import dev.arrhub.ui.OutlinedButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -30,6 +34,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.statusBarsPadding
+import dev.arrhub.ui.subText
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -83,9 +90,11 @@ fun SetupScreen(
         topBar = {
             // Same header as the other secondary screens; first-run setup has nowhere to go back to.
             if (onBack != null) dev.arrhub.ui.BackHeader("Connect your servers", onBack)
-            else dev.arrhub.ui.AppHeader(leading = {
-                Text("Connect your servers", style = MaterialTheme.typography.titleLarge, modifier = Modifier.padding(start = 4.dp))
-            })
+            else Column(Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 36.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                // First run: the app's name in the accent over a large title.
+                Text("Plundarr", style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = MaterialTheme.colorScheme.primary)
+                Text("Connect your servers", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp))
+            }
         },
     ) { padding ->
         Column(
@@ -95,17 +104,17 @@ fun SetupScreen(
                 .readableWidth()
                 .verticalScroll(rememberScrollState())
                 .imePadding()
-                .padding(16.dp),
+                .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(
                 "Add Radarr, Sonarr or both, and Prowlarr if you use it. Open a card to fill it in. Find each API key " +
                     "in the server's Settings > General. You'll stay signed in until you log out.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+                color = MaterialTheme.colorScheme.subText,
             )
             // Phones and TVs alike: the new device shows a QR code and a phone that's set up scans it and sends.
-            Button(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Copy from another device") }
+            OutlinedButton(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth(), contentPadding = ButtonPadding) { ButtonLabel("Copy from another device") }
             RestoreFromBackupButton(onRestored = vm::applyRestore, modifier = Modifier.fillMaxWidth())
             state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary) }
 
@@ -122,7 +131,7 @@ fun SetupScreen(
             }
 
             // Same card style as the server cards above it.
-            ElevatedCard(Modifier.fillMaxWidth().clickable { showJellyfin = true }) {
+            Card(Modifier.fillMaxWidth().clickable { showJellyfin = true }) {
                 ListItem(
                     colors = ListItemDefaults.colors(containerColor = androidx.compose.ui.graphics.Color.Transparent),
                     leadingContent = { Icon(Icons.Filled.Dns, null, tint = dev.arrhub.jellyfin.JellyfinAccent) },
@@ -190,7 +199,7 @@ private fun ServiceCard(
 ) {
     var showKey by rememberSaveable(form.service) { mutableStateOf(false) }
 
-    ElevatedCard(Modifier.fillMaxWidth()) {
+    Card(Modifier.fillMaxWidth()) {
         // Header: always visible. Tap to expand or collapse.
         Row(
             Modifier

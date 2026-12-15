@@ -16,12 +16,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -457,8 +457,7 @@ fun CopyBetweenDevicesRow(onCopyHere: () -> Unit) {
     }
 
     ListItem(
-        modifier = Modifier.clickable { if (isTv) onCopyHere() else choosing = true },
-        leadingContent = { Icon(if (isTv) Icons.Filled.QrCode2 else Icons.Filled.QrCodeScanner, null) },
+        modifier = Modifier.clickable { if (isTv) onCopyHere() else choosing = true }.padding(horizontal = 4.dp),
         headlineContent = { Text("Copy between devices") },
         supportingContent = {
             Text(status ?: if (isTv) "Show a code to scan with Plundarr on your phone"

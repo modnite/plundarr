@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
@@ -149,42 +150,46 @@ fun DetailsPage(r: DetailsRequest) {
             Column(
                 Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 28.dp),
             ) {
-                // Backdrop with the poster and title overlapping its faded bottom.
-                Box(Modifier.fillMaxWidth().height(358.dp)) {
-                    BackdropImage(facts.fanartUrl ?: item.posterUrl, Modifier.fillMaxWidth().height(300.dp), fade = 0.35f)
-                    Row(
-                        Modifier.align(Alignment.BottomStart).padding(horizontal = Stream.edge).widthIn(max = 720.dp).fillMaxWidth(),
-                        verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        PosterImage(item, Modifier.width(104.dp).height(154.dp).shadow(16.dp, Stream.poster))
-                        Column(Modifier.weight(1f).padding(bottom = 2.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(item.title, style = MaterialTheme.typography.headlineSmall, maxLines = 3, overflow = TextOverflow.Ellipsis)
-                            val meta = listOfNotNull(
-                                item.year?.toString(),
-                                facts.runtimeMinutes?.let(::runtimeText),
-                                facts.certification,
-                                facts.extra,
-                            )
-                            // Facts line in the accent colour, as on the TV.
-                            if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium, color = cs.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            ChipFlow {
-                                statusChip(item, service)?.let { (t, c) -> StatusChip(t, c) }
-                                qualityName(item)?.let { StatusChip(it, cs.onSurface) }
-                                facts.rating?.let { StatusChip("★ %.1f".format(it), StatusColors.warn) }
-                                if (item.inLibrary && !monitored) StatusChip("Unmonitored", StatusColors.idle)
-                            }
-                        }
+                // A flat backdrop (no fades), then the title, facts and status line on the page.
+                Box(Modifier.fillMaxWidth().height(220.dp).background(cs.surfaceContainerHigh)) {
+                    val pic = facts.fanartUrl ?: item.posterUrl
+                    if (pic != null) AsyncImage(pic, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                }
+                Column(
+                    Modifier.padding(horizontal = Stream.edge).padding(top = 20.dp).widthIn(max = 720.dp).fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp),
+                    )
+                    val meta = listOfNotNull(
+                        item.year?.toString(),
+                        facts.runtimeMinutes?.let(::runtimeText),
+                        facts.certification,
+                        facts.extra,
+                    )
+                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    // Status line: a dot in the status colour, then status · quality · rating.
+                    val status = statusChip(item, service)
+                    val parts = listOfNotNull(
+                        status?.first, qualityName(item), facts.rating?.let { "★ %.1f".format(it) },
+                        if (item.inLibrary && !monitored) "Unmonitored" else null,
+                    )
+                    if (parts.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(status?.second ?: LocalAccent.current))
+                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
                     }
                 }
 
                 Column(
                     Modifier.padding(horizontal = Stream.edge).padding(top = 18.dp).widthIn(max = 720.dp).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
                     // Main button: play (Jellyfin) for library titles, or the screen's own action (Add) for search results.
                     if (jf != null) dev.arrhub.jellyfin.JellyfinPlaySection(service, item, jf, accent = service.accent(), episodesToggle = false)
                     r.action?.let { (label, onClick) ->
-                        PrimaryPill(label, onClick, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else Icons.Filled.Add, height = 48.dp)
+                        PrimaryPill(label, onClick, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else Icons.Filled.Add, height = 52.dp)
                     }
 
                     if (item.inLibrary && item.id != null) {
@@ -197,7 +202,7 @@ fun DetailsPage(r: DetailsRequest) {
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("This copy is a $low.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                                androidx.compose.material3.Button(
+                                dev.arrhub.ui.Button(
                                     enabled = !upgrading,
                                     onClick = {
                                         upgrading = true
@@ -248,20 +253,20 @@ fun DetailsPage(r: DetailsRequest) {
 
                     Overview(item.overview?.ifBlank { null } ?: "No summary available.")
                     if (facts.genres.isNotEmpty()) {
-                        Text(facts.genres.take(5).joinToString(" · "), style = MaterialTheme.typography.labelLarge, color = cs.onSurfaceVariant)
+                        Text(facts.genres.take(5).joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
                     }
 
                     val info = remember(item) { infoFacts(item, service, facts.studioOrNetwork) }
                     if (info.isNotEmpty()) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(if (service == ArrService.RADARR) "File" else "Series", style = MaterialTheme.typography.titleSmall)
+                            SectionLabel(if (service == ArrService.RADARR) "File" else "Series")
                             InfoCard(info)
                         }
                     }
 
                     if (service == ArrService.SONARR && item.inLibrary) {
                         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text("Episodes", style = MaterialTheme.typography.titleSmall)
+                            SectionLabel("Episodes")
                             if (jf != null) dev.arrhub.jellyfin.JellyfinEpisodes(jf)
                             else item.id?.let { SonarrEpisodes(client, it) }
                         }
@@ -289,8 +294,8 @@ private fun Overview(text: String) {
     var long by remember(text) { mutableStateOf(false) }
     Column(Modifier.animateContentSize()) {
         Text(
-            text, style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+            color = MaterialTheme.colorScheme.subText,
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) long = it.hasVisualOverflow },
             modifier = Modifier.clickable(enabled = long || open) { open = !open },
@@ -387,7 +392,7 @@ private fun SonarrEpisodes(client: ArrClient, seriesId: Int) {
 @Composable
 private fun EpisodeLine(ep: EpisodeRef) {
     Row(
-        Modifier.fillMaxWidth().clip(Stream.card).background(cardColor()).padding(horizontal = 14.dp, vertical = 12.dp),
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("${ep.number}", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.widthIn(min = 22.dp))

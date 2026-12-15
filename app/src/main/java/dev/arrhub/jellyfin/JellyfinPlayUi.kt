@@ -1,5 +1,7 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.TextButton
+
 import androidx.compose.runtime.LaunchedEffect
 
 import androidx.compose.foundation.background

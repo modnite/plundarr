@@ -96,40 +96,26 @@ fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect:
     }
 }
 
-/** Round tonal icon button used in headers. */
+/** Round icon button used in headers: no fill (minimalist redesign). */
 @Composable
-fun HeaderIconButton(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Surface(onClick = onClick, shape = CircleShape, color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.size(44.dp)) {
-        Box(contentAlignment = Alignment.Center) { Icon(icon, description, Modifier.size(22.dp)) }
-    }
-}
+fun HeaderIconButton(icon: ImageVector, description: String, onClick: () -> Unit) = PlainIconButton(icon, description, onClick)
 
 /** App header: replaces the stock top app bar. */
 @Composable
 fun AppHeader(modifier: Modifier = Modifier, leading: @Composable () -> Unit, actions: @Composable () -> Unit = {}) {
     Row(
-        modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+        modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) { leading() }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
     }
 }
 
-/** Header with a round back button and a bold title, for secondary screens. */
+/** Header with a plain back arrow and a bold title, for secondary screens. */
 @Composable
-fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) {
-    AppHeader(
-        leading = {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                HeaderIconButton(Icons.AutoMirrored.Filled.ArrowBack, "Back", onBack)
-                Spacer(Modifier.width(14.dp))
-                Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        },
-        actions = actions,
-    )
-}
+fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) =
+    ScreenHeader(title, onBack) { actions() }
 
 /** Pill-shaped search field with a leading search icon and a clear button. */
 @Composable

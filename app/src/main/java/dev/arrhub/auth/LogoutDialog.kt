@@ -3,9 +3,9 @@ package dev.arrhub.auth
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberCoroutineScope
 import dev.arrhub.AppGraph

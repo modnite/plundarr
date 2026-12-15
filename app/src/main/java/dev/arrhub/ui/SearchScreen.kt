@@ -19,7 +19,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
+import dev.arrhub.ui.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -31,7 +31,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -47,6 +47,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.arrhub.api.AddOptions
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.RadarrClient
@@ -63,7 +64,11 @@ import dev.arrhub.tv.rememberVoiceInput
 import kotlinx.coroutines.launch
 
 @Composable
-fun SearchScreen(client: ArrClient) {
+fun SearchScreen(
+    client: ArrClient,
+    /** Phone: the bottom bar, given the search field to put in it (the field then lives there, not on top). */
+    bottomBar: (@Composable (field: @Composable (Modifier) -> Unit) -> Unit)? = null,
+) {
     var term by rememberSaveable(client.service) { mutableStateOf("") }
     var submitted by rememberSaveable(client.service) { mutableStateOf("") }
     val added = remember(client) { mutableStateListOf<String>() }
@@ -92,7 +97,47 @@ fun SearchScreen(client: ArrClient) {
         @Composable { IconButton(onClick = start) { Icon(Icons.Filled.Mic, "Voice search", tint = MaterialTheme.colorScheme.onSurfaceVariant) } }
     }
 
-    Column {
+    val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    // Opened from the bar's field: straight to the keyboard (not when it opened to listen, or to show results).
+    LaunchedEffect(Unit) {
+        if (bottomBar != null && term.isEmpty() && pending == null) runCatching { fieldFocus.requestFocus() }
+    }
+    val resultList: @Composable () -> Unit = {
+        SnackbarHost(snackbar)
+        if (submitted.isBlank()) {
+            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).", androidx.compose.material.icons.Icons.Filled.Search)
+        } else {
+            LoadContent(results) { list ->
+                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
+                else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
+                    itemsIndexed(list) { _, item ->
+                        val already = item.inLibrary || item.title + item.year in added
+                        MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }) {
+                            if (already) {
+                                InLibraryPill()
+                            } else {
+                                Button(onClick = { adding = item }, contentPadding = ButtonPadding, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { ButtonLabel("Add") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (bottomBar != null) {
+        Column {
+            Column(Modifier.weight(1f)) { resultList() }
+            bottomBar { m ->
+                BarSearchField(
+                    term, { term = it }, m,
+                    placeholder = if (isMovies) "Search for a movie" else "Search for a show",
+                    onSearch = { submitted = term.trim(); focus.clearFocus() },
+                    onMic = voice.start, focusRequester = fieldFocus,
+                )
+            }
+        }
+    } else Column {
         PillSearchField(
             value = term, onValueChange = { term = it },
             placeholder = if (isMovies) "Search for a movie" else "Search for a show",
@@ -100,27 +145,7 @@ fun SearchScreen(client: ArrClient) {
             onSearch = { submitted = term.trim(); focus.clearFocus() },
             trailing = mic,
         )
-        SnackbarHost(snackbar)
-        if (submitted.isBlank()) {
-            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).", androidx.compose.material.icons.Icons.Filled.Search)
-        } else {
-            LoadContent(results) { list ->
-                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
-                else LazyColumn {
-                    itemsIndexed(list) { _, item ->
-                        val already = item.inLibrary || item.title + item.year in added
-                        MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }) {
-                            if (already) {
-                                InLibraryPill()
-                            } else {
-                                IconButton(onClick = { adding = item }) { Icon(Icons.Filled.Add, "Add") }
-                            }
-                        }
-                        HorizontalDivider()
-                    }
-                }
-            }
-        }
+        resultList()
     }
 
     details?.let { item ->
@@ -160,16 +185,12 @@ fun SearchScreen(client: ArrClient) {
     }
 }
 
-/** Marks a search result you already have, so it stands apart from the ones you can add. */
+/** Marks a search result you already have, so it stands apart from the ones you can add: plain grey text. */
 @Composable
 fun InLibraryPill(modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    androidx.compose.foundation.layout.Row(
-        modifier.background(cs.primaryContainer, androidx.compose.foundation.shape.CircleShape).padding(start = 8.dp, end = 10.dp, top = 4.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(Icons.Filled.CheckCircle, null, Modifier.size(16.dp), tint = cs.onPrimaryContainer)
-        androidx.compose.foundation.layout.Spacer(Modifier.width(4.dp))
-        Text("In library", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer, maxLines = 1, softWrap = false)
-    }
+    Text(
+        "In library", modifier = modifier.padding(horizontal = 4.dp), maxLines = 1, softWrap = false,
+        style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
 }
