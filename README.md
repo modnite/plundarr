@@ -16,17 +16,17 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/phone-movies.jpg" width="19%" alt="Movie library">
-  <img src="docs/screenshots/phone-shows.jpg" width="19%" alt="TV library">
-  <img src="docs/screenshots/phone-dune.jpg" width="19%" alt="Movie details">
-  <img src="docs/screenshots/phone-file-cast.jpg" width="19%" alt="File details and cast">
-  <img src="docs/screenshots/phone-calendar.jpg" width="19%" alt="Calendar">
+  <img src="docs/screenshots/phone-library.jpg" width="19%" alt="Movie library">
+  <img src="docs/screenshots/phone-show-library.jpg" width="19%" alt="Show library">
+  <img src="docs/screenshots/phone-movie.jpg" width="19%" alt="Movie details">
+  <img src="docs/screenshots/phone-show.jpg" width="19%" alt="Show details and episodes">
+  <img src="docs/screenshots/phone-activity.jpg" width="19%" alt="Activity: calendar">
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/tv-movies.jpg" width="32%" alt="Android TV movie library">
-  <img src="docs/screenshots/tv-shows.jpg" width="32%" alt="Android TV show library">
-  <img src="docs/screenshots/tv-lupin.jpg" width="32%" alt="Android TV show details">
+  <img src="docs/screenshots/tv-library.jpg" width="32%" alt="Android TV movie library">
+  <img src="docs/screenshots/tv-activity.jpg" width="32%" alt="Android TV queue and calendar">
+  <img src="docs/screenshots/tv-show.jpg" width="32%" alt="Android TV show details">
 </p>
 
 If you run Radarr and Sonarr at home, you probably have a browser tab for each and another app for Jellyfin. Plundarr puts all of that in one app. Flip between movies and shows at the top, add something new, see what's downloading, and press play when it's ready.
