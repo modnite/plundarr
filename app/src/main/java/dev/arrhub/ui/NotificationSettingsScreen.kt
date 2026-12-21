@@ -91,8 +91,10 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
             }
             OutlinedButton(
                 onClick = {
-                    Notifier.post(ctx, NotifyKind.IMPORTED, "test", "Plundarr test notification", "If you can read this, notifications work.")
-                    scope.launch { Notifier.runCheck(ctx) }
+                    scope.launch {
+                        Notifier.postTest(ctx)
+                        Notifier.runCheck(ctx)
+                    }
                 },
                 modifier = Modifier.fillMaxWidth().padding(top = 32.dp).height(48.dp), contentPadding = ButtonPadding,
             ) { ButtonLabel("Send test") }
