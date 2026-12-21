@@ -53,6 +53,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private const val TAG = "PlundarrPlayer"
+private const val TICK_MS = 250L
 
 enum class SubStyle(val label: String) { WHITE("White"), YELLOW("Yellow"), BOXED("Boxed") }
 
@@ -121,6 +122,11 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     /** Playing a copy downloaded to this phone (offline viewing) instead of streaming from Jellyfin. */
     var local by mutableStateOf(false); private set
 
+    /** Skip intro / recap / credits, or the countdown to the next episode; null = nothing to offer. */
+    var prompt by mutableStateOf<SkipPrompt?>(null); private set
+    /** The screen holds the countdown while a menu is open or the viewer is using the controls. */
+    var holdCountdown = false
+
     val castAvailable: Boolean get() = castContext != null
     /** The Jellyfin connection in use, for the in-player download button. */
     val jellyfin: JellyfinClient? get() = client
@@ -166,6 +172,19 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     val activePlayer: Player? get() = if (casting) castPlayer else exo
 
+    private var segments: List<Segment> = emptyList()
+    private var segmentsFor: String? = null
+    private var nextUp: JfItem? = null
+    private var nextJob: Job? = null
+    private var promptJob: Job? = null
+    private var countdownMs = SkipRules.COUNTDOWN_MS
+    /** "Watch credits" was picked: play to the end and stop there. Seeking back out of the credits undoes it. */
+    private var stayHere = false
+    private var lastPos = -1L
+    private var stalledMs = 0L
+    /** The next episode is on its way, so reaching the end doesn't start it a second time. */
+    private var advancing = false
+
     // ---- Start / load ----
 
     fun start(itemId: String, startTicks: Long?) {
@@ -185,6 +204,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 subsOff = false
                 subLanguage = SubtitleLanguages.byCode(config.subtitleLanguage)
                 audioLang = config.audioLanguage.takeIf { it.isNotBlank() }?.let { SubtitleLanguages.byCode(it) }
+                // Before the player is made: opened from a notification, nothing else has set downloads up yet.
+                if (Offline.supported(activity)) Offline.init(activity)
                 if (exo == null) exo = createExo(c)
                 if (config.auth != JellyfinAuth.USER) {
                     sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Jellyfin.")
@@ -262,6 +283,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         if (target.id != item?.id) { onlineJob?.cancel(); online = OnlineSubs.Idle }
         // A fresh start of an episode: use what the viewer picked for this show before.
         if (audio == null && subtitle == null) applySeriesMemory(target)
+        if (target.id != segmentsFor) prepareSkips(target)
         item = target
         var p = prefetched ?: fetchPlan(target.id, forceTranscode, audio, subtitle)
         // Audio in the chosen language: on a fresh start only (a reload for subtitles or casting keeps the track).
@@ -294,7 +316,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             searchForced = !local && !wantSubs && autoDownload && (p.subtitleIndex ?: -1) < 0 && target.id !in autoSearched
         }
         playback = p
-        hasNext = target.isEpisode && target.seriesId != null
+        hasNext = target.isEpisode && target.seriesId != null && (nextUp != null || nextJob?.isActive == true || !nextKnown)
         subtitleIndex = p.subtitleIndex ?: -1
         if (searchOnline || searchForced) {
             autoSearched += target.id
@@ -584,9 +606,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     fun pause() { activePlayer?.pause() }
 
     fun seekTo(ms: Long) {
-        val target = ms.coerceAtLeast(0)
+        val target = beforeNext(ms.coerceAtLeast(0))
         if (sync.inGroup) scope.launch { runCatching { syncPlay?.requestSeek(target * TICKS_PER_MS) } }
         else activePlayer?.seekTo(target)
+    }
+
+    /** Skipping past the end of an episode stops where the countdown to the next one begins, so it can still be cancelled. */
+    private fun beforeNext(ms: Long): Long {
+        val dur = activePlayer?.duration ?: return ms
+        if (nextUp == null || stayHere || sync.inGroup || dur <= 60_000) return ms
+        val latest = dur - SkipRules.COUNTDOWN_MS - 500
+        return if (ms <= latest) ms else maxOf(latest, minOf(ms, activePlayer?.currentPosition ?: 0L))
     }
 
     fun seekBy(deltaMs: Long) = seekTo((activePlayer?.currentPosition ?: 0L) + deltaMs)
@@ -595,38 +625,149 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     @JvmName("applySpeed") fun setSpeed(value: Float) { speed = value; activePlayer?.setPlaybackSpeed(value) }
 
+    // ---- Skip intro and credits, next episode countdown ----
+
+    /** The lookup for the next episode finished (with or without one); false after a network error. */
+    private var nextKnown = false
+
+    /** A new video: find its intro and credits, and the episode after it. Neither holds up playback. */
+    private fun prepareSkips(target: JfItem) {
+        segmentsFor = target.id
+        segments = emptyList(); nextUp = null; nextKnown = false
+        prompt = null; stayHere = false
+        countdownMs = SkipRules.COUNTDOWN_MS
+        nextJob?.cancel()
+        val c = client ?: return
+        val uid = userId
+        val saved = local
+        nextJob = scope.launch {
+            launch {
+                val cache = Offline.segments(activity)
+                if (saved) segments = cache.get(target.id)
+                try {
+                    segments = c.segments(target.id)
+                    if (saved) cache.put(target.id, segments)
+                    Log.i(TAG, "segments: ${segments.joinToString { "${it.kind} ${it.startMs / 1000}-${it.endMs / 1000}s" }.ifEmpty { "none" }}")
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.i(TAG, "no segments: ${e.message}") }
+            }
+            if (target.isEpisode && target.seriesId != null && uid != null) {
+                try {
+                    nextUp = findNext(c, uid, target)
+                    nextKnown = true
+                    hasNext = nextUp != null
+                    Log.i(TAG, "next episode: ${nextUp?.episodeLabel ?: "none"}")
+                } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.i(TAG, "next episode lookup failed: ${e.message}") }
+            }
+        }
+        if (promptJob?.isActive != true) promptJob = scope.launch {
+            while (isActive) { delay(TICK_MS); updatePrompt() }
+        }
+    }
+
+    /**
+     * The episode after [cur]. Playing a download, the server's answer still decides (so a gap in the downloads
+     * isn't jumped over); without a connection it is the next one on the phone.
+     */
+    private suspend fun findNext(c: JellyfinClient, uid: String, cur: JfItem): JfItem? {
+        val sid = cur.seriesId ?: return null
+        if (!local) return c.nextEpisode(uid, sid, cur.id)
+        val online = kotlinx.coroutines.withTimeoutOrNull(4_000) { runCatching { c.nextEpisode(uid, sid, cur.id) } }
+        if (online?.isSuccess == true) return online.getOrNull()
+        return Offline.nextDownloaded(cur, uid)?.toItem()
+    }
+
+    private fun updatePrompt() {
+        val p = activePlayer
+        val cur = item
+        if (p == null || cur == null || error != null || advancing || !started) { prompt = null; stalledMs = 0; return }
+        val pos = p.currentPosition
+        val dur = p.duration.takeIf { it > 0 } ?: (cur.runTimeTicks?.div(TICKS_PER_MS) ?: 0L)
+        val next = nextUp
+        // Some files stop a fraction of a second before their stated end, and the player then waits for ever.
+        val stuck = dur > 60_000 && p.playWhenReady && !holdCountdown && dur - pos < 1_500 && pos == lastPos
+        stalledMs = if (stuck) stalledMs + TICK_MS else 0
+        lastPos = pos
+        if (stalledMs >= 2_000 && !sync.inGroup) {
+            Log.i(TAG, "stuck at ${pos} of ${dur} ms (state ${p.playbackState}); treating it as the end")
+            stalledMs = 0; prompt = null
+            onEnded()
+            return
+        }
+        // In a group everyone moves together, so nothing starts by itself there.
+        if (next != null && dur > 60_000 && !sync.inGroup) {
+            if (pos >= SkipRules.upNextFrom(segments, dur)) {
+                if (stayHere) { prompt = null; return }
+                if (prompt !is SkipPrompt.UpNext) Log.i(TAG, "next episode card at ${pos / 1000} of ${dur / 1000} s")
+                if ((p.isPlaying || stuck) && !holdCountdown) countdownMs -= TICK_MS
+                if (countdownMs <= 0) { playNext(); return }
+                prompt = SkipPrompt.UpNext(next, ((countdownMs + 999) / 1000).toInt(), inCredits = dur - pos > SkipRules.COUNTDOWN_MS + 2_000)
+                return
+            }
+            countdownMs = SkipRules.COUNTDOWN_MS
+            stayHere = false
+        }
+        prompt = if (loading) null else SkipRules.skip(segments, pos, dur)
+    }
+
+    /** The prompt's main button. */
+    fun acceptPrompt() {
+        when (val pr = prompt) {
+            is SkipPrompt.Skip -> {
+                prompt = null
+                val to = pr.toMs
+                if (to != null) seekTo(to)
+                else if (sync.inGroup) seekTo((activePlayer?.duration ?: return) - 500)
+                else { stopReport(finished = true); activity.finish() }
+            }
+            is SkipPrompt.UpNext -> playNext()
+            null -> Unit
+        }
+    }
+
+    /** "Watch credits" / "Cancel": no countdown for the rest of this episode. */
+    fun dismissPrompt() { if (prompt is SkipPrompt.UpNext) { Log.i(TAG, "next episode card dismissed"); stayHere = true; prompt = null } }
+
+    /** Moves on from the credits. The episode counts as watched, wherever its credits began. */
+    private fun playNext() {
+        if (advancing) return
+        prompt = null
+        stopReport(finished = true)
+        nextEpisode()
+    }
+
     fun nextEpisode() {
         val cur = item ?: return
         val c = client ?: return
         val uid = userId ?: return
-        val sid = cur.seriesId ?: return
+        if (cur.seriesId == null || advancing) return
+        advancing = true
         scope.launch {
-            safely {
+            try { safely {
                 if (local) {
-                    // The next episode is downloaded too: keep watching offline.
-                    Offline.nextDownloaded(cur, uid)?.let { n ->
-                        triedTranscode = false
-                        load(n.toItem(), n.positionTicks, prefetched = localPlan(n))
-                        return@safely
-                    }
-                    val online = runCatching { c.nextEpisode(uid, sid, cur.id) }.getOrNull()
+                    val next = nextUp ?: findNext(c, uid, cur)
                         ?: run { toast = "That was the last downloaded episode."; return@safely }
-                    local = false
                     triedTranscode = false
-                    load(online, 0L)
+                    // The next episode is downloaded too: keep watching offline.
+                    val saved = Offline.completed(next.id, uid)
+                    if (saved != null) { load(saved.toItem(), saved.positionTicks, prefetched = localPlan(saved)); return@safely }
+                    local = false
+                    load(next, 0L)
                     return@safely
                 }
-                val next = c.nextEpisode(uid, sid, cur.id) ?: run { toast = "That was the last episode."; return@safely }
+                val next = nextUp ?: findNext(c, uid, cur) ?: run { toast = "That was the last episode."; return@safely }
                 triedTranscode = false
                 if (sync.inGroup) syncPlay?.setQueue(next.id, 0L) else load(next, 0L)
-            }
+            } } finally { advancing = false }
         }
     }
 
     private fun onEnded() {
+        // The old episode can still run out while the next one is being fetched; that must not skip a further one.
+        Log.i(TAG, "ended (next: $hasNext, staying: $stayHere, moving on: $advancing, started: $started)")
+        if (advancing || !started) return
         stopReport()
         if (sync.inGroup) return // the group decides what's next
-        if (hasNext) nextEpisode() else activity.finish()
+        if (hasNext && !stayHere) nextEpisode() else activity.finish()
     }
 
     // ---- Subtitles ----
@@ -1126,14 +1267,14 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         }
     }
 
-    /** Saves the resume point in Jellyfin and lets it stop any transcode. */
-    fun stopReport() {
+    /** Saves the resume point in Jellyfin and lets it stop any transcode. [finished]: only credits were left. */
+    fun stopReport(finished: Boolean = false) {
         if (!started) return
         started = false
         progressJob?.cancel()
         val c = client ?: return
         val p = playback ?: return
-        val at = ticks()
+        val at = if (finished) item?.runTimeTicks ?: ticks() else ticks()
         val wasLocal = local
         reportScope.launch {
             withContext(NonCancellable) {

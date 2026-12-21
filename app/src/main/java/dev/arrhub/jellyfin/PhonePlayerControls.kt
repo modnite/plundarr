@@ -126,7 +126,7 @@ internal fun PhonePlayerControls(
             ) { c.togglePlay(); onInteract() }
             SkipButton("+${c.skipForwardMs / 1000}", "Forward ${c.skipForwardMs / 1000} s") { c.skipForward(); onInteract() }
         }
-        if (c.hasNext) {
+        if (c.hasNext && c.prompt !is SkipPrompt.UpNext) {
             // Kept apart from the transport so it is not hit by accident.
             Pill("Next", Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 16.dp)) { c.nextEpisode(); onInteract() }
         }

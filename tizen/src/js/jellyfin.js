@@ -206,10 +206,22 @@ export class Jellyfin {
   }
 
   /** The episode after this one, for playing on. */
+  // Carries on into the next season. Episodes without a file are passed over, and so are specials unless a
+  // special is what's playing.
   async episodeAfter(ep) {
     if (!ep.seriesId) return null;
-    const list = items(await this.get('Shows/' + ep.seriesId + '/Episodes', { userId: await this.userId(), startItemId: ep.id, Limit: 2, Fields: FIELDS }));
-    return list.length > 1 ? list[1] : null;
+    const list = items(await this.get('Shows/' + ep.seriesId + '/Episodes', { userId: await this.userId(), startItemId: ep.id, isMissing: false, Limit: 30, Fields: FIELDS }));
+    const here = list.filter((e) => e.id === ep.id)[0];
+    const special = !!here && here.season === 0;
+    return list.filter((e) => e.id !== ep.id && (special || e.season !== 0))[0] || null;
+  }
+
+  /** The intro, recap and credits Jellyfin has marked in [itemId] (10.10+), in ticks; empty when there are none. */
+  async segments(itemId) {
+    const kinds = { Intro: 'intro', Recap: 'recap', Outro: 'credits' };
+    const r = await this.get('MediaSegments/' + itemId);
+    return ((r && r.Items) || []).filter((s) => kinds[s.Type] && s.EndTicks - s.StartTicks >= 3e7)
+      .map((s) => ({ kind: kinds[s.Type], start: s.StartTicks, end: s.EndTicks })).sort((a, b) => a.start - b.start);
   }
 
   /** Asks the server how to play [itemId] here: direct when the TV can, otherwise an HLS transcode. */

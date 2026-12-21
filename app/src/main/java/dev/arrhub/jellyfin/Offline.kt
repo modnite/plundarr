@@ -317,6 +317,10 @@ object Offline {
         readInfo(itemId)?.takeIf { it.userId == userId }
     }
 
+    private var segmentCache: SegmentCache? = null
+    /** Intro and credits times of downloads, for skipping offline. */
+    fun segments(context: Context): SegmentCache = segmentCache ?: SegmentCache(context.applicationContext).also { segmentCache = it }
+
     /** The next finished download of the same show after [episode], for watching on offline. */
     fun nextDownloaded(episode: JfItem, userId: String): OfflineInfo? {
         val s = episode.season ?: return null
@@ -473,6 +477,7 @@ object Offline {
         )
         if (!choice.converted && p.playMethod != "DirectPlay") throw JellyfinException("This phone can't play the original file. Download the smaller copy.")
         val d = itemDir(item.id).apply { mkdirs() }
+        runCatching { segments(context).put(item.id, client.segments(item.id)) }
         // Text subtitles in every language the file has (they are tiny); picture ones can't be shown offline.
         val subs = withContext(Dispatchers.IO) {
             p.subtitleStreams.filter { it.isText }.mapNotNull { s ->
@@ -524,6 +529,7 @@ object Offline {
         manager(context)
         runCatching { DownloadService.sendRemoveDownload(context, OfflineService::class.java, itemId, false) }
         _entries.value = _entries.value - itemId
+        segments(context).remove(itemId)
         scope.launch(Dispatchers.IO) { itemDir(itemId).deleteRecursively() }
     }
 

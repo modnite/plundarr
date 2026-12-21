@@ -177,6 +177,7 @@ function episodesOf(seriesId, seasonId) {
 }
 
 const lastPlaybackInfo = [];
+const reports = [];   // what was started and stopped, and where
 http.createServer(async (req, res) => {
   if (req.method === 'OPTIONS') return send(res, 204, '');
   const reqBody = await new Promise((r) => { let b = ''; req.on('data', (c) => { b += c; }); req.on('end', () => r(b)); });
@@ -208,8 +209,9 @@ http.createServer(async (req, res) => {
   if (m) return send(res, 200, { Items: [{ Id: 'sn1', Name: 'Season 1', Type: 'Season' }, { Id: 'sn2', Name: 'Season 2', Type: 'Season' }] });
   m = /^Shows\/(\w+)\/Episodes$/.exec(p);
   if (m) {
-    const eps = episodesOf(m[1], u.query.seasonId || 'sn1');
-    if (u.query.startItemId) { const i = eps.findIndex((e) => e.Id === u.query.startItemId); return send(res, 200, { Items: eps.slice(i, i + 2) }); }
+    // Without a season Jellyfin lists the whole show, so the next episode carries on into season 2.
+    const eps = u.query.seasonId ? episodesOf(m[1], u.query.seasonId) : episodesOf(m[1], 'sn1').concat(episodesOf(m[1], 'sn2'));
+    if (u.query.startItemId) { const i = eps.findIndex((e) => e.Id === u.query.startItemId); return send(res, 200, { Items: eps.slice(i, i + (Number(u.query.Limit) || 2)) }); }
     return send(res, 200, { Items: eps });
   }
   m = /^Items\/([\w-]+)\/PlaybackInfo$/.exec(p);
@@ -223,6 +225,17 @@ http.createServer(async (req, res) => {
       MediaStreams: jfStreams(remux), Path: '/media/Movie.2020.1080p.BluRay-GRP.mkv',
       DefaultAudioStreamIndex: body.AudioStreamIndex != null ? body.AudioStreamIndex : 1, DefaultSubtitleStreamIndex: body.SubtitleStreamIndex != null ? body.SubtitleStreamIndex : 7 }] });
   }
+  // Intro 10-25 s everywhere. Credits: episode 4 has a scene after them, episode 6 has none marked, the rest run to the end.
+  m = /^MediaSegments\/([\w-]+)$/.exec(p);
+  if (m) {
+    const seg = (Type, a, b) => ({ Id: Type + m[1], ItemId: m[1], Type, StartTicks: a * 1e7, EndTicks: b * 1e7 });
+    const list = [seg('Intro', 10, 25)];
+    if (/-e4$/.test(m[1])) list.push(seg('Outro', 80, 95)); else if (!/-e6$/.test(m[1])) list.push(seg('Outro', 100, 119.5));
+    return send(res, 200, { Items: list, TotalRecordCount: list.length, StartIndex: 0 });
+  }
+  m = /^Items\/((\w+)-(sn\d)-e\d)$/.exec(p);
+  if (m && req.method === 'GET') return send(res, 200, episodesOf(m[2], m[3]).find((e) => e.Id === m[1]) || {});
+  if (p === 'debug/reports') return send(res, 200, reports);
   if (p === 'debug/playbackinfo') return send(res, 200, lastPlaybackInfo);
   if (p === 'debug/scenario') { subScenario = u.query.name || 'base'; downloaded = []; deleted = []; lastPlaybackInfo.length = 0; searches.length = 0; return send(res, 200, { subScenario }); }
   if (p === 'debug/searches') return send(res, 200, { searches, downloaded, deleted });
@@ -249,13 +262,17 @@ http.createServer(async (req, res) => {
   if (m && req.method === 'DELETE') { deleted.push(Number(m[1])); return send(res, 204, ''); }
   m = /Subtitles\/(\d+)\/0\/Stream\.vtt$/.exec(p);
   if (m) return send(res, 200, 'WEBVTT\n\n00:00:01.000 --> 00:00:30.000\nSubtitle track ' + m[1] + '\n', 'text/vtt');
-  if (/^Videos\/[\w-]+\/stream\.mp4$/.test(p)) {
+  if (/^Videos\/[\w-]+\/stream(\.mp4)?$/.test(p)) {
     const stat = fs.statSync(VIDEO);
     const range = /bytes=(\d+)-(\d*)/.exec(req.headers.range || '');
     const start = range ? Number(range[1]) : 0, end = range && range[2] ? Number(range[2]) : stat.size - 1;
     res.writeHead(range ? 206 : 200, { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Content-Length': end - start + 1, 'Access-Control-Allow-Origin': '*',
       'Content-Range': 'bytes ' + start + '-' + end + '/' + stat.size });
     return fs.createReadStream(VIDEO, { start, end }).pipe(res);
+  }
+  if (p.indexOf('Sessions/Playing') === 0) {
+    let b = {}; try { b = JSON.parse(reqBody || '{}'); } catch (e) { /* none */ }
+    if (p !== 'Sessions/Playing/Progress') reports.push(p.split('/')[2] === 'Stopped' ? 'stop ' + b.ItemId + ' ' + Math.round(b.PositionTicks / 1e7) : 'start ' + b.ItemId);
   }
   if (p.indexOf('Sessions') === 0) return send(res, 204, '');
   send(res, 404, {});
