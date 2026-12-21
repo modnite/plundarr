@@ -1,5 +1,6 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.softTap
 import dev.arrhub.ui.TextButton
 
 import dev.arrhub.tv.tvTextInput
@@ -453,7 +454,7 @@ private fun ToggleRow(title: String, detail: String?, checked: Boolean, divider:
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+                .softTap(Modifier.toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange))
                 .padding(vertical = if (detail != null) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {

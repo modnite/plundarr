@@ -1,5 +1,6 @@
 package dev.arrhub.auth
 
+import dev.arrhub.ui.softTap
 import dev.arrhub.ui.TextButton
 
 import androidx.compose.foundation.selection.toggleable
@@ -176,7 +177,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
 private fun Line(title: String, detail: String?, checked: Boolean, divider: Boolean = true, onChange: (Boolean) -> Unit) {
     Column {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 51.dp).toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange)
+            Modifier.fillMaxWidth().heightIn(min = 51.dp).softTap(Modifier.toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange))
                 .padding(vertical = if (detail != null) 10.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {

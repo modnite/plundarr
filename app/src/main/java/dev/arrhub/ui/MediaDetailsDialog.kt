@@ -290,7 +290,7 @@ fun DetailsPage(r: DetailsRequest) {
                         r.onFiles?.let { open ->
                             if (info.isEmpty()) androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
                             Row(
-                                Modifier.fillMaxWidth().clickable(onClick = open).padding(vertical = 14.dp),
+                                Modifier.fillMaxWidth().softTap(Modifier.clickable(onClick = open)).padding(vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text("Files", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
@@ -328,12 +328,12 @@ private fun Overview(text: String) {
             color = MaterialTheme.colorScheme.subText,
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) long = it.hasVisualOverflow },
-            modifier = Modifier.clickable(enabled = long || open) { open = !open },
+            modifier = Modifier.softTap(Modifier.clickable(enabled = long || open) { open = !open }),
         )
         if (long || open) {
             ButtonLabel(
                 if (open) "Less" else "More",
-                Modifier.clip(CircleShape).clickable { open = !open }.padding(vertical = 6.dp),
+                Modifier.softTap(Modifier.clickable { open = !open }, outset = 10.dp, corner = 20.dp).padding(vertical = 6.dp),
                 style = MaterialTheme.typography.labelLarge,
             )
         }

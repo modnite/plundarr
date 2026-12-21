@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import androidx.compose.foundation.indication
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PhotoSizeSelectLarge
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -146,8 +146,15 @@ fun MediaTile(
     count: Int? = null,
 ) {
     val cs = MaterialTheme.colorScheme
+    // On phones the poster shows the tap, in its own rounded shape; TVs keep their focus ring on the whole tile.
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    val taps = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val press = remember(cs.onSurface) { SoftPress(cs.onSurface, 12.dp) }
     Column(
-        Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick),
+        Modifier.combinedClickable(
+            taps, indication = if (tv) androidx.compose.foundation.LocalIndication.current else null,
+            onClick = onClick, onLongClick = onLongClick,
+        ),
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         // Smooth scrolling on slower phones: no clipping per poster. The rounded corners are painted into the
@@ -157,7 +164,8 @@ fun MediaTile(
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .let { if (url == null) it.background(cs.surfaceVariant, PosterShape) else it }
-                .let { if (selected == true) it.border(3.dp, cs.primary, PosterShape) else it },
+                .let { if (selected == true) it.border(3.dp, cs.primary, PosterShape) else it }
+                .let { if (tv) it else it.indication(taps, press) },
             contentAlignment = Alignment.Center,
         ) {
             if (url != null) {
@@ -191,7 +199,7 @@ fun MediaTile(
                     val d = if (size == ItemSize.LARGE) 40.dp else 32.dp
                     Box(
                         Modifier.align(Alignment.BottomStart).padding(6.dp).size(d)
-                            .background(Color.White, CircleShape)
+                            .clip(CircleShape).background(Color.White)
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
                         contentAlignment = Alignment.Center,
                     ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }

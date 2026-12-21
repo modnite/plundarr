@@ -474,7 +474,7 @@ private fun QueueCard(
     // Rows that need a hand get their three actions right under them.
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).combinedClickable(onClick = onClick, onLongClick = onLongClick),
+            Modifier.fillMaxWidth().softTap(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -637,7 +637,7 @@ private fun BulkButton(icon: androidx.compose.ui.graphics.vector.ImageVector, la
 
 @Composable
 fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }, verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().softTap(Modifier.clickable { onChange(!checked) }), verticalAlignment = Alignment.CenterVertically) {
         Checkbox(checked, onChange)
         Text(label, style = MaterialTheme.typography.bodyMedium)
     }

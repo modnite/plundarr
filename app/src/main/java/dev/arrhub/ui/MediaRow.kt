@@ -42,7 +42,7 @@ fun MediaRow(
     val h = w * 1.5f
     Row(
         Modifier
-            .let { if (onClick != null) it.combinedClickable(onClick = onClick, onLongClick = onLongClick) else it }
+            .let { if (onClick != null) it.softTap(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick), outset = (-8).dp) else it }
             .let { if (selected == true) it.background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)) else it }
             .padding(horizontal = 20.dp, vertical = if (size == ItemSize.SMALL) 6.dp else if (compact) 8.dp else 10.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),

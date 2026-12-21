@@ -479,7 +479,7 @@ private fun ResumeCard(item: MediaItem, jf: dev.arrhub.jellyfin.JfItem?, onPlay:
             }
         }
         Box(
-            Modifier.padding(end = 12.dp).size(36.dp).background(accent, androidx.compose.foundation.shape.CircleShape)
+            Modifier.padding(end = 12.dp).size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(accent)
                 .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
             contentAlignment = Alignment.Center,
         ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }

@@ -1,5 +1,7 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.DropdownMenuItem
+import dev.arrhub.ui.softTap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -151,7 +153,7 @@ private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: 
         itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
             Column {
                 Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp).then(if (s.controllable) Modifier.clickable { onPick(s) } else Modifier).padding(vertical = 10.dp),
+                    Modifier.fillMaxWidth().heightIn(min = 64.dp).then(if (s.controllable) Modifier.softTap(Modifier.clickable { onPick(s) }) else Modifier).padding(vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer), contentAlignment = Alignment.Center) {
