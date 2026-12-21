@@ -100,10 +100,15 @@ suspend fun JellyfinClient.episodes(userId: String, seriesId: String, seasonId: 
         seasonId?.let { put("seasonId", it) }
     }).items()
 
-/** The episode after [episodeId] in the same series, or null at the end. */
-suspend fun JellyfinClient.nextEpisode(userId: String, seriesId: String, episodeId: String): JfItem? =
-    get("Shows/$seriesId/Episodes", mapOf("userId" to userId, "startItemId" to episodeId, "Limit" to "2", "Fields" to FIELDS))
-        .items().firstOrNull { it.id != episodeId }
+/**
+ * The episode after [episodeId] in the same series, carrying on into the next season, or null at the end.
+ * Episodes without a file are passed over, and so are specials unless a special is what's playing.
+ */
+suspend fun JellyfinClient.nextEpisode(userId: String, seriesId: String, episodeId: String): JfItem? {
+    val list = get("Shows/$seriesId/Episodes", mapOf("userId" to userId, "startItemId" to episodeId, "isMissing" to "false", "Limit" to "30", "Fields" to FIELDS)).items()
+    val special = list.firstOrNull { it.id == episodeId }?.season == 0
+    return list.firstOrNull { it.id != episodeId && (special || it.season != 0) }
+}
 
 /** Starts [itemId] on another Jellyfin player (TV etc.). */
 suspend fun JellyfinClient.playOnSession(sessionId: String, itemId: String, startTicks: Long) {

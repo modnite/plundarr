@@ -107,6 +107,14 @@ fun PlayerScreen(
     LaunchedEffect(controlsVisible, c.isPlaying, interaction, menu, holdControls) {
         if (controlsVisible && c.isPlaying && menu == Menu.NONE && !holdControls) { delay(4_000); controlsVisible = false }
     }
+    // Skip intro / next episode. With a remote, the centre key presses the highlighted button while the controls
+    // are hidden, so the offer steps aside (and its countdown waits) while the controls are up.
+    val prompt = c.prompt
+    val remoteBusy = keyMode && controlsVisible
+    val promptShown = prompt != null && !inPip && menu == Menu.NONE && c.error == null && !remoteBusy
+    var promptChoice by remember { mutableIntStateOf(0) }
+    LaunchedEffect(prompt is SkipPrompt.UpNext) { promptChoice = 0 }
+    SideEffect { c.holdCountdown = !inPip && (menu != Menu.NONE || holdControls || dragging != null || remoteBusy) }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
     LaunchedEffect(controlsVisible, keyMode, menu) {
@@ -119,8 +127,10 @@ fun PlayerScreen(
     BackHandler(enabled = controlsVisible && menu == Menu.NONE && c.error == null && !inPip) { controlsVisible = false }
     BackHandler(enabled = menu != Menu.NONE && !inPip) { menu = Menu.NONE; interaction++ }
 
+    // Reads only state: the key handler keeps the first onKey it was given, so plain values would go stale in it.
     fun onKey(e: KeyEvent): Boolean {
         if (inPip) return false
+        val offered = c.prompt.takeIf { !controlsVisible && menu == Menu.NONE && c.error == null }
         // Back: Compose turns it into "leave focus" when a control has focus, so the BackHandler never fires
         // on a TV remote. Handle it here: first Back hides the controls, the next leaves the player.
         if (e.key == Key.Back && menu != Menu.NONE) {
@@ -129,7 +139,7 @@ fun PlayerScreen(
         }
         if (e.key == Key.Back) {
             if (e.type == KeyEventType.KeyUp) {
-                if (controlsVisible && c.error == null) controlsVisible = false else onBack()
+                if (offered is SkipPrompt.UpNext) c.dismissPrompt() else if (controlsVisible && c.error == null) controlsVisible = false else onBack()
             }
             return true
         }
@@ -146,6 +156,14 @@ fun PlayerScreen(
         }
         if (menu != Menu.NONE || c.error != null) return false
         if (!controlsVisible) {
+            if (center && e.nativeKeyEvent.repeatCount > 0) return true
+            if (offered != null) {
+                if (center) { if (promptChoice == 1) c.dismissPrompt() else c.acceptPrompt(); return true }
+                if (offered is SkipPrompt.UpNext && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) {
+                    promptChoice = if (e.key == Key.DirectionRight) 1 else 0
+                    return true
+                }
+            }
             when {
                 center -> { c.togglePlay(); controlsVisible = true }
                 e.key == Key.DirectionLeft -> { c.skipBack(); seekFlash++ }
@@ -274,6 +292,12 @@ fun PlayerScreen(
                     onHold = { holdControls = it; interaction++ },
                 )
             }
+            if (promptShown && prompt != null) SkipPromptView(
+                prompt, imageUrl = { id -> c.jellyfin?.imageUrl(id, 270) }, tv = isTv, selected = if (keyMode) promptChoice else -1,
+                onAccept = { c.acceptPrompt() }, onDismiss = { c.dismissPrompt() },
+                modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding()
+                    .padding(end = if (isTv) 48.dp else 16.dp, bottom = if (isTv) 48.dp else if (controlsVisible) 104.dp else 24.dp),
+            )
             // Seeking with the remote while the controls are hidden: a small position bar instead of the full overlay.
             if (seekFlash > 0 && !controlsVisible && duration > 0) {
                 Column(

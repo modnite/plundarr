@@ -281,6 +281,16 @@ b.code { font-size: 44px; letter-spacing: 6px; color: #fff; margin-left: 8px; }
 .pseek:focus b { display: block; }
 .ptimes { display: flex; justify-content: space-between; font-size: 28px; color: rgba(255,255,255,.85); margin-top: 6px; white-space: nowrap; }
 .ptimes .aiming { color: #FFD36B; }
+.pprompt { position: absolute; right: 96px; bottom: 96px; display: none; }
+.pprompt.show { display: block; }
+.ppbtn { display: inline-block; height: 72px; line-height: 72px; padding: 0 36px; border-radius: 36px; background: rgba(255,255,255,.16); color: #fff; font-size: 30px; font-weight: 700; white-space: nowrap; }
+.ppbtn.on { background: #fff; color: #101014; }
+.ppcard { display: flex; align-items: center; width: 860px; box-sizing: border-box; padding: 24px; border-radius: 28px; background: rgba(11,11,16,.9); }
+.ppthumb { width: 300px; height: 169px; flex: none; border-radius: 18px; background: rgba(255,255,255,.08) center / cover no-repeat; }
+.pptext { flex: 1; min-width: 0; margin-left: 28px; }
+.pphead { font-size: 34px; font-weight: 700; white-space: nowrap; }
+.ppname { font-size: 26px; color: rgba(255,255,255,.7); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin: 4px 0 18px; }
+.ppcard .ppbtn { height: 60px; line-height: 60px; padding: 0 28px; font-size: 26px; margin-right: 14px; }
 .pbtns { display: flex; align-items: flex-start; margin-top: 30px; }
 .pbtns > * + * { margin-left: 26px; }
 .pgap { width: 36px; }
