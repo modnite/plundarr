@@ -645,6 +645,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                     nextUp = findNext(c, uid, target)
                     nextKnown = true
                     hasNext = nextUp != null
+                    Log.i(TAG, "next episode: ${nextUp?.episodeLabel ?: "none"}")
                 } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.i(TAG, "next episode lookup failed: ${e.message}") }
             }
         }
@@ -676,6 +677,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         if (next != null && dur > 60_000 && !sync.inGroup) {
             if (pos >= SkipRules.upNextFrom(segments, dur)) {
                 if (stayHere) { prompt = null; return }
+                if (prompt !is SkipPrompt.UpNext) Log.i(TAG, "next episode card at ${pos / 1000} of ${dur / 1000} s")
                 if (p.isPlaying && !holdCountdown) countdownMs -= TICK_MS
                 if (countdownMs <= 0) { playNext(); return }
                 prompt = SkipPrompt.UpNext(next, ((countdownMs + 999) / 1000).toInt(), inCredits = dur - pos > SkipRules.COUNTDOWN_MS + 2_000)
@@ -703,7 +705,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     }
 
     /** "Watch credits" / "Cancel": no countdown for the rest of this episode. */
-    fun dismissPrompt() { if (prompt is SkipPrompt.UpNext) { stayHere = true; prompt = null } }
+    fun dismissPrompt() { if (prompt is SkipPrompt.UpNext) { Log.i(TAG, "next episode card dismissed"); stayHere = true; prompt = null } }
 
     /** Moves on from the credits. The episode counts as watched, wherever its credits began. */
     private fun playNext() {
@@ -741,6 +743,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     private fun onEnded() {
         // The old episode can still run out while the next one is being fetched; that must not skip a further one.
+        Log.i(TAG, "ended (next: $hasNext, staying: $stayHere, moving on: $advancing, started: $started)")
         if (advancing || !started) return
         stopReport()
         if (sync.inGroup) return // the group decides what's next
