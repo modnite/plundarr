@@ -87,3 +87,13 @@ internal fun formatBytes(bytes: Long?): String {
 
 /** Human-readable size, for the UI. */
 fun formatBytesPublic(bytes: Long?): String = formatBytes(bytes)
+
+/**
+ * Search results, with the ones you already have replaced by their library entry. The server's lookup never says
+ * whether a title is on disk, so an owned movie read "Missing" (and a show "0/0 episodes") beside "In library".
+ */
+internal suspend fun ArrClient.withLibraryDetails(found: List<MediaItem>): List<MediaItem> {
+    if (found.none { it.inLibrary }) return found
+    val mine = try { library().associateBy { it.id } } catch (e: java.io.IOException) { return found }
+    return found.map { if (it.inLibrary) mine[it.id] ?: it else it }
+}

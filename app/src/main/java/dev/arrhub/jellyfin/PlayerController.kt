@@ -1118,8 +1118,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                     // Also kept on the phone, so an offline session resumes in the right place and reaches Jellyfin later.
                     val c = client; val p = playback
                     if (c != null && p != null) reportScope.launch {
-                        val ok = runCatching { c.reportProgress(p, pos, paused) }.isSuccess
-                        Offline.savePosition(p.itemId, pos, synced = ok)
+                        val saved = Offline.savePosition(p.itemId, pos)
+                        if (runCatching { c.reportProgress(p, pos, paused) }.isSuccess) Offline.confirmSynced(p.itemId, saved)
                     }
                 } else report { c, p -> c.reportProgress(p, pos, paused) }
             }
@@ -1137,8 +1137,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val wasLocal = local
         reportScope.launch {
             withContext(NonCancellable) {
+                val saved = if (wasLocal) Offline.savePosition(p.itemId, at) else null
                 val ok = runCatching { c.reportStopped(p, at) }.isSuccess
-                if (wasLocal) Offline.savePosition(p.itemId, at, synced = ok)
+                if (wasLocal) { if (ok) Offline.confirmSynced(p.itemId, saved) else Offline.syncLater() }
             }
             refreshAfterWatching()
         }

@@ -256,7 +256,10 @@ private object MatchCache {
         val fresh = state.value?.first == config && System.currentTimeMillis() - loadedAt < 15_000
         if (fresh && !force) return@withLock
         try {
-            val m = JellyfinClient(config).loadMatches(userId)
+            val client = JellyfinClient(config)
+            // Downloads watched without a connection count too, so Jellyfin hears about those first.
+            Offline.syncPending(client)
+            val m = client.loadMatches(userId)
             Log.i(LOG_TAG, "library matches loaded (movies/series indexed: ${!m.isEmpty})")
             state.value = config to m
             loadedAt = System.currentTimeMillis()
