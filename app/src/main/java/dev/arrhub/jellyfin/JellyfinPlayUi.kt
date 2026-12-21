@@ -1,5 +1,7 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.DropdownMenuItem
+import dev.arrhub.ui.softTap
 import dev.arrhub.ui.TextButton
 
 import androidx.compose.runtime.LaunchedEffect
@@ -194,7 +196,7 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
                     // The mockup's rows: number, title, and Watched / In progress on the right; tap to play.
                     st.value.forEachIndexed { i, ep ->
                         Row(
-                            Modifier.fillMaxWidth().heightIn(min = 58.dp).clickable { playJellyfin(context, ep, resume = true) }.padding(vertical = 8.dp),
+                            Modifier.fillMaxWidth().heightIn(min = 58.dp).softTap(Modifier.clickable { playJellyfin(context, ep, resume = true) }).padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Text("${ep.episode ?: ""}", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, modifier = Modifier.width(38.dp))

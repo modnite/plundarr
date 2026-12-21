@@ -117,7 +117,7 @@ private fun SwitchRow(
     Column {
         Row(
             Modifier.fillMaxWidth().heightIn(min = 47.dp)
-                .let { m -> if (onClick != null) m.clickable(onClick = onClick) else if (checked != null && enabled) m.clickable { onChange(!checked) } else m }
+                .let { m -> if (onClick != null) m.softTap(Modifier.clickable(onClick = onClick)) else if (checked != null && enabled) m.softTap(Modifier.clickable { onChange(!checked) }) else m }
                 .padding(vertical = if (detail != null) 8.dp else 0.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),

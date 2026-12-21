@@ -135,7 +135,7 @@ private fun OptionRow(
 ) {
     Column {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled) { onChange(!checked) },
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).softTap(Modifier.clickable(enabled = enabled) { onChange(!checked) }),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {

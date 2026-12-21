@@ -91,8 +91,7 @@ fun TitleSwitch(
                 s.label(), style = style, maxLines = 1, softWrap = false,
                 color = if (on) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.75f),
                 modifier = if (on) Modifier else Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Tab, onClickLabel = "Switch to ${s.label()}") { onSelect(s) },
+                    .softTap(Modifier.clickable(role = Role.Tab, onClickLabel = "Switch to ${s.label()}") { onSelect(s) }),
             )
         }
     }
@@ -294,7 +293,7 @@ fun SettingsRow(
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth()
-                .let { if (onClick != null) it.clickable(onClick = onClick) else it.tvFocusable() }
+                .let { if (onClick != null) it.softTap(Modifier.clickable(onClick = onClick), outset = (-8).dp) else it.tvFocusable() }
                 .heightIn(min = 56.dp).padding(horizontal = 20.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
@@ -334,7 +333,7 @@ fun SettingsNavRow(
     val cs = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(onClick = onClick),
+            Modifier.fillMaxWidth().heightIn(min = 64.dp).softTap(Modifier.clickable(onClick = onClick)),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {

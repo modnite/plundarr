@@ -245,7 +245,7 @@ private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, a
         Row(Modifier.fillMaxWidth().heightIn(min = 65.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // The name and details open the edit page (which also removes it); the switch turns it on or off.
             Column(
-                Modifier.weight(1f).clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit).padding(vertical = 10.dp),
+                Modifier.weight(1f).softTap(Modifier.clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)).padding(vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -436,7 +436,7 @@ private fun EditField(f: TemplateField, secret: Boolean, value: JsonElement?, on
 private fun SwitchRow(label: String, help: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
     Column {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { onChange(!checked) }.padding(vertical = if (help != null) 8.dp else 0.dp),
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).softTap(Modifier.clickable { onChange(!checked) }).padding(vertical = if (help != null) 8.dp else 0.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -485,7 +485,7 @@ private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded
                 if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".", dev.arrhub.ui.Glyph.Search)
                 else LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp)) {
                     items(shown) { t ->
-                        Column(Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable { picked = t }.padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Column(Modifier.fillMaxWidth().heightIn(min = 60.dp).softTap(Modifier.clickable { picked = t }).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(t.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text(
                                 listOfNotNull(

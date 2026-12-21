@@ -232,7 +232,7 @@ private fun CandidateCard(service: ArrService, f: ImportCandidate, checked: Bool
         Column {
             rows.forEachIndexed { i, (k, v) ->
                 Row(
-                    Modifier.fillMaxWidth().height(56.dp).clickable(onClick = onEdit),
+                    Modifier.fillMaxWidth().height(56.dp).softTap(Modifier.clickable(onClick = onEdit)),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(k, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
@@ -277,13 +277,13 @@ private fun MatchPicker(client: ArrClient, current: ImportCandidate, onDismiss: 
                             items(shown, key = { it.id ?: it.title.hashCode() }) { m ->
                                 Text(
                                     titleWithYear(m.title, m.year),
-                                    Modifier.fillMaxWidth().clickable {
+                                    Modifier.fillMaxWidth().softTap(Modifier.clickable {
                                         if (client.service == ArrService.RADARR) {
                                             onPicked(current.copy(movieId = m.id, movieTitle = m.title))
                                         } else {
                                             series = m
                                         }
-                                    }.padding(vertical = 10.dp),
+                                    }).padding(vertical = 10.dp),
                                 )
                                 HorizontalDivider()
                             }

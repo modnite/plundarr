@@ -386,7 +386,7 @@ fun <T> ChoiceRow(label: String, value: String, options: List<T>, optionLabel: (
     androidx.compose.foundation.layout.Column {
         Box {
             Row(
-                Modifier.fillMaxWidth().height(56.dp).let { if (options.size > 1) it.clickable { open = true } else it },
+                Modifier.fillMaxWidth().height(56.dp).let { if (options.size > 1) it.softTap(Modifier.clickable { open = true }) else it },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1, modifier = Modifier.weight(1f))
@@ -399,7 +399,7 @@ fun <T> ChoiceRow(label: String, value: String, options: List<T>, optionLabel: (
             ) {
                 options.forEach { o ->
                     val on = optionLabel(o) == value
-                    androidx.compose.material3.DropdownMenuItem(
+                    DropdownMenuItem(
                         text = { Text(optionLabel(o), fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else null) },
                         trailingIcon = if (on) ({ Icon(Glyph.Check, null, Modifier.size(20.dp), tint = LocalAccent.current) }) else null,
                         onClick = { open = false; onPick(o) },

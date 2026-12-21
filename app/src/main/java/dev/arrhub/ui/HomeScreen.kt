@@ -261,7 +261,7 @@ private fun PosterRow(
         LazyRow(contentPadding = PaddingValues(horizontal = Stream.edge), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(items, key = { it.id ?: it.title.hashCode() }) { m ->
                 val jf = jfFor(m)
-                PosterImage(m, Modifier.width(108.dp).height(160.dp).clickable { onOpen(m) }) {
+                PosterImage(m, Modifier.width(108.dp).height(160.dp).clip(Stream.poster).clickable { onOpen(m) }) {
                     jf?.progress?.let { p ->
                         Box(Modifier.align(Alignment.BottomCenter).padding(8.dp)) { ThinProgress(p, MaterialTheme.colorScheme.onSurface, height = 3.dp) }
                     }

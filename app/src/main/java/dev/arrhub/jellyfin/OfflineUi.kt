@@ -1,5 +1,7 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.DropdownMenuItem
+import dev.arrhub.ui.softTap
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -211,11 +213,11 @@ fun DownloadsScreen(onBack: () -> Unit) {
         config?.let { c ->
             Row(
                 Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp).fillMaxWidth().height(56.dp)
-                    .toggleable(value = c.downloadWifiOnly, role = androidx.compose.ui.semantics.Role.Switch) { on ->
+                    .softTap(Modifier.toggleable(value = c.downloadWifiOnly, role = androidx.compose.ui.semantics.Role.Switch) { on ->
                         val next = c.copy(downloadWifiOnly = on)
                         scope.launch { AppGraph.jellyfinStore.save(next) }
                         Offline.applyRequirements(ctx, next)
-                    },
+                    }),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
@@ -245,7 +247,7 @@ private fun DownloadRow(e: OfflineEntry, onDelete: () -> Unit, divider: Boolean)
     val cs = MaterialTheme.colorScheme
     Column {
         Row(
-            Modifier.fillMaxWidth().clickable(enabled = e.done) { JellyfinPlayerActivity.start(ctx, info.itemId) }.padding(vertical = 14.dp),
+            Modifier.fillMaxWidth().softTap(Modifier.clickable(enabled = e.done) { JellyfinPlayerActivity.start(ctx, info.itemId) }).padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val shape = RoundedCornerShape(8.dp)
