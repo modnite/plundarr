@@ -61,7 +61,7 @@ class RadarrClient(override val config: ServerConfig) : ArrClient {
     }
 
     override suspend fun lookup(term: String) =
-        ArrHttp.get(config, "movie/lookup", mapOf("term" to term)).objects().map { it.toItem() }
+        withLibraryDetails(ArrHttp.get(config, "movie/lookup", mapOf("term" to term)).objects().map { it.toItem() })
 
     override suspend fun qualityProfiles() =
         ArrHttp.get(config, "qualityprofile").objects().mapNotNull { o ->

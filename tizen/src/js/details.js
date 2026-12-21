@@ -154,7 +154,7 @@ function episodes(series) {
 }
 
 function episodeCard(ep) {
-  const label = [ep.label, ep.played ? 'watched ✓' : ep.canResume ? clock(ep.positionTicks) + ' in' : null].filter(Boolean).join(' · ');
+  const label = [ep.label, ep.canResume ? clock(ep.positionTicks) + ' in' : ep.played ? 'watched ✓' : null].filter(Boolean).join(' · ');
   const box = h('div', { class: 'epthumb f', tabindex: '-1' });
   if (ep.hasPrimary) {
     const img = h('img', { alt: '', decoding: 'async' });
@@ -164,7 +164,7 @@ function episodeCard(ep) {
   } else {
     box.appendChild(h('div', { class: 'eplabel', text: ep.label }));
   }
-  if (ep.progress && !ep.played) box.appendChild(h('div', { class: 'epbar', style: 'width:' + Math.round(ep.progress * 100) + '%' }));
+  if (ep.progress) box.appendChild(h('div', { class: 'epbar', style: 'width:' + Math.round(ep.progress * 100) + '%' }));
   box.addEventListener('click', () => playJellyfin(ep, ep.canResume));
   return h('div', { class: 'epcard' }, box, h('div', { class: 'eplab soft', text: label }), h('div', { class: 'epname', text: ep.name }));
 }

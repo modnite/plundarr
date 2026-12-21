@@ -102,8 +102,10 @@ fun PlayerScreen(
         }
     }
     // Hide controls after a few seconds of playback without touches.
-    LaunchedEffect(controlsVisible, c.isPlaying, interaction, menu) {
-        if (controlsVisible && c.isPlaying && menu == Menu.NONE) { delay(4_000); controlsVisible = false }
+    // A small menu open in the controls (the download sizes) keeps them up until it closes.
+    var holdControls by remember { mutableStateOf(false) }
+    LaunchedEffect(controlsVisible, c.isPlaying, interaction, menu, holdControls) {
+        if (controlsVisible && c.isPlaying && menu == Menu.NONE && !holdControls) { delay(4_000); controlsVisible = false }
     }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
@@ -269,6 +271,7 @@ fun PlayerScreen(
                     pipSupported = pipSupported, playFocus = playFocus,
                     fullBrightness = phone?.fullBrightness, onToggleBrightness = { phone?.onToggleBrightness?.invoke(); interaction++ },
                     onFocusState = { controlsFocused = it },
+                    onHold = { holdControls = it; interaction++ },
                 )
             }
             // Seeking with the remote while the controls are hidden: a small position bar instead of the full overlay.

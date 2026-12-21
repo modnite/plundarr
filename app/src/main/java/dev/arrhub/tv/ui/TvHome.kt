@@ -48,7 +48,6 @@ import dev.arrhub.api.obj
 import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
 import dev.arrhub.jellyfin.JellyfinMatches
-import dev.arrhub.jellyfin.nextUpFor
 import dev.arrhub.jellyfin.playJellyfin
 import dev.arrhub.ui.Load
 import dev.arrhub.ui.Loader
@@ -160,7 +159,7 @@ private fun homeShelves(movies: List<MediaItem>, shows: List<MediaItem>, matches
     if (matches != null) {
         val resume = (movies.map { Titled(ArrService.RADARR, it) } + shows.map { Titled(ArrService.SONARR, it) })
             .filter { matches.inProgress(matches.forItem(it.service, it.item)) }
-            .sortedBy { matches.progressRank(matches.forItem(it.service, it.item)) }
+            .sortedByDescending { matches.lastWatched(matches.forItem(it.service, it.item)) }
         if (resume.isNotEmpty()) out += HomeShelf("Continue watching", resume.take(30), "resume")
     }
     val newMovies = movies.filter { !it.missing }.sortedByDescending { it.raw.obj("movieFile")?.str("dateAdded") ?: it.raw.str("added") ?: "" }.take(30)
@@ -232,7 +231,7 @@ private fun HomeHero(
                         !playable -> open()
                         jf!!.isPlayable -> playJellyfin(ctx, jf, resume = true)
                         m != null -> scope.launch {
-                            val next = runCatching { m.client.nextUpFor(m.userId, jf.id) }.getOrNull()
+                            val next = runCatching { m.episodeFor(jf) }.getOrNull()
                             if (next != null) playJellyfin(ctx, next, resume = true) else open()
                         }
                     }

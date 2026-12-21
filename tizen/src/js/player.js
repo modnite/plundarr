@@ -277,10 +277,11 @@ export function playJellyfin(item, resume) {
       if (stopped) return;
       stopped = true;
       clearInterval(progressTimer);
-      if (info) jf.report('stop', info, cur.id, pos(), false);
+      // The list is reloaded once Jellyfin has the new position, so "Continue watching" is right straight away.
+      const saved = info ? jf.report('stop', info, cur.id, pos(), false) : null;
       try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* gone */ }
       screenSaver(true);
-      reloadMatches();
+      Promise.resolve(saved).then(reloadMatches, reloadMatches);
       close();
     };
 

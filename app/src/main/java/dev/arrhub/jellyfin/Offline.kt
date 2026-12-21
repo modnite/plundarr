@@ -21,6 +21,14 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.Requirements
+import androidx.work.BackoffPolicy
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
 import dev.arrhub.AppGraph
 import dev.arrhub.api.ArrHttp
 import kotlinx.coroutines.CoroutineScope
@@ -33,6 +41,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -107,6 +117,20 @@ data class OfflineInfo(
         positionTicks = positionTicks, played = played, unplayed = null, rating = null, officialRating = null, hasPrimary = true,
     )
 }
+
+/** Progress from watching a download that Jellyfin still has to hear about. */
+@Serializable
+data class WatchedOffline(
+    val itemId: String,
+    val userId: String,
+    val mediaSourceId: String,
+    val positionTicks: Long,
+    val runTimeTicks: Long? = null,
+    /** Watched to the end. */
+    val done: Boolean = false,
+    /** When, in epoch milliseconds: what was watched last wins, here or on another device. */
+    val watchedAt: Long,
+)
 
 /** A download as the screens show it. */
 data class OfflineEntry(
@@ -308,32 +332,105 @@ object Offline {
         runCatching { index.getDownload(itemId) }.getOrNull()?.request?.toMediaItem()
     }
 
-    /** Remembers where watching got to; [synced] = Jellyfin already has it. */
-    suspend fun savePosition(itemId: String, ticks: Long, synced: Boolean) = withContext(Dispatchers.IO) {
-        val info = readInfo(itemId) ?: return@withContext
-        val run = info.runTimeTicks ?: 0L
-        // Like Jellyfin: past 90% counts as watched and starts from the beginning next time.
-        val done = run > 0 && ticks >= run * 9 / 10
-        val next = info.copy(positionTicks = if (done) 0L else ticks, played = done || info.played, unsynced = !synced)
-        writeInfo(next)
-        withContext(Dispatchers.Main) { _entries.value[itemId]?.let { _entries.value = _entries.value + (itemId to it.copy(info = next)) } }
+    // ---- Watch progress ----
+
+    private val progressLock = Mutex()
+    private val syncLock = Mutex()
+
+    /** One file per title whose progress Jellyfin hasn't heard about. Kept apart, so removing a download doesn't lose it. */
+    private fun pendingFile(id: String) = File(dir, "pending/" + id.filter { it.isLetterOrDigit() || it == '-' } + ".json")
+
+    private fun readPending(id: String): WatchedOffline? = runCatching {
+        json.decodeFromString(WatchedOffline.serializer(), pendingFile(id).readText())
+    }.getOrNull()
+
+    /**
+     * Remembers where watching got to, before Jellyfin is told, so nothing is lost if it can't be reached or the
+     * app is closed meanwhile. Pass the returned stamp to [confirmSynced] once Jellyfin has it.
+     */
+    suspend fun savePosition(itemId: String, ticks: Long): Long? = withContext(Dispatchers.IO) {
+        progressLock.withLock {
+            val info = readInfo(itemId) ?: return@withLock null
+            // Paused: nothing new to save, and the time it was watched stays as it was.
+            if (ticks == info.positionTicks) return@withLock readPending(itemId)?.watchedAt
+            val run = info.runTimeTicks ?: 0L
+            // Like Jellyfin: past 90% counts as watched and starts from the beginning next time.
+            val done = run > 0 && ticks >= run * 9 / 10
+            val now = System.currentTimeMillis()
+            val w = WatchedOffline(itemId, info.userId, info.mediaSourceId, if (done) 0L else ticks, info.runTimeTicks, done, now)
+            val file = pendingFile(itemId).apply { parentFile?.mkdirs() }
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(json.encodeToString(WatchedOffline.serializer(), w))
+            tmp.renameTo(file)
+            publish(info.copy(positionTicks = w.positionTicks, played = done || info.played, unsynced = true))
+            now
+        }
     }
 
-    /** Sends resume points saved while offline to Jellyfin. Quietly waits for the next try if it can't reach it. */
-    suspend fun syncPending(client: JellyfinClient) {
-        val uid = client.config.userId ?: return
-        val pending = _entries.value.values.map { it.info }.filter { it.unsynced && it.userId == uid }
-        for (info in pending) {
-            val p = JfPlayback(info.itemId, info.mediaSourceId, null, "", false, "DirectPlay", emptyList(), emptyList(), null, null)
-            val ok = runCatching {
-                // Started and stopped at the saved spot: Jellyfin stores it (and marks it watched past 90%).
-                client.reportStart(p, info.positionTicks)
-                client.reportStopped(p, if (info.played && info.positionTicks == 0L) (info.runTimeTicks ?: 0L) else info.positionTicks)
-            }.isSuccess
-            if (!ok) return
-            savePosition(info.itemId, info.positionTicks.takeIf { !info.played } ?: (info.runTimeTicks ?: 0L), synced = true)
-            Log.i(TAG, "synced the offline resume point of ${info.itemId}")
+    /** Jellyfin has the progress saved at [stamp]. Anything watched since then stays waiting. */
+    suspend fun confirmSynced(itemId: String, stamp: Long?) = withContext(Dispatchers.IO) {
+        progressLock.withLock {
+            val waiting = readPending(itemId)
+            if (waiting != null && waiting.watchedAt != stamp) return@withLock
+            pendingFile(itemId).delete()
+            readInfo(itemId)?.takeIf { it.unsynced }?.let { publish(it.copy(unsynced = false)) }
         }
+    }
+
+    private suspend fun publish(info: OfflineInfo) {
+        writeInfo(info)
+        withContext(Dispatchers.Main) { _entries.value[info.itemId]?.let { _entries.value = _entries.value + (info.itemId to it.copy(info = info)) } }
+    }
+
+    /**
+     * Sends progress from watching downloads to Jellyfin, with the time it was watched. Runs whenever the library
+     * asks Jellyfin what is in progress, when something plays, and in the background once there is a network.
+     * False when some of it still has to wait for the server.
+     */
+    suspend fun syncPending(client: JellyfinClient): Boolean = withContext(Dispatchers.IO) {
+        if (!::app.isInitialized) return@withContext true
+        val uid = client.config.userId ?: return@withContext true
+        syncLock.withLock {
+            val waiting = File(dir, "pending").listFiles { f -> f.extension == "json" }.orEmpty().mapNotNull { readPending(it.nameWithoutExtension) }
+            // Saved by an earlier version, which only marked the download itself.
+            val older = File(dir, "items").listFiles().orEmpty().mapNotNull { d ->
+                readInfo(d.name)?.takeIf { i -> i.unsynced && waiting.none { it.itemId == i.itemId } }?.let { i ->
+                    WatchedOffline(i.itemId, i.userId, i.mediaSourceId, i.positionTicks, i.runTimeTicks,
+                        i.played && i.positionTicks == 0L, File(d, "info.json").lastModified())
+                }
+            }
+            for (w in (waiting + older).filter { it.userId == uid }.sortedBy { it.watchedAt }) {
+                try {
+                    val there = client.item(uid, w.itemId)
+                    when {
+                        there.lastPlayed > w.watchedAt -> Log.i(TAG, "${w.itemId} was watched elsewhere since; keeping Jellyfin's position")
+                        // Jellyfin ignores the first 5% as well.
+                        !w.done && w.positionTicks < (w.runTimeTicks ?: 0L) / 20 -> Unit
+                        else -> { client.saveWatched(uid, w); Log.i(TAG, "sent the offline progress of ${w.itemId} to Jellyfin") }
+                    }
+                } catch (e: java.io.IOException) {
+                    Log.w(TAG, "sending the offline progress of ${w.itemId} failed: ${e.message}")
+                    // 404: Jellyfin no longer has this title. Anything else: try again later.
+                    if ((e as? JellyfinException)?.code != 404) return@withLock false
+                }
+                confirmSynced(w.itemId, w.watchedAt)
+            }
+            true
+        }
+    }
+
+    /** Sends the waiting progress in the background as soon as there is a network, also with the app closed. */
+    fun syncLater() {
+        if (!::app.isInitialized) return
+        runCatching {
+            WorkManager.getInstance(app).enqueueUniqueWork(
+                "offline_progress", ExistingWorkPolicy.REPLACE,
+                OneTimeWorkRequestBuilder<OfflineSyncWorker>()
+                    .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 1, TimeUnit.MINUTES)
+                    .build(),
+            )
+        }.onFailure { Log.w(TAG, "scheduling the progress sync failed: ${it.message}") }
     }
 
     // ---- Starting and removing ----
@@ -437,7 +534,7 @@ object Offline {
         manager(context)
         runCatching { DownloadService.sendRemoveAllDownloads(context, OfflineService::class.java, false) }
         _entries.value = emptyMap()
-        scope.launch(Dispatchers.IO) { File(dir, "items").deleteRecursively() }
+        scope.launch(Dispatchers.IO) { File(dir, "items").deleteRecursively(); File(dir, "pending").deleteRecursively() }
     }
 
     private fun fetch(url: String, authorization: String?, to: File) {
@@ -448,6 +545,15 @@ object Offline {
             resp.body?.byteStream()?.use { input -> tmp.outputStream().use { input.copyTo(it) } } ?: throw JellyfinException("Empty answer")
             tmp.renameTo(to)
         }
+    }
+}
+
+/** Tells Jellyfin about progress from downloads once there is a network; tries again until it gets through. */
+class OfflineSyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        AppGraph.init(applicationContext)
+        val config = AppGraph.jellyfinStore.current()?.takeIf { Offline.allowed(it) } ?: return Result.success()
+        return if (Offline.syncPending(JellyfinClient(config))) Result.success() else Result.retry()
     }
 }
 

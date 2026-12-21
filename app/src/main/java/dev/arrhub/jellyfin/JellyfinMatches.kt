@@ -21,6 +21,7 @@ import dev.arrhub.api.objects
 import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
 import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -33,14 +34,23 @@ class JellyfinMatches internal constructor(
     val userId: String,
     private val movies: ProviderIndex,
     private val series: ProviderIndex,
-    /** Series you're partway through (an episode half watched, or watched some and more are left), most recent first. */
-    private val seriesInProgress: Map<String, Int> = emptyMap(),
+    /** Series you're partway through, by Jellyfin id. */
+    private val seriesInProgress: Map<String, SeriesProgress> = emptyMap(),
 ) {
-    /** For "Continue watching": a half-watched movie or episode, or a series with more to watch. */
+    /** For "Continue watching": a half-watched movie, or a series with a half-watched or next episode. */
     fun inProgress(jf: JfItem?): Boolean = jf != null && (jf.canResume || (jf.isSeries && jf.id in seriesInProgress))
 
-    /** Sort key for "Continue watching": most recently watched first. */
-    fun progressRank(jf: JfItem?): Int = jf?.let { seriesInProgress[it.id] } ?: Int.MAX_VALUE
+    /** When you last watched it (epoch milliseconds). "Continue watching" sorts on this, newest first. */
+    fun lastWatched(jf: JfItem?): Long = jf?.let { seriesInProgress[it.id]?.lastWatched ?: it.lastPlayed } ?: 0L
+
+    /** The episode to play for a series: the one you stopped partway through, otherwise the next one. */
+    suspend fun episodeFor(series: JfItem): JfItem? {
+        seriesInProgress[series.id]?.halfWatched?.let { id ->
+            // Asked again, because it may have been finished or moved on since the list was loaded.
+            runCatching { client.item(userId, id) }.getOrNull()?.takeIf { it.canResume }?.let { return it }
+        }
+        return client.nextUpFor(userId, series.id)
+    }
 
     /** The Jellyfin movie or series for this library item, or null if Jellyfin doesn't have it (yet). */
     fun forItem(service: ArrService, item: MediaItem): JfItem? {
@@ -60,6 +70,9 @@ class JellyfinMatches internal constructor(
 
     fun describeNear(service: ArrService, title: String) = (if (service == ArrService.RADARR) movies else series).describeNear(title)
 }
+
+/** Where you are in a series: when you last watched any of it, and the episode you stopped partway through. */
+class SeriesProgress(val lastWatched: Long, val halfWatched: String?)
 
 internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
     private val byTmdb = HashMap<String, JfItem>()
@@ -137,7 +150,7 @@ internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
  * Every movie or series in Jellyfin, fetched in pages. A single unpaged request isn't safe: servers and proxies
  * can cap how many items one answer holds, which left only the first titles of the library matched.
  */
-private suspend fun JellyfinClient.index(userId: String, type: String): ProviderIndex {
+private suspend fun JellyfinClient.index(userId: String, type: String, watched: (JfItem) -> Long = { it.lastPlayed }): ProviderIndex {
     val all = ArrayList<Pair<JfItem, JsonObject?>>()
     var start = 0
     var total: Int? = null
@@ -163,38 +176,73 @@ private suspend fun JellyfinClient.index(userId: String, type: String): Provider
     }
     Log.i(LOG_TAG, "indexed ${all.size} Jellyfin ${type.lowercase()} items (server total ${total ?: "?"}), " +
         "${all.count { it.second.isNullOrEmpty() }} without provider IDs")
-    return ProviderIndex(all)
+    all.filter { it.first.canResume }.sortedByDescending { it.first.lastPlayed }.take(30).takeIf { it.isNotEmpty() }?.let { half ->
+        Log.i(LOG_TAG, "half-watched ${type.lowercase()}s: " + half.joinToString { (j, _) -> "${j.name} (${java.time.Instant.ofEpochMilli(j.lastPlayed)})" })
+    }
+    // When Jellyfin has a title twice (say an HD and a 4K library), use the copy that was watched last.
+    return ProviderIndex(all.sortedByDescending { watched(it.first) })
 }
 
 private const val PAGE = 500
 
+/** Shows not watched for this long drop out of "Continue watching". The same default as Jellyfin's own Next Up. */
+private const val NEXT_UP_DAYS = 365L
+
 /**
- * Series to show under "Continue watching", most recent first: ones with a half-watched episode
- * (Jellyfin's Resume list), then ones with a next episode after the last one watched (Next Up).
+ * Series to show under "Continue watching": ones with a half-watched episode (Jellyfin's Resume list) and
+ * ones with a next episode after the last one watched (Next Up), each with the time you last watched it.
  */
-private suspend fun JellyfinClient.seriesInProgress(userId: String): Map<String, Int> {
-    val order = LinkedHashSet<String>()
-    val resume = runCatching {
+private suspend fun JellyfinClient.seriesInProgress(userId: String): Map<String, SeriesProgress> {
+    fun JsonElement?.list() = this?.let { (it as? JsonObject)?.get("Items") ?: it }?.objects()?.mapNotNull(::parseItem).orEmpty()
+    val halfWatched = runCatching {
         get("UserItems/Resume", mapOf("userId" to userId, "IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
     }.recoverCatching {
         get("Users/$userId/Items/Resume", mapOf("IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
-    }.getOrNull()
-    resume?.let { (it as? JsonObject)?.get("Items") ?: it }?.objects()?.forEach { o -> o.str("SeriesId")?.let(order::add) }
-    runCatching {
-        get("Shows/NextUp", mapOf("userId" to userId, "Limit" to "200", "EnableImages" to "false", "EnableRewatching" to "false"))
-    }.getOrNull()?.let { (it as? JsonObject)?.get("Items") ?: it }?.objects()?.forEach { o -> o.str("SeriesId")?.let(order::add) }
-    Log.i(LOG_TAG, "series in progress: ${order.size}")
-    return order.withIndex().associate { (i, id) -> id to i }
+    }.getOrNull().list().filter { it.seriesId != null }
+        .groupBy { it.seriesId!! }.mapValues { (_, eps) -> eps.maxBy { it.lastPlayed } }
+    // Next Up doesn't say when a show was last watched, so that comes from the episodes finished most recently.
+    val finished = runCatching {
+        get("Items", mapOf(
+            "userId" to userId, "IncludeItemTypes" to "Episode", "Recursive" to "true", "Filters" to "IsPlayed",
+            "SortBy" to "DatePlayed", "SortOrder" to "Descending", "Limit" to "1000",
+            "EnableImages" to "false", "EnableUserData" to "true", "EnableTotalRecordCount" to "false",
+        ))
+    }.getOrNull().list().filter { it.seriesId != null }
+        .groupBy { it.seriesId!! }.mapValues { (_, eps) -> eps.maxOf { it.lastPlayed } }
+    val cutoff = java.time.Instant.now().minus(NEXT_UP_DAYS, java.time.temporal.ChronoUnit.DAYS)
+        .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
+    val nextUp = runCatching {
+        get("Shows/NextUp", mapOf("userId" to userId, "Limit" to "200", "EnableImages" to "false",
+            "EnableRewatching" to "false", "nextUpDateCutoff" to cutoff.toString()))
+    }.getOrNull().list()
+        // The very first episode means nothing has been watched yet.
+        .filterNot { it.season == 1 && it.episode == 1 && !it.canResume }
+
+    val out = HashMap<String, SeriesProgress>()
+    for ((id, ep) in halfWatched) {
+        // An episode abandoned before you watched others of the show isn't where you are now.
+        if (ep.lastPlayed >= (finished[id] ?: 0L)) out[id] = SeriesProgress(ep.lastPlayed, ep.id)
+    }
+    for (ep in nextUp) ep.seriesId?.let { id ->
+        if (id !in out) out[id] = SeriesProgress(maxOf(finished[id] ?: 0L, ep.lastPlayed), null)
+    }
+    Log.i(LOG_TAG, "series in progress: ${out.size} (${halfWatched.size} with a half-watched episode, ${nextUp.size} next up)")
+    val names = (halfWatched.values + nextUp).associate { it.seriesId to it.seriesName }
+    Log.i(LOG_TAG, "series order: " + out.entries.sortedByDescending { it.value.lastWatched }.take(30)
+        .joinToString { (id, p) -> "${names[id]} (${java.time.Instant.ofEpochMilli(p.lastWatched)})" })
+    return out
 }
 
-/** Builds the lookup (two Jellyfin calls). */
+/** Builds the lookup. */
 suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches {
     // Diagnostics: a user limited to some libraries only sees part of the server.
     runCatching { get("Users/$userId") as? JsonObject }.getOrNull()?.obj("Policy")?.let { p ->
         Log.i(LOG_TAG, "watch-as user policy: EnableAllFolders=${(p["EnableAllFolders"] as? JsonPrimitive)?.content}, " +
             "EnabledFolders=${(p["EnabledFolders"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0}, IsAdministrator=${(p["IsAdministrator"] as? JsonPrimitive)?.content}")
     }
-    return JellyfinMatches(this, userId, index(userId, "Movie"), index(userId, "Series"), seriesInProgress(userId))
+    val progress = seriesInProgress(userId)
+    return JellyfinMatches(this, userId, index(userId, "Movie"),
+        index(userId, "Series") { progress[it.id]?.lastWatched ?: 0L }, progress)
 }
 
 /** One shared lookup for the whole app, so every screen that asks reuses the same data. */
@@ -208,7 +256,10 @@ private object MatchCache {
         val fresh = state.value?.first == config && System.currentTimeMillis() - loadedAt < 15_000
         if (fresh && !force) return@withLock
         try {
-            val m = JellyfinClient(config).loadMatches(userId)
+            val client = JellyfinClient(config)
+            // Downloads watched without a connection count too, so Jellyfin hears about those first.
+            Offline.syncPending(client)
+            val m = client.loadMatches(userId)
             Log.i(LOG_TAG, "library matches loaded (movies/series indexed: ${!m.isEmpty})")
             state.value = config to m
             loadedAt = System.currentTimeMillis()
@@ -219,6 +270,11 @@ private object MatchCache {
             // Jellyfin unreachable: keep the last result. The Radarr/Sonarr library still works without it.
         }
     }
+}
+
+/** Reloads the matches once Jellyfin has the new position, so "Continue watching" is right when the player closes. */
+internal suspend fun refreshAfterWatching() {
+    MatchCache.state.value?.first?.let { MatchCache.refresh(it, force = true) }
 }
 
 /**

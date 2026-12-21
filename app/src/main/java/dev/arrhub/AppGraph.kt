@@ -23,5 +23,6 @@ object AppGraph {
             jellyfinStore = EncryptedJellyfinStore(context.applicationContext)
         }
         dev.arrhub.jellyfin.JellyfinDevice.init(context)
+        if (dev.arrhub.jellyfin.Offline.supported(context)) dev.arrhub.jellyfin.Offline.init(context)
     }
 }

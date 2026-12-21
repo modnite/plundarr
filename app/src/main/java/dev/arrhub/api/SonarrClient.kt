@@ -52,7 +52,7 @@ class SonarrClient(override val config: ServerConfig) : ArrClient {
     }
 
     override suspend fun lookup(term: String) =
-        ArrHttp.get(config, "series/lookup", mapOf("term" to term)).objects().map { it.toItem() }
+        withLibraryDetails(ArrHttp.get(config, "series/lookup", mapOf("term" to term)).objects().map { it.toItem() })
 
     override suspend fun qualityProfiles() =
         ArrHttp.get(config, "qualityprofile").objects().mapNotNull { o ->

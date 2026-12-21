@@ -53,6 +53,8 @@ internal fun PhonePlayerControls(
     pipSupported: Boolean, playFocus: FocusRequester, onFocusState: (Boolean) -> Unit,
     /** Full brightness on/off (the quick toggle); null hides the button. */
     fullBrightness: Boolean? = null, onToggleBrightness: () -> Unit = {},
+    /** True while a small menu of the controls is open, so they don't hide under it. */
+    onHold: (Boolean) -> Unit = {},
 ) {
     val white = Color.White
     Box(
@@ -88,6 +90,20 @@ internal fun PhonePlayerControls(
                 if (fullBrightness) "Full brightness on" else "Full brightness off",
                 tint = if (fullBrightness) playerAccent else Color.White, onClick = onToggleBrightness,
             )
+            // Save it to the phone while watching (same button as in the library). Once the download finishes,
+            // playback carries on from the copy on the phone; a download that is playing shows as saved.
+            val jf = c.item
+            val client = c.jellyfin
+            if (jf != null && client != null && !c.casting) {
+                Spacer(Modifier.width(8.dp))
+                if (c.local) BareIcon(dev.arrhub.ui.Glyph.Downloaded, "Playing the download", tint = playerAccent) {
+                    c.toast = "Playing the copy saved on this phone"
+                } else Box(Modifier.size(44.dp).clip(CircleShape).background(Backing), contentAlignment = Alignment.Center) {
+                    CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                        DownloadButton(client, jf, size = 44.dp, plain = true, onOpenChange = onHold)
+                    }
+                }
+            }
             if (c.castAvailable) Pill("Cast", Modifier.padding(start = 8.dp), tint = if (c.casting) playerAccent else null) { onMenu(Menu.CAST) }
             if (pipSupported) Pill("PiP", Modifier.padding(start = 8.dp)) { onPip() }
             val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }

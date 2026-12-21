@@ -56,13 +56,15 @@ object NotifyArtLoader {
 
     class Loaded(val poster: Bitmap?, val backdrop: Bitmap?)
 
-    suspend fun load(ctx: Context, art: NotifyArt?, servers: Collection<ServerConfig>): Loaded? {
-        if (art == null || art.isEmpty) return null
+    /** [posterFile]: a poster already saved on the phone (offline downloads), tried before [art]'s addresses. */
+    suspend fun load(ctx: Context, art: NotifyArt?, servers: Collection<ServerConfig>, posterFile: java.io.File? = null): Loaded? {
+        if ((art == null || art.isEmpty) && posterFile == null) return null
         return withContext(Dispatchers.IO) {
             val density = ctx.resources.displayMetrics.density
             val iconPx = (64 * density).toInt().coerceIn(96, 256)
-            val poster = art.poster.firstNotNullOfOrNull { fetch(it, servers, iconPx * 2) }?.let { squarePoster(it, iconPx) }
-            val backdrop = art.backdrop.firstNotNullOfOrNull { fetch(it, servers, 1024) }?.let { fitWidth(it, 1024) }
+            val poster = (posterFile?.let { decodeFile(it, iconPx * 2) } ?: art?.poster?.firstNotNullOfOrNull { fetch(it, servers, iconPx * 2) })
+                ?.let { squarePoster(it, iconPx) }
+            val backdrop = art?.backdrop?.firstNotNullOfOrNull { fetch(it, servers, 1024) }?.let { fitWidth(it, 1024) }
             if (poster == null && backdrop == null) null else Loaded(poster, backdrop)
         }
     }
@@ -86,6 +88,16 @@ object NotifyArtLoader {
             while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
         }
+    }.getOrNull()
+
+    private fun decodeFile(file: java.io.File, maxSide: Int): Bitmap? = runCatching {
+        if (!file.isFile || file.length() > MAX_BYTES) return null
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >= maxSide) sample *= 2
+        BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply { inSampleSize = sample })
     }.getOrNull()
 
     private fun sameOrigin(url: String, base: String): Boolean {
