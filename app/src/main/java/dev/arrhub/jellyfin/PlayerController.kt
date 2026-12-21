@@ -122,6 +122,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var local by mutableStateOf(false); private set
 
     val castAvailable: Boolean get() = castContext != null
+    /** The Jellyfin connection in use, for the in-player download button. */
+    val jellyfin: JellyfinClient? get() = client
 
     private var client: JellyfinClient? = null
     private var userId: String? = null
@@ -197,6 +199,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 // A copy downloaded to this phone plays from storage: no network needed, no data used.
                 if (Offline.supported(activity)) {
                     Offline.init(activity)
+                    watchDownloads()
                     // Resume points saved while offline go to Jellyfin once it can be reached.
                     reportScope.launch { runCatching { Offline.syncPending(c) } }
                     Offline.completed(itemId, uid)?.let { saved ->
@@ -311,14 +314,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         // Casting: text subtitles go to the TV as their own track (see CastSubtitleConverter), not burned in.
         val castSub = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.takeIf { casting && it.isText }
         val media = if (local) {
-            val saved = Offline.mediaItem(target.id) ?: run { fail("This download is missing. Remove it and download it again."); return }
-            saved.buildUpon().setMediaMetadata(
-                MediaMetadata.Builder().setTitle(title()).apply {
-                    // The system can't read app-private files, so hand it the picture itself.
-                    runCatching { Offline.posterFile(target.id).readBytes() }.getOrNull()
-                        ?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
-                }.build()
-            ).build()
+            localMedia(target) ?: run { fail("This download is missing. Remove it and download it again."); return }
         } else MediaItem.Builder()
             .setUri(p.url)
             .apply {
@@ -346,6 +342,89 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         if (castSub != null) scope.launch { delay(2_500); applyCastSubtitleStyle(castContext) }
         player.playWhenReady = playWhenReady && !(sync.inGroup && syncWaitingReady)
         player.setPlaybackSpeed(speed)
+    }
+
+    /** The player's media item for the download of [target], with its title and picture. */
+    private suspend fun localMedia(target: JfItem): MediaItem? {
+        val saved = Offline.mediaItem(target.id) ?: return null
+        val poster = withContext(Dispatchers.IO) { runCatching { Offline.posterFile(target.id).readBytes() }.getOrNull() }
+        return saved.buildUpon().setMediaMetadata(
+            MediaMetadata.Builder().setTitle(title()).apply {
+                // The system can't read app-private files, so hand it the picture itself.
+                poster?.let { setArtworkData(it, MediaMetadata.PICTURE_TYPE_FRONT_COVER) }
+            }.build()
+        ).build()
+    }
+
+    private var downloadWatch: Job? = null
+
+    /** Follows this phone's downloads, so a download of what is playing takes over as soon as it finishes. */
+    private fun watchDownloads() {
+        if (downloadWatch?.isActive == true) return
+        downloadWatch = scope.launch {
+            // A light check every few seconds: it also catches a download that finished while the stream was
+            // buffering or casting, which a one-off "finished" event would miss.
+            while (isActive) {
+                delay(3_000)
+                val playing = item ?: continue
+                if (local || playing.id in keptStreaming) continue
+                val e = Offline.entries.value[playing.id] ?: continue
+                if (e.done && e.info.userId == userId) runCatching { switchToDownload(e.info) }
+                    .onFailure { if (it is CancellationException) throw it; Log.w(TAG, "switching to the download failed: ${it.message}") }
+            }
+        }
+    }
+
+    private var switching = false
+    /** Titles that keep streaming although their download finished (burned-in subtitles), so the note shows once. */
+    private val keptStreaming = HashSet<String>()
+
+    /**
+     * The download of what is streaming has just finished: carry on from the copy on the phone, from the same
+     * spot, without stopping. The picture stays up during the swap (the view keeps the last frame), the subtitles
+     * already on screen stay as they are, and the audio language carries over when the copy has it.
+     * Not while casting or watching together (both stream from Jellyfin), and not when Jellyfin burns picture
+     * subtitles into the stream (the copy has none): then the download is used the next time this plays.
+     */
+    private suspend fun switchToDownload(saved: OfflineInfo) {
+        val target = item ?: return
+        val streamed = playback ?: return
+        val player = exo ?: return
+        if (local || casting || sync.inGroup || switching || !started || error != null || target.id != saved.itemId) return
+        if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) return
+        val burnedIn = streamed.subtitleStreams.firstOrNull { it.index == streamed.subtitleIndex }?.isText == false
+        if (burnedIn) { keptStreaming += target.id; toast = "Downloaded. It plays from the phone next time."; return }
+        switching = true
+        try {
+            val media = localMedia(target) ?: return
+            // Anything that changed while the copy was being opened (another title, casting) cancels the swap.
+            if (item?.id != target.id || casting || sync.inGroup || local) return
+            val plan = localPlan(saved)
+            val current = currentStream()
+            val keepAudio = streamed.audioIndex?.takeIf { a -> plan.audioStreams.any { it.index == a } }
+            val next = plan.copy(
+                audioIndex = keepAudio ?: plan.audioIndex,
+                // The track on screen stays listed even if the copy has no file of it, so the menu still shows it picked.
+                subtitleStreams = plan.subtitleStreams + listOfNotNull(current?.takeIf { cur -> plan.subtitleStreams.none { it.index == cur.index } }),
+                subtitleIndex = subtitleIndex.takeIf { it >= 0 },
+            )
+            Log.i(TAG, "download of ${target.id} finished while streaming; switching to it")
+            stopReport()
+            local = true
+            sync = SyncUi(available = false, unavailableReason = "Watch together streams from the server, so it isn't available for downloads.")
+            playback = next
+            // Original file: the copy has every audio track, so pick the one that was playing once the player has read them.
+            pendingAudio = keepAudio?.takeIf { plan.audioStreams.size > 1 }
+            val wasPlaying = player.playWhenReady
+            val at = player.currentPosition
+            player.setMediaItem(media, at)
+            player.prepare()
+            player.playWhenReady = wasPlaying
+            refreshAudioOptions()
+            toast = "Now playing the download"
+        } finally {
+            switching = false
+        }
     }
 
     /**

@@ -77,7 +77,11 @@ private fun statusLine(e: OfflineEntry): String = when {
  * with their sizes; once started it shows progress, and then lets you remove the download.
  */
 @Composable
-fun DownloadButton(client: JellyfinClient, jf: JfItem, size: Dp = 48.dp, plain: Boolean = false) {
+fun DownloadButton(
+    client: JellyfinClient, jf: JfItem, size: Dp = 48.dp, plain: Boolean = false,
+    /** Told when the menu opens and closes (the player keeps its controls up meanwhile). */
+    onOpenChange: (Boolean) -> Unit = {},
+) {
     val userId = rememberOfflineUser() ?: return
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -87,6 +91,7 @@ fun DownloadButton(client: JellyfinClient, jf: JfItem, size: Dp = 48.dp, plain: 
     var choices by remember { mutableStateOf<List<DownloadChoice>?>(null) }
     var problem by remember { mutableStateOf<String?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(open) { onOpenChange(open) }
 
     val accent = playerAccent
     val icon: @Composable () -> Unit = {
