@@ -395,6 +395,24 @@ suspend fun JellyfinClient.reportProgress(p: JfPlayback, positionTicks: Long, pa
     post("Sessions/Playing/Progress", progressBody(p, positionTicks, paused))
 }
 
+/** Stores progress made offline, dated when it was watched. */
+internal suspend fun JellyfinClient.saveWatched(userId: String, w: WatchedOffline) {
+    try {
+        post("UserItems/${w.itemId}/UserData", buildJsonObject {
+            put("PlaybackPositionTicks", w.positionTicks)
+            if (w.done) put("Played", true)
+            put("LastPlayedDate", java.time.Instant.ofEpochMilli(w.watchedAt).toString())
+        }, mapOf("userId" to userId))
+    } catch (e: JellyfinException) {
+        // Before Jellyfin 10.9, or a user who may not edit this: started and stopped at the saved spot.
+        if (e.code != 404 && e.code != 403 && e.code != 405) throw e
+        val p = JfPlayback(w.itemId, w.mediaSourceId, null, "", false, "DirectPlay", emptyList(), emptyList(), null, null)
+        val at = if (w.done) w.runTimeTicks ?: 0L else w.positionTicks
+        reportStart(p, at)
+        reportStopped(p, at)
+    }
+}
+
 /** Saves the resume point and lets Jellyfin stop any transcode. */
 suspend fun JellyfinClient.reportStopped(p: JfPlayback, positionTicks: Long) {
     post("Sessions/Playing/Stopped", buildJsonObject {
