@@ -19,7 +19,12 @@ import androidx.media3.exoplayer.scheduler.Scheduler
 import dev.arrhub.AppGraph
 import dev.arrhub.MainActivity
 import dev.arrhub.R
+import dev.arrhub.api.ArrHttp
+import dev.arrhub.auth.ArrService
 import dev.arrhub.notify.NotifyArt
+import kotlinx.coroutines.flow.first
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import dev.arrhub.notify.NotifyArtLoader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -79,6 +84,43 @@ internal object DownloadNotices {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
+    /**
+     * Artwork for the notice. Radarr's or Sonarr's pictures come first, like every other movie and show notification:
+     * Jellyfin's own can be wrong when a metadata plugin matched the wrong title (Star Wars 1977 got Star Wars: Visions
+     * art from an anime plugin). Jellyfin's pictures, and the poster saved with the download, are only the fallback.
+     */
+    private suspend fun artwork(app: Context, info: OfflineInfo): NotifyArtLoader.Loaded? {
+        val servers = runCatching { AppGraph.credentialStore.configs.first() }.getOrNull().orEmpty()
+        val jf = AppGraph.jellyfinStore.current()?.takeIf { it.isReady }
+        val client = jf?.let { JellyfinClient(it) }
+        // The ids Radarr and Sonarr know the title by: the film's own, or the show's for an episode.
+        val ids = client?.let { c ->
+            runCatching {
+                val q = mapOf("Fields" to "ProviderIds")
+                val path = if (jf.userId != null) "Users/${jf.userId}/Items/${info.seriesId ?: info.itemId}" else "Items/${info.seriesId ?: info.itemId}"
+                ((c.get(path, q) as? JsonObject)?.get("ProviderIds") as? JsonObject)
+                    ?.mapValues { (_, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.content.orEmpty() }
+                    ?.mapKeys { it.key.lowercase() }
+            }.getOrNull()
+        }.orEmpty()
+        val arr: NotifyArt? = runCatching {
+            if (info.isEpisode) {
+                val cfg = servers[ArrService.SONARR] ?: return@runCatching null
+                val tvdb = ids["tvdb"]?.takeIf { it.isNotBlank() } ?: return@runCatching null
+                ((ArrHttp.get(cfg, "series", mapOf("tvdbId" to tvdb)) as? JsonArray)?.firstOrNull() as? JsonObject)?.let { NotifyArt.of(it, cfg) }
+            } else {
+                val cfg = servers[ArrService.RADARR] ?: return@runCatching null
+                val tmdb = ids["tmdb"]?.takeIf { it.isNotBlank() } ?: return@runCatching null
+                ((ArrHttp.get(cfg, "movie", mapOf("tmdbId" to tmdb)) as? JsonArray)?.firstOrNull() as? JsonObject)?.let { NotifyArt.of(it, cfg) }
+            }
+        }.getOrNull()
+        if (arr != null) NotifyArtLoader.load(app, arr, servers.values)?.let { if (it.poster != null) return it }
+        val c = client ?: return NotifyArtLoader.load(app, null, emptyList(), Offline.posterFile(info.itemId))
+        val wide = if (info.isEpisode) listOfNotNull(info.seriesId?.let { c.backdropUrl(it, 1024) }, c.imageUrl(info.itemId, 540))
+            else listOf(c.backdropUrl(info.itemId, 1024))
+        return NotifyArtLoader.load(app, NotifyArt(listOfNotNull(c.imageUrl(info.seriesId ?: info.itemId, 480)), wide), emptyList(), Offline.posterFile(info.itemId))
+    }
+
     const val ACTION_OPEN_DOWNLOADS = "dev.arrhub.OPEN_DOWNLOADS"
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -92,16 +134,7 @@ internal object DownloadNotices {
     fun done(context: Context, info: OfflineInfo) {
         val app = context.applicationContext
         scope.launch {
-            val art = runCatching {
-                val config = AppGraph.jellyfinStore.current()
-                val wide = config?.let { cfg ->
-                    val c = JellyfinClient(cfg)
-                    if (info.isEpisode) listOfNotNull(c.imageUrl(info.itemId, 540), info.seriesId?.let { c.backdropUrl(it, 1024) })
-                    else listOf(c.backdropUrl(info.itemId, 1024))
-                }.orEmpty()
-                val poster = config?.let { JellyfinClient(it).imageUrl(info.seriesId ?: info.itemId, 480) }
-                NotifyArtLoader.load(app, NotifyArt(listOfNotNull(poster), wide), emptyList(), Offline.posterFile(info.itemId))
-            }.getOrNull()
+            val art = runCatching { artwork(app, info) }.getOrNull()
             val n = NotificationCompat.Builder(app, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .apply { art?.poster?.let { setLargeIcon(it) } }
