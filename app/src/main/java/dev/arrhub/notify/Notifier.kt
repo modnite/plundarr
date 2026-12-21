@@ -53,6 +53,8 @@ object Notifier {
     private const val UNREACHABLE_AFTER = 2                    // failed checks in a row before we say so
     private const val LOW_DISK_SHARE = 0.05                    // warn below 5% free
     private val lock = Mutex()
+    /** The Radarr/Sonarr servers of the check that is running, so artwork from them gets their API key. */
+    @Volatile private var servers: List<ServerConfig> = emptyList()
 
     fun createChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -93,6 +95,7 @@ object Notifier {
         AppGraph.init(ctx)
         val configs = AppGraph.credentialStore.configs.first()
         val jellyfin = runCatching { AppGraph.jellyfinStore.current() }.getOrNull()?.takeIf { it.isReady }
+        servers = configs.values.toList()
 
         for ((service, cfg) in configs) {
             try {
@@ -134,22 +137,22 @@ object Notifier {
         val newPending = mutableListOf<PendingWatch>()
 
         byType["grabbed"]?.let { list ->
-            if (prefs.isOn(NotifyKind.GRABBED)) describe(service, list).forEach { (id, title, body) ->
-                post(ctx, NotifyKind.GRABBED, "grab:$id", "Grabbed: $title", body)
+            if (prefs.isOn(NotifyKind.GRABBED)) describe(service, list).forEach { l ->
+                postMedia(ctx, NotifyKind.GRABBED, "grab:${l.id}", "Grabbed: ${l.title}", l.body, NotifyArt.of(l.media, cfg))
             }
         }
         val imported = byType["downloadfolderimported"].orEmpty()
         if (imported.isNotEmpty()) {
-            if (prefs.isOn(NotifyKind.IMPORTED)) describe(service, imported).forEach { (id, title, body) ->
-                post(ctx, NotifyKind.IMPORTED, "imp:$id", "Downloaded: $title", body)
+            if (prefs.isOn(NotifyKind.IMPORTED)) describe(service, imported).forEach { l ->
+                postMedia(ctx, NotifyKind.IMPORTED, "imp:${l.id}", "Downloaded: ${l.title}", l.body, NotifyArt.of(l.media, cfg))
             }
-            if (trackJellyfin && prefs.isOn(NotifyKind.READY_JELLYFIN)) imported.mapNotNullTo(newPending) { toPending(service, it) }
+            if (trackJellyfin && prefs.isOn(NotifyKind.READY_JELLYFIN)) imported.mapNotNullTo(newPending) { toPending(service, cfg, it) }
         }
         byType["downloadfailed"]?.let { list ->
             if (prefs.isOn(NotifyKind.DOWNLOAD_FAILED)) list.forEach { r ->
                 val title = mediaTitle(service, r)
                 val why = r.obj("data")?.str("message") ?: r.str("sourceTitle")
-                post(ctx, NotifyKind.DOWNLOAD_FAILED, "fail:${r.int("id")}", "Download failed: $title", why)
+                postMedia(ctx, NotifyKind.DOWNLOAD_FAILED, "fail:${r.int("id")}", "Download failed: $title", why, NotifyArt.of(mediaOf(r), cfg))
             }
         }
         if (newPending.isNotEmpty()) {
@@ -168,41 +171,53 @@ object Notifier {
         ArrService.PROWLARR -> r.str("sourceTitle") ?: "Release"
     }
 
+    /** The movie or series object a history or queue record carries, for its artwork. */
+    private fun mediaOf(r: JsonObject): JsonObject? = r.obj("movie") ?: r.obj("series")
+
+    private class Line(val id: String, val title: String, val body: String?, val media: JsonObject?)
+
     /** One line per movie; Sonarr episodes of the same series are grouped into one notification. */
-    private fun describe(service: ArrService, records: List<JsonObject>): List<Triple<String, String, String?>> = when (service) {
+    private fun describe(service: ArrService, records: List<JsonObject>): List<Line> = when (service) {
         ArrService.RADARR -> records.map { r ->
-            Triple("${r.int("movieId") ?: r.int("id")}", mediaTitle(service, r), r.obj("quality")?.obj("quality")?.str("name"))
+            Line("${r.int("movieId") ?: r.int("id")}", mediaTitle(service, r), r.obj("quality")?.obj("quality")?.str("name"), mediaOf(r))
         }
         ArrService.SONARR -> records.groupBy { it.int("seriesId") ?: -1 }.map { (sid, list) ->
             val series = list.first().obj("series")?.str("title") ?: "Series"
             val eps = list.mapNotNull { it.obj("episode") }.distinctBy { it.int("id") }
             if (eps.size <= 1) {
                 val e = eps.firstOrNull()
-                Triple("$sid:${e?.int("id")}", mediaTitle(service, list.first()), e?.str("title"))
+                Line("$sid:${e?.int("id")}", mediaTitle(service, list.first()), e?.str("title"), mediaOf(list.first()))
             } else {
-                Triple(
+                Line(
                     "$sid:${eps.joinToString(",") { "${it.int("id")}" }}",
                     "$series · ${eps.size} episodes",
                     eps.joinToString(", ") { "S%02dE%02d".format(it.int("seasonNumber") ?: 0, it.int("episodeNumber") ?: 0) },
+                    mediaOf(list.first()),
                 )
             }
         }
         ArrService.PROWLARR -> emptyList()
     }
 
-    private fun toPending(service: ArrService, r: JsonObject): PendingWatch? = when (service) {
+    private fun toPending(service: ArrService, cfg: ServerConfig, r: JsonObject): PendingWatch? = when (service) {
         ArrService.RADARR -> r.obj("movie")?.let { m ->
             val title = m.str("title") ?: return null
-            PendingWatch("movie:${m.int("tmdbId") ?: title}", "movie", title, m.int("year"), tmdbId = m.int("tmdbId"), since = System.currentTimeMillis())
+            val art = NotifyArt.of(m, cfg)
+            PendingWatch(
+                "movie:${m.int("tmdbId") ?: title}", "movie", title, m.int("year"), tmdbId = m.int("tmdbId"), since = System.currentTimeMillis(),
+                poster = art?.poster.orEmpty(), backdrop = art?.backdrop.orEmpty(),
+            )
         }
         ArrService.SONARR -> {
             val s = r.obj("series") ?: return null
             val e = r.obj("episode") ?: return null
             val title = s.str("title") ?: return null
+            val art = NotifyArt.of(s, cfg)
             PendingWatch(
                 "ep:${s.int("tvdbId") ?: title}:${e.int("seasonNumber")}:${e.int("episodeNumber")}", "episode", title,
                 tvdbId = s.int("tvdbId"), season = e.int("seasonNumber"), episode = e.int("episodeNumber"),
                 episodeTitle = e.str("title"), since = System.currentTimeMillis(),
+                poster = art?.poster.orEmpty(), backdrop = art?.backdrop.orEmpty(),
             )
         }
         ArrService.PROWLARR -> null
@@ -218,10 +233,11 @@ object Notifier {
         val now = attention.associateBy { "${it.id}:${it.phase}" }
         if (prefs.isOn(NotifyKind.NEEDS_ATTENTION)) {
             now.filterKeys { it !in seen }.forEach { (k, e) ->
-                post(
+                postMedia(
                     ctx, NotifyKind.NEEDS_ATTENTION, "q:${service.name}:$k",
                     "${e.phase.label}: ${e.title}",
                     (listOf(e.detail).filter { it.isNotBlank() } + e.messages.take(2)).joinToString("\n").ifBlank { null },
+                    NotifyArt.of(mediaOf(e.raw), cfg),
                 )
             }
         }
@@ -372,7 +388,8 @@ object Notifier {
                 else -> "${w.title} · ${group.size} episodes"
             }
             val body = if (w.kind == "episode" && group.size == 1) w.episodeTitle else null
-            post(ctx, NotifyKind.READY_JELLYFIN, "jf:${w.key}", "Ready to watch: $title", body ?: "It's in your Jellyfin library now.", jellyfinIntent(ctx, jf, item.id))
+            val art = NotifyArt(w.poster, w.backdrop).takeUnless { it.isEmpty }
+            postMedia(ctx, NotifyKind.READY_JELLYFIN, "jf:${w.key}", "Ready to watch: $title", body ?: "It's in your Jellyfin library now.", art, jellyfinIntent(ctx, jf, item.id))
         }
     }
 
@@ -382,8 +399,32 @@ object Notifier {
 
     // ---- Posting ----
 
+    /** The Settings test: uses the artwork of the latest movie or show in the history, so it looks like the real thing. */
+    suspend fun postTest(context: Context) {
+        val ctx = context.applicationContext
+        val art = runCatching {
+            AppGraph.init(ctx)
+            val configs = AppGraph.credentialStore.configs.first()
+            servers = configs.values.toList()
+            configs.values.firstNotNullOfOrNull { cfg ->
+                val include = if (cfg.service == ArrService.RADARR) mapOf("includeMovie" to "true") else mapOf("includeSeries" to "true")
+                val page = ArrHttp.get(cfg, "history", mapOf("page" to "1", "pageSize" to "10", "sortKey" to "date", "sortDirection" to "descending") + include)
+                ((page as? JsonObject)?.get("records") as? JsonArray).orEmpty()
+                    .firstNotNullOfOrNull { r -> (r as? JsonObject)?.let { NotifyArt.of(mediaOf(it), cfg) } }
+            }
+        }.getOrNull()
+        postMedia(ctx, NotifyKind.IMPORTED, "test", "Plundarr test notification", "If you can read this, notifications work.", art)
+    }
+
+    /** Posts a movie or show notification with its poster and backdrop; without them if they can't be loaded. */
+    private suspend fun postMedia(ctx: Context, kind: NotifyKind, key: String, title: String, body: String?, art: NotifyArt?, target: Intent? = null) {
+        if (!canPost(ctx)) return
+        val loaded = runCatching { NotifyArtLoader.load(ctx, art, servers) }.getOrNull()
+        post(ctx, kind, key, title, body, target, loaded)
+    }
+
     @SuppressLint("MissingPermission")
-    fun post(ctx: Context, kind: NotifyKind, key: String, title: String, body: String?, target: Intent? = null) {
+    fun post(ctx: Context, kind: NotifyKind, key: String, title: String, body: String?, target: Intent? = null, art: NotifyArtLoader.Loaded? = null) {
         if (!canPost(ctx)) return
         // Every tap opens Plundarr. A target screen (the player) sits on top of the app, so Back lands in Plundarr.
         val main = Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -397,9 +438,20 @@ object Notifier {
         }
         val n = NotificationCompat.Builder(ctx, kind.channelId)
             .setSmallIcon(R.drawable.ic_notification)
-            .apply { appIcon(ctx)?.let { setLargeIcon(it) } }
+            .apply { (art?.poster ?: appIcon(ctx))?.let { setLargeIcon(it) } }
             .setContentTitle(title)
-            .apply { if (!body.isNullOrBlank()) setContentText(body.lineSequence().first()).setStyle(NotificationCompat.BigTextStyle().bigText(body)) }
+            .apply { if (!body.isNullOrBlank()) setContentText(body.lineSequence().first()) }
+            .apply {
+                val backdrop = art?.backdrop
+                when {
+                    // Expanded: the backdrop across the card, the text under the title, and the poster tucked away.
+                    backdrop != null -> setStyle(
+                        NotificationCompat.BigPictureStyle().bigPicture(backdrop).bigLargeIcon(null as android.graphics.Bitmap?)
+                            .also { s -> if (!body.isNullOrBlank()) s.setSummaryText(body.replace('\n', ' ')) },
+                    )
+                    !body.isNullOrBlank() -> setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                }
+            }
             .setGroup(kind.channelId)
             .setAutoCancel(true)
             .setContentIntent(pi)

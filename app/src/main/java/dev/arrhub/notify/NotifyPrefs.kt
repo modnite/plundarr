@@ -38,6 +38,8 @@ data class PendingWatch(
     val episode: Int? = null,
     val episodeTitle: String? = null,
     val since: Long,            // when it was imported (epoch ms)
+    val poster: List<String> = emptyList(),    // artwork for the "ready to watch" notification (see NotifyArt)
+    val backdrop: List<String> = emptyList(),
 )
 
 /** Notification settings and bookkeeping, in plain SharedPreferences (no secrets here). */
