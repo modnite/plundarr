@@ -58,7 +58,6 @@ import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
 import dev.arrhub.jellyfin.JellyfinMatches
 import dev.arrhub.jellyfin.JfItem
-import dev.arrhub.jellyfin.nextUpFor
 import dev.arrhub.jellyfin.playJellyfin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -97,7 +96,7 @@ fun HomeScreen(
         when {
             jf.isPlayable -> playJellyfin(ctx, jf, resume = true)
             m.inProgress(jf) -> scope.launch {
-                val next = runCatching { with(m.client) { nextUpFor(m.userId, jf.id) } }.getOrNull()
+                val next = runCatching { m.episodeFor(jf) }.getOrNull()
                 if (next != null) playJellyfin(ctx, next, resume = true) else open = item
             }
             else -> open = item
@@ -106,7 +105,7 @@ fun HomeScreen(
 
     val resume = remember(all, matches) {
         if (matches == null) emptyList() else all.filter { matches.inProgress(matches.forItem(service, it)) }
-            .sortedBy { matches.progressRank(matches.forItem(service, it)) }
+            .sortedByDescending { matches.lastWatched(matches.forItem(service, it)) }
     }
     val recent = remember(all) {
         all.filter { !it.missing || (service == ArrService.SONARR && (it.raw.obj("statistics")?.let { s -> (s["episodeFileCount"] as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() } ?: 0) > 0) }

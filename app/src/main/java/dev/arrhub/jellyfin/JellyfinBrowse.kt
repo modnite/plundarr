@@ -36,6 +36,8 @@ data class JfItem(
     val rating: Double?,
     val officialRating: String?,
     val hasPrimary: Boolean,
+    /** When this user last played it (epoch milliseconds), or 0. */
+    val lastPlayed: Long = 0L,
 ) {
     val isSeries get() = type == "Series"
     val isEpisode get() = type == "Episode"
@@ -50,6 +52,11 @@ private const val FIELDS = "Overview,PrimaryImageAspectRatio,MediaSourceCount"
 
 private fun JsonElement.items(): List<JfItem> =
     ((this as? JsonObject)?.get("Items") ?: this).objects().mapNotNull(::parseItem)
+
+/** Jellyfin's dates ("2026-12-20T21:04:05.1234567Z") as epoch milliseconds, or 0. */
+private fun parseTime(s: String): Long = runCatching { java.time.OffsetDateTime.parse(s).toInstant().toEpochMilli() }
+    .recoverCatching { java.time.LocalDateTime.parse(s).toInstant(java.time.ZoneOffset.UTC).toEpochMilli() }
+    .getOrDefault(0L)
 
 internal fun parseItem(o: JsonObject): JfItem? {
     val id = o.str("Id") ?: return null
@@ -72,6 +79,7 @@ internal fun parseItem(o: JsonObject): JfItem? {
         rating = o.double("CommunityRating"),
         officialRating = o.str("OfficialRating"),
         hasPrimary = o.obj("ImageTags")?.containsKey("Primary") == true,
+        lastPlayed = ud?.str("LastPlayedDate")?.let(::parseTime) ?: 0L,
     )
 }
 

@@ -1140,6 +1140,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 val ok = runCatching { c.reportStopped(p, at) }.isSuccess
                 if (wasLocal) Offline.savePosition(p.itemId, at, synced = ok)
             }
+            refreshAfterWatching()
         }
     }
 

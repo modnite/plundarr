@@ -130,7 +130,7 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem, episodesToggle:
     val client = matches.client
     val userId = matches.userId
     @Suppress("UNCHECKED_CAST")
-    val nextUp = rememberLoader(series.id, matches) { client.nextUpFor(userId, series.id) }
+    val nextUp = rememberLoader(series.id, matches) { matches.episodeFor(series) }
     var showEpisodes by remember { mutableStateOf(false) }
 
     val next = (nextUp.state as? Load.Ok<JfItem?>)?.value

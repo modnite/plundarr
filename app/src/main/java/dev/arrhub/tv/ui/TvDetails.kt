@@ -74,7 +74,6 @@ import dev.arrhub.jellyfin.JellyfinMatches
 import dev.arrhub.jellyfin.JfItem
 import dev.arrhub.jellyfin.clock
 import dev.arrhub.jellyfin.episodes
-import dev.arrhub.jellyfin.nextUpFor
 import dev.arrhub.jellyfin.TICKS_PER_MS
 import dev.arrhub.jellyfin.playJellyfin
 import dev.arrhub.jellyfin.seasons
@@ -271,7 +270,7 @@ private fun MoviePlay(jf: JfItem, first: FocusRequester) {
 @Composable
 private fun NextUpButton(matches: JellyfinMatches, series: JfItem, first: FocusRequester) {
     val ctx = LocalContext.current
-    val next = rememberLoader(series.id) { matches.client.nextUpFor(matches.userId, series.id) }
+    val next = rememberLoader(series.id) { matches.episodeFor(series) }
     val ep = (next.state as? Load.Ok<JfItem?>)?.value
     if (ep != null) {
         TvButton(

@@ -176,7 +176,7 @@ function shelvesFor(service, list, filter) {
   else {
     if (data.matches) {
       const resume = list.filter((it) => data.matches.inProgress(jfFor(it)))
-        .sort((a, b) => data.matches.rank(jfFor(a)) - data.matches.rank(jfFor(b)));
+        .sort((a, b) => data.matches.lastWatched(jfFor(b)) - data.matches.lastWatched(jfFor(a)));
       if (resume.length) out.push({ title: 'Continue watching', items: resume.slice(0, 30), key: 'resume' });
     }
     const recent = list.slice().sort((a, b) => ((b.raw.added || '') > (a.raw.added || '') ? 1 : (b.raw.added || '') < (a.raw.added || '') ? -1 : 0)).slice(0, 30);

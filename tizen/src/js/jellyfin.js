@@ -83,6 +83,7 @@ function parseItem(o) {
     runTimeTicks: o.RunTimeTicks || 0,
     positionTicks: ud.PlaybackPositionTicks || 0,
     played: !!ud.Played,
+    lastPlayed: Date.parse(ud.LastPlayedDate || '') || 0,
     providerIds: o.ProviderIds || {},
     hasPrimary: !!(o.ImageTags && o.ImageTags.Primary),
     get isSeries() { return this.type === 'Series'; },
@@ -146,18 +147,41 @@ export class Jellyfin {
   /** Movies and series in Jellyfin, indexed for matching, plus what's in progress. */
   async matches() {
     const uid = await this.userId();
+    const progress = this.progress = await this.seriesInProgress(uid);
     const [movies, series] = await Promise.all([this.index('Movie'), this.index('Series')]);
-    const inProgress = {};
-    let rank = 0;
-    try {
-      let resume;
-      try { resume = await this.get('UserItems/Resume', { userId: uid, IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false }); }
-      catch (e) { resume = await this.get('Users/' + uid + '/Items/Resume', { IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false }); }
-      items(resume).forEach((ep) => { if (ep.seriesId && !(ep.seriesId in inProgress)) inProgress[ep.seriesId] = rank++; });
-      const next = await this.get('Shows/NextUp', { userId: uid, Limit: 200, EnableImages: false, EnableRewatching: false });
-      items(next).forEach((ep) => { if (ep.seriesId && !(ep.seriesId in inProgress)) inProgress[ep.seriesId] = rank++; });
-    } catch (e) { /* progress is a bonus */ }
-    return new Matches(this, uid, new ProviderIndex(movies), new ProviderIndex(series), inProgress);
+    // When Jellyfin has a title twice (say an HD and a 4K library), use the copy that was watched last.
+    const newest = (list, when) => list.map((it, i) => ({ it, i, t: when(it) })).sort((x, y) => (y.t - x.t) || (x.i - y.i)).map((x) => x.it);
+    return new Matches(this, uid, new ProviderIndex(newest(movies, (m) => m.lastPlayed)),
+      new ProviderIndex(newest(series, (x) => (progress[x.id] ? progress[x.id].lastWatched : 0))), progress);
+  }
+
+  /**
+   * Series for "Continue watching", as { seriesId: { lastWatched, halfWatched } }: ones with a half-watched
+   * episode (Jellyfin's Resume list) and ones with a next episode after the last one watched (Next Up).
+   * The same rules as the Android app's JellyfinMatches.kt.
+   */
+  async seriesInProgress(uid) {
+    const none = () => [];
+    const half = {}, finished = {}, out = {};
+    const resume = await this.get('UserItems/Resume', { userId: uid, IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false })
+      .catch(() => this.get('Users/' + uid + '/Items/Resume', { IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false })).then(items).catch(none);
+    resume.forEach((ep) => { if (ep.seriesId && (!half[ep.seriesId] || ep.lastPlayed > half[ep.seriesId].lastPlayed)) half[ep.seriesId] = ep; });
+    // Next Up doesn't say when a show was last watched, so that comes from the episodes finished most recently.
+    const done = await this.get('Items', {
+      userId: uid, IncludeItemTypes: 'Episode', Recursive: true, Filters: 'IsPlayed', SortBy: 'DatePlayed', SortOrder: 'Descending',
+      Limit: 1000, EnableImages: false, EnableUserData: true, EnableTotalRecordCount: false,
+    }).then(items).catch(none);
+    done.forEach((ep) => { if (ep.seriesId) finished[ep.seriesId] = Math.max(finished[ep.seriesId] || 0, ep.lastPlayed); });
+    const cutoff = new Date(Date.now() - NEXT_UP_DAYS * 86400000).toISOString();
+    const next = await this.get('Shows/NextUp', { userId: uid, Limit: 200, EnableImages: false, EnableRewatching: false, nextUpDateCutoff: cutoff }).then(items).catch(none);
+    // An episode abandoned before you watched others of the show isn't where you are now.
+    Object.keys(half).forEach((id) => { if (half[id].lastPlayed >= (finished[id] || 0)) out[id] = { lastWatched: half[id].lastPlayed, halfWatched: half[id].id }; });
+    next.forEach((ep) => {
+      // The very first episode means nothing has been watched yet.
+      if (!ep.seriesId || out[ep.seriesId] || (ep.season === 1 && ep.episode === 1 && !ep.canResume)) return;
+      out[ep.seriesId] = { lastWatched: Math.max(finished[ep.seriesId] || 0, ep.lastPlayed), halfWatched: null };
+    });
+    return out;
   }
 
   async item(id) { return parseItem(await this.get('Items/' + id, { userId: await this.userId() })); }
@@ -168,7 +192,14 @@ export class Jellyfin {
     return items(await this.get('Shows/' + seriesId + '/Episodes', { userId: await this.userId(), seasonId: seasonId || undefined, Fields: FIELDS }));
   }
 
+  /** The episode to play for a series: the one you stopped partway through, otherwise the next one. */
   async nextUp(seriesId) {
+    const at = this.progress && this.progress[seriesId];
+    if (at && at.halfWatched) {
+      // Asked again, because it may have been finished or moved on since the list was loaded.
+      const ep = await this.item(at.halfWatched).catch(() => null);
+      if (ep && ep.canResume) return ep;
+    }
     const list = items(await this.get('Shows/NextUp', { userId: await this.userId(), seriesId, Limit: 1, Fields: 'Overview' }));
     return list[0] || null;
   }
@@ -492,6 +523,9 @@ function deviceProfile(bitrate) {
   };
 }
 
+/** Shows not watched for this long drop out of "Continue watching". The same default as Jellyfin's own Next Up. */
+const NEXT_UP_DAYS = 365;
+
 function norm(t) { return String(t || '').toLowerCase().replace(/[^a-z0-9]/g, ''); }
 
 class ProviderIndex {
@@ -553,5 +587,6 @@ export class Matches {
   }
 
   inProgress(jf) { return !!jf && (jf.canResume || (jf.isSeries && jf.id in this.inProgressSeries)); }
-  rank(jf) { return jf && jf.id in this.inProgressSeries ? this.inProgressSeries[jf.id] : 1e9; }
+  /** When you last watched it; "Continue watching" sorts on this, newest first. */
+  lastWatched(jf) { return !jf ? 0 : jf.id in this.inProgressSeries ? this.inProgressSeries[jf.id].lastWatched : jf.lastPlayed; }
 }
