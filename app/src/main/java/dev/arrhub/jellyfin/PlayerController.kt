@@ -237,7 +237,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val start = startTicks
             ?: (if (saved.unsynced) null else kotlinx.coroutines.withTimeoutOrNull(2_500) { runCatching { c.item(uid, saved.itemId) }.getOrNull() })
                 ?.let { if (it.canResume) it.positionTicks else 0L }
-            ?: if (saved.played) 0L else saved.positionTicks
+            ?: saved.positionTicks
         load(saved.toItem(), start, prefetched = localPlan(saved))
     }
 
@@ -606,7 +606,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                     // The next episode is downloaded too: keep watching offline.
                     Offline.nextDownloaded(cur, uid)?.let { n ->
                         triedTranscode = false
-                        load(n.toItem(), if (n.played) 0L else n.positionTicks, prefetched = localPlan(n))
+                        load(n.toItem(), n.positionTicks, prefetched = localPlan(n))
                         return@safely
                     }
                     val online = runCatching { c.nextEpisode(uid, sid, cur.id) }.getOrNull()

@@ -42,7 +42,8 @@ data class JfItem(
     val isSeries get() = type == "Series"
     val isEpisode get() = type == "Episode"
     val isPlayable get() = type == "Movie" || type == "Episode" || type == "Video" || type == "MusicVideo"
-    val canResume get() = positionTicks > 0 && !played
+    /** Stopped partway through. Jellyfin keeps "played" on while you rewatch something, so that doesn't rule it out. */
+    val canResume get() = positionTicks > 0
     val progress: Float? get() = runTimeTicks?.takeIf { it > 0 && positionTicks > 0 }?.let { (positionTicks.toFloat() / it).coerceIn(0f, 1f) }
     val episodeLabel: String?
         get() = if (season != null && episode != null) "S%02dE%02d".format(season, episode) else episode?.let { "E$it" }

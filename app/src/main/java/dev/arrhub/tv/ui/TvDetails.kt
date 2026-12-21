@@ -299,8 +299,8 @@ private fun JellyfinSeasons(matches: JellyfinMatches, series: JfItem, tabs: Focu
             items(s.value, key = { it.id }) { ep ->
                 EpisodeCard(
                     label = listOfNotNull(ep.episodeLabel, when {
-                        ep.played -> "watched ✓"
                         ep.canResume -> "${clock(ep.positionTicks)} in"
+                        ep.played -> "watched ✓"
                         else -> null
                     }).joinToString(" · "),
                     title = ep.name,

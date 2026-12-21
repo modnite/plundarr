@@ -88,7 +88,8 @@ function parseItem(o) {
     hasPrimary: !!(o.ImageTags && o.ImageTags.Primary),
     get isSeries() { return this.type === 'Series'; },
     get isPlayable() { return ['Movie', 'Episode', 'Video', 'MusicVideo'].indexOf(this.type) >= 0; },
-    get canResume() { return this.positionTicks > 0 && !this.played; },
+    // Jellyfin keeps "played" on while you rewatch something, so that doesn't rule out resuming.
+    get canResume() { return this.positionTicks > 0; },
     get progress() { return this.runTimeTicks > 0 && this.positionTicks > 0 ? Math.min(1, this.positionTicks / this.runTimeTicks) : null; },
     get label() { return this.season != null && this.episode != null ? 'S' + pad(this.season) + 'E' + pad(this.episode) : (this.episode != null ? 'E' + this.episode : ''); },
   };

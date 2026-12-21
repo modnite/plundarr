@@ -176,6 +176,9 @@ private suspend fun JellyfinClient.index(userId: String, type: String, watched: 
     }
     Log.i(LOG_TAG, "indexed ${all.size} Jellyfin ${type.lowercase()} items (server total ${total ?: "?"}), " +
         "${all.count { it.second.isNullOrEmpty() }} without provider IDs")
+    all.filter { it.first.canResume }.sortedByDescending { it.first.lastPlayed }.take(30).takeIf { it.isNotEmpty() }?.let { half ->
+        Log.i(LOG_TAG, "half-watched ${type.lowercase()}s: " + half.joinToString { (j, _) -> "${j.name} (${java.time.Instant.ofEpochMilli(j.lastPlayed)})" })
+    }
     // When Jellyfin has a title twice (say an HD and a 4K library), use the copy that was watched last.
     return ProviderIndex(all.sortedByDescending { watched(it.first) })
 }
