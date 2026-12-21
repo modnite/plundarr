@@ -42,7 +42,7 @@ fun ArrService.label(): String = when (this) {
 /** True when the current theme is dark (dark or AMOLED, or system dark). */
 val LocalIsDark = staticCompositionLocalOf { true }
 
-private fun onColorFor(c: Color) = if (c.luminance() > 0.45f) Color(0xFF15120A) else Color.White
+internal fun onColorFor(c: Color) = if (c.luminance() > 0.45f) Color(0xFF15120A) else Color.White
 
 /**
  * Mixes [t] of [a] into [b] channel by channel in plain sRGB, exactly like the mockups' mix(). Compose's
@@ -171,7 +171,7 @@ fun playerColorScheme(): ColorScheme {
     val primary = if (appearance.accent == Accent.DYNAMIC && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         dynamicDarkColorScheme(ctx).primary
     } else {
-        val seed = if (appearance.accent == Accent.DYNAMIC) Accent.GOLD.seed else appearance.accent.seed
+        val seed = appearance.seed
         lerp(seed, Color.White, 0.08f)
     }
     return darkColorScheme(primary = primary, onPrimary = onColorFor(primary))
@@ -192,7 +192,7 @@ fun ArrTheme(content: @Composable () -> Unit) {
         // Keep the wallpaper's accent, but use our own surfaces so AMOLED stays pure black.
         schemeFrom(d.primary, appearance.mode, dark).copy(primary = d.primary, onPrimary = d.onPrimary)
     } else {
-        val seed = if (appearance.accent == Accent.DYNAMIC) Accent.GOLD.seed else appearance.accent.seed
+        val seed = appearance.seed
         schemeFrom(seed, appearance.mode, dark)
     }
     val accent = scheme.surfaceTint
