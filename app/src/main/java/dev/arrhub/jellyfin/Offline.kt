@@ -331,7 +331,7 @@ object Offline {
                 client.reportStopped(p, if (info.played && info.positionTicks == 0L) (info.runTimeTicks ?: 0L) else info.positionTicks)
             }.isSuccess
             if (!ok) return
-            savePosition(info.itemId, info.positionTicks.takeIf { !info.played } ?: (info.runTimeTicks ?: 0L), synced = true)
+            savePosition(info.itemId, if (info.played && info.positionTicks == 0L) (info.runTimeTicks ?: 0L) else info.positionTicks, synced = true)
             Log.i(TAG, "synced the offline resume point of ${info.itemId}")
         }
     }

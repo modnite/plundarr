@@ -130,7 +130,7 @@ private fun SeriesPlay(matches: JellyfinMatches, series: JfItem, episodesToggle:
     val client = matches.client
     val userId = matches.userId
     @Suppress("UNCHECKED_CAST")
-    val nextUp = rememberLoader(series.id, matches) { client.nextUpFor(userId, series.id) }
+    val nextUp = rememberLoader(series.id, matches) { matches.episodeFor(series) }
     var showEpisodes by remember { mutableStateOf(false) }
 
     val next = (nextUp.state as? Load.Ok<JfItem?>)?.value
@@ -201,7 +201,7 @@ private fun EpisodePicker(matches: JellyfinMatches, series: JfItem) {
                             Text(ep.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                when { ep.played -> "Watched"; ep.canResume -> "In progress"; else -> ep.runTimeTicks?.let(::minutes) ?: "" },
+                                when { ep.canResume -> "In progress"; ep.played -> "Watched"; else -> ep.runTimeTicks?.let(::minutes) ?: "" },
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = cs.onSurfaceVariant,
                             )
                             DownloadButton(client, ep, size = 40.dp, plain = true)

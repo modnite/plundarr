@@ -3,7 +3,6 @@ package dev.arrhub.ui
 import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.SearchOff
 import kotlinx.coroutines.launch
-import dev.arrhub.jellyfin.nextUpFor
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.height
@@ -103,16 +102,16 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             jf.isPlayable -> dev.arrhub.jellyfin.playJellyfin(ctx, jf, resume = true)
             // A show you're partway through: straight to the next (or half-watched) episode.
             m.inProgress(jf) -> playScope.launch {
-                val next = runCatching { with(m.client) { nextUpFor(m.userId, jf.id) } }.getOrNull()
+                val next = runCatching { m.episodeFor(jf) }.getOrNull()
                 if (next != null) dev.arrhub.jellyfin.playJellyfin(ctx, next, resume = true) else open = item
             }
             else -> open = item   // shows: pick an episode in details
         }
     }
-    /** In-progress titles, most recently watched shows first. */
+    /** In-progress titles, most recently watched first. */
     fun continueWatching(list: List<MediaItem>): List<MediaItem> {
         val m = matches ?: return emptyList()
-        return list.filter { m.inProgress(jfFor(it)) }.sortedBy { m.progressRank(jfFor(it)) }
+        return list.filter { m.inProgress(jfFor(it)) }.sortedByDescending { m.lastWatched(jfFor(it)) }
     }
     val layoutPrefs = rememberLibraryLayoutPrefs()
     var layout by remember { mutableStateOf(layoutPrefs.load()) }

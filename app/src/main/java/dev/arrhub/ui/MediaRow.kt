@@ -75,8 +75,8 @@ fun MediaRow(
             if (jf != null) {
                 val state = when {
                     jf.isSeries && (jf.unplayed ?: 0) > 0 -> "${jf.unplayed} unwatched"
-                    jf.played -> "Watched"
                     jf.canResume -> "In progress"
+                    jf.played -> "Watched"
                     else -> "Ready to watch"
                 }
                 // Jellyfin purple is a little light for small text on the light theme: a deeper shade there.

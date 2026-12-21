@@ -344,7 +344,7 @@ private fun shelves(
         TvFilter.ALL -> {
             if (matches != null) {
                 val resume = all.filter { matches.inProgress(matches.forItem(service, it)) }
-                    .sortedBy { matches.progressRank(matches.forItem(service, it)) }
+                    .sortedByDescending { matches.lastWatched(matches.forItem(service, it)) }
                 if (resume.isNotEmpty()) out += Shelf("Continue watching", resume.take(30), "resume")
             }
             out += Shelf("Recently added", all.sortedByDescending { it.raw.str("added") ?: "" }.take(30), "recent")
