@@ -180,6 +180,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private var countdownMs = SkipRules.COUNTDOWN_MS
     /** "Watch credits" was picked: play to the end and stop there. Seeking back out of the credits undoes it. */
     private var stayHere = false
+    private var lastPos = -1L
+    private var stalledMs = 0L
     /** The next episode is on its way, so reaching the end doesn't start it a second time. */
     private var advancing = false
 
@@ -604,9 +606,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     fun pause() { activePlayer?.pause() }
 
     fun seekTo(ms: Long) {
-        val target = ms.coerceAtLeast(0)
+        val target = beforeNext(ms.coerceAtLeast(0))
         if (sync.inGroup) scope.launch { runCatching { syncPlay?.requestSeek(target * TICKS_PER_MS) } }
         else activePlayer?.seekTo(target)
+    }
+
+    /** Skipping past the end of an episode stops where the countdown to the next one begins, so it can still be cancelled. */
+    private fun beforeNext(ms: Long): Long {
+        val dur = activePlayer?.duration ?: return ms
+        if (nextUp == null || stayHere || sync.inGroup || dur <= 60_000) return ms
+        val latest = dur - SkipRules.COUNTDOWN_MS - 500
+        return if (ms <= latest) ms else maxOf(latest, minOf(ms, activePlayer?.currentPosition ?: 0L))
     }
 
     fun seekBy(deltaMs: Long) = seekTo((activePlayer?.currentPosition ?: 0L) + deltaMs)
@@ -669,16 +679,26 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun updatePrompt() {
         val p = activePlayer
         val cur = item
-        if (p == null || cur == null || loading || error != null || advancing || !started) { prompt = null; return }
+        if (p == null || cur == null || error != null || advancing || !started) { prompt = null; stalledMs = 0; return }
         val pos = p.currentPosition
         val dur = p.duration.takeIf { it > 0 } ?: (cur.runTimeTicks?.div(TICKS_PER_MS) ?: 0L)
         val next = nextUp
+        // Some files stop a fraction of a second before their stated end, and the player then waits for ever.
+        val stuck = dur > 60_000 && p.playWhenReady && !holdCountdown && dur - pos < 1_500 && pos == lastPos
+        stalledMs = if (stuck) stalledMs + TICK_MS else 0
+        lastPos = pos
+        if (stalledMs >= 2_000 && !sync.inGroup) {
+            Log.i(TAG, "stuck at ${pos} of ${dur} ms (state ${p.playbackState}); treating it as the end")
+            stalledMs = 0; prompt = null
+            onEnded()
+            return
+        }
         // In a group everyone moves together, so nothing starts by itself there.
         if (next != null && dur > 60_000 && !sync.inGroup) {
             if (pos >= SkipRules.upNextFrom(segments, dur)) {
                 if (stayHere) { prompt = null; return }
                 if (prompt !is SkipPrompt.UpNext) Log.i(TAG, "next episode card at ${pos / 1000} of ${dur / 1000} s")
-                if (p.isPlaying && !holdCountdown) countdownMs -= TICK_MS
+                if ((p.isPlaying || stuck) && !holdCountdown) countdownMs -= TICK_MS
                 if (countdownMs <= 0) { playNext(); return }
                 prompt = SkipPrompt.UpNext(next, ((countdownMs + 999) / 1000).toInt(), inCredits = dur - pos > SkipRules.COUNTDOWN_MS + 2_000)
                 return
@@ -686,7 +706,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             countdownMs = SkipRules.COUNTDOWN_MS
             stayHere = false
         }
-        prompt = SkipRules.skip(segments, pos, dur)
+        prompt = if (loading) null else SkipRules.skip(segments, pos, dur)
     }
 
     /** The prompt's main button. */

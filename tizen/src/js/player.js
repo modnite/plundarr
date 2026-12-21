@@ -250,6 +250,8 @@ export function playJellyfin(item, resume) {
 
     const seekTicks = (target) => {
       target = Math.max(0, Math.min(dur() ? dur() - 1e7 : target, target));
+      // Skipping past the end stops where the countdown to the next episode begins, so it can still be cancelled.
+      if (nextEp && !stayHere && dur() > 60e7) target = Math.min(target, Math.max(dur() - 5.5e7, Math.min(target, pos())));
       if (info.method === 'Transcode') {
         // A transcode only knows what it has made so far: start a new one at the target.
         jf.report('stop', info, cur.id, pos(), false);
@@ -418,10 +420,11 @@ export function playJellyfin(item, resume) {
 
     // ---- Skip intro, recap and credits; the 5-second countdown to the next episode ----
     let segments = [], segmentsFor = null, prompt = null, choice = 0, left = 5000, stayHere = false, advancing = false, promptTimer = 0;
+    let lastAt = -1, stalled = 0, aside = 0;   // ms without movement at the very end; ms the controls have covered the countdown
     const TAIL = 15e7, TICK = 250;   // credits ending within 15 s of the end have nothing after them
     const loadSegments = () => {
       segmentsFor = cur.id;
-      segments = []; left = 5000; stayHere = false; showPrompt(null);
+      segments = []; stalled = 0; aside = 0; left = 5000; stayHere = false; showPrompt(null);
       const id = cur.id;
       jf.segments(id).then((s) => { if (cur.id === id) segments = s; }, () => null);
     };
@@ -454,14 +457,27 @@ export function playJellyfin(item, resume) {
         h('div', { class: 'ppbtns' }, pbutton('Play now', choice === 0), pbutton(p.inCredits ? 'Watch credits' : 'Cancel', choice === 1)))));
     };
     const tickPrompt = () => {
-      // With the controls or a menu up the offer steps aside, and its countdown waits.
-      if (stopped || !info || advancing || controlsUp() || pendingSeek != null || document.querySelector('.layer') || !video.duration) { showPrompt(null); return; }
+      const busy = pendingSeek != null || scrub != null || document.querySelector('.layer');
+      if (stopped || !info || advancing || busy || !video.duration) { stalled = 0; showPrompt(null); return; }
       const at = pos(), d = dur();
+      // Some files stop a fraction of a second before their stated end, and 'ended' then never comes.
+      const stuck = d > 60e7 && !video.paused && !video.ended && d - at < 1.5e7 && at === lastAt;
+      stalled = stuck ? stalled + TICK : 0;
+      lastAt = at;
+      if (stalled >= 2000) { stalled = 0; showPrompt(null); atEnd(); return; }
+      const credits = segments.filter((s) => s.kind === 'credits' && s.end >= d - TAIL && s.start > d / 2).pop();
+      const ending = nextEp && d > 60e7 && at >= Math.min(credits ? credits.start : Infinity, d - 5e7);
+      if (!ending) aside = 0;
+      // With the controls up the offer steps aside and its countdown waits. Controls left over from a skip make way
+      // for the countdown once; called up again, they stay.
+      if (controlsUp()) {
+        if (ending && !stayHere && !video.paused && aside < 750 && (aside += TICK) >= 750) hideOsd();
+        else { showPrompt(null); return; }
+      }
       if (nextEp && d > 60e7) {
-        const credits = segments.filter((s) => s.kind === 'credits' && s.end >= d - TAIL && s.start > d / 2).pop();
-        if (at >= Math.min(credits ? credits.start : Infinity, d - 5e7)) {
+        if (ending) {
           if (stayHere) { showPrompt(null); return; }
-          if (!video.paused && !video.seeking && video.readyState > 2) left -= TICK;
+          if (stuck || (!video.paused && !video.seeking && video.readyState > 2)) left -= TICK;
           if (left <= 0) { playNext(true); return; }
           showPrompt({ next: nextEp, seconds: Math.ceil(left / 1000), inCredits: d - at > 7e7 });
           return;
@@ -520,7 +536,7 @@ export function playJellyfin(item, resume) {
       toast("This video can't be played on the TV.");
       finish();
     });
-    video.addEventListener('ended', () => {
+    const atEnd = () => {
       if (advancing || stopped || !info) return;   // the next episode is already on its way
       if (cur.type !== 'Episode' || stayHere) { finish(dur()); return; }
       advancing = true;
@@ -530,7 +546,8 @@ export function playJellyfin(item, resume) {
         cur = next; info = null;
         load(0);
       }, () => finish());
-    });
+    };
+    video.addEventListener('ended', atEnd);
     progressTimer = setInterval(() => { if (info && !video.paused) jf.report('progress', info, cur.id, pos(), false); }, 10000);
 
     el._back = () => { if (prompt && prompt.next && !controlsUp()) dismissPrompt(); else if (controlsUp()) { commitScrub(); hideOsd(); } else finish(); };

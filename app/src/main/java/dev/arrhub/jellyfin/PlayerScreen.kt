@@ -113,7 +113,14 @@ fun PlayerScreen(
     val remoteBusy = keyMode && controlsVisible
     val promptShown = prompt != null && !inPip && menu == Menu.NONE && c.error == null && !remoteBusy
     var promptChoice by remember { mutableIntStateOf(0) }
-    LaunchedEffect(prompt is SkipPrompt.UpNext) { promptChoice = 0 }
+    LaunchedEffect(prompt is SkipPrompt.UpNext) {
+        promptChoice = 0
+        // Controls left over from skipping with the remote make way for the countdown once; called up again, they stay.
+        if (prompt is SkipPrompt.UpNext && keyMode) {
+            delay(750)
+            if (controlsVisible && c.isPlaying && menu == Menu.NONE && !holdControls) controlsVisible = false
+        }
+    }
     SideEffect { c.holdCountdown = !inPip && (menu != Menu.NONE || holdControls || dragging != null || remoteBusy) }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
