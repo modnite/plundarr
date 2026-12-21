@@ -1,5 +1,17 @@
 package dev.arrhub.ui
 
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.drag
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
+import dev.arrhub.tv.tvOwnRing
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -175,31 +187,168 @@ private fun AppearanceSection() {
         // One segmented switch so all four modes always fit on a single line.
         SegmentedSwitch(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(a.mode), { ThemePrefs.set(a.copy(mode = ThemeMode.entries[it])) }, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp))
         SectionLabel("Accent colour", Modifier.padding(top = 16.dp, bottom = 4.dp))
-        val accents = Accent.entries.filter { it != Accent.DYNAMIC || android.os.Build.VERSION.SDK_INT >= 31 }
+        // Seven fixed colours, then "Your choice" (any colour, and the wallpaper option on Android 12+).
+        val accents = Accent.entries.filter { it != Accent.DYNAMIC }
+        var picking by remember { mutableStateOf(false) }
         // 30dp swatches in equal columns; the chosen one gets a 2dp ring 3dp out.
         androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
             accents.forEach { ac ->
-                val on = a.accent == ac
-                val fill = if (ac == Accent.DYNAMIC) androidx.compose.ui.graphics.Brush.sweepGradient(
-                    listOf(Color(0xFFFF7A59), Color(0xFFFFC230), Color(0xFF2ECC8F), Color(0xFF35C5F4), Color(0xFF9B5CF6), Color(0xFFFF7A59)),
-                ) else androidx.compose.ui.graphics.SolidColor(ac.seed)
+                val custom = ac == Accent.CUSTOM
+                val on = a.accent == ac || (custom && a.accent == Accent.DYNAMIC)
+                val fill = if (custom) androidx.compose.ui.graphics.Brush.sweepGradient(RAINBOW)
+                else androidx.compose.ui.graphics.SolidColor(ac.seed)
                 // The clickable part is a 48dp circle, so the TV focus ring is round like the swatch.
                 Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) {
                     Box(
                         Modifier.size(48.dp).clip(CircleShape)
-                            .clickable { ThemePrefs.set(a.copy(accent = ac)) }
+                            .clickable { if (custom) picking = true else ThemePrefs.set(a.copy(accent = ac)) }
                             .semantics { contentDescription = ac.label; selected = on },
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
                             Modifier.size(40.dp).border(2.dp, if (on) cs.onSurface else Color.Transparent, CircleShape),
                             contentAlignment = Alignment.Center,
-                        ) { Box(Modifier.size(30.dp).clip(CircleShape).background(fill)) }
+                        ) {
+                            Box(Modifier.size(30.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+                                // Once a colour of your own is in use, the rainbow rim holds it in the middle.
+                                if (custom && a.accent == Accent.CUSTOM) Box(Modifier.size(20.dp).clip(CircleShape).background(a.seed))
+                                else if (custom && a.accent == Accent.DYNAMIC) Box(Modifier.size(20.dp).clip(CircleShape).background(LocalAccent.current))
+                            }
+                        }
                     }
                 }
             }
         }
+        if (picking) YourChoiceSheet(a, onDismiss = { picking = false })
     }
+}
+
+private val RAINBOW = listOf(
+    Color(0xFFFF4D4D), Color(0xFFFFC230), Color(0xFF7BE05A), Color(0xFF2ED1C4), Color(0xFF35A4F4),
+    Color(0xFF9B5CF6), Color(0xFFF2557A), Color(0xFFFF4D4D),
+)
+
+/**
+ * "Your choice": a sheet with a hue bar and a shade bar (pale .. full .. deep) and a live preview. The colour
+ * is applied on "Use this colour", so dragging doesn't redraw the whole app. On Android 12+ phones a switch
+ * swaps the bars for the wallpaper's colour (what the old rainbow swatch did on its own).
+ */
+@Composable
+private fun YourChoiceSheet(a: Appearance, onDismiss: () -> Unit) {
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    val canWallpaper = !tv && android.os.Build.VERSION.SDK_INT >= 31
+    var hue by remember { mutableStateOf(a.customHue) }
+    var shade by remember { mutableStateOf(a.customShade) }
+    var wallpaper by remember { mutableStateOf(canWallpaper && a.accent == Accent.DYNAMIC) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val wallColour = remember(ctx) {
+        if (android.os.Build.VERSION.SDK_INT >= 31) androidx.compose.material3.dynamicDarkColorScheme(ctx).primary else Accent.GOLD.seed
+    }
+    val picked = if (wallpaper) wallColour else customAccent(hue, shade)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Your choice") },
+        text = {
+            Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+                androidx.compose.foundation.layout.Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(48.dp).clip(CircleShape).background(picked))
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(14.dp))
+                    Column {
+                        Text(if (wallpaper) "Wallpaper colour" else "Any colour you like", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
+                        Text(hex(picked), style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+                if (!wallpaper) {
+                    SectionLabel("Colour", Modifier.padding(top = 20.dp, bottom = 8.dp))
+                    ColourBar(
+                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient((0..12).map { customAccent(it * 30f, 0.5f) }),
+                        value = hue / 360f, thumb = customAccent(hue, 0.5f), step = 1f / 72f, label = "Colour",
+                        onChange = { hue = (it * 360f).coerceIn(0f, 359.9f) },
+                    )
+                    SectionLabel("Shade", Modifier.padding(top = 18.dp, bottom = 8.dp))
+                    ColourBar(
+                        brush = androidx.compose.ui.graphics.Brush.horizontalGradient(listOf(customAccent(hue, 0f), customAccent(hue, 0.5f), customAccent(hue, 1f))),
+                        value = shade, thumb = picked, step = 0.05f, label = "Shade",
+                        onChange = { shade = it.coerceIn(0f, 1f) },
+                    )
+                }
+                if (canWallpaper) {
+                    androidx.compose.foundation.layout.Spacer(Modifier.height(12.dp))
+                    SwitchLine("Match my wallpaper", wallpaper, { wallpaper = it })
+                }
+            }
+        },
+        confirmButton = {
+            // The button wears the colour being picked, as a second preview.
+            Button(
+                onClick = {
+                    ThemePrefs.set(a.copy(accent = if (wallpaper) Accent.DYNAMIC else Accent.CUSTOM, customHue = hue, customShade = shade))
+                    onDismiss()
+                },
+                colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = picked, contentColor = onColorFor(picked)),
+            ) { Text("Use this colour") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+private fun hex(c: Color): String = "#%06X".format(c.toArgb() and 0xFFFFFF)
+
+/**
+ * A pill-shaped colour bar with a round handle. Drag or tap to pick; on TV it takes focus and Left/Right
+ * move the handle by [step] (with a white ring while focused).
+ */
+@Composable
+private fun ColourBar(
+    brush: androidx.compose.ui.graphics.Brush,
+    value: Float,
+    thumb: Color,
+    step: Float,
+    label: String,
+    onChange: (Float) -> Unit,
+) {
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val focused by source.collectIsFocusedAsState()
+    val ring = MaterialTheme.colorScheme.onSurface
+    val latest = androidx.compose.runtime.rememberUpdatedState(onChange)
+    val current = androidx.compose.runtime.rememberUpdatedState(value)
+    Box(
+        Modifier.fillMaxWidth().height(40.dp)
+            .then(Modifier.tvOwnRing())
+            .semantics { contentDescription = label }
+            .onPreviewKeyEvent { e ->
+                if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown) return@onPreviewKeyEvent false
+                when (e.key) {
+                    androidx.compose.ui.input.key.Key.DirectionLeft -> { latest.value((current.value - step).coerceIn(0f, 1f)); true }
+                    androidx.compose.ui.input.key.Key.DirectionRight -> { latest.value((current.value + step).coerceIn(0f, 1f)); true }
+                    else -> false
+                }
+            }
+            .focusable(interactionSource = source)
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown()
+                    latest.value((down.position.x / size.width).coerceIn(0f, 1f))
+                    drag(down.id) { ch -> ch.consume(); latest.value((ch.position.x / size.width).coerceIn(0f, 1f)) }
+                }
+            }
+            .drawBehind {
+                val h = size.height
+                val barH = 28.dp.toPx()
+                val top = (h - barH) / 2
+                drawRoundRect(brush, topLeft = androidx.compose.ui.geometry.Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, barH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(barH / 2))
+                if (focused) drawRoundRect(
+                    ring, topLeft = androidx.compose.ui.geometry.Offset(-4.dp.toPx(), top - 4.dp.toPx()),
+                    size = androidx.compose.ui.geometry.Size(size.width + 8.dp.toPx(), barH + 8.dp.toPx()),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(barH / 2 + 4.dp.toPx()),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()),
+                )
+                val r = 17.dp.toPx()
+                val x = (value.coerceIn(0f, 1f) * (size.width - 2 * r)) + r
+                drawCircle(Color.White, r, androidx.compose.ui.geometry.Offset(x, h / 2))
+                drawCircle(thumb, r - 4.dp.toPx(), androidx.compose.ui.geometry.Offset(x, h / 2))
+            },
+    )
 }
 
 @Composable

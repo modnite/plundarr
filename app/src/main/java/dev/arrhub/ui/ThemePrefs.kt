@@ -8,7 +8,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 enum class ThemeMode(val label: String) { SYSTEM("Auto"), LIGHT("Light"), DARK("Dark"), AMOLED("AMOLED") }
 
-/** Accent choices. DYNAMIC follows the wallpaper on Android 12+ (falls back to Gold before that). */
+/**
+ * Accent choices. CUSTOM is "Your choice": any colour, picked with the hue and shade bars in Settings.
+ * DYNAMIC follows the wallpaper on Android 12+ (falls back to Gold before that); it is now a switch inside
+ * the "Your choice" sheet, so the old stored value keeps working.
+ */
 enum class Accent(val label: String, val seed: Color) {
     GOLD("Gold", Color(0xFFFFC230)),
     SKY("Sky", Color(0xFF35C5F4)),
@@ -18,9 +22,32 @@ enum class Accent(val label: String, val seed: Color) {
     CORAL("Coral", Color(0xFFFF7A59)),
     ROSE("Rose", Color(0xFFF2557A)),
     DYNAMIC("Wallpaper", Color(0xFF8E8E9A)),
+    CUSTOM("Your choice", Color(0xFF8E8E9A)),
 }
 
-data class Appearance(val mode: ThemeMode = ThemeMode.SYSTEM, val accent: Accent = Accent.GOLD)
+/**
+ * The "Your choice" colour from its two bars: [hue] in degrees, [shade] 0 (pale) .. 0.5 (full colour) .. 1 (deep).
+ */
+fun customAccent(hue: Float, shade: Float): Color {
+    val base = Color.hsv(((hue % 360f) + 360f) % 360f, 0.82f, 1f)
+    val s = shade.coerceIn(0f, 1f)
+    return if (s <= 0.5f) androidx.compose.ui.graphics.lerp(Color.White, base, 0.25f + 0.75f * (s / 0.5f))
+    else androidx.compose.ui.graphics.lerp(base, Color.Black, 0.7f * ((s - 0.5f) / 0.5f))
+}
+
+data class Appearance(
+    val mode: ThemeMode = ThemeMode.SYSTEM,
+    val accent: Accent = Accent.GOLD,
+    val customHue: Float = 200f,
+    val customShade: Float = 0.5f,
+) {
+    /** The colour the theme is built from (the wallpaper's own colour is looked up by the theme). */
+    val seed: Color get() = when (accent) {
+        Accent.CUSTOM -> customAccent(customHue, customShade)
+        Accent.DYNAMIC -> Accent.GOLD.seed
+        else -> accent.seed
+    }
+}
 
 /** Appearance settings, kept on this phone only (not part of backups). */
 object ThemePrefs {
@@ -36,12 +63,15 @@ object ThemePrefs {
         state.value = Appearance(
             mode = runCatching { ThemeMode.valueOf(p.getString("mode", null)!!) }.getOrDefault(ThemeMode.SYSTEM),
             accent = runCatching { Accent.valueOf(p.getString("accent", null)!!) }.getOrDefault(Accent.GOLD),
+            customHue = p.getFloat("customHue", 200f),
+            customShade = p.getFloat("customShade", 0.5f),
         )
     }
 
     fun set(a: Appearance) {
         state.value = a
         ctx?.getSharedPreferences(FILE, Context.MODE_PRIVATE)?.edit()
-            ?.putString("mode", a.mode.name)?.putString("accent", a.accent.name)?.apply()
+            ?.putString("mode", a.mode.name)?.putString("accent", a.accent.name)
+            ?.putFloat("customHue", a.customHue)?.putFloat("customShade", a.customShade)?.apply()
     }
 }

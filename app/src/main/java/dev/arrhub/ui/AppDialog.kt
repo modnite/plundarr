@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import dev.arrhub.tv.tvFocusRing
 
 /**
  * The app's dialogs (minimalist redesign, 2026-12). Same parameters as Material's AlertDialog, so screens
@@ -62,12 +63,22 @@ fun AlertDialog(
     properties: DialogProperties = DialogProperties(),
 ) {
     if (dev.arrhub.tv.LocalIsTv.current) {
+        // The page behind keeps its focused item (and its ring count) while the dialog is open, which would
+        // hide every ring in here. The dialog counts its own rings.
+        val rings = remember { dev.arrhub.tv.TvRingCount() }
+        val ringColour = MaterialTheme.colorScheme.onSurface
+        CompositionLocalProvider(
+            dev.arrhub.tv.LocalTvRingCount provides rings,
+            androidx.compose.foundation.LocalIndication provides remember(ringColour) { dev.arrhub.tv.TvFocusIndication(ringColour, rings) },
+        ) {
         androidx.compose.material3.AlertDialog(
-            onDismissRequest = onDismissRequest, confirmButton = confirmButton, modifier = modifier,
+            // A dialog is its own window, outside the page's tvFocusRing, so it rings its own buttons.
+            onDismissRequest = onDismissRequest, confirmButton = confirmButton, modifier = modifier.then(Modifier.tvFocusRing()),
             dismissButton = dismissButton, icon = icon, title = title, text = text, shape = shape,
             containerColor = containerColor, iconContentColor = iconContentColor, titleContentColor = titleContentColor,
             textContentColor = textContentColor, tonalElevation = tonalElevation, properties = properties,
         )
+        }
         return
     }
     val cs = MaterialTheme.colorScheme
