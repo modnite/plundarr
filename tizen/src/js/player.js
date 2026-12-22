@@ -251,7 +251,7 @@ export function playJellyfin(item, resume) {
     const seekTicks = (target) => {
       target = Math.max(0, Math.min(dur() ? dur() - 1e7 : target, target));
       // Skipping past the end stops where the countdown to the next episode begins, so it can still be cancelled.
-      if (nextEp && !stayHere && !autoSkip && dur() > 60e7) target = Math.min(target, Math.max(dur() - 5.5e7, Math.min(target, pos())));
+      if (nextEp && !stayHere && !(autoSkip && cur.type === 'Episode') && dur() > 60e7) target = Math.min(target, Math.max(dur() - 5.5e7, Math.min(target, pos())));
       if (info.method === 'Transcode') {
         // A transcode only knows what it has made so far: start a new one at the target.
         jf.report('stop', info, cur.id, pos(), false);
@@ -431,7 +431,7 @@ export function playJellyfin(item, resume) {
       paintAutoSkip();
       toast(autoSkip ? 'Auto skip on: intros, credits, next episode' : 'Auto skip off');
     };
-    const paintAutoSkip = () => { autoBtn.classList.toggle('lit', autoSkip); autoBtn._label(autoSkip ? 'Auto skip on' : 'Auto skip'); };
+    const paintAutoSkip = () => { autoBtn.style.display = cur.type === 'Episode' ? '' : 'none'; autoBtn.classList.toggle('lit', autoSkip); autoBtn._label(autoSkip ? 'Auto skip on' : 'Auto skip'); };
     const loadSegments = () => {
       segmentsFor = cur.id; autoSkipped = {};
       segments = []; stalled = 0; aside = 0; left = 5000; stayHere = false; showPrompt(null);
@@ -479,7 +479,7 @@ export function playJellyfin(item, resume) {
       const ending = nextEp && d > 60e7 && at >= Math.min(credits ? credits.start : Infinity, d - 5e7);
       if (!ending) aside = 0;
       const moving = stuck || (!video.paused && !video.seeking && video.readyState > 2);
-      if (autoSkip) {
+      if (autoSkip && cur.type === 'Episode') {   // films keep the button
         if (ending) {
           // Without marked credits the episode plays to its real end, and atEnd moves on.
           showPrompt(null);
@@ -489,7 +489,7 @@ export function playJellyfin(item, resume) {
         const part = segments.filter((x) => at >= x.start && at < x.end - 1e7)[0];
         const last = part && part.kind === 'credits' && part.end >= d - TAIL;
         // Final credits close the player, so first be sure that no episode follows.
-        if (part && moving && !autoSkipped[part.start] && (!last || cur.type !== 'Episode' || nextKnown)) {
+        if (part && moving && !autoSkipped[part.start] && (!last || nextKnown)) {
           autoSkipped[part.start] = true;
           showPrompt(null);
           if (last) { finish(d); return; }
