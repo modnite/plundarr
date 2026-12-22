@@ -121,7 +121,7 @@ fun PlayerScreen(
             if (controlsVisible && c.isPlaying && menu == Menu.NONE && !holdControls) controlsVisible = false
         }
     }
-    SideEffect { c.holdCountdown = !inPip && (menu != Menu.NONE || holdControls || dragging != null || (remoteBusy && !c.autoSkip)) }
+    SideEffect { c.holdCountdown = !inPip && (menu != Menu.NONE || holdControls || dragging != null || (remoteBusy && !c.autoSkipping)) }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
     LaunchedEffect(controlsVisible, keyMode, menu) {

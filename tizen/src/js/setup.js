@@ -235,7 +235,7 @@ export function settingsPage(onChanged) {
       const next = rates[(rates.indexOf(j.maxBitrate || null) + 1) % rates.length];
       store.setJellyfin(Object.assign({}, j, { maxBitrate: next })); onChanged();
     });
-    row('autoskip', 'Auto skip', j.autoSkip ? 'On: intros, credits and on to the next episode' : 'Off', () => {
+    row('autoskip', 'Auto skip', j.autoSkip ? 'On for shows: intros, credits, next episode' : 'Off', () => {
       store.setJellyfin(Object.assign({}, store.jellyfin, { autoSkip: !j.autoSkip })); onChanged();
     });
     const subLang = language(j.subtitleLanguage) || language('eng');

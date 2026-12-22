@@ -41,7 +41,7 @@ export function normJellyfin(j) {
     skipForwardSec: clampSkip(j.skipForwardSec, 30),
     // ISO 639-2 code of the audio track to start with; blank = the file's own default. Same field as the phone's.
     audioLanguage: j.audioLanguage == null ? 'eng' : String(j.audioLanguage),
-    // Skip intros, recaps and credits and start the next episode without a countdown (same field as the phone's).
+    // Shows only: skip intros, recaps and credits and start the next episode without a countdown (same field as the phone's).
     autoSkip: j.autoSkip === true,
     // Turn on subtitles in subtitleLanguage by themselves (same fields as the phone's).
     autoSubtitles: j.autoSubtitles !== false,

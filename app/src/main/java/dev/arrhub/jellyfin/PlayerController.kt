@@ -128,6 +128,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var holdCountdown = false
     /** Skip intros, recaps and credits and move on without a countdown (Settings > Jellyfin, or the player's button). */
     var autoSkip by mutableStateOf(false)
+    /** Auto skip is for shows; films keep the "Skip credits" button. */
+    val autoSkipping: Boolean get() = autoSkip && item?.isEpisode == true
     /** What auto skip already passed in this video: rewinding into it afterwards lets you watch it. */
     private val autoSkipped = HashSet<SkipPrompt.Skip>()
 
@@ -618,7 +620,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     /** Skipping past the end of an episode stops where the countdown to the next one begins, so it can still be cancelled. */
     private fun beforeNext(ms: Long): Long {
         val dur = activePlayer?.duration ?: return ms
-        if (nextUp == null || stayHere || autoSkip || sync.inGroup || dur <= 60_000) return ms
+        if (nextUp == null || stayHere || autoSkipping || sync.inGroup || dur <= 60_000) return ms
         val latest = dur - SkipRules.COUNTDOWN_MS - 500
         return if (ms <= latest) ms else maxOf(latest, minOf(ms, activePlayer?.currentPosition ?: 0L))
     }
@@ -702,7 +704,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         if (next != null && dur > 60_000 && !sync.inGroup) {
             if (pos >= SkipRules.upNextFrom(segments, dur)) {
                 if (stayHere) { prompt = null; return }
-                if (autoSkip) {
+                if (autoSkipping) {
                     // Without marked credits the episode plays to its real end, and onEnded moves on.
                     prompt = null
                     if (moving && pos >= (SkipRules.finalCredits(segments, dur) ?: Long.MAX_VALUE)) {
@@ -723,8 +725,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         prompt = if (loading) null else SkipRules.skip(segments, pos, dur)
         val offer = prompt as? SkipPrompt.Skip ?: return
         // Final credits close the player, so first be sure that no episode follows.
-        val certain = offer.toMs != null || !cur.isEpisode || nextKnown
-        if (autoSkip && moving && certain && !sync.inGroup && autoSkipped.add(offer)) {
+        val certain = offer.toMs != null || nextKnown
+        if (autoSkipping && moving && certain && !sync.inGroup && autoSkipped.add(offer)) {
             Log.i(TAG, "auto skip: ${offer.label} at ${pos / 1000} s")
             toast = offer.label.replace("Skip ", "Skipped ")
             acceptPrompt()
