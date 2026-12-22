@@ -301,6 +301,7 @@ b.code { font-size: 44px; letter-spacing: 6px; color: #fff; margin-left: 8px; }
 .pbtn.big .disc { width: 128px; height: 128px; border-radius: 64px; }
 .pbtn .disc .icon { width: 58px; height: 58px; fill: #fff; }
 .pbtn.big .disc .icon { width: 74px; height: 74px; }
+.pbtn.lit .disc .icon { fill: #FFC230; }
 .pbtn:focus .disc { background: #fff; -webkit-transform: scale(1.1); transform: scale(1.1); }
 .pbtn:focus .disc .icon { fill: #101014; }
 .pbtn .plabel { margin-top: 16px; font-size: 24px; white-space: nowrap; color: transparent; }

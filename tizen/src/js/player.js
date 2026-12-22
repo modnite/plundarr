@@ -251,7 +251,7 @@ export function playJellyfin(item, resume) {
     const seekTicks = (target) => {
       target = Math.max(0, Math.min(dur() ? dur() - 1e7 : target, target));
       // Skipping past the end stops where the countdown to the next episode begins, so it can still be cancelled.
-      if (nextEp && !stayHere && dur() > 60e7) target = Math.min(target, Math.max(dur() - 5.5e7, Math.min(target, pos())));
+      if (nextEp && !stayHere && !autoSkip && dur() > 60e7) target = Math.min(target, Math.max(dur() - 5.5e7, Math.min(target, pos())));
       if (info.method === 'Transcode') {
         // A transcode only knows what it has made so far: start a new one at the target.
         jf.report('stop', info, cur.id, pos(), false);
@@ -412,18 +412,28 @@ export function playJellyfin(item, resume) {
       load(0);
     };
     const refreshNext = () => {
-      nextEp = null; nextBtn.style.display = 'none';
+      nextEp = null; nextKnown = false; nextBtn.style.display = 'none';
       if (cur.type !== 'Episode') return;
       const forItem = cur;
-      jf.episodeAfter(cur).then((n) => { if (n && cur === forItem) { nextEp = n; nextBtn.style.display = ''; } }, () => null);
+      jf.episodeAfter(cur).then((n) => { if (cur !== forItem) return; nextKnown = true; if (n) { nextEp = n; nextBtn.style.display = ''; } }, () => null);
     };
 
     // ---- Skip intro, recap and credits; the 5-second countdown to the next episode ----
     let segments = [], segmentsFor = null, prompt = null, choice = 0, left = 5000, stayHere = false, advancing = false, promptTimer = 0;
     let lastAt = -1, stalled = 0, aside = 0;   // ms without movement at the very end; ms the controls have covered the countdown
     const TAIL = 15e7, TICK = 250;   // credits ending within 15 s of the end have nothing after them
+    // Auto skip: no buttons and no countdown. Each part is skipped once, so rewinding into it lets you watch it.
+    let autoSkip = cfg.autoSkip, autoSkipped = {}, nextKnown = false;
+    const toggleAutoSkip = () => {
+      autoSkip = !autoSkip;
+      if (autoSkip) { autoSkipped = {}; stayHere = false; }
+      store.setJellyfin(Object.assign({}, store.jellyfin, { autoSkip }));
+      paintAutoSkip();
+      toast(autoSkip ? 'Auto skip on: intros, credits, next episode' : 'Auto skip off');
+    };
+    const paintAutoSkip = () => { autoBtn.classList.toggle('lit', autoSkip); autoBtn._label(autoSkip ? 'Auto skip on' : 'Auto skip'); };
     const loadSegments = () => {
-      segmentsFor = cur.id;
+      segmentsFor = cur.id; autoSkipped = {};
       segments = []; stalled = 0; aside = 0; left = 5000; stayHere = false; showPrompt(null);
       const id = cur.id;
       jf.segments(id).then((s) => { if (cur.id === id) segments = s; }, () => null);
@@ -468,6 +478,26 @@ export function playJellyfin(item, resume) {
       const credits = segments.filter((s) => s.kind === 'credits' && s.end >= d - TAIL && s.start > d / 2).pop();
       const ending = nextEp && d > 60e7 && at >= Math.min(credits ? credits.start : Infinity, d - 5e7);
       if (!ending) aside = 0;
+      const moving = stuck || (!video.paused && !video.seeking && video.readyState > 2);
+      if (autoSkip) {
+        if (ending) {
+          // Without marked credits the episode plays to its real end, and atEnd moves on.
+          showPrompt(null);
+          if (!stayHere && moving && credits && at >= credits.start) playNext(true);
+          return;
+        }
+        const part = segments.filter((x) => at >= x.start && at < x.end - 1e7)[0];
+        const last = part && part.kind === 'credits' && part.end >= d - TAIL;
+        // Final credits close the player, so first be sure that no episode follows.
+        if (part && moving && !autoSkipped[part.start] && (!last || cur.type !== 'Episode' || nextKnown)) {
+          autoSkipped[part.start] = true;
+          showPrompt(null);
+          if (last) { finish(d); return; }
+          toast('Skipped ' + part.kind);
+          seekTicks(part.end);
+          return;
+        }
+      }
       // With the controls up the offer steps aside and its countdown waits. Controls left over from a skip make way
       // for the countdown once; called up again, they stay.
       if (controlsUp()) {
@@ -477,7 +507,7 @@ export function playJellyfin(item, resume) {
       if (nextEp && d > 60e7) {
         if (ending) {
           if (stayHere) { showPrompt(null); return; }
-          if (stuck || (!video.paused && !video.seeking && video.readyState > 2)) left -= TICK;
+          if (moving) left -= TICK;
           if (left <= 0) { playNext(true); return; }
           showPrompt({ next: nextEp, seconds: Math.ceil(left / 1000), inCredits: d - at > 7e7 });
           return;
@@ -497,8 +527,10 @@ export function playJellyfin(item, resume) {
     const subBtn = roundBtn('subtitles', 'Subtitles', subtitleMenu);
     const audioBtn = roundBtn('audio', 'Audio', audioMenu);
     const speedBtn = roundBtn('speed', 'Speed', speedMenu);
+    const autoBtn = roundBtn('autoskip', 'Auto skip', toggleAutoSkip);
+    paintAutoSkip();
     nextBtn.style.display = 'none';
-    [playBtn, backBtn, fwdBtn, nextBtn, h('span', { class: 'pgap' }), subBtn, audioBtn, speedBtn].forEach((b) => btnRow.appendChild(b));
+    [playBtn, backBtn, fwdBtn, nextBtn, h('span', { class: 'pgap' }), subBtn, audioBtn, speedBtn, autoBtn].forEach((b) => btnRow.appendChild(b));
     playBtn.dataset.autofocus = '1';
     const syncPlayBtn = () => { playBtn._icon(video.paused ? 'play' : 'pause'); playBtn._label(video.paused ? 'Play' : 'Pause'); };
 

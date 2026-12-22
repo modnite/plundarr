@@ -174,6 +174,7 @@ internal fun PhonePlayerControls(
                     Pill("Subtitles") { onMenu(Menu.SUBTITLES) }
                     Pill("Audio") { onMenu(Menu.AUDIO) }
                     Pill(if (c.speed == 1f) "Speed" else speedLabel(c.speed)) { onMenu(Menu.SPEED) }
+                    Pill("Auto skip", tint = if (c.autoSkip) playerAccent else null) { c.toggleAutoSkip(); onInteract() }
                     if (!c.local) Pill("Together", tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
                 }
                 val ends = DateFormat.getTimeInstance(DateFormat.SHORT)

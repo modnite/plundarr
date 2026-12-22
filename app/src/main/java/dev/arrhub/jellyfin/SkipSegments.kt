@@ -60,11 +60,13 @@ object SkipRules {
     /** Credits ending this close to the end of the file have nothing after them. */
     private const val TAIL_MS = 15_000L
 
+    /** Where the credits begin when nothing follows them; null when none are marked. */
+    fun finalCredits(segments: List<Segment>, durationMs: Long): Long? =
+        segments.lastOrNull { it.kind == SegmentKind.CREDITS && it.endMs >= durationMs - TAIL_MS && it.startMs > durationMs / 2 }?.startMs
+
     /** Where the countdown to the next episode begins. */
-    fun upNextFrom(segments: List<Segment>, durationMs: Long): Long {
-        val credits = segments.lastOrNull { it.kind == SegmentKind.CREDITS && it.endMs >= durationMs - TAIL_MS && it.startMs > durationMs / 2 }
-        return (credits?.startMs ?: Long.MAX_VALUE).coerceAtMost(durationMs - COUNTDOWN_MS)
-    }
+    fun upNextFrom(segments: List<Segment>, durationMs: Long): Long =
+        (finalCredits(segments, durationMs) ?: Long.MAX_VALUE).coerceAtMost(durationMs - COUNTDOWN_MS)
 
     fun skip(segments: List<Segment>, positionMs: Long, durationMs: Long): SkipPrompt.Skip? {
         val s = segments.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs - 1_000 } ?: return null

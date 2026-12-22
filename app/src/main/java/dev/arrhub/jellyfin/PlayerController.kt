@@ -126,6 +126,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var prompt by mutableStateOf<SkipPrompt?>(null); private set
     /** The screen holds the countdown while a menu is open or the viewer is using the controls. */
     var holdCountdown = false
+    /** Skip intros, recaps and credits and move on without a countdown (Settings > Jellyfin, or the player's button). */
+    var autoSkip by mutableStateOf(false)
+    /** What auto skip already passed in this video: rewinding into it afterwards lets you watch it. */
+    private val autoSkipped = HashSet<SkipPrompt.Skip>()
 
     val castAvailable: Boolean get() = castContext != null
     /** The Jellyfin connection in use, for the in-player download button. */
@@ -614,7 +618,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     /** Skipping past the end of an episode stops where the countdown to the next one begins, so it can still be cancelled. */
     private fun beforeNext(ms: Long): Long {
         val dur = activePlayer?.duration ?: return ms
-        if (nextUp == null || stayHere || sync.inGroup || dur <= 60_000) return ms
+        if (nextUp == null || stayHere || autoSkip || sync.inGroup || dur <= 60_000) return ms
         val latest = dur - SkipRules.COUNTDOWN_MS - 500
         return if (ms <= latest) ms else maxOf(latest, minOf(ms, activePlayer?.currentPosition ?: 0L))
     }
@@ -634,7 +638,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun prepareSkips(target: JfItem) {
         segmentsFor = target.id
         segments = emptyList(); nextUp = null; nextKnown = false
-        prompt = null; stayHere = false
+        prompt = null; stayHere = false; autoSkipped.clear()
         countdownMs = SkipRules.COUNTDOWN_MS
         nextJob?.cancel()
         val c = client ?: return
@@ -693,12 +697,22 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             onEnded()
             return
         }
+        val moving = (p.isPlaying || stuck) && !holdCountdown
         // In a group everyone moves together, so nothing starts by itself there.
         if (next != null && dur > 60_000 && !sync.inGroup) {
             if (pos >= SkipRules.upNextFrom(segments, dur)) {
                 if (stayHere) { prompt = null; return }
+                if (autoSkip) {
+                    // Without marked credits the episode plays to its real end, and onEnded moves on.
+                    prompt = null
+                    if (moving && pos >= (SkipRules.finalCredits(segments, dur) ?: Long.MAX_VALUE)) {
+                        Log.i(TAG, "auto skip: next episode at ${pos / 1000} of ${dur / 1000} s")
+                        playNext()
+                    }
+                    return
+                }
                 if (prompt !is SkipPrompt.UpNext) Log.i(TAG, "next episode card at ${pos / 1000} of ${dur / 1000} s")
-                if ((p.isPlaying || stuck) && !holdCountdown) countdownMs -= TICK_MS
+                if (moving) countdownMs -= TICK_MS
                 if (countdownMs <= 0) { playNext(); return }
                 prompt = SkipPrompt.UpNext(next, ((countdownMs + 999) / 1000).toInt(), inCredits = dur - pos > SkipRules.COUNTDOWN_MS + 2_000)
                 return
@@ -707,6 +721,23 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             stayHere = false
         }
         prompt = if (loading) null else SkipRules.skip(segments, pos, dur)
+        val offer = prompt as? SkipPrompt.Skip ?: return
+        // Final credits close the player, so first be sure that no episode follows.
+        val certain = offer.toMs != null || !cur.isEpisode || nextKnown
+        if (autoSkip && moving && certain && !sync.inGroup && autoSkipped.add(offer)) {
+            Log.i(TAG, "auto skip: ${offer.label} at ${pos / 1000} s")
+            toast = offer.label.replace("Skip ", "Skipped ")
+            acceptPrompt()
+        }
+    }
+
+    /** The player's button; remembered for every video, like the switch in Settings. */
+    fun toggleAutoSkip() {
+        val on = !autoSkip
+        autoSkip = on
+        if (on) { autoSkipped.clear(); stayHere = false }
+        toast = if (on) "Auto skip on: intros, credits, next episode" else "Auto skip off"
+        scope.launch { AppGraph.jellyfinStore.current()?.let { AppGraph.jellyfinStore.save(it.copy(autoSkip = on)) } }
     }
 
     /** The prompt's main button. */
