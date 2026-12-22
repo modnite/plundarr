@@ -90,7 +90,8 @@ internal fun TvPlayerControls(
                 RoundButton(Icons.Filled.Subtitles, "Subtitles", upMod) { onMenu(Menu.SUBTITLES) }
                 RoundButton(Icons.Filled.Audiotrack, "Audio", upMod) { onMenu(Menu.AUDIO) }
                 RoundButton(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else "Speed ${c.speed}×", upMod) { onMenu(Menu.SPEED) }
-                RoundButton(Icons.Filled.Groups, "Watch together", upMod, tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
+                RoundButton(Icons.Filled.DoubleArrow, if (c.autoSkip) "Auto skip on" else "Auto skip", upMod, tint = if (c.autoSkip) playerAccent else null) { c.toggleAutoSkip(); onInteract() }
+                RoundButton(Icons.Filled.Groups, "Together", upMod, tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
             }
         }
     }

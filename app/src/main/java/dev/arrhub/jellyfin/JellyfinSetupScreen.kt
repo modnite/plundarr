@@ -406,6 +406,7 @@ private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) 
             options = QUALITIES,
         ) { bitrate -> onChange(config.copy(maxBitrate = bitrate)) }
         if (phone) ToggleRow("Background play", null, config.backgroundPlay) { onChange(config.copy(backgroundPlay = it)) }
+        ToggleRow("Auto skip", "Intros, credits and on to the next episode", config.autoSkip) { onChange(config.copy(autoSkip = it)) }
         // Subtitles: pick them by language, and fetch missing ones through the server's downloader plugin.
         ToggleRow("Subtitles on automatically", null, config.autoSubtitles) { onChange(config.copy(autoSubtitles = it)) }
         if (config.autoSubtitles) {

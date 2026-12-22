@@ -44,6 +44,8 @@ data class JellyfinConfig(
     val downloadSubtitles: Boolean = true,
     /** ISO 639-2 code of the audio track to start with; blank = the file's own default track. */
     val audioLanguage: String = "eng",
+    /** Skip intros, recaps and credits and start the next episode by itself, without a countdown. Also toggled in the player. */
+    val autoSkip: Boolean = false,
     /** Phone only: keep playing (sound) when the screen turns off or you switch apps. */
     val backgroundPlay: Boolean = false,
     /** Phone only: turn the screen to full brightness while the player is open. Also toggled in the player. */
@@ -62,7 +64,7 @@ data class JellyfinConfig(
         playbackEnabled = old.playbackEnabled, maxBitrate = old.maxBitrate,
         skipBackSec = old.skipBackSec, skipForwardSec = old.skipForwardSec,
         autoSubtitles = old.autoSubtitles, subtitleLanguage = old.subtitleLanguage, downloadSubtitles = old.downloadSubtitles,
-        audioLanguage = old.audioLanguage,
+        audioLanguage = old.audioLanguage, autoSkip = old.autoSkip,
         backgroundPlay = old.backgroundPlay, fullBrightness = old.fullBrightness,
         swipeBrightnessVolume = old.swipeBrightnessVolume, swipeSeek = old.swipeSeek,
         downloadWifiOnly = old.downloadWifiOnly,

@@ -147,7 +147,7 @@ export function jellyfinSetup(onDone) {
     const cfg = () => ({
       host: host.value.replace(/^https?:\/\//, '').replace(/\/.*$/, '').trim(),
       port: Number(port.value) || 8096, useHttps: https.value || /^https:/.test(host.value), urlBase: base.value,
-      playbackEnabled: cur.playbackEnabled !== false, maxBitrate: cur.maxBitrate, skipBackSec: cur.skipBackSec, skipForwardSec: cur.skipForwardSec, audioLanguage: cur.audioLanguage, autoSubtitles: cur.autoSubtitles, subtitleLanguage: cur.subtitleLanguage, downloadSubtitles: cur.downloadSubtitles,
+      playbackEnabled: cur.playbackEnabled !== false, maxBitrate: cur.maxBitrate, skipBackSec: cur.skipBackSec, skipForwardSec: cur.skipForwardSec, audioLanguage: cur.audioLanguage, autoSubtitles: cur.autoSubtitles, subtitleLanguage: cur.subtitleLanguage, downloadSubtitles: cur.downloadSubtitles, autoSkip: cur.autoSkip,
     });
     const done = (signed) => {
       store.setJellyfin(signed);
@@ -234,6 +234,9 @@ export function settingsPage(onChanged) {
     row('download', 'Streaming quality', rateName(j.maxBitrate), () => {
       const next = rates[(rates.indexOf(j.maxBitrate || null) + 1) % rates.length];
       store.setJellyfin(Object.assign({}, j, { maxBitrate: next })); onChanged();
+    });
+    row('autoskip', 'Auto skip', j.autoSkip ? 'On: intros, credits and on to the next episode' : 'Off', () => {
+      store.setJellyfin(Object.assign({}, store.jellyfin, { autoSkip: !j.autoSkip })); onChanged();
     });
     const subLang = language(j.subtitleLanguage) || language('eng');
     row('subtitles', 'Subtitles', j.autoSubtitles ? subLang.name + ' when a video has them' : 'Off unless you turn them on', () => {

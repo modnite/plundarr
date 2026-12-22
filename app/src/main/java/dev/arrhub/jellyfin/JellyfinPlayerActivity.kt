@@ -147,6 +147,7 @@ class JellyfinPlayerActivity : AppCompatActivity() {
             }
         }
 
+        lifecycleScope.launch { AppGraph.jellyfinStore.config.collect { controller.autoSkip = it?.autoSkip == true } }
         // Phone extras follow Settings > Jellyfin live (and the player's own brightness button).
         if (!isTv) lifecycleScope.launch { AppGraph.jellyfinStore.config.collect { prefs = it } }
         // Window brightness: a swiped level wins, then full brightness, else the system's own. Never in the small window.
