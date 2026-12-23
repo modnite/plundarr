@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+	_ "time/tzdata"
 )
 
 var version = "dev"
@@ -22,6 +23,8 @@ func env(name, fallback string) string {
 	return fallback
 }
 
+func configDir() string { return env("PLUNDARR_CONFIG", "/config") }
+
 func main() {
 	addr := env("PLUNDARR_LISTEN", ":7575")
 	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
@@ -32,17 +35,18 @@ func main() {
 		}
 		return
 	}
-	store, err := OpenStore(filepath.Join(env("PLUNDARR_CONFIG", "/config"), "plundarr.json"))
+	store, err := OpenStore(filepath.Join(configDir(), "plundarr.json"))
 	if err != nil {
-		log.Fatalf("can't open the settings file: %v", err)
+		log.Fatalf("error: can't open the settings file: %v", err)
 	}
 	srv, err := NewServer(store, EnginesFromEnv())
 	if err != nil {
-		log.Fatal(err)
+		log.Fatal("error: ", err)
 	}
 	h := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go srv.backupLoop(ctx)
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)
@@ -51,7 +55,7 @@ func main() {
 	}()
 	log.Printf("Plundarr Server %s listening on %s", version, addr)
 	if err := h.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-		log.Fatal(err)
+		log.Fatal("error: ", err)
 	}
 	store.Flush()
 }

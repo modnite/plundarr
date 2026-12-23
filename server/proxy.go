@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"log"
 	"net/http"
@@ -21,8 +22,8 @@ var transport = &http.Transport{
 }
 
 // arrAllowed says which paths of Radarr, Sonarr and Prowlarr are reachable. Their own web pages, backups and
-// host settings hold the real API key, so they stay private.
-func arrAllowed(e *Engine, p string) bool {
+// host settings hold the real API key, so they stay private. Looking through folders is for the settings page only.
+func arrAllowed(e *Engine, p string, admin bool) bool {
 	low := strings.ToLower(p)
 	if strings.HasPrefix(low, "/mediacover/") || strings.HasPrefix(low, "/signalr/") || low == "/ping" {
 		return true
@@ -31,12 +32,66 @@ func arrAllowed(e *Engine, p string) bool {
 	if !ok {
 		return false
 	}
+	if admin && rest == "filesystem" {
+		return true
+	}
 	for _, private := range []string{"config/host", "system/backup", "filesystem", "log/file"} {
 		if rest == private || strings.HasPrefix(rest, private+"/") {
 			return false
 		}
 	}
 	return true
+}
+
+// What someone who isn't an administrator may read and, with the "add" role, start.
+var (
+	readable = []string{"movie", "series", "episode", "episodefile", "moviefile", "queue", "calendar", "qualityprofile", "rootfolder",
+		"collection", "tag", "mediacover", "credit", "system/status", "alttitle", "languageprofile", "command"}
+	searches = []string{"MoviesSearch", "SeriesSearch", "SeasonSearch", "EpisodeSearch", "RefreshMonitoredDownloads"}
+)
+
+func roleAllows(role string, e *Engine, r *http.Request, p string) bool {
+	if role == RoleAdmin {
+		return true
+	}
+	if e.ID != "radarr" && e.ID != "sonarr" {
+		return false
+	}
+	low := strings.ToLower(p)
+	if strings.HasPrefix(low, "/mediacover/") || low == "/ping" {
+		return r.Method == http.MethodGet
+	}
+	rest := strings.TrimRight(strings.TrimPrefix(low, "/api/"+e.API+"/"), "/")
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		for _, x := range readable {
+			if rest == x || strings.HasPrefix(rest, x+"/") {
+				return true
+			}
+		}
+		return false
+	}
+	if role != RoleAdd || r.Method != http.MethodPost {
+		return false
+	}
+	if rest == "movie" || rest == "series" {
+		return true
+	}
+	if rest != "command" {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+	if err != nil {
+		return false
+	}
+	r.Body = io.NopCloser(bytes.NewReader(raw))
+	var in struct{ Name string }
+	json.Unmarshal(raw, &in)
+	for _, x := range searches {
+		if in.Name == x {
+			return true
+		}
+	}
+	return false
 }
 
 // keyFrom reads the device key wherever the apps put it.
@@ -52,29 +107,65 @@ func keyFrom(r *http.Request) string {
 	return strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 }
 
-func dropCookie(h http.Header, name string) {
+// ownJellyfinKey says whether a request already carries a Jellyfin sign-in, as every app's does.
+func ownJellyfinKey(r *http.Request) bool {
+	for _, h := range []string{"Authorization", "X-Emby-Authorization"} {
+		if strings.Contains(r.Header.Get(h), "Token=") {
+			return true
+		}
+	}
+	if r.Header.Get("X-Emby-Token") != "" || r.Header.Get("X-MediaBrowser-Token") != "" {
+		return true
+	}
+	for name := range r.URL.Query() {
+		if strings.EqualFold(name, "apikey") || strings.EqualFold(name, "api_key") {
+			return true
+		}
+	}
+	return false
+}
+
+func jellyfinAuth(x *Session) string {
+	clean := func(s string) string { return strings.Map(func(c rune) rune {
+		if c == '"' || c == ',' || c < 32 || c > 126 {
+			return -1
+		}
+		return c
+	}, s) }
+	h := `MediaBrowser Client="Plundarr", Device="` + clean(x.Agent) + `", DeviceId="` + clean(x.DeviceID) + `", Version="` + clean(version) + `"`
+	if x.Token != "" {
+		h += `, Token="` + clean(x.Token) + `"`
+	}
+	return h
+}
+
+func dropCookie(h http.Header, names ...string) {
 	req := http.Request{Header: http.Header{"Cookie": h["Cookie"]}}
 	all := req.Cookies()
 	h.Del("Cookie")
 	req.Header = h
+next:
 	for _, c := range all {
-		if c.Name != name {
-			req.AddCookie(c)
+		for _, n := range names {
+			if c.Name == n {
+				continue next
+			}
 		}
+		req.AddCookie(c)
 	}
 }
 
-// proxyFor passes requests under /<id>/ to the server with the prefix removed.
-func proxyFor(e *Engine) (http.Handler, error) {
-	target, err := url.Parse(e.URL)
-	if err != nil {
-		return nil, err
-	}
+// proxyFor passes requests under /<id>/ to the server with the prefix removed. The address is looked up each time, so it can change.
+func proxyFor(e *Engine) http.Handler {
 	prefix := "/" + e.ID
 	return &httputil.ReverseProxy{
 		Transport:     transport,
 		FlushInterval: -1, // video and live updates must not wait in a buffer
 		Rewrite: func(p *httputil.ProxyRequest) {
+			target, err := url.Parse(e.Addr())
+			if err != nil {
+				target = &url.URL{}
+			}
 			p.Out.URL.Path = strings.TrimPrefix(p.In.URL.Path, prefix)
 			p.Out.URL.RawPath = strings.TrimPrefix(p.In.URL.RawPath, prefix)
 			// The plain picture path wants a browser sign-in; the same picture under the API takes the key.
@@ -83,7 +174,7 @@ func proxyFor(e *Engine) (http.Handler, error) {
 			}
 			p.SetURL(target)
 			p.SetXForwarded()
-			dropCookie(p.Out.Header, cookieName)
+			dropCookie(p.Out.Header, cookieName, setupCookie)
 			if e.API == "" {
 				return
 			}
@@ -106,8 +197,11 @@ func proxyFor(e *Engine) (http.Handler, error) {
 			p.Out.Header.Del("Accept-Encoding") // bodies are edited below
 		},
 		ModifyResponse: func(r *http.Response) error {
-			if loc := strings.TrimPrefix(r.Header.Get("Location"), e.URL); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
+			if loc := strings.TrimPrefix(r.Header.Get("Location"), e.Addr()); strings.HasPrefix(loc, "/") && !strings.HasPrefix(loc, "//") {
 				r.Header.Set("Location", prefix+loc)
+			}
+			if e.API != "" && r.StatusCode == 200 && strings.HasPrefix(r.Header.Get("Content-Type"), "image/") {
+				r.Header.Set("Cache-Control", "private, max-age=604800")
 			}
 			if e.API == "" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 				return nil
@@ -128,7 +222,7 @@ func proxyFor(e *Engine) (http.Handler, error) {
 			if r.Context().Err() == nil {
 				log.Printf("%s %s: %v", e.Name, path.Clean(r.URL.Path), err)
 			}
-			http.Error(w, e.Name+" didn't answer.", http.StatusBadGateway)
+			fail(w, http.StatusBadGateway, e.Name+" didn't answer.")
 		},
-	}, nil
+	}
 }

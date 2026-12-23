@@ -1,99 +1,19 @@
 <!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
 <title>Plundarr</title>
-<link rel="icon" href="data:,">
-<style>
-:root{color-scheme:dark light;--bg:#14120d;--card:#201c15;--line:#36301f;--text:#f4f4f6;--sub:#b3b0a8;--acc:#ffc230;--on:#15120a;--bad:#ff8a80;--good:#7ddc8c}
-@media (prefers-color-scheme:light){:root{--bg:#f8f3e7;--card:#fffaf0;--line:#ddd2b8;--text:#14141a;--sub:#5a5e6b;--acc:#ffc230;--bad:#b3261e;--good:#1d7a34}}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
-main{max-width:640px;margin:0 auto;padding:48px 20px}h1{font-size:28px;margin:0 0 24px}h2{font-size:18px;margin:36px 0 8px}
-p{margin:8px 0;color:var(--sub)}label{display:block;margin:16px 0 6px}
-input{width:100%;height:48px;padding:0 14px;border-radius:14px;border:1px solid var(--line);background:var(--card);color:inherit;font:inherit}
-button,.button{display:inline-flex;align-items:center;height:44px;padding:0 20px;border:0;border-radius:22px;background:var(--acc);color:var(--on);font:600 15px system-ui,sans-serif;cursor:pointer;text-decoration:none}
-button.quiet{background:none;color:var(--text);border:1px solid var(--line)}button:disabled{opacity:.6}
-:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-ul{list-style:none;margin:0;padding:0}li{display:flex;gap:12px;align-items:center;min-height:60px;padding:8px 0;border-bottom:1px solid var(--line)}
-li>div{flex:1;min-width:0}small{display:block;color:var(--sub)}.bad{color:var(--bad)}.good{color:var(--good)}
-.row{display:flex;gap:10px}.row input{flex:1;min-width:0}.top{display:flex;justify-content:space-between;align-items:start}
-.card{background:var(--card);border-radius:18px;padding:18px;margin-top:16px}code{word-break:break-all}[hidden]{display:none!important}
-</style>
-<main>
-  <div class="top"><h1>Plundarr</h1><button class="quiet" id="out" hidden>Sign out</button></div>
-  <form id="signin" hidden>
-    <p>Sign in with your Jellyfin administrator account.</p>
-    <label for="u">Username</label><input id="u" autocomplete="username" autocapitalize="none" required>
-    <label for="p">Password</label><input id="p" type="password" autocomplete="current-password">
-    <p class="bad" id="err" role="alert"></p>
-    <button>Sign in</button>
-  </form>
-  <div id="home" hidden>
-    <h2>Servers</h2><ul id="servers"></ul>
-    <h2>Phones and TVs</h2>
-    <p>Each device gets its own key, so you can remove one without touching the others.</p>
-    <ul id="devices"></ul>
-    <form id="add"><label for="n">Add a device</label><div class="row"><input id="n" maxlength="60" placeholder="Name, such as Living room TV" required><button>Add</button></div></form>
-    <div class="card" id="made" hidden>
-      <strong id="madeName"></strong>
-      <p>Download the setup file, open Plundarr on the device and choose Restore from backup, then Test and save. Sign in to Jellyfin there with your usual account.</p>
-      <p><a class="button" id="file">Download setup file</a></p>
-      <p>Setting it up by hand? Use this address for every server, with /radarr, /sonarr, /prowlarr or /jellyfin as its URL base, and this key:</p>
-      <p><code id="key"></code></p>
-      <p>The key and file are shown only once. Anyone who has them can control your servers.</p>
-    </div>
-    <p class="bad" id="err2" role="alert"></p>
-  </div>
-</main>
-<script>
-const $ = (id) => document.getElementById(id);
-async function api(method, path, body) {
-  const r = await fetch('/plundarr/v1/' + path, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body && JSON.stringify(body) });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw Object.assign(new Error(j.error || 'Something went wrong.'), { code: r.status });
-  return j;
-}
-function item(title, note, cls) {
-  const li = document.createElement('li'), d = document.createElement('div'), s = document.createElement('small');
-  d.textContent = title; s.textContent = note; if (cls) s.className = cls; d.append(s); li.append(d); return li;
-}
-const problem = (e) => { $('err2').textContent = e.message; if (e.code === 401) show(); };
-async function devices() {
-  const list = await api('GET', 'devices');
-  $('devices').replaceChildren(...list.map((d) => {
-    const li = item(d.name, d.lastSeen ? 'Last used ' + new Date(d.lastSeen).toLocaleString() : 'Not used yet');
-    const b = document.createElement('button'); b.className = 'quiet'; b.textContent = 'Remove'; b.setAttribute('aria-label', 'Remove ' + d.name);
-    b.onclick = async () => { if (!confirm('Remove ' + d.name + '? It will lose access straight away.')) return; try { await api('DELETE', 'devices/' + d.id); $('made').hidden = true; await devices(); } catch (e) { problem(e); } };
-    li.append(b); return li;
-  }));
-}
-async function show() {
-  try {
-    const s = await api('GET', 'status');
-    $('signin').hidden = true; $('home').hidden = $('out').hidden = false; $('err2').textContent = '';
-    $('servers').replaceChildren(...s.servers.map((x) => item(x.name, x.ok ? 'Connected, version ' + x.version : x.error, x.ok ? 'good' : 'bad')));
-    await devices();
-  } catch (e) {
-    $('home').hidden = $('out').hidden = true; $('signin').hidden = false;
-    if (e.code !== 401) $('err').textContent = e.message;
-  }
-}
-$('signin').onsubmit = async (e) => {
-  e.preventDefault(); $('err').textContent = '';
-  try { await api('POST', 'login', { username: $('u').value, password: $('p').value }); $('p').value = ''; await show(); } catch (x) { $('err').textContent = x.message; }
-};
-$('out').onclick = async () => { try { await api('POST', 'logout'); } catch (e) {} $('made').hidden = true; show(); };
-$('add').onsubmit = async (e) => {
-  e.preventDefault(); $('err2').textContent = '';
-  try {
-    const d = await api('POST', 'devices', { name: $('n').value });
-    $('n').value = ''; $('madeName').textContent = d.name; $('key').textContent = d.key;
-    if ($('file').href) URL.revokeObjectURL($('file').href);
-    $('file').href = URL.createObjectURL(new Blob([JSON.stringify(d.file, null, 2)], { type: 'application/json' }));
-    $('file').download = 'plundarr-backup-' + d.name.replace(/[^\w-]+/g, '-').toLowerCase() + '.json';
-    $('made').hidden = false; await devices();
-  } catch (x) { problem(x); }
-};
-show();
-</script>
+<link rel="icon" href="/icon.png">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="preload" href="/fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/app.css">
+<script type="module" src="/js/main.js"></script>
+</head>
+<body>
+<div id="app"></div>
+<div id="toasts" role="status" aria-live="polite"></div>
+<noscript>Plundarr needs JavaScript.</noscript>
+</body>
 </html>

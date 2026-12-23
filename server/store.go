@@ -1,8 +1,11 @@
 package main
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -22,16 +25,38 @@ type Device struct {
 	LastSeen time.Time `json:"lastSeen"`
 }
 
-// Session is a signed-in browser.
+// Session is a signed-in browser. Its Jellyfin sign-in is sealed with the browser's own cookie, so this file can't be used to sign in.
 type Session struct {
-	Hash    string    `json:"hash"`
-	User    string    `json:"user"`
-	Expires time.Time `json:"expires"`
+	ID       string    `json:"id"`
+	Hash     string    `json:"hash"`
+	User     string    `json:"user"`
+	UserID   string    `json:"userId"`
+	Admin    bool      `json:"admin"`
+	Sealed   string    `json:"sealed"`
+	DeviceID string    `json:"deviceId"`
+	Agent    string    `json:"agent"`
+	Expires  time.Time `json:"expires"`
+	LastSeen time.Time `json:"lastSeen"`
+
+	Token string `json:"-"` // only while handling a request
+	Setup bool   `json:"-"` // the browser doing the first-time setup
 }
 
+const (
+	RoleAdmin = "admin"
+	RoleAdd   = "add"
+	RoleWatch = "watch"
+)
+
 type data struct {
-	Devices  []Device  `json:"devices"`
-	Sessions []Session `json:"sessions"`
+	Devices     []Device               `json:"devices"`
+	Sessions    []Session              `json:"sessions"`
+	Engines     map[string]*EngineConf `json:"engines,omitempty"`
+	Roles       map[string]string      `json:"roles,omitempty"` // Jellyfin user id to role, for people who aren't administrators
+	SetupDone   bool                   `json:"setupDone,omitempty"`
+	JellyfinKey string                 `json:"jellyfinKey,omitempty"` // for backups that run by themselves
+	BackupEvery string                 `json:"backupEvery,omitempty"` // day, week, month; empty = off
+	LastBackup  time.Time              `json:"lastBackup"`
 }
 
 type Store struct {
@@ -54,6 +79,33 @@ func newKey() string {
 func hashKey(k string) string {
 	s := sha256.Sum256([]byte(k))
 	return hex.EncodeToString(s[:])
+}
+
+func sealer(key string) cipher.AEAD {
+	k := sha256.Sum256([]byte("plundarr session token " + key))
+	b, _ := aes.NewCipher(k[:])
+	g, _ := cipher.NewGCM(b)
+	return g
+}
+
+func seal(key, text string) string {
+	g := sealer(key)
+	n := make([]byte, g.NonceSize())
+	rand.Read(n)
+	return base64.StdEncoding.EncodeToString(g.Seal(n, n, []byte(text), nil))
+}
+
+func unseal(key, text string) string {
+	raw, err := base64.StdEncoding.DecodeString(text)
+	g := sealer(key)
+	if err != nil || len(raw) < g.NonceSize() {
+		return ""
+	}
+	out, err := g.Open(nil, raw[:g.NonceSize()], raw[g.NonceSize():], nil)
+	if err != nil {
+		return ""
+	}
+	return string(out)
 }
 
 func OpenStore(path string) (*Store, error) {
@@ -93,13 +145,24 @@ func (s *Store) Flush() {
 	}
 }
 
-func (s *Store) AddDevice(name, user string) (Device, string, error) {
+// Read and Change give safe access to the rest of the settings.
+func (s *Store) Read(f func(d *data)) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	f(&s.d)
+}
+
+func (s *Store) Change(f func(d *data)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	f(&s.d)
+	return s.save()
+}
+
+func (s *Store) AddDevice(name, user string) (Device, string, error) {
 	key := newKey()
 	d := Device{ID: newKey()[:12], Name: name, User: user, Hash: hashKey(key), Created: time.Now().UTC()}
-	s.d.Devices = append(s.d.Devices, d)
-	return d, key, s.save()
+	return d, key, s.Change(func(x *data) { x.Devices = append(x.Devices, d) })
 }
 
 func (s *Store) Devices() []Device {
@@ -120,6 +183,14 @@ func (s *Store) RemoveDevice(id string) (bool, error) {
 	return false, nil
 }
 
+// touched saves "last seen" times now and then, not on every request. Call with the lock held.
+func (s *Store) touched() {
+	s.dirty = true
+	if time.Since(s.saved) > 5*time.Minute {
+		s.save()
+	}
+}
+
 // DeviceFor finds the device a key belongs to and notes that it was seen.
 func (s *Store) DeviceFor(key string) (Device, bool) {
 	if key == "" {
@@ -131,55 +202,77 @@ func (s *Store) DeviceFor(key string) (Device, bool) {
 	for i := range s.d.Devices {
 		if s.d.Devices[i].Hash == h {
 			s.d.Devices[i].LastSeen = time.Now().UTC()
-			s.dirty = true
-			if time.Since(s.saved) > 5*time.Minute {
-				s.save()
-			}
+			s.touched()
 			return s.d.Devices[i], true
 		}
 	}
 	return Device{}, false
 }
 
-func (s *Store) AddSession(user string) (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	now := time.Now()
-	keep := s.d.Sessions[:0:0]
-	for _, x := range s.d.Sessions {
-		if x.Expires.After(now) {
-			keep = append(keep, x)
-		}
-	}
+// AddSession saves a signed-in browser and returns its cookie.
+func (s *Store) AddSession(x *Session) (string, error) {
 	key := newKey() + newKey()
-	s.d.Sessions = append(keep, Session{Hash: hashKey(key), User: user, Expires: now.Add(sessionLife).UTC()})
-	return key, s.save()
-}
-
-func (s *Store) SessionUser(key string) (string, bool) {
-	if key == "" {
-		return "", false
-	}
-	h := hashKey(key)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, x := range s.d.Sessions {
-		if x.Hash == h && x.Expires.After(time.Now()) {
-			return x.User, true
+	now := time.Now().UTC()
+	x.ID, x.Hash, x.Sealed, x.Expires, x.LastSeen = newKey()[:12], hashKey(key), seal(key, x.Token), now.Add(sessionLife), now
+	return key, s.Change(func(d *data) {
+		keep := d.Sessions[:0:0]
+		for _, o := range d.Sessions {
+			if o.Expires.After(now) && o.Sealed != "" {
+				keep = append(keep, o)
+			}
 		}
-	}
-	return "", false
+		d.Sessions = append(keep, *x)
+	})
 }
 
-func (s *Store) RemoveSession(key string) error {
+func (s *Store) Sessions() []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Session{}, s.d.Sessions...)
+}
+
+func (s *Store) SessionFor(key string) *Session {
+	if key == "" {
+		return nil
+	}
 	h := hashKey(key)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for i, x := range s.d.Sessions {
-		if x.Hash == h {
-			s.d.Sessions = append(s.d.Sessions[:i:i], s.d.Sessions[i+1:]...)
-			return s.save()
+	for i := range s.d.Sessions {
+		x := &s.d.Sessions[i]
+		if x.Hash == h && x.Expires.After(time.Now()) && x.Sealed != "" {
+			if time.Since(x.LastSeen) > time.Minute {
+				x.LastSeen = time.Now().UTC()
+				s.touched()
+			}
+			out := *x
+			out.Token = unseal(key, x.Sealed)
+			return &out
 		}
 	}
 	return nil
+}
+
+func (s *Store) RemoveSession(id string) error {
+	return s.Change(func(d *data) {
+		for i, x := range d.Sessions {
+			if x.ID == id {
+				d.Sessions = append(d.Sessions[:i:i], d.Sessions[i+1:]...)
+				return
+			}
+		}
+	})
+}
+
+// Role says what someone may do here. Jellyfin administrators can do everything.
+func (s *Store) Role(x *Session) string {
+	if x.Admin || x.Setup {
+		return RoleAdmin
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.d.Roles[x.UserID] == RoleAdd {
+		return RoleAdd
+	}
+	return RoleWatch
 }
