@@ -1,5 +1,6 @@
 package dev.arrhub.auth
 
+import kotlinx.coroutines.flow.first
 import dev.arrhub.ui.softTap
 import dev.arrhub.ui.TextButton
 
@@ -199,9 +200,11 @@ internal suspend fun storeContents(store: CredentialStore, contents: BackupConte
     val ready = contents.servers.filter { it.apiKey.isNotBlank() }
     ready.forEach { store.save(it) }
     if (replace && ready.any { it.service.isLibrary }) ArrService.entries.filter { s -> contents.servers.none { it.service == s } }.forEach { store.clear(it) }
-    contents.jellyfin?.let { AppGraph.jellyfinStore.save(if (replace) it else it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())) }
+    // A server's setup file has Jellyfin's address but no sign-in: it must not replace one that works here.
+    val signedIn = AppGraph.jellyfinStore.config.first()?.isReady == true
+    contents.jellyfin?.takeIf { it.isReady || !signedIn }?.let { AppGraph.jellyfinStore.save(if (replace) it else it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())) }
     val noKey = contents.servers.filter { it.apiKey.isBlank() }.map { it.service.displayName }
-    val got = ready.map { it.service.displayName } + listOfNotNull(contents.jellyfin?.let { "Jellyfin" }, contents.settings?.let { "app settings" })
+    val got = ready.map { it.service.displayName } + listOfNotNull(contents.jellyfin?.takeIf { it.isReady }?.let { "Jellyfin" }, contents.settings?.let { "app settings" })
     return got.joinToString(", ").ifEmpty { "nothing" } + "." + (if (noKey.isNotEmpty()) " Add the API key for ${noKey.joinToString(" and ")} in Servers." else "")
 }
 
