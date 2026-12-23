@@ -8,9 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 const realKey = "real-upstream-key"
+
+var wizard = "true" // whether the fake Jellyfin has been set up
 
 func setup(t *testing.T) (*httptest.Server, *Store, *[]*http.Request) {
 	t.Helper()
@@ -34,8 +37,16 @@ func setup(t *testing.T) (*httptest.Server, *Store, *[]*http.Request) {
 				w.WriteHeader(401)
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"AccessToken": "t", "User": map[string]any{"Name": in.Username,
+			json.NewEncoder(w).Encode(map[string]any{"AccessToken": map[bool]string{true: "jf-token", false: "jf-" + in.Username}[in.Username == "boss"], "User": map[string]any{"Id": "id-" + in.Username, "Name": in.Username,
 				"Policy": map[string]any{"IsAdministrator": in.Username == "boss"}}})
+		case "/Users/Me":
+			name := "boss"
+			if a := r.Header.Get("Authorization"); strings.Contains(a, "jf-guest") {
+				name = "guest"
+			}
+			json.NewEncoder(w).Encode(map[string]any{"Name": name, "Policy": map[string]any{"IsAdministrator": name == "boss"}})
+		case "/System/Info/Public":
+			io.WriteString(w, `{"Version":"12","StartupWizardCompleted":`+wizard+`}`)
 		case "/redirect":
 			w.Header().Set("Location", "/web/")
 			w.WriteHeader(302)
@@ -121,21 +132,33 @@ func TestPrivatePathsAndStrangers(t *testing.T) {
 	}
 }
 
+func signIn(t *testing.T, front *httptest.Server, user, pass string) (map[string]string, *http.Response, string) {
+	t.Helper()
+	res, body := do(t, "POST", front.URL+"/plundarr/v1/login", `{"username":"`+user+`","password":"`+pass+`"}`, nil)
+	return map[string]string{"Cookie": strings.Split(res.Header.Get("Set-Cookie"), ";")[0]}, res, body
+}
+
 func TestSignIn(t *testing.T) {
-	front, _, _ := setup(t)
-	login := func(user, pass string) (*http.Response, string) {
-		return do(t, "POST", front.URL+"/plundarr/v1/login", `{"username":"`+user+`","password":"`+pass+`"}`, nil)
-	}
-	if res, _ := login("guest", "right"); res.StatusCode != 401 {
-		t.Fatal("a non-administrator signed in")
-	}
-	res, body := login("boss", "right")
-	if res.StatusCode != 200 {
+	front, store, seen := setup(t)
+	cookie, res, body := signIn(t, front, "boss", "right")
+	if res.StatusCode != 200 || !strings.Contains(body, `"role":"admin"`) {
 		t.Fatal(res.StatusCode, body)
 	}
-	cookie := map[string]string{"Cookie": strings.Split(res.Header.Get("Set-Cookie"), ";")[0]}
+	if strings.Contains(body, "jf-token") {
+		t.Fatal("the page was given the Jellyfin sign-in")
+	}
+	if raw, _ := json.Marshal(store.d); strings.Contains(string(raw), "jf-token") {
+		t.Fatal("the Jellyfin sign-in is saved in the open")
+	}
 	if res, _ := do(t, "GET", front.URL+"/radarr/api/v3/movie", "", cookie); res.StatusCode != 200 {
 		t.Fatal("the browser session can't read the library")
+	}
+	do(t, "GET", front.URL+"/jellyfin/Items", "", cookie)
+	if a := (*seen)[len(*seen)-1].Header.Get("Authorization"); !strings.Contains(a, `Token="jf-token"`) {
+		t.Fatal("Jellyfin wasn't told who is asking:", a)
+	}
+	if c := (*seen)[len(*seen)-1].Header.Get("Cookie"); c != "" {
+		t.Fatal("the cookie reached Jellyfin")
 	}
 	res, body = do(t, "POST", front.URL+"/plundarr/v1/devices", `{"name":"TV"}`, cookie)
 	if res.StatusCode != 200 || !strings.Contains(body, `"urlBase":"/radarr"`) || strings.Contains(body, realKey) {
@@ -146,10 +169,116 @@ func TestSignIn(t *testing.T) {
 		t.Fatal("another site could use the session")
 	}
 	for range limitTries {
-		login("boss", "wrong")
+		signIn(t, front, "boss", "wrong")
 	}
-	if res, _ := login("boss", "right"); res.StatusCode != 429 {
+	if _, res, _ := signIn(t, front, "boss", "right"); res.StatusCode != 429 {
 		t.Fatal("no limit on wrong passwords", res.StatusCode)
+	}
+}
+
+func TestRoles(t *testing.T) {
+	front, _, _ := setup(t)
+	boss, _, _ := signIn(t, front, "boss", "right")
+	guest, _, body := signIn(t, front, "guest", "right")
+	if !strings.Contains(body, `"role":"watch"`) {
+		t.Fatal(body)
+	}
+	try := func(who map[string]string, method, p, body string, want int) {
+		t.Helper()
+		if res, _ := do(t, method, front.URL+p, body, who); res.StatusCode != want {
+			t.Errorf("%s %s: %d, want %d", method, p, res.StatusCode, want)
+		}
+	}
+	try(guest, "GET", "/radarr/api/v3/movie", "", 200)
+	try(guest, "GET", "/radarr/api/v3/config/ui", "", 403)
+	try(guest, "GET", "/radarr/api/v3/notification", "", 403)
+	try(guest, "GET", "/radarr/api/v3/moviefoo", "", 403)
+	try(guest, "POST", "/radarr/api/v3/movie", "{}", 403)
+	try(guest, "GET", "/plundarr/v1/engines", "", 403)
+	try(guest, "PUT", "/plundarr/v1/roles/id-guest", `{"role":"add"}`, 403)
+	try(boss, "PUT", "/plundarr/v1/roles/id-guest", `{"role":"admin"}`, 400)
+	try(boss, "PUT", "/plundarr/v1/roles/id-guest", `{"role":"add"}`, 200)
+	try(guest, "POST", "/radarr/api/v3/movie", "{}", 200)
+	try(guest, "DELETE", "/radarr/api/v3/movie/1", "", 403)
+	try(guest, "POST", "/radarr/api/v3/command", `{"name":"MoviesSearch"}`, 200)
+	try(guest, "POST", "/radarr/api/v3/command", `{"name":"Backup"}`, 403)
+	try(boss, "GET", "/radarr/api/v3/filesystem", "", 200)
+	try(guest, "GET", "/radarr/api/v3/filesystem", "", 404)
+	try(boss, "GET", "/radarr/api/v3/config/host", "", 404)
+	try(boss, "PUT", "/plundarr/v1/roles/id-guest", `{"role":"","signOut":true}`, 200)
+	try(guest, "GET", "/radarr/api/v3/movie", "", 401)
+	try(boss, "GET", "/radarr/api/v3/movie", "", 200)
+}
+
+func TestPairingCodeWorksOnce(t *testing.T) {
+	front, store, _ := setup(t)
+	boss, _, _ := signIn(t, front, "boss", "right")
+	_, body := do(t, "POST", front.URL+"/plundarr/v1/devices/code", `{"name":"Phone"}`, boss)
+	var c struct{ Code string }
+	json.Unmarshal([]byte(body), &c)
+	pair := func(code string) (*http.Response, string) {
+		return do(t, "POST", front.URL+"/plundarr/v1/pair", `{"code":"`+code+`"}`, nil)
+	}
+	if res, _ := pair("nope"); res.StatusCode != 410 {
+		t.Fatal("a made-up code worked")
+	}
+	if res, body := pair(c.Code); res.StatusCode != 200 || !strings.Contains(body, `"plundarr-backup"`) || len(store.Devices()) != 1 {
+		t.Fatal(res.StatusCode, body)
+	}
+	if res, _ := pair(c.Code); res.StatusCode != 410 {
+		t.Fatal("a code worked twice")
+	}
+}
+
+func TestSetupIsOnlyOpenBeforeThereIsAnOwner(t *testing.T) {
+	front, _, _ := setup(t)
+	if res, _ := do(t, "POST", front.URL+"/plundarr/v1/setup/claim", "", nil); res.StatusCode != 409 {
+		t.Fatal("setup was open on a finished server", res.StatusCode)
+	}
+	if res, _ := do(t, "GET", front.URL+"/jellyfin/Startup/User", "", nil); res.StatusCode != 404 {
+		t.Fatal("Jellyfin's own setup is reachable")
+	}
+	wizard = "false"
+	defer func() { wizard = "true" }()
+	front, _, _ = setup(t)
+	res, _ := do(t, "POST", front.URL+"/plundarr/v1/setup/claim", "", nil)
+	if res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	mine := map[string]string{"Cookie": strings.Split(res.Header.Get("Set-Cookie"), ";")[0]}
+	if res, _ := do(t, "POST", front.URL+"/plundarr/v1/setup/claim", "", nil); res.StatusCode != 409 {
+		t.Fatal("two browsers could set it up")
+	}
+	if res, _ := do(t, "GET", front.URL+"/plundarr/v1/engines", "", mine); res.StatusCode != 200 {
+		t.Fatal(res.StatusCode)
+	}
+	do(t, "POST", front.URL+"/plundarr/v1/setup/finish", "", mine)
+	if res, _ := do(t, "GET", front.URL+"/plundarr/v1/engines", "", mine); res.StatusCode != 401 {
+		t.Fatal("setup stayed open", res.StatusCode)
+	}
+}
+
+func TestAddresses(t *testing.T) {
+	for in, want := range map[address]string{
+		{Host: "radarr", Port: 7878}:                             "http://radarr:7878",
+		{Host: "https://tv.example.com/sonarr/"}:                 "https://tv.example.com/sonarr",
+		{Host: "http://203.0.113.5:8989", Port: 1}:               "http://203.0.113.5:8989",
+		{Host: "2001:db8::1", Port: 80}:                          "http://[2001:db8::1]",
+		{Host: "x", Port: 443, HTTPS: true, URLBase: "/radarr/"}: "https://x/radarr",
+		{Host: "a b"}: "",
+	} {
+		if got, _ := in.url(); got != want {
+			t.Errorf("%+v: %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestNextBackup(t *testing.T) {
+	last := time.Date(2026, 12, 23, 14, 0, 0, 0, time.UTC) // a Wednesday
+	for every, want := range map[string]string{"day": "2026-12-24", "week": "2026-12-27", "month": "2027-01-01"} {
+		if got := nextBackup(every, last).Format("2006-01-02"); got != want {
+			t.Error(every, got)
+		}
 	}
 }
 

@@ -33,7 +33,7 @@ If you run Radarr and Sonarr at home, you probably have a browser tab for each a
 
 ## Before you install
 
-Plundarr is a client. It doesn't download, store or stream anything on its own, and there's no Plundarr server or account. You need:
+Plundarr is a client. It doesn't download, store or stream anything on its own, and there's no Plundarr account. [Plundarr Server](server/README.md) is optional: it puts everything behind one address and adds a website for your computer's browser. You need:
 
 - Radarr (v3 to v5) and/or Sonarr (v3 to v4) running somewhere your phone can reach, plus each one's address, port and API key. The key is under Settings > General in each app.
 - Prowlarr, if you want to manage your indexers from your phone. It's optional.
