@@ -51,8 +51,10 @@ export function reloadMatches() {
   const jf = data.jf;
   return jf.matches().then((m) => { if (data.jf === jf) { data.matches = m; data.matchesError = null; changed(); } }, () => {
     // The last answer stays up; without one, the library says why the row isn't there.
-    if (data.jf !== jf || data.matches || data.matchesError) return;
-    data.matchesError = "Can't reach Jellyfin, so Continue watching isn't showing."; changed();
+    if (data.jf !== jf || data.matches) return;
+    setTimeout(() => { if (data.jf === jf && !data.matches) reloadMatches(); }, 60000);
+    if (data.matchesError) return;
+    data.matchesError = "Can't reach Jellyfin, so Continue watching isn't showing. Trying again every minute."; changed();
   });
 }
 

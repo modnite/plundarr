@@ -1,6 +1,6 @@
 {
   "name": "plundarr-tizen",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Plundarr for Samsung TV (Tizen)",
   "scripts": {
     "build": "node build.js --min",

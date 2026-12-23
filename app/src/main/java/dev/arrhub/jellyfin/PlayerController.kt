@@ -197,8 +197,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         scope.launch {
             try {
                 val config = AppGraph.jellyfinStore.current()?.takeIf { it.isReady }
-                    ?: return@launch fail("Jellyfin isn't set up. Add it in Settings > Jellyfin.")
-                val uid = config.userId ?: return@launch fail("Choose a \"Watch as\" user in Settings > Jellyfin first.")
+                    ?: return@launch fail("Jellyfin isn't set up. Add it in Settings > Servers.")
+                val uid = config.userId ?: return@launch fail("Choose a \"Watch as\" user in Settings > Servers > Jellyfin first.")
                 val c = JellyfinClient(config)
                 client = c; userId = uid
                 skipBackMs = config.skipBackSec.coerceIn(5, 30) * 1000L
@@ -214,7 +214,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 if (Offline.supported(activity)) Offline.init(activity)
                 if (exo == null) exo = createExo(c)
                 if (config.auth != JellyfinAuth.USER) {
-                    sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Jellyfin.")
+                    sync = SyncUi(available = false, unavailableReason = "Watch together needs a username sign-in. Switch to Username in Settings > Servers > Jellyfin.")
                 } else if (local && !sync.inGroup) sync = SyncUi()
                 local = false
                 if (castPlayer == null) castContext?.let { ctx ->

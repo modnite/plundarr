@@ -273,7 +273,8 @@ private object MatchCache {
             throw e
         } catch (e: Exception) {
             Log.w(LOG_TAG, "loading library matches failed: ${e.javaClass.simpleName}: ${e.message}")
-            problem.value = config to if ((e as? JellyfinException)?.code == 401) "Jellyfin no longer accepts your sign-in. Sign in again under Settings > Jellyfin."
+            problem.value = config to if ((e as? JellyfinException)?.code == 401) "Jellyfin no longer accepts your sign-in. Sign in again under Settings > Servers > Jellyfin."
+                else if (isLocalAddress(config.host)) "Can't reach Jellyfin at its local address, so Continue watching isn't showing. Connect to your home Wi-Fi or VPN."
                 else "Can't reach Jellyfin, so Continue watching isn't showing. Trying again every minute."
             // Jellyfin unreachable: keep the last result. The Radarr/Sonarr library still works without it.
         }
@@ -335,6 +336,14 @@ fun rememberJellyfinMatches(): JellyfinMatches? {
         MatchCache.refresh(c)
     }
     return cached?.takeIf { c != null && it.first == c }?.second
+}
+
+/** An address that only works at home or over a VPN: a private IP, or a name without a public ending. */
+internal fun isLocalAddress(host: String): Boolean {
+    val h = host.lowercase()
+    val n = h.split('.').map { it.toIntOrNull() }
+    if (n.size == 4 && n.all { it != null }) return n[0] == 10 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] in 16..31) || (n[0] == 100 && n[1] in 64..127)
+    return '.' !in h || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa") || h.endsWith(".wg")
 }
 
 /** One line saying why "Continue watching" is missing, while there is no answer from Jellyfin to show; otherwise null. */

@@ -182,7 +182,7 @@ function shelvesFor(service, list, filter, unwatched) {
       const resume = list.filter((it) => data.matches.inProgress(jfFor(it)))
         .sort((a, b) => data.matches.lastWatched(jfFor(b)) - data.matches.lastWatched(jfFor(a)));
       if (resume.length) out.push({ title: 'Continue watching', items: resume.slice(0, 30), key: 'resume' });
-    } else if (data.matchesError) out.push({ title: data.matchesError, items: [], key: 'jfnote' });
+    }
     const recent = list.slice().sort((a, b) => ((b.raw.added || '') > (a.raw.added || '') ? 1 : (b.raw.added || '') < (a.raw.added || '') ? -1 : 0)).slice(0, 30);
     if (recent.length) out.push({ title: 'Recently added', items: recent, key: 'recent' });
     title = 'All ' + (service === 'RADARR' ? 'movies' : 'shows');
@@ -300,6 +300,9 @@ function renderLibrary(service) {
     let filter = 'all', unwatched = false;
     const f = libFrame(v);
     const rows = f.rows, scroller = f.scroller;
+    // Above the rows, so it stays in sight while they scroll under the remote.
+    const note = h('div', { class: 'jfnote' });
+    v.appendChild(note);
 
     const draw = () => {
       if (lastVersion === data.version) return;
@@ -309,6 +312,8 @@ function renderLibrary(service) {
       // Keep the remote on the same title when the rows are rebuilt.
       const had = document.activeElement && v.contains(document.activeElement) && document.activeElement._item;
       const hadShelf = had && document.activeElement.closest('[data-row]').dataset.row;
+      note.textContent = (!data.matches && data.matchesError) || '';
+      v.classList.toggle('noted', !!note.textContent);
       clear(rows);
       scroller._gscrollTop = null; scroller.scrollTop = 0;
       if (!list) { rows.appendChild(spinner()); return; }
