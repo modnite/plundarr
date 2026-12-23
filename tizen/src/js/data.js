@@ -10,6 +10,7 @@ export const data = {
   collections: null,                   // Radarr collections by TMDb id (names, posters, all their movies)
   jf: null,                            // Jellyfin client when signed in and playback is on
   matches: null,
+  matchesError: null,                  // why "Continue watching" is missing, while Jellyfin hasn't answered
   version: 0,                          // bumps whenever something above changes
 };
 
@@ -24,7 +25,7 @@ export function rebuildClients() {
   const j = store.jellyfin;
   data.jf = j && j.token && j.playbackEnabled ? new Jellyfin(j) : null;
   data.movies = data.shows = data.matches = data.collections = null;
-  data.movieError = data.showError = null;
+  data.movieError = data.showError = data.matchesError = null;
 }
 
 export function reloadLibrary(service) {
@@ -48,7 +49,11 @@ export function reloadLibrary(service) {
 export function reloadMatches() {
   if (!data.jf) { data.matches = null; changed(); return Promise.resolve(); }
   const jf = data.jf;
-  return jf.matches().then((m) => { if (data.jf === jf) { data.matches = m; changed(); } }, () => null);
+  return jf.matches().then((m) => { if (data.jf === jf) { data.matches = m; data.matchesError = null; changed(); } }, () => {
+    // The last answer stays up; without one, the library says why the row isn't there.
+    if (data.jf !== jf || data.matches || data.matchesError) return;
+    data.matchesError = "Can't reach Jellyfin, so Continue watching isn't showing."; changed();
+  });
 }
 
 export function loadAll() {
