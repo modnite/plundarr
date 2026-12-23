@@ -312,12 +312,12 @@ private fun EditIndexerScreen(client: ProwlarrClient, id: Int, onBack: () -> Uni
         title = { Text("Remove $title?") },
         text = { Text("Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.") },
         confirmButton = {
-            TextButton(contentPadding = TextButtonPadding, onClick = {
+            TextButton(danger = true, contentPadding = TextButtonPadding, onClick = {
                 removing = false
                 scope.launch {
                     runCatching { client.deleteIndexer(id) }.fold({ onRemoved(title) }, { error = "Couldn't remove $title: ${it.message}" })
                 }
-            }) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
+            }) { DangerLabel("Remove") }
         },
         dismissButton = { TextButton(onClick = { removing = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
     )

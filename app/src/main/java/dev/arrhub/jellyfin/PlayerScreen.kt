@@ -281,7 +281,8 @@ fun PlayerScreen(
             },
         )
 
-        if (c.loading && c.error == null) CircularProgressIndicator(Modifier.align(Alignment.Center), color = playerAccent)
+        // While the phone's controls are up the ring turns around their play button instead.
+        if (c.loading && c.error == null && (isTv || inPip || !controlsUp)) CircularProgressIndicator(Modifier.align(Alignment.Center), color = playerAccent)
 
         c.error?.let { msg ->
             Column(

@@ -42,6 +42,7 @@ import androidx.media3.exoplayer.scheduler.Requirements
 import coil3.compose.AsyncImage
 import dev.arrhub.AppGraph
 import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.DangerLabel
 import dev.arrhub.ui.TextButtonPadding
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -88,6 +89,16 @@ fun downloadLabel(e: OfflineEntry?): String = when {
     e.done -> "Downloaded"
     e.failed -> "Download failed"
     else -> statusLine(e)
+}
+
+/** The same for the half-width button on a details page, short enough to fit there; the sheet it opens says the rest. */
+fun downloadLabelShort(e: OfflineEntry?): String = when {
+    e == null -> "Download"
+    e.done -> "Downloaded"
+    e.failed -> "Failed"
+    e.waitingFor != 0 -> "Waiting"
+    e.percent != null && e.percent > 0f -> "${e.percent.toInt()}%"
+    else -> "Waiting"
 }
 
 /** One thing that can be done about a download: start the original or a smaller copy, cancel it, remove it. */
@@ -204,8 +215,8 @@ fun DownloadsScreen() {
             title = { Text(if (e.done) "Delete download?" else "Cancel download?") },
             text = { Text("${DownloadNotices.title(e.info)} is removed from this phone. It stays in Jellyfin.") },
             confirmButton = {
-                TextButton(onClick = { Offline.remove(ctx, e.info.itemId); confirm = null }, contentPadding = TextButtonPadding) {
-                    ButtonLabel("Delete", color = MaterialTheme.colorScheme.error)
+                TextButton(danger = true, onClick = { Offline.remove(ctx, e.info.itemId); confirm = null }, contentPadding = TextButtonPadding) {
+                    DangerLabel("Delete")
                 }
             },
             dismissButton = { TextButton(onClick = { confirm = null }, contentPadding = TextButtonPadding) { ButtonLabel("Keep") } },

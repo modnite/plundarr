@@ -70,7 +70,10 @@ internal fun PhonePlayerControls(
             Box(
                 Modifier.size(72.dp).focusRequester(playFocus).focusRing().clip(CircleShape).background(OnPicture).clickable { c.togglePlay(); onInteract() },
                 contentAlignment = Alignment.Center,
-            ) { Icon(if (c.isPlaying) Glyph.Pause else Glyph.Play, if (c.isPlaying) "Pause" else "Play", Modifier.size(30.dp), tint = Color(0xFF0B0B10)) }
+            ) {
+                if (c.loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(64.dp), color = Color(0xFF0B0B10), strokeWidth = 3.dp)
+                Icon(if (c.isPlaying) Glyph.Pause else Glyph.Play, if (c.isPlaying) "Pause" else "Play", Modifier.size(30.dp), tint = Color(0xFF0B0B10))
+            }
             SkipButton("+${c.skipForwardMs / 1000}", "Forward ${c.skipForwardMs / 1000} seconds") { c.skipForward(); onInteract() }
         }
 

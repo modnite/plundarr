@@ -267,7 +267,7 @@ fun DetailsPage(r: DetailsRequest) {
                                 val half = Modifier.weight(1f)
                                 if (playable != null && offline) {
                                     val entry = dev.arrhub.jellyfin.rememberOfflineEntry(playable.id)
-                                    SideButton(dev.arrhub.jellyfin.downloadLabel(entry), { downloading = playable; sheet = DetailsSheet.DOWNLOAD }, half, icon = if (entry?.done == true) Glyph.Check else Glyph.Download)
+                                    SideButton(dev.arrhub.jellyfin.downloadLabelShort(entry), { downloading = playable; sheet = DetailsSheet.DOWNLOAD }, half, icon = if (entry?.done == true) Glyph.Check else Glyph.Download)
                                 } else if (playable != null && resume) SideButton("Restart", { dev.arrhub.jellyfin.playJellyfin(context, playable, resume = false) }, half, icon = Glyph.Restart)
                                 else SideButton(if (monitored) "Monitored" else "Monitor", setMonitored, half, icon = if (monitored) Glyph.Check else Glyph.Bookmark)
                                 SideButton("More", more, half, icon = Glyph.MoreHorizontal)
@@ -292,7 +292,7 @@ fun DetailsPage(r: DetailsRequest) {
                 }
             }
             // Once scrolled, a band behind the status bar keeps the clock readable over the page.
-            if (scroll.value > 0 && !isShow) Box(
+            if (scroll.value > 0) Box(
                 Modifier.fillMaxWidth().windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
                     .background(cs.background.copy(alpha = 0.9f)),
             )

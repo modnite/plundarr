@@ -111,12 +111,19 @@ fun TextButton(
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
     interactionSource: MutableInteractionSource? = null,
+    /** Deletes or removes something: the filled action turns red. Its text is a [DangerLabel]. */
+    danger: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) = when (LocalDialogSlot.current) {
-    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, shape, ButtonDefaults.buttonColors(), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
+    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, shape, if (danger) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors(), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
     DialogSlot.DISMISS -> OutlinedButton(onClick, modifier, enabled, shape, interactionSource = interactionSource, content = content)
     DialogSlot.NONE -> androidx.compose.material3.TextButton(
         onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, colors = colors,
         elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content,
     )
 }
+
+/** The words of a [TextButton] that deletes or removes: red on its own, the button's own text colour once the button is filled. */
+@Composable
+fun DangerLabel(text: String) =
+    if (LocalDialogSlot.current == DialogSlot.CONFIRM) ButtonLabel(text) else ButtonLabel(text, color = MaterialTheme.colorScheme.error)

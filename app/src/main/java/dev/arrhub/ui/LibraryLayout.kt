@@ -214,7 +214,10 @@ fun MediaTile(
                     fontSize = if (size == ItemSize.LARGE) 15.sp else 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 ),
             )
-            val status = if (downloading != null) "Downloading $downloading%" else listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.takeIf { it.isNotBlank() }).joinToString(" · ")
+            val status = if (downloading != null) "Downloading $downloading%" else posterStatus(item).let { s ->
+                // "21/24 episodes" fills a smaller poster's width on its own; the year stays on the show's page.
+                listOfNotNull(item.year?.takeIf { it > 0 && (size == ItemSize.LARGE || s?.endsWith("episodes") != true) }?.toString(), s).joinToString(" · ")
+            }
             if (status.isNotEmpty()) Text(
                 status, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = if (size == ItemSize.LARGE) 13.sp else 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),

@@ -401,12 +401,12 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(danger = true, onClick = {
                     confirmBlocklistSearch = null; selecting = false; picked.clear()
                     bulk(items, "Blocklisted and searching for") {
                         it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
                     }
-                }, contentPadding = TextButtonPadding) { ButtonLabel("Blocklist and search", color = MaterialTheme.colorScheme.error) }
+                }, contentPadding = TextButtonPadding) { DangerLabel("Blocklist and search") }
             },
             dismissButton = { TextButton(onClick = { confirmBlocklistSearch = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
         )
@@ -583,7 +583,8 @@ private fun QueueCard(
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(e.rowTitle, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val facts = queueFacts(e)
+                // The tick box takes the room the quality needs; it is back once selecting is done.
+                val facts = queueFacts(e).let { if (selecting && it.size > 2) it.drop(1) else it }
                 Text(
                     facts.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
@@ -662,8 +663,8 @@ private fun RemoveDialog(items: List<QueueEntry>, onDismiss: () -> Unit, onConfi
             }
         },
         confirmButton = {
-            TextButton(onClick = { onConfirm(RemoveOptions(fromClient, blocklist, blocklist && skipRedownload)) }, contentPadding = TextButtonPadding) {
-                ButtonLabel("Remove", color = MaterialTheme.colorScheme.error)
+            TextButton(danger = true, onClick = { onConfirm(RemoveOptions(fromClient, blocklist, blocklist && skipRedownload)) }, contentPadding = TextButtonPadding) {
+                DangerLabel("Remove")
             }
         },
         dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
@@ -689,7 +690,7 @@ private fun BulkActionBar(
         Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
             if (!dev.arrhub.tv.LocalIsTv.current) Text(
                 "${chosen.size} selected", style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
+                modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
             )
             androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                 BulkButton(dev.arrhub.ui.Glyph.Folder, "Import${if (importable > 0) " ($importable)" else ""}", importable > 0, onImport)

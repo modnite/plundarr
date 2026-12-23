@@ -5,6 +5,7 @@ import dev.arrhub.ui.TextButton
 
 import dev.arrhub.tv.tvTextInput
 import dev.arrhub.ui.ButtonLabel
+import dev.arrhub.ui.DangerLabel
 import dev.arrhub.ui.readableWidth
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.TextButtonPadding
@@ -415,7 +416,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
             title = { Text("Remove Jellyfin?") },
             text = { Text("Play buttons and the remote go away, and Jellyfin's address, sign-in and downloads are deleted from this device. Radarr and Sonarr stay signed in.") },
             confirmButton = {
-                TextButton(onClick = {
+                TextButton(danger = true, onClick = {
                     confirmRemove = false
                     scope.launch {
                         existing?.let { JellyfinClient(it).signOut() }
@@ -423,7 +424,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                         store.clear()
                         onDone()
                     }
-                }, contentPadding = TextButtonPadding) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
+                }, contentPadding = TextButtonPadding) { DangerLabel("Remove") }
             },
             dismissButton = { TextButton(onClick = { confirmRemove = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
         )

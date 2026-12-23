@@ -105,4 +105,6 @@ fun titleWithYear(title: String, year: Int?): String =
 
 /** The status under a poster. A show's size doesn't fit there; the list and the details have it. */
 internal fun posterStatus(item: MediaItem): String? =
-    (if (item.inLibrary) item.status.replace(Regex(" · [\\d.,]+ [KMGT]?B$"), "") else item.status).ifBlank { null }
+    (if (item.inLibrary) item.status.replace(Regex(" · [\\d.,]+ [KMGT]?B$"), "")
+    // A collection's missing movies stand under a "Not in your library" heading; the line would only be cut off.
+    else item.status.takeIf { it != "Not in your library" }.orEmpty()).ifBlank { null }
