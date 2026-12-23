@@ -168,7 +168,23 @@ fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onSaveBackup: 
     dev.arrhub.ui.SlimHeading("Another device", top = if (isTv) 0.dp else 8.dp, bottom = if (isTv) 4.dp else 12.dp)
     // Sending scans the other device's code, so it needs a camera: phones only.
     if (!isTv) dev.arrhub.ui.SlimRow("Send", { sending = true }, glyph = dev.arrhub.ui.Glyph.Backup, sub = "Scan the code on a phone or TV", chevron = true)
-    dev.arrhub.ui.SlimRow("Copy here", { copying = true }, glyph = dev.arrhub.ui.Glyph.Devices, sub = "Bring the setup from another device", chevron = true, divider = false)
+    dev.arrhub.ui.SlimRow("Copy here", { copying = true }, glyph = dev.arrhub.ui.Glyph.Devices, sub = "Bring the setup from another device", chevron = true, divider = !isTv)
+    if (!isTv) {
+        var connecting by remember { mutableStateOf(false) }
+        dev.arrhub.ui.SlimRow(
+            "Plundarr Server",
+            {
+                if (!connecting) QrSync.scanServer(context, { message = it }) { ticket ->
+                    connecting = true
+                    scope.launch {
+                        message = try { QrSync.moveTo(context, store, ticket) } catch (e: BackupException) { e.message }
+                        connecting = false
+                    }
+                }
+            },
+            glyph = dev.arrhub.ui.Glyph.Servers, sub = if (connecting) "Connecting…" else "Scan the code from Add a device", chevron = true, divider = false,
+        )
+    }
     dev.arrhub.ui.SlimHeading("Backup file", top = 26.dp, bottom = if (isTv) 4.dp else 12.dp)
     dev.arrhub.ui.SlimRow("Save backup", onSaveBackup, glyph = dev.arrhub.ui.Glyph.Download, sub = "Choose what to include", chevron = true)
     // Restoring here saves straight away what the file holds (servers without a key wait in Servers).

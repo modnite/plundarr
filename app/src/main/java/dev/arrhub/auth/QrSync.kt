@@ -233,7 +233,7 @@ object QrSync {
             val servers = AppGraph.credentialStore.allConfigs.first().values.toList()
             val jellyfin = AppGraph.jellyfinStore.current()
             val body = Base64.encodeToString(
-                BackupCodec.sealBytes(ticket.key, BackupCodec.syncPayload(servers, jellyfin, AppSettings.snapshot(context)), SYNC_AAD),
+                BackupCodec.sealBytes(ticket.key, BackupCodec.syncPayload(servers.map(::plain), jellyfin?.let(::plain), AppSettings.snapshot(context)), SYNC_AAD),
                 Base64.NO_WRAP,
             )
             val server = runCatching { ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(PULL_PORT), 8) } }
@@ -295,33 +295,83 @@ object QrSync {
     // Its page (Settings > People and devices > Add a device) shows plundarr://server?u=<address>&c=<code>. The code
     // works once and is traded for a key made for this device, in the same form as a backup file.
 
-    data class ServerTicket(val address: String, val code: String)
+    /** [authority]: the fingerprint of the private certificate authority behind [address], if it has one. */
+    class ServerTicket(val address: String, val code: String, val authority: ByteArray?)
 
     fun parseServer(text: String?): ServerTicket? = runCatching {
         val u = Uri.parse(text ?: return null)
         if (u.scheme != "plundarr" || u.host != "server") return null
         val address = u.getQueryParameter("u")!!.trimEnd('/')
         if (Uri.parse(address).scheme !in setOf("http", "https")) return null
-        ServerTicket(address, u.getQueryParameter("c")!!.ifBlank { return null })
+        val mark = u.getQueryParameter("f")?.let { Base64.decode(it, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING) }
+        ServerTicket(address, u.getQueryParameter("c")!!.ifBlank { return null }, mark?.takeIf { it.size == 32 })
     }.getOrNull()
 
+    /** Opens the scanner for a Plundarr Server code. Closing it without scanning does nothing. */
+    fun scanServer(context: Context, onError: (String) -> Unit, onTicket: (ServerTicket) -> Unit) {
+        val options = GmsBarcodeScannerOptions.Builder().setBarcodeFormats(Barcode.FORMAT_QR_CODE).build()
+        GmsBarcodeScanning.getClient(context, options).startScan()
+            .addOnSuccessListener { barcode ->
+                parseServer(barcode.rawValue)?.let(onTicket)
+                    ?: onError("That isn't a Plundarr Server code. It shows in Plundarr on the computer, under Settings, People and devices, Add a device.")
+            }
+            .addOnFailureListener { onError("The scanner couldn't start. Google Play services may still be downloading it. Try again in a minute.") }
+    }
+
+    /**
+     * Moves a phone that is already set up over to the scanned Plundarr Server. A Jellyfin sign-in made at another
+     * address of the same Jellyfin keeps working, so only its address changes. Returns what to tell the person.
+     */
+    suspend fun moveTo(context: Context, store: CredentialStore, ticket: ServerTicket): String {
+        val got = redeem(context, ticket)
+        got.settings?.let { AppSettings.apply(context, it) }
+        val now = AppGraph.jellyfinStore.current()
+        val same = now?.isReady == true && got.jellyfin?.let { new -> val id = jellyfinId(new.baseUrl); id != null && id == jellyfinId(now.baseUrl) } == true
+        val jellyfin = if (same) got.jellyfin!!.let { now!!.copy(host = it.host, port = it.port, useHttps = it.useHttps, urlBase = it.urlBase) } else got.jellyfin
+        val said = storeContents(store, got.copy(jellyfin = jellyfin, settings = null), replace = true)
+        return "Connected " + said + when {
+            jellyfin == null || same -> ""
+            now?.isReady == true -> " Jellyfin kept its current address. Change it in Servers to use this one."
+            else -> " Sign in to Jellyfin in Servers."
+        }
+    }
+
+    private suspend fun jellyfinId(baseUrl: String): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            dev.arrhub.api.ArrHttp.client.newCall(Request.Builder().url("$baseUrl/System/Info/Public").build()).execute().use {
+                org.json.JSONObject(it.body!!.string()).getString("Id")
+            }
+        }.getOrNull()
+    }
+
     /** Trades the code for this device's own key and every server's address. */
-    suspend fun redeem(ticket: ServerTicket): BackupContents = withContext(Dispatchers.IO) {
-        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+    suspend fun redeem(context: Context, ticket: ServerTicket): BackupContents = withContext(Dispatchers.IO) {
+        val client = dev.arrhub.api.ArrHttp.client.newBuilder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
         val body = org.json.JSONObject().put("code", ticket.code).toString().toRequestBody("application/json".toMediaType())
         val answer = try {
+            if (ticket.authority != null && ticket.address.startsWith("https://")) {
+                val own = dev.arrhub.api.ServerTrust.fetch(ticket.address, ticket.authority)
+                    ?: throw BackupException("The certificate of ${ticket.address} doesn't match the code, so nothing was sent. Show a new code and scan again.")
+                dev.arrhub.api.ServerTrust.save(context, Uri.parse(ticket.address).host!!, own)
+            }
             client.newCall(Request.Builder().url("${ticket.address}/plundarr/v1/pair").post(body).build()).execute().use { r ->
                 val json = runCatching { org.json.JSONObject(r.body?.string().orEmpty()) }.getOrNull()
                 if (!r.isSuccessful) throw BackupException(json?.optString("error")?.takeIf { it.isNotBlank() } ?: "Plundarr Server didn't accept the code. Show a new one and scan again.")
                 json?.optJSONObject("file")
             }
         } catch (e: javax.net.ssl.SSLException) {
-            throw BackupException("This phone doesn't trust the certificate of ${ticket.address}. Open Plundarr by its http address on the computer and scan the code there.", e)
+            throw BackupException("This phone doesn't trust the certificate of ${ticket.address}. Give Plundarr Server the certificate to hand out (see its README), or open it by its http address and scan the code there.", e)
         } catch (e: java.io.IOException) {
             throw BackupException("Couldn't reach ${ticket.address}. Check that this phone is on the same network.", e)
         } ?: throw BackupException("That address isn't a Plundarr Server.")
         BackupCodec.decode(answer.toString().encodeToByteArray(), null)
     }
+
+    // A Samsung TV can't be told to trust a home certificate, so it gets the plain address of such a server.
+    private fun plain(c: ServerConfig) = dev.arrhub.api.ServerTrust.plainAddress(c.host)?.takeIf { c.useHttps }
+        ?.let { c.copy(host = it.host, port = it.port, useHttps = it.isHttps) } ?: c
+    private fun plain(c: dev.arrhub.jellyfin.JellyfinConfig) = dev.arrhub.api.ServerTrust.plainAddress(c.host)?.takeIf { c.useHttps }
+        ?.let { c.copy(host = it.host, port = it.port, useHttps = it.isHttps) } ?: c
 
     private class HttpRequest(val method: String, val path: String, val body: ByteArray)
 

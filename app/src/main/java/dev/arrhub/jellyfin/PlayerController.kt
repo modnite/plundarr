@@ -344,10 +344,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val media = if (local) {
             localMedia(target) ?: run { fail("This download is missing. Remove it and download it again."); return }
         } else MediaItem.Builder()
-            .setUri(p.url)
+            .setUri(onScreen(p.url))
             .apply {
                 if (castSub != null) setSubtitleConfigurations(listOf(
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(c.subtitleUrl(p, castSub.index, withToken = true)))
+                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(onScreen(c.subtitleUrl(p, castSub.index, withToken = true))))
                         .setMimeType(MimeTypes.TEXT_VTT)
                         .setLanguage(castSub.language)
                         .setLabel(castSub.title)
@@ -360,7 +360,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             .setMediaMetadata(
                 MediaMetadata.Builder()
                     .setTitle(title())
-                    .setArtworkUri(Uri.parse(c.imageUrl(target.seriesId?.takeIf { casting } ?: target.id)))
+                    .setArtworkUri(Uri.parse(onScreen(c.imageUrl(target.seriesId?.takeIf { casting } ?: target.id))))
                     .build()
             )
             .build()
@@ -371,6 +371,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         player.playWhenReady = playWhenReady && !(sync.inGroup && syncWaitingReady)
         player.setPlaybackSpeed(speed)
     }
+
+    /** A Chromecast fetches the video itself and can't be told to trust a home certificate, so it gets the plain address. */
+    private fun onScreen(url: String) = if (casting) dev.arrhub.api.ServerTrust.forOthers(url) else url
 
     /** The player's media item for the download of [target], with its title and picture. */
     private suspend fun localMedia(target: JfItem): MediaItem? {

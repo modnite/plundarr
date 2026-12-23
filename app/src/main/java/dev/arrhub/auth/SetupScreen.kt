@@ -87,28 +87,24 @@ fun SetupScreen(
     var serverError by remember { mutableStateOf<String?>(null) }
     fun scanServer() {
         serverError = null
-        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder().setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
-        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
-            .addOnSuccessListener { barcode ->
-                val ticket = QrSync.parseServer(barcode.rawValue)
-                if (ticket == null) { serverError = "That isn't a Plundarr Server code. It shows in Plundarr on the computer, under Settings, People and devices, Add a device."; return@addOnSuccessListener }
-                serverBusy = true
-                scope.launch {
-                    try {
-                        val contents = QrSync.redeem(ticket)
-                        vm.applyRestore(contents)
-                        val jf = contents.jellyfin
-                        if (jf == null) vm.save(onDone, false) else {
-                            AppGraph.jellyfinStore.config.first { it?.host == jf.host && it.port == jf.port }
-                            fromServer = true
-                            showJellyfin = true
-                        }
-                    } catch (e: BackupException) {
-                        serverError = e.message
-                    } finally { serverBusy = false }
-                }
+        QrSync.scanServer(context, { serverError = it }) { ticket ->
+            serverBusy = true
+            scope.launch {
+                try {
+                    val contents = QrSync.redeem(context, ticket)
+                    contents.settings?.let { AppSettings.apply(context, it) }
+                    vm.applyRestore(contents)
+                    val jf = contents.jellyfin
+                    if (jf == null) vm.save(onDone, false) else {
+                        AppGraph.jellyfinStore.config.first { it?.host == jf.host && it.port == jf.port }
+                        fromServer = true
+                        showJellyfin = true
+                    }
+                } catch (e: BackupException) {
+                    serverError = e.message
+                } finally { serverBusy = false }
             }
-            .addOnFailureListener { serverError = "The scanner couldn't start. Google Play services may still be downloading it. Try again in a minute." }
+        }
     }
     var copyFromPhone by rememberSaveable { mutableStateOf(false) }
     if (copyFromPhone) {

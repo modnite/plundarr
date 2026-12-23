@@ -105,7 +105,7 @@ Or open the folder in Android Studio (Ladybug or newer).
 Stack: Kotlin, Jetpack Compose (Material 3), OkHttp, kotlinx.serialization, DataStore, WorkManager, Media3, Coil. minSdk 26, targetSdk 35.
 
 ## Security notes
-- Plain HTTP is allowed because a lot of home servers don't have HTTPS. The setup screen warns you when it's off. Self-signed HTTPS certificates aren't trusted.
+- Plain HTTP is allowed because a lot of home servers don't have HTTPS. The setup screen warns you when it's off. A home certificate is trusted only for a Plundarr Server whose code you scanned, and only at that address.
 - Android's automatic cloud backup is off, so your API keys only leave the device if you make a backup file yourself.
 
 ## Not affiliated

@@ -80,6 +80,7 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/quickconnect", s.quickStart)
 	h("POST /plundarr/v1/quickconnect/{id}", s.quickCheck)
 	h("POST /plundarr/v1/pair", s.pair)
+	h("GET /plundarr/v1/certificate", s.certificate)
 	h("POST /plundarr/v1/logout", s.signed(s.logout))
 	h("GET /plundarr/v1/me", s.signed(s.me))
 	h("GET /plundarr/v1/stream-token", s.signed(s.streamToken))
@@ -587,7 +588,11 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, x *Session) {
 
 // streamToken is for casting: a TV or speaker fetches the video itself and has no cookie.
 func (s *Server) streamToken(w http.ResponseWriter, r *http.Request, x *Session) {
-	reply(w, 200, map[string]string{"token": x.Token})
+	out := map[string]string{"token": x.Token}
+	if tv := tvAddress(); tv != "" {
+		out["address"] = tv
+	}
+	reply(w, 200, out)
 }
 
 // ---- servers
@@ -938,8 +943,11 @@ func (s *Server) giveDevice(w http.ResponseWriter, r *http.Request, name, user s
 		entry["service"], entry["apiKey"] = strings.ToUpper(e.ID), key
 		servers = append(servers, entry)
 	}
-	reply(w, 200, map[string]any{"id": d.ID, "name": d.Name, "key": key, "file": map[string]any{
-		"format": "plundarr-backup", "version": 2, "encrypted": false, "servers": servers, "jellyfin": jellyfin}})
+	file := map[string]any{"format": "plundarr-backup", "version": 2, "encrypted": false, "servers": servers, "jellyfin": jellyfin}
+	if t := trust(r, host); t != nil {
+		file["settings"] = t
+	}
+	reply(w, 200, map[string]any{"id": d.ID, "name": d.Name, "key": key, "file": file})
 }
 
 const codeLife = 10 * time.Minute
@@ -959,7 +967,11 @@ func (s *Server) addCode(w http.ResponseWriter, r *http.Request, x *Session) {
 	}
 	s.codes[hashKey(code)] = &deviceCode{name: name, user: x.User, until: time.Now().Add(codeLife)}
 	s.mu.Unlock()
-	reply(w, 200, map[string]any{"code": code, "seconds": int(codeLife.Seconds())})
+	out := map[string]any{"code": code, "seconds": int(codeLife.Seconds())}
+	if _, mark := authority(); mark != "" && isHTTPS(r) {
+		out["certificate"] = mark
+	}
+	reply(w, 200, out)
 }
 
 func (s *Server) codeState(w http.ResponseWriter, r *http.Request, _ *Session) {

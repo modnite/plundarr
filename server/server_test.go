@@ -2,9 +2,11 @@ package main
 
 import (
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -227,6 +229,31 @@ func TestPairingCodeWorksOnce(t *testing.T) {
 	}
 	if res, _ := pair(c.Code); res.StatusCode != 410 {
 		t.Fatal("a code worked twice")
+	}
+}
+
+func TestPrivateCertificateGoesWithTheCode(t *testing.T) {
+	front, _, _ := setup(t)
+	boss, _, _ := signIn(t, front, "boss", "right")
+	file := filepath.Join(t.TempDir(), "ca.crt")
+	os.WriteFile(file, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("secret")}), 0o600)
+	add, _ := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+	pem.Encode(add, &pem.Block{Type: "CERTIFICATE", Bytes: []byte("cert")})
+	add.Close()
+	ask := func(proto string) string {
+		_, body := do(t, "POST", front.URL+"/plundarr/v1/devices/code", `{"name":"Phone"}`, map[string]string{"Cookie": boss["Cookie"], "X-Forwarded-Proto": proto})
+		return body
+	}
+	if strings.Contains(ask("https"), "certificate") {
+		t.Fatal("a fingerprint without a certificate")
+	}
+	t.Setenv("PLUNDARR_CA", file)
+	if !strings.Contains(ask("https"), `"certificate"`) || strings.Contains(ask("http"), `"certificate"`) {
+		t.Fatal("the fingerprint belongs in https codes only")
+	}
+	res, body := do(t, "GET", front.URL+"/plundarr/v1/certificate", "", nil)
+	if res.StatusCode != 200 || !strings.Contains(body, "BEGIN CERTIFICATE") || strings.Contains(body, "PRIVATE") {
+		t.Fatal(res.StatusCode, body)
 	}
 }
 
