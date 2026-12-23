@@ -96,6 +96,7 @@ fun LibraryScreen(
     var open by remember(client) { mutableStateOf<MediaItem?>(null) }
     // Jellyfin-style library: null unless Jellyfin playback is set up.
     val matches = dev.arrhub.jellyfin.rememberJellyfinMatches()
+    val jfProblem = dev.arrhub.jellyfin.jellyfinProblem(matches)
     val ctx = androidx.compose.ui.platform.LocalContext.current
     fun jfFor(item: MediaItem) = matches?.forItem(client.service, item)
     val playScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -315,8 +316,9 @@ fun LibraryScreen(
             // The strip: another player that is on now (opens the remote), then what you are partway through.
             val playing = playingElsewhere?.takeIf { openCol == null && !selecting && query.isBlank() }
             val hasResume = resume.isNotEmpty() || playing != null
-            androidx.compose.runtime.LaunchedEffect(hasResume, layout.view) {
-                if (!hasResume) return@LaunchedEffect
+            val problem = jfProblem?.takeIf { openCol == null && !inCollections && !selecting && query.isBlank() }
+            androidx.compose.runtime.LaunchedEffect(hasResume, problem != null, layout.view) {
+                if (!hasResume && problem == null) return@LaunchedEffect
                 val top = if (inline) 2 else 1
                 if (layout.view == LibraryView.GRID) { if (gridState.firstVisibleItemIndex <= top) gridState.scrollToItem(0) }
                 else if (listState.firstVisibleItemIndex <= top) listState.scrollToItem(0)
@@ -351,6 +353,7 @@ fun LibraryScreen(
                             ContinueWatching(resume, ::jfFor, matches, playing, onOpenRemote ?: {}, onPlay = ::play, onOpen = { if (!settling()) open = it }, inGrid = true)
                         }
                     }
+                    if (problem != null) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "note") { ProblemNote(problem, 0.dp) }
                     if (filter == LibFilter.LOW && !inCollections && openCol == null && lowItems.isNotEmpty() && !selecting) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "note") { camNote() }
                     }
@@ -381,6 +384,7 @@ fun LibraryScreen(
                     if (hasResume) {
                         item(contentType = "resume") { ContinueWatching(resume, ::jfFor, matches, playing, onOpenRemote ?: {}, onPlay = ::play, onOpen = { if (!settling()) open = it }) }
                     }
+                    if (problem != null) item(contentType = "note") { ProblemNote(problem, 20.dp) }
                     if (filter == LibFilter.LOW && !inCollections && openCol == null && lowItems.isNotEmpty() && !selecting) {
                         item(contentType = "note") { Box(Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 8.dp)) { camNote() } }
                     }
@@ -501,7 +505,7 @@ private fun ContinueWatching(
         contentPadding = PaddingValues(horizontal = edge),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
     ) {
-        if (playing != null) item(key = "playing") { playingCard(playing, Modifier.fillParentMaxWidth()) }
+        if (playing != null) item(key = "playing") { playingCard(playing, Modifier.width(300.dp)) }
         items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item -> resumeCard(item, Modifier.width(300.dp)) }
     }
 }
@@ -537,6 +541,12 @@ private fun StripCard(
     }
 }
 
+
+@Composable
+private fun ProblemNote(text: String, edge: androidx.compose.ui.unit.Dp) = Text(
+    text, style = androidx.compose.material3.MaterialTheme.typography.bodyMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(horizontal = edge, vertical = if (edge > 0.dp) 12.dp else 0.dp),
+)
 
 @Composable
 private fun SectionTitle(text: String, edge: androidx.compose.ui.unit.Dp) = Text(

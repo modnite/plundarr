@@ -217,6 +217,11 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 }
             },
         )
+        // Without Jellyfin's answer the "Continue watching" row can't be there: say so instead of dropping it silently.
+        val problem = dev.arrhub.jellyfin.jellyfinProblem(matches)
+        if (problem != null && (section == TvSection.MOVIES || section == TvSection.SHOWS)) {
+            Text(problem, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = TvDims.edge, vertical = 6.dp))
+        }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Both libraries stay composed once shown (and the other one is built in the background a few
             // seconds after start), so switching Movies/Shows doesn't stall for the quarter second it takes

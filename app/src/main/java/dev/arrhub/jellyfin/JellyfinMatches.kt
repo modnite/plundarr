@@ -251,6 +251,8 @@ suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches {
 /** One shared lookup for the whole app, so every screen that asks reuses the same data. */
 private object MatchCache {
     val state = MutableStateFlow<Pair<JellyfinConfig, JellyfinMatches>?>(null)
+    /** Why the last try failed, for the config it was tried with; null once Jellyfin answers. */
+    val problem = MutableStateFlow<Pair<JellyfinConfig, String>?>(null)
     private val mutex = Mutex()
     private var loadedAt = 0L
 
@@ -266,10 +268,14 @@ private object MatchCache {
             Log.i(LOG_TAG, "library matches loaded (movies/series indexed: ${!m.isEmpty})")
             state.value = config to m
             loadedAt = System.currentTimeMillis()
+            problem.value = null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.w(LOG_TAG, "loading library matches failed: ${e.javaClass.simpleName}: ${e.message}")
+            problem.value = config to if ((e as? JellyfinException)?.code == 401) "Jellyfin no longer accepts your sign-in. Sign in again under Settings > Servers > Jellyfin."
+                else if (isLocalAddress(config.host)) "Can't reach Jellyfin at its local address, so Continue watching isn't showing. Connect to your home Wi-Fi or VPN."
+                else "Can't reach Jellyfin, so Continue watching isn't showing. Trying again every minute."
             // Jellyfin unreachable: keep the last result. The Radarr/Sonarr library still works without it.
         }
     }
@@ -330,6 +336,22 @@ fun rememberJellyfinMatches(): JellyfinMatches? {
         MatchCache.refresh(c)
     }
     return cached?.takeIf { c != null && it.first == c }?.second
+}
+
+/** An address that only works at home or over a VPN: a private IP, or a name without a public ending. */
+internal fun isLocalAddress(host: String): Boolean {
+    val h = host.lowercase()
+    val n = h.split('.').map { it.toIntOrNull() }
+    if (n.size == 4 && n.all { it != null }) return n[0] == 10 || (n[0] == 192 && n[1] == 168) || (n[0] == 172 && n[1] in 16..31) || (n[0] == 100 && n[1] in 64..127)
+    return '.' !in h || h.endsWith(".local") || h.endsWith(".lan") || h.endsWith(".home.arpa") || h.endsWith(".wg")
+}
+
+/** One line saying why "Continue watching" is missing, while there is no answer from Jellyfin to show; otherwise null. */
+@Composable
+fun jellyfinProblem(matches: JellyfinMatches?): String? {
+    val config by AppGraph.jellyfinStore.config.collectAsState(initial = null)
+    val problem by MatchCache.problem.collectAsState()
+    return problem?.takeIf { matches == null && it.first == config }?.second
 }
 
 /** Starts the in-app player for a matched movie or episode. With [resume], continues from Jellyfin's saved spot. */

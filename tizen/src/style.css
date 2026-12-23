@@ -73,6 +73,9 @@ h1, h2, h3, p { margin: 0; font-weight: 500; }
 /* ---------- Posters and rows ---------- */
 .rows { position: absolute; left: 0; right: 0; top: 0; bottom: 0; overflow: hidden; z-index: 1; }
 .colpage .pagetitle { position: absolute; left: 96px; right: 96px; top: 57px; overflow: hidden; text-overflow: ellipsis; }
+.jfnote { display: none; position: absolute; top: 0; left: 96px; right: 96px; height: 52px; line-height: 44px; font-size: 25px; color: #A3A6B4; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.noted .jfnote { display: block; }
+.noted .rows { top: 52px; }
 .colpage .rows { top: 150px; }
 .librows { padding-bottom: 600px; }
 .shelf h3 { font-size: 27px; line-height: 33px; font-weight: 600; color: #A3A6B4; margin: 0 0 0 96px; }
