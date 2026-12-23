@@ -683,10 +683,11 @@ private fun BulkActionBar(
 ) {
     val importable = chosen.count { it.canManualImport }
     val delayed = chosen.count { it.phase == QueuePhase.DELAYED }
-    // Flat bar on the page colour with a hairline above (no shadow).
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)) {
+    // Flat bar on the page colour with a hairline above (no shadow). On a TV the count is above the list.
+    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
+        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-            Text(
+            if (!dev.arrhub.tv.LocalIsTv.current) Text(
                 "${chosen.size} selected", style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.padding(start = 8.dp, bottom = 2.dp),
             )

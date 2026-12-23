@@ -3,9 +3,9 @@ import './compat.js';
 import { store } from './store.js';
 import { data, onData, offData, loadAll, reloadLibrary, reloadMatches, jfFor, allTitles } from './data.js';
 import { KEY, move, focus, preferred, topScope, registerTvKeys } from './nav.js';
-import { h, clear, icon, button, setLabel, poster, spinner, field, runtimeText, toast } from './ui.js';
-import { lowQuality } from './arr.js';
-import { openDetails, playItem, page } from './details.js';
+import { h, clear, icon, button, setLabel, poster, bar, panel, prow, leftText, spinner, field, toast } from './ui.js';
+import { lowQuality, sizedImageUrl, formatBytes } from './arr.js';
+import { openDetails, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
 
@@ -71,7 +71,7 @@ function startSection() {
 
 /**
  * The row across the top of every page, as on Android TV: Movies / Shows as the page title (or the page's
- * own title), then the search pill, Activity with the queue badge, and Settings.
+ * own title) with the View button, then the search pill, Activity with the queue badge, and Settings.
  */
 function buildTop() {
   clear(shell.top);
@@ -82,15 +82,21 @@ function buildTop() {
     titles.appendChild(w);
   });
   const heading = h('h1', { class: 'pagetitle' });
+  // Which titles the library shows; it opens a panel.
+  const view = h('div', { class: 'viewbtn f', tabindex: '-1' }, h('span', { class: 'label' }), icon('down'));
+  view.addEventListener('click', () => { const v = shell.views[section]; if (v && v._openView) v._openView(); });
+  const again = h('div', { class: 'again f', tabindex: '-1' }, icon('refresh'));
+  again.addEventListener('click', () => { const v = shell.views.activity; if (v && v._again) v._again(); });
+  const stamp = h('span', { class: 'qstamp' });
   const voice = h('div', { class: 'vpill f', tabindex: '-1' }, icon('mic'), h('span', { class: 'label', text: 'Search or say a title' }));
   // Opens Search and starts typing: the TV keyboard has its own microphone for saying the title.
   voice.addEventListener('click', () => { show('search', false); const fld = shell.views.search && shell.views.search.querySelector('.field'); if (fld) { focus(fld); fld.click(); } });
   const act = h('div', { class: 'apill f', tabindex: '-1' }, h('span', { class: 'label', text: 'Activity' }));
   act.addEventListener('click', () => show('activity', false));
-  const gear = h('div', { class: 'gear f', tabindex: '-1' }, icon('settings'));
+  const gear = h('div', { class: 'gear f', tabindex: '-1' }, icon('sliders'));
   gear.addEventListener('click', () => show('settings', false));
-  [titles, heading, h('div', { class: 'grow' }), voice, act, gear].forEach((x) => shell.top.appendChild(x));
-  shell.titles = titles; shell.heading = heading; shell.act = act;
+  [titles, heading, view, again, stamp, h('div', { class: 'grow' }), voice, act, gear].forEach((x) => shell.top.appendChild(x));
+  shell.titles = titles; shell.heading = heading; shell.act = act; shell.view = view; shell.again = again; shell.stamp = stamp;
   syncTop();
   drawBadge();
 }
@@ -99,13 +105,21 @@ function syncTop() {
   const lib = section === 'movies' || section === 'shows';
   shell.titles.style.display = lib ? '' : 'none';
   shell.heading.style.display = lib ? 'none' : '';
+  shell.view.style.display = lib ? '' : 'none';
+  shell.again.style.display = shell.stamp.style.display = section === 'activity' ? '' : 'none';
+  syncView();
   shell.heading.textContent = (SECTIONS.filter((s) => s.id === section)[0] || {}).label || '';
   Array.prototype.forEach.call(shell.titles.children, (w) => w.classList.toggle('on', w.dataset.id === section));
 }
 
+function syncView() {
+  const v = shell && shell.views[section];
+  if (shell) setLabel(shell.view, v && v._viewLabel ? v._viewLabel() : 'All');
+}
+
 function enterContent() {
   const v = shell.views[section];
-  const target = (v && v._last && document.body.contains(v._last) && v._last) || (v && (v.querySelector('.f[data-autofocus], .poster.f, .qrow.f, .srow.f') || preferred(v)));
+  const target = (v && v._last && document.body.contains(v._last) && v._last) || (v && (v.querySelector('.f[data-autofocus], .rcard.f, .poster.f, .qrow.f, .srow.f') || preferred(v)));
   if (target) focus(target);
 }
 
@@ -120,6 +134,7 @@ function show(id, takeFocus) {
     shell.views[id] = v;
     shell.content.appendChild(v);
     renderers[id](v);
+    syncTop();
   } else if (v._refresh) {
     v._refresh();
   }
@@ -134,45 +149,34 @@ function withProgress(item) {
   return jf && jf.progress ? Object.assign({}, item, { progress: jf.progress }) : item;
 }
 
-export function meta(item, minutesLeft) {
-  return [
-    item.year,
-    item.runtime ? runtimeText(item.runtime) : null,
-    item.certification,
-    item.service === 'SONARR' ? item.network : null,
-    item.rating ? '★ ' + item.rating.toFixed(1) : null,
-    minutesLeft > 0 ? runtimeText(minutesLeft) + ' left' : null,
-  ].filter(Boolean).join(' · ');
-}
-
 // ---------- Movies / Shows ----------
-// Same layout as the Android TV app: filter chips, then "Continue watching" and "Recently added" rows when
-// they have something, then every title in a six-column grid with its title and status under each poster.
-// The row you move onto settles at the top of the list.
+// Same layout as the Android TV app: "Continue watching" and "Recently added" rows when they have something,
+// then every title in a six-column grid with its title and status under each poster. The View button beside the
+// page title picks which titles. The row you move onto settles at the top of the list.
 
 const PER_ROW = 6;            // posters across, like the Android TV app
 
-// The chips above the grid; the same names as the phone's.
+// What the View panel offers; the same names as the phone's.
 const FILTERS = [
   { id: 'all', label: 'All' }, { id: 'missing', label: 'Missing' }, { id: 'have', label: 'On disk' },
-  { id: 'unwatched', label: 'Unwatched' }, { id: 'low', label: 'Cam/TS' }, { id: 'collections', label: 'Collections' },
+  { id: 'low', label: 'Cam/TS' }, { id: 'collections', label: 'Collections' },
 ];
 
 function filtersFor(service, list) {
-  return FILTERS.filter((f) => (f.id === 'unwatched' ? !!data.matches
-    : f.id === 'low' ? service === 'RADARR' && list.some((it) => lowQuality(it))
+  return FILTERS.filter((f) => (f.id === 'low' ? service === 'RADARR' && list.some((it) => lowQuality(it))
     : f.id === 'collections' ? service === 'RADARR' : true));
 }
 
-function shelvesFor(service, list, filter) {
+function shelvesFor(service, list, filter, unwatched) {
   const out = [];
   let title, grid, lead = null;
-  const az = (l) => l.slice().sort(byTitle);
+  // Something missing that Jellyfin doesn't know hasn't been watched either.
+  const az = (l) => (unwatched ? l.filter((it) => { const jf = jfFor(it); return jf ? !jf.played : it.missing; }) : l.slice()).sort(byTitle);
   if (filter === 'missing') { title = 'Missing'; grid = az(list.filter((it) => it.missing)); }
   else if (filter === 'have') { title = 'On disk'; grid = az(list.filter((it) => !it.missing)); }
-  else if (filter === 'unwatched') { title = 'Unwatched'; grid = az(list.filter((it) => { const jf = jfFor(it); return jf && !jf.played; })); }
   else if (filter === 'low') { const low = list.filter((it) => lowQuality(it)); title = 'Cam and telesync copies'; grid = az(low); if (low.length) lead = upgradeAllButton(low); }
   else if (filter === 'collections') { title = 'Collections'; grid = collectionEntries(list); }
+  else if (unwatched) { title = 'Unwatched'; grid = az(list); }
   else {
     if (data.matches) {
       const resume = list.filter((it) => data.matches.inProgress(jfFor(it)))
@@ -186,7 +190,7 @@ function shelvesFor(service, list, filter) {
   }
   if (!grid.length) { out.push({ title: 'Nothing here.', items: [], key: 'empty' }); return out; }
   for (let i = 0; i < grid.length; i += PER_ROW) {
-    out.push({ title: i === 0 ? title + ' (' + grid.length + ')' : null, items: grid.slice(i, i + PER_ROW), key: 'all' + i, grid: true, lead: i === 0 ? lead : null });
+    out.push({ title: i === 0 ? title + ' · ' + grid.length : null, items: grid.slice(i, i + PER_ROW), key: 'all' + i, grid: true, lead: i === 0 ? lead : null });
   }
   return out;
 }
@@ -218,6 +222,43 @@ function loadImagesNear(rows, row) {
   }
 }
 
+// Where each title's status line is on screen, so a download's progress can be written into it.
+const statusLines = {};        // item key -> [element]
+let percent = {};              // item key -> how far its download is
+
+function posterStatus(it) {
+  if (percent[it.key] != null) return { text: 'Downloading ' + percent[it.key] + '%', hot: true };
+  return { text: [it.group ? null : it.year, it.status].filter(Boolean).join(' · ') };
+}
+
+function setPercent(service, entries) {
+  const next = {};
+  Object.keys(percent).forEach((k) => { if (k.indexOf(service) !== 0) next[k] = percent[k]; });
+  entries.forEach((e) => { if (e.phase === 'downloading' && e.itemId) { const k = service + ':' + e.itemId; next[k] = Math.max(next[k] || 0, Math.round(e.progress * 100)); } });
+  const touched = Object.keys(Object.assign({}, percent, next)).filter((k) => percent[k] !== next[k]);
+  percent = next;
+  touched.forEach((k) => (statusLines[k] || []).forEach((l) => {
+    const st = posterStatus(l._item);
+    l.textContent = st.text; l.classList.toggle('hot', !!st.hot);
+  }));
+}
+
+/** "Continue watching": the picture, the title with its episode, how much is left, and the bar. */
+function resumeCard(it, onOpen) {
+  const now = data.matches.current(jfFor(it));
+  const label = now && now.type === 'Episode' ? now.label : '';
+  const pic = h('span', { class: 'rpic' });
+  const src = label && now.hasPrimary ? data.jf.imageUrl(now.id, 250) : it.fanart ? sizedImageUrl(it.fanart, 342) : it.poster;
+  if (src) pic.style.backgroundImage = 'url("' + src + '")';
+  const c = h('div', { class: 'rcard f', tabindex: '-1' }, pic, h('span', { class: 'rtext' },
+    h('div', { class: 'rtitle', text: [it.title, label].filter(Boolean).join(' ') }),
+    h('div', { class: 'rleft', text: leftText(now) || 'Next episode' }),
+    now && now.canResume && now.progress ? bar(now.progress) : null));
+  c.addEventListener('click', () => onOpen(it));
+  c._item = it;
+  return c;
+}
+
 /** The list of rows of a library page (flat: no backdrop); the libraries and a collection share it. */
 function libFrame(v) {
   v.classList.add('lib');
@@ -234,9 +275,15 @@ function fillShelves(f, shelves, onOpen, had, hadShelf) {
   shelves.forEach((sh) => {
     const row = h('div', { class: 'row' + (sh.grid ? ' gridrow' : '') });
     sh.items.forEach((it) => {
-      const c = poster(withProgress(it), () => onOpen(it), f.onPosterFocus, { lazy: true, status: true });
-      const box = c.firstChild;
-      box._item = it;
+      let c, box;
+      if (sh.key === 'resume') c = box = resumeCard(it, onOpen);
+      else {
+        c = poster(withProgress(it), () => onOpen(it), f.onPosterFocus, { lazy: true, status: posterStatus(it) });
+        box = c.firstChild;
+        box._item = it;
+        c.lastChild._item = it;
+        (statusLines[it.key] = (statusLines[it.key] || []).filter((l) => document.body.contains(l))).push(c.lastChild);
+      }
       if (had && it.key === had.key && sh.key === hadShelf) refocus = box;
       row.appendChild(c);
     });
@@ -250,7 +297,7 @@ function fillShelves(f, shelves, onOpen, had, hadShelf) {
 function renderLibrary(service) {
   return (v) => {
     let lastVersion = -1;
-    let filter = 'all';
+    let filter = 'all', unwatched = false;
     const f = libFrame(v);
     const rows = f.rows, scroller = f.scroller;
 
@@ -262,7 +309,6 @@ function renderLibrary(service) {
       // Keep the remote on the same title when the rows are rebuilt.
       const had = document.activeElement && v.contains(document.activeElement) && document.activeElement._item;
       const hadShelf = had && document.activeElement.closest('[data-row]').dataset.row;
-      const hadChip = document.activeElement && v.contains(document.activeElement) && document.activeElement.dataset.filter;
       clear(rows);
       scroller._gscrollTop = null; scroller.scrollTop = 0;
       if (!list) { rows.appendChild(spinner()); return; }
@@ -271,26 +317,36 @@ function renderLibrary(service) {
         if (!err) rows.appendChild(h('div', { class: 'empty', text: 'Nothing in your ' + (service === 'RADARR' ? 'Radarr' : 'Sonarr') + ' library yet. Use Search to add some.' }));
         return;
       }
-      const filters = filtersFor(service, list);
-      if (!filters.some((x) => x.id === filter)) filter = 'all';
-      const chips = h('div', { class: 'chips libchips', dataset: { row: 'chips' } });
-      filters.forEach((x) => {
-        const c = button(x.label, () => { if (filter === x.id) return; filter = x.id; lastVersion = -1; draw(); }, { cls: 'chip' + (x.id === filter ? ' on' : '') });
-        c.dataset.filter = x.id;
-        chips.appendChild(c);
-      });
-      rows.appendChild(chips);
-      const refocus = fillShelves(f, shelvesFor(service, list, filter), (it) => (it.group ? openCollection(it.group) : openDetails(it)), had, hadShelf);
-      if (refocus) { focus(refocus); return; }
-      if (hadChip) { const c = chips.querySelector('[data-filter="' + hadChip + '"]'); if (c) { focus(c); return; } }
+      if (!filtersFor(service, list).some((x) => x.id === filter)) filter = 'all';
+      if (!data.jf) unwatched = false;
+      syncView();
+      const refocus = fillShelves(f, shelvesFor(service, list, filter, unwatched), (it) => (it.group ? openCollection(it.group) : openDetails(it)), had, hadShelf);
+      // Until a key is pressed the remote belongs on the first card, also when Continue watching arrives later.
+      if (refocus && lastKeyAt) { focus(refocus); return; }
       // On first open the posters arrive after the app has started: land on the first one.
       const a = document.activeElement;
       if (section === (service === 'RADARR' ? 'movies' : 'shows') && (!a || a === document.body || v.contains(a))) {
-        const first = rows.querySelector('.poster.f');
+        const first = rows.querySelector('.rcard.f, .poster.f');
         if (first) focus(first);
       }
     };
     v._refresh = draw;
+    v._viewLabel = () => {
+      const name = FILTERS.filter((x) => x.id === filter)[0].label;
+      return !unwatched || filter === 'collections' ? name : filter === 'all' ? 'Unwatched' : name + ' +1';
+    };
+    v._openView = () => {
+      const list = (service === 'RADARR' ? data.movies : data.shows) || [];
+      const redraw = () => { lastVersion = -1; draw(); };
+      panel('View', (body, p) => {
+        const filters = filtersFor(service, list);
+        filters.forEach((x, i) => body.appendChild(prow(x.label, () => { p.close(); if (filter !== x.id) { filter = x.id; redraw(); } }, {
+          tick: x.id === filter, autofocus: x.id === filter, last: i === filters.length - 1 && !data.jf,
+          value: x.id === 'low' && x.id !== filter ? String(list.filter((it) => lowQuality(it)).length) : null,
+        })));
+        if (data.jf) body.appendChild(prow('Unwatched only', () => { unwatched = !unwatched; if (unwatched && filter === 'collections') filter = 'all'; redraw(); p.draw(); }, { on: unwatched, last: true }));
+      });
+    };
     // Redraw when data arrives, but not under the viewer's feet (unless there was nothing to show yet).
     // When you're browsing it, the redraw waits until the remote has been still for 3 s (the remote stays
     // on the same title), so the library still follows the queue without moving under your feet.
@@ -329,7 +385,7 @@ function standIn(id, movies) {
   const lo = Math.min.apply(null, years), hi = Math.max.apply(null, years);
   return {
     service: 'RADARR', key: 'col:' + id, group: id, count: movies.length,
-    title: (c && c.title) || first.raw.collection.title || 'Collection',
+    title: ((c && c.title) || first.raw.collection.title || 'Collection').replace(/ Collection$/, ''),
     overview: (c && c.overview) || '',
     poster: (c && c.poster) || first.poster,
     fanart: (c && c.fanart) || first.fanart,
@@ -340,6 +396,8 @@ function standIn(id, movies) {
 
 function openCollection(id) {
   page('lib colpage', (el) => {
+    const heading = h('h1', { class: 'pagetitle' });
+    el.appendChild(heading);
     const f = libFrame(el);
     let dirty = false;
     const draw = () => {
@@ -352,14 +410,15 @@ function openCollection(id) {
       if (!members.length) { setTimeout(() => el._back(), 0); return; }
       const c = (data.collections || {})[id];
       const name = (c && c.title) || members[0].raw.collection.title || 'Collection';
+      heading.textContent = name;
       const owned = {};
       (data.movies || []).forEach((m) => { if (m.raw.tmdbId) owned[m.raw.tmdbId] = true; });
       const missing = c ? c.movies.filter((m) => !owned[m.raw.tmdbId]).sort(byYear) : [];
       const shelves = [];
       for (let i = 0; i < members.length; i += PER_ROW) {
-        shelves.push({ title: i === 0 ? name + ' (' + members.length + ')' : null, items: members.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
+        shelves.push({ title: i === 0 ? 'In your library · ' + members.length : null, items: members.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
       }
-      if (missing.length) shelves.push({ title: 'Not in your library (' + missing.length + ')', items: missing, key: 'missing' });
+      if (missing.length) shelves.push({ title: 'Not in your library · ' + missing.length, items: missing, key: 'missing' });
       const refocus = fillShelves(f, shelves, openFromCollection, had, hadShelf);
       if (refocus) focus(refocus);
       else if (had) { const p = f.rows.querySelector('.poster.f'); if (p) focus(p); }
@@ -419,9 +478,9 @@ function renderSearch(v) {
         any = true;
         const row = h('div', { class: 'row', dataset: { group: 'row' } });
         items.forEach((it) => {
-          const c = poster(withProgress(it), () => openDetails(it, { onAdded: () => run(text) }), null, { status: true });
+          const c = poster(withProgress(it), () => openDetails(it, { onAdded: () => run(text) }), null, { status: posterStatus(it) });
           // Titles you already have get a clear pill on the poster (it grows with the poster in focus).
-          if (it.inLibrary) c.firstChild.appendChild(h('div', { class: 'inlib', text: '✓ In library' }));
+          if (it.inLibrary) c.firstChild.appendChild(h('div', { class: 'inlib', text: 'In library' }));
           row.appendChild(c);
         });
         results.appendChild(h('div', { class: 'shelf', dataset: { row: p.k } }, h('h3', { text: p.k === 'RADARR' ? 'Movies' : 'Shows' }), row));
@@ -432,10 +491,9 @@ function renderSearch(v) {
 }
 
 // ---------- Queue badge ----------
-// Same idea as the phone's Queue tab: a yellow count for movies downloading, a blue one for shows,
-// and a warning triangle (red when something failed or is blocked) with the reason over the queue.
+// One count on the Activity pill: what is downloading plus what needs a hand. It turns red (or amber) while
+// something needs attention.
 
-const SERVICE_COLOR = { RADARR: '#FFC230', SONARR: '#35C5F4' };
 const badge = {};            // service -> { downloading, attention, serious, phases }
 let badgeTimer = 0;
 
@@ -475,6 +533,7 @@ function queueChanged(service, entries) {
 
 function setBadge(service, entries) {
   queueChanged(service, entries);
+  setPercent(service, entries);
   badge[service] = {
     downloading: entries.filter((e) => e.phase === 'downloading').length,
     attention: entries.filter((e) => e.attention).length,
@@ -484,29 +543,17 @@ function setBadge(service, entries) {
   drawBadge();
 }
 
-function badgeReason() {
-  return Object.keys(badge).filter((k) => badge[k].attention)
-    .map((k) => (k === 'RADARR' ? 'Movies: ' : 'Shows: ') + badge[k].reason).join('   ');
-}
-
 function drawBadge() {
   const item = shell && shell.act;
   if (!item) return;
-  let box = item.querySelector('.qbadges');
-  if (!box) { box = h('span', { class: 'qbadges' }); item.appendChild(box); }
-  clear(box);
-  let attention = 0, serious = false;
-  ['RADARR', 'SONARR'].forEach((k) => {
-    const b = badge[k];
-    if (!b) return;
-    attention += b.attention; serious = serious || b.serious;
-  });
-  if (attention) box.appendChild(icon('warning', 'qwarn' + (serious ? ' bad' : '')));
-  ['RADARR', 'SONARR'].forEach((k) => {
-    const b = badge[k];
-    if (b && b.downloading) box.appendChild(h('span', { class: 'qb', style: 'background:' + SERVICE_COLOR[k], text: String(b.downloading) }));
-  });
-  box.style.display = box.firstChild ? '' : 'none';
+  let box = item.querySelector('.qb');
+  if (!box) { box = h('span', { class: 'qb' }); item.appendChild(box); }
+  const all = Object.keys(badge).map((k) => badge[k]);
+  const attention = all.reduce((n, b) => n + b.attention, 0);
+  const total = all.reduce((n, b) => n + b.downloading, attention);
+  box.textContent = total > 99 ? '99+' : String(total);
+  box.className = 'qb' + (attention ? (all.some((b) => b.serious) ? ' bad' : ' warn') : '');
+  box.style.display = total ? '' : 'none';
 }
 
 // ---------- Queue ----------
@@ -526,51 +573,73 @@ function timeLeftText(t) {
   return 'under a minute left';
 }
 
+/** The grey line of a queue row: what is wrong with it, or its quality, size and time left. */
+function queueLine(e) {
+  if (e.attention || ['downloading', 'paused', 'queued'].indexOf(e.phase) < 0) return [e.status, (e.messages[0] || '').trim().replace(/\.$/, '')].filter(Boolean).join(' · ');
+  return [e.quality, e.size ? formatBytes(e.size) : null, e.timeleft ? timeLeftText(e.timeleft) : e.phase === 'downloading' ? null : e.status].filter(Boolean).join(' · ');
+}
+
+/** Everything about one download, to read. */
+function queuePanel(e) {
+  panel(e.title, (body, p) => {
+    [['Release', e.release], ['Status', e.status], ['Message', e.messages.join('\n')], ['Quality', e.quality], ['Size', e.size ? formatBytes(e.size) : ''], ['Client', e.client], ['Indexer', e.indexer]]
+      .forEach(([name, text]) => { if (text) body.appendChild(h('div', { class: 'pfact' }, h('div', { class: 'fname', text: name }), h('div', { class: 'fval', text }))); });
+    body.appendChild(prow('Close', p.close, { last: true }));
+  });
+}
+
 function renderQueue(v) {
   const list = h('div', { class: 'list' });
-  const stamp = h('span', { class: 'soft qstamp' });
-  const refreshBtn = button('Refresh', () => refreshNow(), { icon: 'replay', cls: 'small' });
-  const banner = h('div', { class: 'qbanner', style: 'display:none' });
-  v.appendChild(h('div', { class: 'pagehead' }, h('h2', { class: 'label', text: 'Queue' }), refreshBtn, stamp));
-  v.appendChild(banner);
   v.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
-  const rows = {};
+  const rows = {}, heads = {};
   let timer = 0, busy = false, firstLoad = true;
 
   const rowFor = (e) => {
     let r = rows[e.key];
     if (!r) {
-      r = { title: h('span', { class: 'qtitle' }), status: h('span', { class: 'qstatus' }), detail: h('div', { class: 'qdetail soft' }), bar: h('i') };
-      r.el = h('div', { class: 'qrow f', tabindex: '-1' }, h('div', { class: 'qtop' }, r.title, r.status), r.detail, h('div', { class: 'thin wide' }, r.bar));
+      r = { title: h('div', { class: 'qtitle' }), detail: h('div', { class: 'qdetail' }), bar: h('i') };
+      r.thin = h('div', { class: 'thin' }, r.bar);
+      const pic = h('span', { class: 'qpic' });
+      if (e.poster) pic.style.backgroundImage = 'url("' + e.poster + '")';
+      r.el = h('div', { class: 'qrow f', tabindex: '-1' }, pic, h('span', { class: 'qtext' }, r.title, r.detail, r.thin));
+      r.el.addEventListener('click', () => queuePanel(r.e));
       rows[e.key] = r;
     }
+    r.e = e;
     r.title.textContent = e.title;
-    r.status.textContent = e.status + (e.status === 'Downloading' && e.timeleft ? ' · ' + timeLeftText(e.timeleft) : '');
-    r.status.className = 'qstatus' + (e.serious ? ' bad' : e.attention ? ' warn' : '');
-    r.detail.textContent = e.attention && e.messages && e.messages.length ? e.messages[0] : e.detail;
-    r.detail.className = 'qdetail ' + (e.attention && e.messages && e.messages.length ? 'qmsg' : 'soft');
+    r.detail.textContent = queueLine(e);
+    r.thin.style.display = e.attention || (e.phase !== 'downloading' && !e.progress) ? 'none' : '';
     r.bar.style.width = (e.progress * 100).toFixed(1) + '%';
-    r.bar.className = e.status === 'Downloading' ? 'live' : '';
-    return r;
+    r.bar.className = e.phase === 'downloading' ? 'live' : '';
+    return r.el;
   };
+  const headFor = (id, text) => { const x = heads[id] = heads[id] || h('h3', { class: 'qhead' }); x.textContent = text; return x; };
 
   const render = (entries) => {
     const had = document.activeElement;
-    const focusedIdx = list.contains(had) ? Array.prototype.indexOf.call(list.children, had) : -1;
+    const focusedIdx = list.contains(had) ? Array.prototype.indexOf.call(list.querySelectorAll('.f'), had) : -1;
     const keep = {};
-    const els = entries.map((e) => {
-      if (e.error) return h('div', { class: 'qrow f', tabindex: '-1' }, h('div', { class: 'qtitle', text: (e.service === 'RADARR' ? 'Movies: ' : 'Shows: ') + e.error }));
-      keep[e.key] = true;
-      return rowFor(e).el;
-    });
+    const els = [];
+    entries.filter((e) => e.error).forEach((e) => els.push(h('div', { class: 'qrow f', tabindex: '-1' }, h('div', { class: 'qtitle', text: (e.service === 'RADARR' ? 'Movies: ' : 'Shows: ') + e.error }))));
+    const good = entries.filter((e) => !e.error);
+    const group = (id, title, part) => {
+      if (!part.length) return;
+      els.push(headFor(id, title));
+      part.forEach((e) => { keep[e.key] = true; els.push(rowFor(e)); });
+    };
+    // Problems first, so they're the first thing you land on, with what they are in the heading.
+    const bad = good.filter((e) => e.attention);
+    group('bad', 'Queue: needs attention' + (bad.length > 1 ? ' · ' + attentionReason(bad) : ''), bad);
+    group('live', 'Queue: downloading', good.filter((e) => !e.attention && e.phase === 'downloading'));
+    group('rest', 'Queue: waiting', good.filter((e) => !e.attention && e.phase !== 'downloading'));
     Object.keys(rows).forEach((k) => { if (!keep[k]) delete rows[k]; });
-    if (!els.length) els.push(h('div', { class: 'empty', text: 'Nothing downloading right now.' }));
+    if (!els.length) els.push(headFor('none', 'Queue'), h('div', { class: 'empty', text: 'Nothing downloading right now.' }));
     // Put rows in order without rebuilding them, so bars slide instead of jumping and focus stays put.
     els.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
     while (list.children.length > els.length) list.removeChild(list.lastChild);
-    if (focusedIdx >= 0 && !list.contains(had)) {
-      const next = list.children[Math.min(focusedIdx, list.children.length - 1)];
-      if (next && next.classList.contains('f')) focus(next);
+    if (focusedIdx >= 0 && document.activeElement !== had) {
+      const f = list.querySelectorAll('.f');
+      if (list.contains(had)) focus(had); else if (f.length) focus(f[Math.min(focusedIdx, f.length - 1)]); else focus(shell.again);
     }
   };
 
@@ -586,95 +655,98 @@ function renderQueue(v) {
         firstLoad = false;
         parts.forEach((p, i) => { if (!(p[0] && p[0].error)) setBadge(keys[i], p); });
         const entries = [].concat.apply([], parts);
-        // Problems first, like the phone app, so they're the first thing you land on.
         entries.sort((a, b) => (b.serious ? 2 : b.attention ? 1 : 0) - (a.serious ? 2 : a.attention ? 1 : 0));
         render(entries);
-        const reason = badgeReason();
-        banner.textContent = reason;
-        banner.className = 'qbanner' + (Object.keys(badge).some((k) => badge[k].serious) ? ' bad' : '');
-        banner.style.display = reason ? '' : 'none';
-        const d = new Date();
-        stamp.textContent = 'Updated ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+        if (shell) shell.stamp.textContent = 'Updated ' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
       })
       .then(() => { if (section === 'activity') timer = setTimeout(() => load(true), Math.max(1000, QUEUE_POLL_MS - (Date.now() - started))); });
   };
 
-  function refreshNow() {
+  v._again = () => {
     if (busy) return;
     busy = true;
     clearTimeout(timer);
-    stamp.textContent = 'Checking downloads…';
-    load(true)
-      .then(() => { busy = false; }, () => { busy = false; });
-  }
-
+    shell.stamp.textContent = 'Checking downloads';
+    load(true).then(() => { busy = false; }, () => { busy = false; });
+  };
   v._refresh = () => load(true);
   load(true);
 }
 
 // ---------- Calendar ----------
 
+const DAY = 864e5;
+
+/** Two weeks at a time from today; the arrows move it a week. */
 function renderCalendar(v) {
   const list = h('div', { class: 'list' });
-  v.appendChild(h('div', { class: 'pagehead' }, h('h2', { class: 'label', text: 'Calendar' }), h('span', { class: 'soft', text: 'Next two weeks' })));
+  const title = h('h3', { text: 'Calendar' });
+  let weeks = 0, seq = 0;
+  const arrow = (name, d) => { const b = h('div', { class: 'carrow f', tabindex: '-1' }, icon(name)); b.addEventListener('click', () => { weeks += d; load(); }); return b; };
+  v.appendChild(h('div', { class: 'chead' }, title, arrow('back', -1), arrow('right', 1)));
   v.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
   const load = () => {
-    const start = new Date(); start.setHours(0, 0, 0, 0);
-    const end = new Date(start.getTime() + 15 * 864e5);
-    clear(list).appendChild(spinner());
-    const jobs = Object.keys(data.clients).map((k) => data.clients[k].calendar(start, end).catch(() => []));
-    Promise.all(jobs).then((parts) => {
+    const my = ++seq;
+    const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + weeks * 7);
+    const end = new Date(start.getTime() + 15 * DAY);
+    const day = (d) => d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    title.textContent = weeks ? 'Calendar · ' + day(start) + ' – ' + day(new Date(end.getTime() - DAY)) : 'Calendar';
+    if (!list.children.length) list.appendChild(spinner());
+    Promise.all(Object.keys(data.clients).map((k) => data.clients[k].calendar(start, end).catch(() => []))).then((parts) => {
+      if (my !== seq) return;
       const all = [].concat.apply([], parts).sort((a, b) => a.date - b.date);
+      const at = Array.prototype.indexOf.call(list.querySelectorAll('.f'), document.activeElement);
       clear(list);
-      if (!all.length) { list.appendChild(h('div', { class: 'empty', text: 'Nothing scheduled in the next two weeks.' })); return; }
-      let day = '';
+      if (!all.length) list.appendChild(h('div', { class: 'empty', text: 'Nothing scheduled in these two weeks.' }));
+      const today = new Date().toDateString();
       all.forEach((e) => {
-        const d = e.date.toDateString();
-        if (d !== day) {
-          day = d;
-          list.appendChild(h('div', { class: 'day', text: dayLabel(e.date) }));
-        }
-        const time = e.timed ? e.date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-        list.appendChild(h('div', { class: 'qrow f', tabindex: '-1' },
-          h('div', { class: 'qtop' }, h('span', { class: 'qtitle', text: e.title }), h('span', { class: 'qstatus' + (e.hasFile ? ' ok' : ''), text: e.hasFile ? 'Downloaded' : time })),
-          h('div', { class: 'qdetail soft', text: e.detail })));
+        // Release dates have no time and come as midnight UTC, so they are read in UTC.
+        const zone = e.timed ? {} : { timeZone: 'UTC' };
+        const time = e.timed ? (e.date.toDateString() === today ? 'Today ' : '') + e.date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
+        list.appendChild(h('div', { class: 'crow f', tabindex: '-1' },
+          h('span', { class: 'cday' }, h('div', { text: e.date.toLocaleDateString([], Object.assign({ weekday: 'short' }, zone)) }),
+            h('b', { text: e.date.toLocaleDateString([], Object.assign({ day: 'numeric' }, zone)).replace(/\D/g, '') })),
+          h('span', { class: 'ctext' }, h('div', { class: 'qtitle', text: e.title }),
+            h('div', { class: 'qdetail', text: [e.service === 'RADARR' ? 'Movie' : null, e.detail, e.hasFile ? 'Downloaded' : time].filter(Boolean).join(' · ') }))));
       });
+      const f = list.querySelectorAll('.f');
+      if (at >= 0) focus(f[Math.min(at, f.length - 1)] || shell.again);
     });
   };
   v._refresh = load;
   load();
 }
 
-function dayLabel(d) {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
-  const diff = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today) / 864e5);
-  if (diff === 0) return 'Today';
-  if (diff === 1) return 'Tomorrow';
-  return d.toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' });
-}
-
 // ---------- Activity ----------
-// Queue on the left, Calendar on the right, as on Android TV.
+// Queue on the left, Calendar on the right, as on Android TV. Refresh and when it last ran sit beside the title.
 
 function renderActivity(v) {
   const left = h('div', { class: 'acol l' }), right = h('div', { class: 'acol r' });
   v.appendChild(left); v.appendChild(right);
   renderQueue(left); renderCalendar(right);
-  v._refresh = () => { if (left._refresh) left._refresh(); if (right._refresh) right._refresh(); };
+  v._refresh = () => { left._refresh(); right._refresh(); };
+  v._again = () => { left._again(); right._refresh(); };
 }
 
 // ---------- Settings ----------
 
 function renderSettings(v) {
+  const state = { page: 0 };
+  let sig = '';
+  const now = () => [data.movieError, data.showError, store.servers.length].join('|');
   const draw = () => {
+    sig = now();
     // Keep the remote on the same row when a setting changes.
-    const rows = v.querySelectorAll('.srow');
-    const at = Array.prototype.indexOf.call(rows, document.activeElement);
-    clear(v);
-    v.appendChild(settingsPage(() => { buildTop(); loadAll(); draw(); }));
-    if (at >= 0) { const again = v.querySelectorAll('.srow'); focus(again[Math.min(at, again.length - 1)]); }
+    const a = document.activeElement;
+    const side = a && v.contains(a) ? (a.closest('.spane') ? '.spane' : '.sleft') : null;
+    const at = side ? Array.prototype.indexOf.call(v.querySelectorAll(side + ' .f'), a) : -1;
+    clear(v).appendChild(settingsPage(state, () => { buildTop(); loadAll(); draw(); }));
+    if (at >= 0) { const again = v.querySelectorAll(side + ' .f'); focus(again[Math.min(at, again.length - 1)] || v.querySelector('.srow.selected')); }
   };
   v._refresh = draw;
+  // Back in a page returns to the list first.
+  v._back = () => { const a = document.activeElement; if (!a || !a.closest('.spane')) return false; focus(v.querySelector('.srow.selected')); return true; };
+  onData(() => { if (section === 'settings' && sig !== now()) draw(); });
   draw();
 }
 
@@ -707,7 +779,10 @@ function onKey(e) {
     if (e.repeat && moveBusy) return;
     moveBusy = true;
     raf2(() => { moveBusy = false; });
-    move(dir);
+    // From the top row, Down lands on the list (or where you last were in it), not on whatever is right below.
+    const a = document.activeElement;
+    if (dir === 'down' && a && a.closest && a.closest('.topbar') && (section === 'settings' || section === 'activity')) enterContent();
+    else move(dir);
     return;
   }
   if (k === KEY.ENTER) {
@@ -725,6 +800,8 @@ function back() {
   const scope = topScope();
   if (scope._back) { scope._back(); return; }
   if (!shell) { exitApp(); return; }
+  const v = shell.views[section];
+  if (v && v._back && v._back()) return;
   const home = startSection();
   if (section !== home) { show(home, true); return; }
   // On the home library the first Back goes up to the top row, the next one leaves.

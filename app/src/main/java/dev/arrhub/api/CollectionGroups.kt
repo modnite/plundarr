@@ -49,7 +49,7 @@ fun collectionEntries(
 
 private fun standIn(id: Int, movies: List<MediaItem>, c: MovieCollection?): MediaItem {
     val first = movies.first()
-    val name = c?.title ?: first.raw.obj("collection")?.str("title") ?: "Collection"
+    val name = (c?.title ?: first.raw.obj("collection")?.str("title") ?: "Collection").removeSuffix(" Collection")
     val years = movies.mapNotNull { it.year }
     val span = if (years.isEmpty()) null else if (years.min() == years.max()) "${years.min()}" else "${years.min()}–${years.max()}"
     return MediaItem(

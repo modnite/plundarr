@@ -61,9 +61,7 @@ export function reveal(el) {
       if (p.dataset.snapTop !== undefined) {
         // Rows of a library: the row in focus sits at the top of the list.
         const row = el.closest('[data-row]');
-        // The first row under the library's filter chips keeps the chips in view.
-        const underChips = row && row.previousElementSibling && row.previousElementSibling.dataset.row === 'chips';
-        if (row && p.contains(row)) glide(p, 'scrollTop', underChips ? 0 : row.getBoundingClientRect().top - pr.top + p.scrollTop - Number(p.dataset.snapTop || 0));
+        if (row && p.contains(row)) glide(p, 'scrollTop', !row.previousElementSibling ? 0 : row.getBoundingClientRect().top - pr.top + p.scrollTop - Number(p.dataset.snapTop || 0));
       } else {
         const m = Number(p.dataset.marginY || 80);
         const at = aim(p, 'scrollTop');
@@ -127,6 +125,8 @@ export function move(dir) {
     const r = el.getBoundingClientRect();
     const x = (r.left + r.right) / 2, y = (r.top + r.bottom) / 2;
     let main, cross, overlap;
+    // The row across the top is reached with Up only, never sideways out of a page.
+    if ((dir === 'left' || dir === 'right') && !el.closest('.topbar') !== !cur.closest('.topbar')) return;
     if (dir === 'left') { if (r.right > c.left + 4 && x >= cx) return; main = c.left - r.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'right') { if (r.left < c.right - 4 && x <= cx) return; main = r.left - c.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'up') { if (r.bottom > c.top + 4 && y >= cy) return; main = c.top - r.bottom; cross = Math.min(Math.abs(x - cx), Math.abs(r.left - c.left)); overlap = r.right > c.left && r.left < c.right; }
