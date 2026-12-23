@@ -67,8 +67,9 @@ function profile(bitrate) {
       { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'high|main|baseline|constrained baseline', IsRequired: false }, { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }, { Condition: 'EqualsAny', Property: 'VideoRangeType', Value: 'SDR', IsRequired: false }] },
       { Type: 'Video', Codec: 'hevc,av1,vp9', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoRangeType', Value: 'SDR|HDR10|HDR10Plus|HLG|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR|DOVIWithEL|DOVIWithELHDR10Plus', IsRequired: false }] },
     ],
-    // Text subtitles come as WebVTT and are drawn by the page; picture ones are burned in.
-    SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }, ...['pgssub', 'dvdsub', 'dvbsub'].map((Format) => ({ Format, Method: 'Encode' }))],
+    // Text subtitles come as WebVTT and are drawn by the page; picture ones are burned in. Jellyfin burns ASS and
+    // SSA in as well unless they are listed, though it hands them over as WebVTT like the rest.
+    SubtitleProfiles: [...['vtt', 'ass', 'ssa'].map((Format) => ({ Format, Method: 'External' })), ...['pgssub', 'dvdsub', 'dvbsub'].map((Format) => ({ Format, Method: 'Encode' }))],
   };
 }
 
@@ -174,10 +175,13 @@ export async function playbackInfo(item, o = {}) {
     // Plundarr adds the sign-in to every request itself, so the key stays out of the page's addresses.
     url = '/jellyfin' + src.TranscodingUrl.replace(/([?&])api_?key=[^&]*&?/gi, '$1').replace(/[?&]$/, '');
   } else throw new Error('This file can’t be played in this browser.');
+  const subtitles = src.MediaStreams.filter((s) => s.Type === 'Subtitle').map(subtitle(item.id, src));
+  // Whatever Jellyfin burned in is part of the picture, so the page must not draw it again.
+  if (method === 'Transcode' && /[?&]SubtitleMethod=Encode/i.test(url)) subtitles.filter((s) => s.index === src.DefaultSubtitleStreamIndex).forEach((s) => { s.picture = true; s.url = null; });
   return {
     url, method, hls: method === 'Transcode' && /\.m3u8/i.test(url), session: res.PlaySessionId, source: src.Id, container: src.Container, size: src.Size, height: (src.MediaStreams.find((s) => s.Type === 'Video') || {}).Height,
     audio: src.MediaStreams.filter((s) => s.Type === 'Audio').map((s) => ({ index: s.Index, name: audioName(s), tag: audioTag(s), language: s.Language || '' })),
-    subtitles: src.MediaStreams.filter((s) => s.Type === 'Subtitle').map(subtitle(item.id, src)),
+    subtitles,
     audioIndex: src.DefaultAudioStreamIndex != null ? src.DefaultAudioStreamIndex : own, subIndex: src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1,
     find, findLanguage: find === 'forced' ? spoken && spoken.code : lang ? lang.code : pref.subtitleLanguage, file: String(src.Path || src.Name || '').split(/[\\/]/).pop(),
   };

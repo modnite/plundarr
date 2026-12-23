@@ -28,9 +28,13 @@ You sign in with a Jellyfin account. Plundarr checks the password with Jellyfin 
 
 ## Phones and TVs
 
-In **Settings, People and devices**, choose **Add a device** and download its setup file. In the app, choose **Restore from backup** and pick the file, then sign in to Jellyfin as usual. The file replaces the servers saved in the app. The device gets a key of its own, not your real API keys, and you can remove it at any time.
+In **Settings, People and devices**, choose **Add a device**. In the app on a new phone (1.4.2 or later), choose **Plundarr Server**, scan the code and sign in to Jellyfin. The code works once and stops after 10 minutes. Open Plundarr by its network address first, because the phone uses the same address. If that is HTTPS, the phone has to trust the certificate, and one you made yourself is not enough.
 
-The code on the same dialog is for a coming version of the apps.
+On a TV, choose **Copy from another device** and scan its code with a phone that already has Plundarr.
+
+Without a camera, download the setup file from the same dialog and pick it in the app under **Restore from backup**. The file replaces the servers saved in the app.
+
+Each device gets a key of its own, not your real API keys, and you can remove it at any time.
 
 ## Backups
 

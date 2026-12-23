@@ -34,7 +34,7 @@ const profile = {
   Name: 'Plundarr cast', MaxStreamingBitrate: 20e6, MaxStaticBitrate: 20e6, DirectPlayProfiles: [], ContainerProfiles: [],
   TranscodingProfiles: [{ Container: 'ts', Type: 'Video', AudioCodec: 'aac,mp3', VideoCodec: 'h264', Context: 'Streaming', Protocol: 'hls', MaxAudioChannels: '2', MinSegments: 1, BreakOnNonKeyFrames: false }],
   CodecProfiles: [{ Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'LessThanEqual', Property: 'VideoLevel', Value: '42', IsRequired: false }, { Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'high|main|baseline|constrained baseline', IsRequired: false }, { Condition: 'LessThanEqual', Property: 'Height', Value: '1080', IsRequired: false }] }],
-  SubtitleProfiles: [{ Format: 'vtt', Method: 'External' }, { Format: 'pgssub', Method: 'Encode' }, { Format: 'dvdsub', Method: 'Encode' }],
+  SubtitleProfiles: [...['vtt', 'ass', 'ssa'].map((Format) => ({ Format, Method: 'External' })), { Format: 'pgssub', Method: 'Encode' }, { Format: 'dvdsub', Method: 'Encode' }],
 };
 export async function pickDevice() {
   const code = await window.cast.framework.CastContext.getInstance().requestSession();

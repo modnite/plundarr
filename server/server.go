@@ -931,7 +931,8 @@ func (s *Server) giveDevice(w http.ResponseWriter, r *http.Request, name, user s
 		}
 		entry := map[string]any{"host": host, "port": port, "useHttps": https, "urlBase": "/" + e.ID}
 		if e.API == "" {
-			jellyfin = entry // address only: each device signs in to Jellyfin itself
+			entry["auth"] = "USER" // address only: each device signs in to Jellyfin itself
+			jellyfin = entry
 			continue
 		}
 		entry["service"], entry["apiKey"] = strings.ToUpper(e.ID), key

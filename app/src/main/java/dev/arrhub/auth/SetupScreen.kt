@@ -43,6 +43,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.material.icons.filled.Dns
 import dev.arrhub.AppGraph
 import dev.arrhub.jellyfin.JellyfinSetupScreen
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 private val Green = Color(0xFF2E7D32)
 
@@ -63,14 +65,51 @@ fun SetupScreen(
 
     // Optional Jellyfin remote: its own screen, opened from the row under the server cards.
     var showJellyfin by rememberSaveable { mutableStateOf(false) }
+    var fromServer by rememberSaveable { mutableStateOf(false) }
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     if (showJellyfin) {
-        androidx.activity.compose.BackHandler { showJellyfin = false }
-        JellyfinSetupScreen(store = AppGraph.jellyfinStore, onDone = { showJellyfin = false }, onBack = { showJellyfin = false })
+        androidx.activity.compose.BackHandler { showJellyfin = false; fromServer = false }
+        JellyfinSetupScreen(
+            store = AppGraph.jellyfinStore,
+            onDone = {
+                showJellyfin = false
+                // Plundarr Server filled in the rest, so signing in was the last step.
+                if (fromServer) { fromServer = false; vm.save(onDone, false) }
+            },
+            onBack = { showJellyfin = false; fromServer = false },
+        )
         return
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var serverBusy by remember { mutableStateOf(false) }
+    var serverError by remember { mutableStateOf<String?>(null) }
+    fun scanServer() {
+        serverError = null
+        val options = com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions.Builder().setBarcodeFormats(com.google.mlkit.vision.barcode.common.Barcode.FORMAT_QR_CODE).build()
+        com.google.mlkit.vision.codescanner.GmsBarcodeScanning.getClient(context, options).startScan()
+            .addOnSuccessListener { barcode ->
+                val ticket = QrSync.parseServer(barcode.rawValue)
+                if (ticket == null) { serverError = "That isn't a Plundarr Server code. It shows in Plundarr on the computer, under Settings, People and devices, Add a device."; return@addOnSuccessListener }
+                serverBusy = true
+                scope.launch {
+                    try {
+                        val contents = QrSync.redeem(ticket)
+                        vm.applyRestore(contents)
+                        val jf = contents.jellyfin
+                        if (jf == null) vm.save(onDone, false) else {
+                            AppGraph.jellyfinStore.config.first { it?.host == jf.host && it.port == jf.port }
+                            fromServer = true
+                            showJellyfin = true
+                        }
+                    } catch (e: BackupException) {
+                        serverError = e.message
+                    } finally { serverBusy = false }
+                }
+            }
+            .addOnFailureListener { serverError = "The scanner couldn't start. Google Play services may still be downloading it. Try again in a minute." }
+    }
     var copyFromPhone by rememberSaveable { mutableStateOf(false) }
     if (copyFromPhone) {
         CopyFromDeviceDialog(
@@ -145,6 +184,9 @@ fun SetupScreen(
         }
             // Phones and TVs alike: the new device shows a QR code and a phone that's set up scans it and sends.
             Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                serverError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+                // A TV has no camera; it copies from a phone instead.
+                if (!dev.arrhub.tv.LocalIsTv.current) OutlinedButton(onClick = { scanServer() }, enabled = !serverBusy, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel(if (serverBusy) "Connecting…" else "Plundarr Server") }
                 OutlinedButton(onClick = { copyFromPhone = true }, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Copy from another device") }
                 RestoreFromBackupButton(onRestored = vm::applyRestore, modifier = Modifier.fillMaxWidth().height(48.dp))
             }
