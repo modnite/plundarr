@@ -62,19 +62,17 @@ import dev.arrhub.AppGraph
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
 import dev.arrhub.auth.ArrService
-import dev.arrhub.auth.BackupScreen
 import dev.arrhub.auth.CredentialStore
 import dev.arrhub.auth.ServerConfig
 import dev.arrhub.auth.SetupScreen
-import dev.arrhub.jellyfin.JellyfinSetupScreen
 import dev.arrhub.jellyfin.rememberJellyfinMatches
 import dev.arrhub.tv.PendingSearch
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.CalendarScreen
-import dev.arrhub.ui.NotificationSettingsScreen
+import dev.arrhub.ui.Glyph
+import dev.arrhub.ui.Load
 import dev.arrhub.ui.QueueScreen
-import dev.arrhub.ui.SettingsScreen
-import dev.arrhub.ui.SettingsAppearance
+import dev.arrhub.ui.SettingsPage
 import dev.arrhub.ui.QueueBadges
 import dev.arrhub.ui.accent
 import dev.arrhub.tv.SearchRequest
@@ -95,8 +93,6 @@ private enum class TvSection(val label: String) {
     ACTIVITY("Activity"),
     SETTINGS("Settings"),
 }
-
-private enum class TvOverlay { NONE, EDIT_SERVERS, COPY_FROM_PHONE, BACKUP, JELLYFIN_SETUP, NOTIFICATIONS, PROWLARR }
 
 /**
  * The TV interface: a top row (Movies / Shows, search, Activity, Settings), the library grid and full-screen details. Shares the servers, login,
@@ -129,7 +125,6 @@ fun TvApp(store: CredentialStore) {
 @Composable
 private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig>) {
     val clients = remember(configs) { configs.mapValues { ArrClient.forConfig(it.value) } }
-    val prowlarr by store.prowlarr.collectAsState(initial = null)
     val sections = TvSection.entries.filter {
         when (it) {
             TvSection.MOVIES -> ArrService.RADARR in clients
@@ -144,7 +139,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     var open by remember { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
     // The library takes focus at start-up and when you come back from a title, never while you browse the menu.
     var libraryFocus by remember { mutableStateOf(true) }
-    var overlay by rememberSaveable { mutableStateOf(TvOverlay.NONE) }
+    val settings = remember { TvSettingsPlace() }
     val matches = rememberJellyfinMatches()
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
 
@@ -161,19 +156,17 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     dev.arrhub.ui.RefreshOnQueueChange(ArrService.SONARR, shows)
     val moviePlace = remember(radarr) { LibraryPlace() }
     val showPlace = remember(sonarr) { LibraryPlace() }
-    // Search results and the Activity server choice survive opening a title and switching sections.
+    // Search results survive opening a title and switching sections.
     val searchState = remember { TvSearchState() }
-    var perServer by rememberSaveable { mutableStateOf<String?>(null) }
+    var refreshActivity by remember { mutableStateOf(0) }
 
     // Remote search button / "search Plundarr for …" lands on Search.
     val pending by PendingSearch.request.collectAsState()
     val openSettings by dev.arrhub.ui.PendingSettings.open.collectAsState()
     LaunchedEffect(openSettings) {
-        if (openSettings) { dev.arrhub.ui.PendingSettings.open.value = false; open = null; overlay = TvOverlay.NONE; section = TvSection.SETTINGS }
+        if (openSettings) { dev.arrhub.ui.PendingSettings.open.value = false; open = null; settings.show(SettingsPage.UPDATES); section = TvSection.SETTINGS }
     }
-    LaunchedEffect(pending) { if (pending != null) { open = null; overlay = TvOverlay.NONE; libraryFocus = true; section = TvSection.SEARCH } }
-
-    // Settings sub-screens (the phone ones) open beside the Settings list; a title's "Set up Jellyfin" goes there too.
+    LaunchedEffect(pending) { if (pending != null) { open = null; libraryFocus = true; section = TvSection.SEARCH } }
 
     open?.let { (client, item) ->
         BackHandler { open = null }
@@ -181,7 +174,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
             TvDetails(
                 client, item, matches,
                 // The library reloads by itself after an add (LibraryRefresh).
-                onSetupJellyfin = { open = null; section = TvSection.SETTINGS; overlay = TvOverlay.JELLYFIN_SETUP },
+                onSetupJellyfin = { open = null; section = TvSection.SETTINGS; settings.show(SettingsPage.SERVERS, SettingsPage.JELLYFIN) },
                 jellyfinSignedIn = jellyfin?.isReady == true,
             )
         }
@@ -196,9 +189,8 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     }
 
     // Back from another section goes to the home library first, then leaves the app. In Settings, Back
-    // first closes the sub-screen beside the list.
-    BackHandler(enabled = section != home) { section = home; overlay = TvOverlay.NONE }
-    BackHandler(enabled = section == TvSection.SETTINGS && overlay != TvOverlay.NONE) { overlay = TvOverlay.NONE }
+    // first closes a page opened from another (TvSettings handles that).
+    BackHandler(enabled = section != home) { section = home; libraryFocus = true }
 
     val queue = listOfNotNull(
         radarrQueue?.let { ArrService.RADARR.accent() to it },
@@ -209,9 +201,21 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     Column(Modifier.fillMaxSize()) {
         TvTopRow(
             sections, section, queue,
-            onSelect = { s -> libraryFocus = false; if (s != TvSection.SETTINGS) overlay = TvOverlay.NONE; section = s },
+            onSelect = { s -> libraryFocus = false; if (s == TvSection.SETTINGS && section != s) settings.show(SettingsPage.SERVERS); section = s },
             // "Search or say a title": opens Search and listens (Search falls back to typing without a microphone).
             onVoice = { PendingSearch.post(SearchRequest.Listen) },
+            beside = {
+                when (section) {
+                    TvSection.MOVIES -> TvViewButton(moviePlace, (movies?.state as? Load.Ok)?.value.orEmpty(), true, matches != null)
+                    TvSection.SHOWS -> TvViewButton(showPlace, (shows?.state as? Load.Ok)?.value.orEmpty(), false, matches != null)
+                    TvSection.ACTIVITY -> FocusBox({ refreshActivity++ }, shape = CircleShape) {
+                        Box(Modifier.size(36.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
+                            Icon(Glyph.Refresh, "Refresh now", Modifier.size(16.5.dp))
+                        }
+                    }
+                    else -> {}
+                }
+            },
         )
         Box(Modifier.weight(1f).fillMaxWidth()) {
             // Both libraries stay composed once shown (and the other one is built in the background a few
@@ -222,59 +226,25 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 val active = lib == section
                 androidx.compose.runtime.key(lib) {
                     Box(if (active) Modifier.fillMaxSize() else HiddenPage) {
-                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active, radarr = radarr as? dev.arrhub.api.RadarrClient, active = active) { libraryFocus = true; open = radarr to it }
-                        if (lib == TvSection.SHOWS && sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus && active) { libraryFocus = true; open = sonarr to it }
+                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active, radarr = radarr as? dev.arrhub.api.RadarrClient, active = active, downloading = radarrQueue?.percent.orEmpty()) { libraryFocus = true; open = radarr to it }
+                        if (lib == TvSection.SHOWS && sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus && active, active = active, downloading = sonarrQueue?.percent.orEmpty()) { libraryFocus = true; open = sonarr to it }
                     }
                 }
             }
             when (section) {
                 TvSection.MOVIES, TvSection.SHOWS -> {}
                 TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
-                TvSection.ACTIVITY -> TvActivity(clients, perServer) { perServer = it }
-                TvSection.SETTINGS -> TvScreens {
-                    Row(Modifier.fillMaxSize(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                        Box(Modifier.width(340.dp).fillMaxHeight()) {
-                            SettingsScreen(
-                                store = store, configs = configs,
-                                onBack = { section = home },
-                                onEditServers = { overlay = TvOverlay.EDIT_SERVERS },
-                                onBackup = { overlay = TvOverlay.BACKUP },
-                                onNotifications = { overlay = TvOverlay.NOTIFICATIONS },
-                                onProwlarr = { overlay = TvOverlay.PROWLARR },
-                                onCopyHere = { overlay = TvOverlay.COPY_FROM_PHONE },
-                                onLoggedOut = { section = home },
-                                jellyfin = jellyfin,
-                                onJellyfin = { overlay = TvOverlay.JELLYFIN_SETUP },
-                                tvList = true,
-                                onAppearance = { overlay = TvOverlay.NONE },
-                            )
-                        }
-                        // The chosen part of Settings, beside the list.
-                        Box(Modifier.weight(1f).fillMaxHeight()) {
-                            val close = { overlay = TvOverlay.NONE }
-                            androidx.compose.runtime.key(overlay) {
-                                when (overlay) {
-                                    TvOverlay.NONE -> SettingsAppearance()
-                                    TvOverlay.EDIT_SERVERS -> SetupScreen(store, onDone = close, onBack = close)
-                                    TvOverlay.COPY_FROM_PHONE -> SetupScreen(store, onDone = close, onBack = close, startCopy = true)
-                                    TvOverlay.BACKUP -> BackupScreen(store, onBack = close)
-                                    TvOverlay.JELLYFIN_SETUP -> JellyfinSetupScreen(AppGraph.jellyfinStore, onDone = close, onBack = close)
-                                    TvOverlay.NOTIFICATIONS -> NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = close)
-                                    TvOverlay.PROWLARR -> prowlarr?.let { dev.arrhub.ui.ProwlarrScreen(it, onBack = close) } ?: SettingsAppearance()
-                                }
-                            }
-                        }
-                    }
-                }
+                TvSection.ACTIVITY -> TvActivity(clients.values.toList(), refreshActivity)
+                TvSection.SETTINGS -> TvSettings(store, jellyfin, settings, onLoggedOut = { section = home })
             }
         }
     }
 }
 
 /**
- * The row across the top of every TV page: Movies / Shows as the page title (or the page's own title),
- * then the search pill, Activity with the queue badge, and Settings. Same sizes as the 1280 x 720 mockup
- * scaled to the TV's 960 x 540 dp.
+ * The row across the top of every TV page: Movies / Shows as the page title (or the page's own title) with
+ * [beside] next to it (View, or Refresh), then the search pill, Activity with the queue badge, and Settings.
+ * Same sizes as the 1280 x 720 mockup scaled to the TV's 960 x 540 dp.
  */
 @Composable
 private fun TvTopRow(
@@ -283,6 +253,7 @@ private fun TvTopRow(
     queue: List<Pair<Color, dev.arrhub.ui.QueueSummary>>,
     onSelect: (TvSection) -> Unit,
     onVoice: () -> Unit,
+    beside: @Composable () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val big = MaterialTheme.typography.headlineLarge.copy(
@@ -290,13 +261,14 @@ private fun TvTopRow(
     )
     val pillText = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
     Row(
-        Modifier.fillMaxWidth().padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 6.dp).height(52.dp),
+        // The titles carry 6dp of their own on each side, for the focus ring.
+        Modifier.fillMaxWidth().padding(start = TvDims.edge - 6.dp, end = TvDims.edge, top = 23.5.dp, bottom = 6.5.dp).height(52.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         if (section == TvSection.MOVIES || section == TvSection.SHOWS) {
-            sections.filter { it == TvSection.MOVIES || it == TvSection.SHOWS }.forEach { s ->
-                FocusBox({ onSelect(s) }, shape = RoundedCornerShape(10.dp), focusedScale = 1f) {
+            sections.filter { it == TvSection.MOVIES || it == TvSection.SHOWS }.forEachIndexed { i, s ->
+                if (i > 0) Spacer(Modifier.width(9.dp))
+                FocusBox({ onSelect(s) }, shape = RoundedCornerShape(10.dp)) {
                     Text(
                         s.label, Modifier.padding(horizontal = 6.dp), style = big, maxLines = 1, softWrap = false,
                         color = if (s == section) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.75f),
@@ -306,75 +278,54 @@ private fun TvTopRow(
         } else {
             Text(section.label, Modifier.padding(horizontal = 6.dp), style = big, maxLines = 1, softWrap = false)
         }
+        Spacer(Modifier.width(15.dp))
+        beside()
         Spacer(Modifier.weight(1f))
-        FocusBox(onVoice, shape = CircleShape, focusedScale = 1.04f) {
+        FocusBox(onVoice, shape = CircleShape) {
             Row(
-                Modifier.width(255.dp).height(42.dp).background(cs.surfaceContainer)
-                    .border(2.dp, dev.arrhub.ui.LocalAccent.current, CircleShape).padding(horizontal = 16.dp),
+                Modifier.width(232.5.dp).height(42.dp).background(cs.surfaceContainer)
+                    .border(1.5.dp, dev.arrhub.ui.LocalAccent.current, CircleShape).padding(horizontal = 18.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Icon(Icons.Filled.Mic, null, Modifier.size(20.dp), tint = cs.primary)
-                Spacer(Modifier.width(10.dp))
+                Icon(Glyph.Mic, null, Modifier.size(16.5.dp), tint = cs.primary)
+                Spacer(Modifier.width(9.dp))
                 ButtonLabel("Search or say a title", color = cs.onSurface, style = pillText.copy(fontWeight = FontWeight.Medium))
             }
         }
-        FocusBox({ onSelect(TvSection.ACTIVITY) }, shape = CircleShape, focusedScale = 1.04f) {
+        Spacer(Modifier.width(21.dp))
+        FocusBox({ onSelect(TvSection.ACTIVITY) }, shape = CircleShape) {
             Row(
-                Modifier.height(42.dp).border(1.dp, cs.outlineVariant, CircleShape).padding(horizontal = 16.dp),
+                Modifier.height(42.dp).border(1.dp, cs.outlineVariant, CircleShape).padding(horizontal = 16.5.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.5.dp),
             ) {
                 ButtonLabel("Activity", color = cs.onSurface, style = pillText)
                 QueueBadges(queue)
             }
         }
-        FocusBox({ onSelect(TvSection.SETTINGS) }, shape = CircleShape, focusedScale = 1.04f) {
+        Spacer(Modifier.width(21.dp))
+        FocusBox({ onSelect(TvSection.SETTINGS) }, shape = CircleShape) {
             Box(Modifier.size(42.dp).border(1.dp, cs.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Settings, "Settings", Modifier.size(22.dp), tint = cs.onSurface)
+                Icon(Glyph.Settings, "Settings", Modifier.size(18.dp), tint = cs.onSurface)
             }
         }
     }
 }
 
-/** Activity on TV: the queue on the left, the calendar on the right, for one server at a time. */
+/** Activity on TV: the queue of every server on the left, the calendar on the right. */
 @Composable
-private fun TvActivity(clients: Map<ArrService, ArrClient>, chosen: String?, onChoose: (String) -> Unit) {
-    val service = chosen?.let { runCatching { ArrService.valueOf(it) }.getOrNull() }?.takeIf { it in clients } ?: clients.keys.first()
-    val client = clients.getValue(service)
-    TvScreens {
-        Column(Modifier.fillMaxSize()) {
-            if (clients.size > 1) {
-                // Lines up with the phone screens' own 20dp edge underneath.
-                Row(Modifier.padding(start = 20.dp, top = 4.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    clients.keys.forEach { s -> TvChip(if (s == ArrService.RADARR) "Movies" else "Shows", s == service, { onChoose(s.name) }) }
-                }
-            }
-            Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    TvLabel("Queue", Modifier.padding(start = 20.dp, top = 8.dp))
-                    Box(Modifier.weight(1f)) { androidx.compose.runtime.key(service) { QueueScreen(client) } }
-                }
-                Column(Modifier.weight(1f).fillMaxHeight()) {
-                    TvLabel("Calendar", Modifier.padding(start = 20.dp, top = 8.dp))
-                    Box(Modifier.weight(1f)) { androidx.compose.runtime.key(service) { CalendarScreen(client) } }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Phone screens shown on a TV (Queue, Calendar, Settings and its sub-screens): inside the TV-safe area
- * (48dp sides counting the screens' own 20dp edge, 27dp bottom), with text one step larger for viewing
- * from the sofa.
- */
-@Composable
-private fun TvScreens(content: @Composable () -> Unit) {
-    val d = androidx.compose.ui.platform.LocalDensity.current
-    val bigger = remember(d) { androidx.compose.ui.unit.Density(d.density, d.fontScale * 1.12f) }
-    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides bigger) {
-        // tvFocusRing: Material buttons and chips on these phone screens get the TV focus ring too.
-        Box(Modifier.fillMaxSize().padding(start = TvDims.edge - 20.dp, end = TvDims.edge - 20.dp, top = 4.dp, bottom = 27.dp).tvFocusRing()) { content() }
+private fun TvActivity(clients: List<ArrClient>, refresh: Int) {
+    // The rows reach 9dp past the text on both sides, for the focus ring. tvFocusRing: the buttons inside get it too.
+    val first = remember { dev.arrhub.ui.TvFirstRow() }
+    @OptIn(ExperimentalComposeUiApi::class)
+    Row(
+        Modifier.fillMaxSize().padding(start = TvDims.edge - 9.dp, end = TvDims.edge - 9.dp, top = 5.dp).tvFocusRing()
+            .focusProperties { enter = { if (it == androidx.compose.ui.focus.FocusDirection.Down && first.there) first.focus else androidx.compose.ui.focus.FocusRequester.Default } }
+            .focusGroup(),
+    ) {
+        Box(Modifier.width(423.dp).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(dev.arrhub.ui.LocalTvFirstRow provides first) { QueueScreen(clients, refresh) } }
+        Spacer(Modifier.width(36.dp))
+        Box(Modifier.weight(1f).fillMaxHeight()) { CalendarScreen(clients, refresh) }
     }
 }
 

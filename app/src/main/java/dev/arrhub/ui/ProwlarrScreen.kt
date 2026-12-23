@@ -97,7 +97,7 @@ import java.time.format.DateTimeFormatter
  * Searching stays in Radarr and Sonarr; this is only for looking after the indexers.
  */
 @Composable
-fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
+fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit, onServer: () -> Unit) {
     val client = remember(config) { ProwlarrClient(config) }
     val snackbar = remember { SnackbarHostState() }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -105,6 +105,10 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
     var version by remember { mutableIntStateOf(0) }
     var notice by remember { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
+
+    val refocus = dev.arrhub.tv.LocalPaneRefocus.current
+    var shown by remember { mutableStateOf(editing to adding) }
+    LaunchedEffect(editing, adding) { if (shown != (editing to adding)) { shown = editing to adding; refocus() } }
 
     editing?.let { id ->
         BackHandler { editing = null }
@@ -130,7 +134,7 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             BackHeader("Prowlarr", onBack)
             Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
-                IndexerList(client, version, snackbar, onEdit = { editing = it }, onAdd = { adding = true })
+                IndexerList(client, version, snackbar, onEdit = { editing = it }, onAdd = { adding = true }, onServer = onServer)
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
@@ -140,7 +144,7 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
 // ---- Indexer list ----
 
 @Composable
-private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit, onAdd: () -> Unit) {
+private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit, onAdd: () -> Unit, onServer: () -> Unit) {
     val loader = rememberLoader(client, version) { client.indexers() }
     val health = rememberLoader(client, version) { runCatching { client.health() }.getOrDefault(emptyList()) }
     val apps = rememberLoader(client) { runCatching { client.apps() }.getOrDefault(emptyList()) }
@@ -171,6 +175,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                             RoundOutlineButton("Refresh", { reloadAll() }, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(18.dp)) }
                         }
                     }
+                    item { SlimRow("Change server", onServer, sub = "Address, port and API key", chevron = true) }
                     val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
                     items(warnings) { h ->
                         Text(h.message, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, modifier = Modifier.padding(vertical = 4.dp))
@@ -199,8 +204,11 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
             Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
+            // A TV is wide and low: all three share one row, which leaves the height to the list.
+            val isTv = dev.arrhub.tv.LocalIsTv.current
+            if (!isTv) Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isTv) Button(onClick = onAdd, modifier = Modifier.weight(1f).height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
                 OutlinedButton(
                     enabled = !testing, contentPadding = ButtonPadding, modifier = Modifier.weight(1f).height(48.dp),
                     onClick = {
@@ -245,7 +253,7 @@ private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, a
         Row(Modifier.fillMaxWidth().heightIn(min = 65.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // The name and details open the edit page (which also removes it); the switch turns it on or off.
             Column(
-                Modifier.weight(1f).softTap(Modifier.clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)).padding(vertical = 10.dp),
+                Modifier.weight(1f).softTap(Modifier.clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)).padding(vertical = 10.dp, horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
@@ -311,12 +319,12 @@ private fun EditIndexerScreen(client: ProwlarrClient, id: Int, onBack: () -> Uni
         title = { Text("Remove $title?") },
         text = { Text("Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.") },
         confirmButton = {
-            TextButton(contentPadding = TextButtonPadding, onClick = {
+            TextButton(danger = true, contentPadding = TextButtonPadding, onClick = {
                 removing = false
                 scope.launch {
                     runCatching { client.deleteIndexer(id) }.fold({ onRemoved(title) }, { error = "Couldn't remove $title: ${it.message}" })
                 }
-            }) { ButtonLabel("Remove", color = MaterialTheme.colorScheme.error) }
+            }) { DangerLabel("Remove") }
         },
         dismissButton = { TextButton(onClick = { removing = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
     )

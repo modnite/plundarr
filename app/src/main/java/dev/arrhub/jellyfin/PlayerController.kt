@@ -500,7 +500,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     fun subtitleLine(): String? {
         val i = item ?: return null
-        return if (i.seriesName != null) listOfNotNull(i.episodeLabel, i.name).joinToString(" · ") else i.year?.toString()
+        return if (i.seriesName != null) listOfNotNull(i.episodeLabel, i.name).joinToString(" ") else i.year?.toString()
     }
 
     private fun createExo(c: JellyfinClient): ExoPlayer {

@@ -37,6 +37,16 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.font.FontWeight
+import dev.arrhub.ui.Glyph
+import dev.arrhub.ui.Load
+import dev.arrhub.ui.SlimText
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
 import dev.arrhub.auth.ArrService
@@ -55,19 +65,22 @@ import dev.arrhub.ui.rememberLoader
  * poster that was opened (rememberSaveable alone is dropped when the page leaves the screen).
  */
 class TvSearchState {
-    var service by mutableStateOf<ArrService?>(null)
     var term by mutableStateOf("")
     var submitted by mutableStateOf("")
     /** Key of the result last opened; focus returns there. Plain field: only read when the page opens. */
     var openedKey: String? = null
-    private var cache: Triple<ArrService, String, List<MediaItem>>? = null
-    fun cached(s: ArrService, q: String) = cache?.takeIf { it.first == s && it.second == q }?.third
-    fun store(s: ArrService, q: String, list: List<MediaItem>) { cache = Triple(s, q, list) }
+    private val cache = HashMap<ArrService, Pair<String, List<MediaItem>>>()
+    fun cached(s: ArrService, q: String) = cache[s]?.takeIf { it.first == q }?.second
+    fun store(s: ArrService, q: String, list: List<MediaItem>) { cache[s] = q to list }
+    fun search(text: String) { term = text; submitted = text.trim(); openedKey = null }
 }
 
-private fun resultKey(m: MediaItem) = "${m.id ?: 0}:${m.title}:${m.year ?: 0}"
+private fun resultKey(s: ArrService, m: MediaItem) = "$s:${m.id ?: 0}:${m.title}:${m.year ?: 0}"
 
-/** Search to add: voice first (big mic button), or type with the on-screen keyboard. */
+/**
+ * Search to add, over every server at once: voice first (the Speak button), or type with the on-screen
+ * keyboard. Movies and Shows each get a row, what you already have first.
+ */
 @Composable
 fun TvSearch(
     clients: Map<ArrService, ArrClient>,
@@ -75,91 +88,64 @@ fun TvSearch(
     takeFocus: Boolean = true,
     onOpen: (ArrClient, MediaItem) -> Unit,
 ) {
-    val service = state.service?.takeIf { it in clients } ?: clients.keys.first()
-    val client = clients.getValue(service)
     val focus = LocalFocusManager.current
     val micFocus = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
-    val isMovies = service == ArrService.RADARR
 
-    val voice = rememberVoiceInput(if (isMovies) "Say a movie name" else "Say a show name") { text ->
-        state.term = text; state.submitted = text.trim(); state.openedKey = null; focus.clearFocus()
-    }
+    val voice = rememberVoiceInput("Say a title") { text -> state.search(text); focus.clearFocus() }
     val pending by PendingSearch.request.collectAsState()
     LaunchedEffect(pending) {
         when (val r = pending) {
-            is SearchRequest.Query -> { PendingSearch.consume(); state.term = r.text; state.submitted = r.text.trim(); state.openedKey = null }
+            is SearchRequest.Query -> { PendingSearch.consume(); state.search(r.text) }
             SearchRequest.Listen -> { PendingSearch.consume(); voice.start?.invoke() }
             null -> {}
         }
     }
     VoiceListeningDialog(voice)
 
-    // Top and sides inside the TV-safe area (about 5% of the screen).
     // The page title and the search pill are in the top row above.
-    Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
+    Column(Modifier.fillMaxSize().padding(top = 11.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = TvDims.edge),
-            horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
         ) {
-            voice.start?.let { start -> TvButton("Speak", start, Modifier.focusRequester(micFocus), icon = Icons.Filled.Mic) }
+            voice.start?.let { start -> TvButton("Speak", start, Modifier.focusRequester(micFocus), icon = Glyph.Mic) }
             PillSearchField(
-                value = state.term, onValueChange = { state.term = it },
-                placeholder = if (isMovies) "Type a movie name" else "Type a show name",
-                // Takes the room left over, so the Movies and Shows buttons always fit beside it.
+                value = state.term, onValueChange = { state.term = it }, placeholder = "Type a title",
                 modifier = Modifier.weight(1f),
-                onSearch = { state.submitted = state.term.trim(); state.openedKey = null; focus.clearFocus() },
+                onSearch = { state.search(state.term); focus.clearFocus() },
             )
-            if (clients.size > 1) {
-                // The one being searched is the filled chip.
-                TvChip("Movies", isMovies, { state.service = ArrService.RADARR; state.openedKey = null })
-                TvChip("Shows", !isMovies, { state.service = ArrService.SONARR; state.openedKey = null })
-            }
         }
-        val where = if (isMovies) "movies" else "shows"
         val submitted = state.submitted
         if (submitted.isBlank()) {
-            EmptyBox("Press Speak and say a title, or type one. Searching $where.", androidx.compose.material.icons.Icons.Filled.Mic)
-        } else {
-            val loader = rememberLoader(client, submitted) {
-                state.cached(service, submitted) ?: client.lookup(submitted).also { state.store(service, submitted, it) }
+            EmptyBox("Press Speak and say a title, or type one.", Glyph.Mic)
+            return@Column
+        }
+        val found = clients.map { (service, client) ->
+            androidx.compose.runtime.key(service) {
+                val l = rememberLoader(client, submitted) { state.cached(service, submitted) ?: client.lookup(submitted).also { state.store(service, submitted, it) } }
+                Triple(client, l.state) { l.reload() }
             }
-            LoadContent(loader) { results ->
-                if (results.isEmpty()) EmptyBox("No $where found for \"$submitted\".", androidx.compose.material.icons.Icons.Filled.SearchOff)
-                else BoxWithConstraints(Modifier.fillMaxSize()) {
-                    val perRow = ((maxWidth - TvDims.edge * 2 + SearchGap) / (TvDims.posterW + SearchGap)).toInt().coerceAtLeast(3)
-                    // What you already have first, then what you can add, each under its own heading.
-                    val lines = remember(results, perRow) {
-                        val (have, add) = results.partition { it.inLibrary }
-                        buildList {
-                            if (have.isNotEmpty()) { add("In library" to emptyList<MediaItem>()); have.chunked(perRow).forEach { add(null to it) } }
-                            if (add.isNotEmpty()) { add("Add" to emptyList<MediaItem>()); add.chunked(perRow).forEach { add(null to it) } }
+        }
+        when {
+            found.all { it.second is Load.Loading } -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
+            found.all { (it.second as? Load.Ok)?.value?.isEmpty() == true } -> EmptyBox("Nothing found for \"$submitted\".", Glyph.Search)
+            else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 18.dp, bottom = 36.dp)) {
+                found.forEach { (client, st, reload) ->
+                    if ((st as? Load.Ok)?.value?.isEmpty() == true) return@forEach
+                    RowTitle(if (client.service == ArrService.RADARR) "Movies" else "Shows")
+                    when (st) {
+                        Load.Loading -> SlimText("Searching", 13.5.sp, FontWeight.Medium, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(horizontal = TvDims.edge, vertical = 12.dp))
+                        is Load.Failed -> Row(Modifier.padding(horizontal = TvDims.edge, vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SlimText("Can't search ${client.service.displayName}: ${st.message}", 13.5.sp, FontWeight.Medium, modifier = Modifier.weight(1f, fill = false), maxLines = 2)
+                            TvButton("Try again", reload, height = 36.dp)
                         }
+                        is Load.Ok -> Results(client, st.value, state, restore, onOpen)
                     }
-                    val back = state.openedKey
-                    val list = androidx.compose.foundation.lazy.rememberLazyListState(
-                        initialFirstVisibleItemIndex = back?.let { k -> lines.indexOfFirst { r -> r.second.any { resultKey(it) == k } } }?.coerceAtLeast(0) ?: 0,
-                    )
-                    LazyColumn(state = list, contentPadding = PaddingValues(top = 16.dp, bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                        itemsIndexed(lines) { _, (label, row) ->
-                            if (label != null) TvLabel(label, Modifier.padding(start = TvDims.edge, top = 6.dp))
-                            else Row(Modifier.padding(horizontal = TvDims.edge), horizontalArrangement = Arrangement.spacedBy(SearchGap)) {
-                                row.forEach { m ->
-                                    val key = resultKey(m)
-                                    PosterCard(
-                                        m,
-                                        onClick = { state.openedKey = key; onOpen(client, m) },
-                                        modifier = if (key == back) Modifier.focusRequester(restore) else Modifier,
-                                        status = posterStatus(m),
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    // Back from a title: the remote lands on the poster that was opened.
-                    LaunchedEffect(Unit) {
-                        if (takeFocus && back != null) { kotlinx.coroutines.delay(80); runCatching { restore.requestFocus() } }
-                    }
+                }
+                // Back from a title: the remote lands on the poster that was opened.
+                LaunchedEffect(Unit) {
+                    if (takeFocus && state.openedKey != null) { kotlinx.coroutines.delay(80); runCatching { restore.requestFocus() } }
                 }
             }
         }
@@ -168,5 +154,24 @@ fun TvSearch(
     LaunchedEffect(Unit) { if (takeFocus && state.openedKey == null) runCatching { micFocus.requestFocus() } }
 }
 
-/** Space between search results (24 px of the 1280 px mockup). */
-private val SearchGap = 18.dp
+@Composable
+private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchState, restore: FocusRequester, onOpen: (ArrClient, MediaItem) -> Unit) {
+    val results = remember(found) { found.sortedBy { !it.inLibrary } }
+    val back = state.openedKey
+    val at = remember(results) { results.indexOfFirst { resultKey(client.service, it) == back } }
+    LazyRow(
+        state = rememberLazyListState(initialFirstVisibleItemIndex = (at - 1).coerceAtLeast(0)),
+        contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 9.dp, bottom = 21.dp),
+        horizontalArrangement = Arrangement.spacedBy(TvDims.rowGap),
+    ) {
+        items(results) { m ->
+            val key = resultKey(client.service, m)
+            PosterCard(
+                m, onClick = { state.openedKey = key; onOpen(client, m) },
+                modifier = if (key == back) Modifier.focusRequester(restore) else Modifier,
+                status = listOfNotNull(m.year?.takeIf { it > 0 }?.toString(), if (m.inLibrary) "In library" else "Add").joinToString(" · "),
+                highlight = m.inLibrary,
+            )
+        }
+    }
+}

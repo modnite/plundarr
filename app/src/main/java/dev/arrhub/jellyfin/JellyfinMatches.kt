@@ -43,6 +43,9 @@ class JellyfinMatches internal constructor(
     /** When you last watched it (epoch milliseconds). "Continue watching" sorts on this, newest first. */
     fun lastWatched(jf: JfItem?): Long = jf?.let { seriesInProgress[it.id]?.lastWatched ?: it.lastPlayed } ?: 0L
 
+    /** What the shelf names and measures for a title in progress: the movie itself, or the show's current episode. */
+    fun current(jf: JfItem): JfItem = seriesInProgress[jf.id]?.episode ?: jf
+
     /** The episode to play for a series: the one you stopped partway through, otherwise the next one. */
     suspend fun episodeFor(series: JfItem): JfItem? {
         seriesInProgress[series.id]?.halfWatched?.let { id ->
@@ -72,7 +75,7 @@ class JellyfinMatches internal constructor(
 }
 
 /** Where you are in a series: when you last watched any of it, and the episode you stopped partway through. */
-class SeriesProgress(val lastWatched: Long, val halfWatched: String?)
+class SeriesProgress(val lastWatched: Long, val halfWatched: String?, val episode: JfItem? = null)
 
 internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
     private val byTmdb = HashMap<String, JfItem>()
@@ -221,10 +224,10 @@ private suspend fun JellyfinClient.seriesInProgress(userId: String): Map<String,
     val out = HashMap<String, SeriesProgress>()
     for ((id, ep) in halfWatched) {
         // An episode abandoned before you watched others of the show isn't where you are now.
-        if (ep.lastPlayed >= (finished[id] ?: 0L)) out[id] = SeriesProgress(ep.lastPlayed, ep.id)
+        if (ep.lastPlayed >= (finished[id] ?: 0L)) out[id] = SeriesProgress(ep.lastPlayed, ep.id, ep)
     }
     for (ep in nextUp) ep.seriesId?.let { id ->
-        if (id !in out) out[id] = SeriesProgress(maxOf(finished[id] ?: 0L, ep.lastPlayed), null)
+        if (id !in out) out[id] = SeriesProgress(maxOf(finished[id] ?: 0L, ep.lastPlayed), null, ep)
     }
     Log.i(LOG_TAG, "series in progress: ${out.size} (${halfWatched.size} with a half-watched episode, ${nextUp.size} next up)")
     val names = (halfWatched.values + nextUp).associate { it.seriesId to it.seriesName }

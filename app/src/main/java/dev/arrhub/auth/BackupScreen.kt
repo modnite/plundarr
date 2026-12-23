@@ -40,7 +40,7 @@ import java.time.LocalDate
 import dev.arrhub.AppGraph
 
 /**
- * Settings > Back up servers. The user picks which servers go in the backup and whether API keys
+ * Settings > Copy and back up > Save backup. The user picks which servers go in the backup and whether API keys
  * are included, sets a passphrase, then chooses where to save the file (Drive, Downloads, etc.).
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -94,7 +94,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
 
     // The mockup: switch lines for what goes in the file, the passphrase, then Save and Restore at the bottom.
     Column(Modifier.fillMaxSize().imePadding()) {
-        dev.arrhub.ui.BackHeader("Back up", onBack)
+        dev.arrhub.ui.BackHeader("Save backup", onBack)
         Column(
             Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp),
         ) {
@@ -150,26 +150,59 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
             Button(
                 onClick = { createFile.launch("plundarr-backup-${LocalDate.now()}.json") },
                 enabled = canBackup, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel(if (busy) "Saving…" else "Save backup") }
-            // Restoring here saves straight away what the file holds (servers without a key wait in Edit servers).
-            RestoreFromBackupButton(
-                onRestored = { contents ->
-                    scope.launch {
-                        val ready = contents.servers.filter { it.apiKey.isNotBlank() }
-                        ready.forEach { store.save(it) }
-                        contents.jellyfin?.let { AppGraph.jellyfinStore.save(it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())) }
-                        val noKey = contents.servers.filter { it.apiKey.isBlank() }.map { it.service.displayName }
-                        message = buildString {
-                            append("Restored ")
-                            append((ready.map { it.service.displayName } + listOfNotNull(contents.jellyfin?.let { "Jellyfin" }, contents.settings?.let { "app settings" })).joinToString(", ").ifEmpty { "nothing" })
-                            append(".")
-                            if (noKey.isNotEmpty()) append(" Add the API key for ${noKey.joinToString(" and ")} in Edit servers.")
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().height(48.dp),
-            )
         }
     }
+}
+
+/** Settings > Copy and back up: send this setup to another device or bring one here, and the backup file. */
+@Composable
+fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onSaveBackup: () -> Unit) = dev.arrhub.ui.SettingsFrame("Copy and back up", onBack) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isTv = dev.arrhub.tv.LocalIsTv.current
+    var sending by remember { mutableStateOf(false) }
+    var copying by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+
+    dev.arrhub.ui.SlimHeading("Another device", top = if (isTv) 0.dp else 8.dp, bottom = if (isTv) 4.dp else 12.dp)
+    // Sending scans the other device's code, so it needs a camera: phones only.
+    if (!isTv) dev.arrhub.ui.SlimRow("Send", { sending = true }, glyph = dev.arrhub.ui.Glyph.Backup, sub = "Scan the code on a phone or TV", chevron = true)
+    dev.arrhub.ui.SlimRow("Copy here", { copying = true }, glyph = dev.arrhub.ui.Glyph.Devices, sub = "Bring the setup from another device", chevron = true, divider = false)
+    dev.arrhub.ui.SlimHeading("Backup file", top = 26.dp, bottom = if (isTv) 4.dp else 12.dp)
+    dev.arrhub.ui.SlimRow("Save backup", onSaveBackup, glyph = dev.arrhub.ui.Glyph.Download, sub = "Choose what to include", chevron = true)
+    // Restoring here saves straight away what the file holds (servers without a key wait in Servers).
+    RestoreFromBackup(onRestored = { c -> scope.launch { message = "Restored " + storeContents(store, c, replace = false) } }) { start, error ->
+        dev.arrhub.ui.SlimRow(
+            "Restore from backup", start, glyph = dev.arrhub.ui.Glyph.Restart, sub = error ?: "Pick a saved file", chevron = true, divider = false,
+            subColor = if (error != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+        )
+    }
+    message?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = dev.arrhub.ui.LocalAccent.current, modifier = Modifier.padding(top = 20.dp)) }
+
+    if (sending) SendPage { sending = false }
+    if (copying) CopyFromDeviceDialog(
+        onReceived = { c ->
+            copying = false
+            c.settings?.let { AppSettings.apply(context, it) }
+            scope.launch { message = "Copied " + storeContents(store, c, replace = true) }
+        },
+        onDismiss = { copying = false },
+    )
+}
+
+/**
+ * Saves what a backup or another device brought and says what it was: "Radarr, Sonarr and app settings."
+ * [replace]: a copy from another device replaces the servers here, and its Jellyfin sign-in was already made
+ * for this device. A backup only adds, and gets its own Jellyfin device ID.
+ */
+internal suspend fun storeContents(store: CredentialStore, contents: BackupContents, replace: Boolean): String {
+    val ready = contents.servers.filter { it.apiKey.isNotBlank() }
+    ready.forEach { store.save(it) }
+    if (replace && ready.any { it.service.isLibrary }) ArrService.entries.filter { s -> contents.servers.none { it.service == s } }.forEach { store.clear(it) }
+    contents.jellyfin?.let { AppGraph.jellyfinStore.save(if (replace) it else it.copy(deviceId = dev.arrhub.jellyfin.JellyfinConfig.newDeviceId())) }
+    val noKey = contents.servers.filter { it.apiKey.isBlank() }.map { it.service.displayName }
+    val got = ready.map { it.service.displayName } + listOfNotNull(contents.jellyfin?.let { "Jellyfin" }, contents.settings?.let { "app settings" })
+    return got.joinToString(", ").ifEmpty { "nothing" } + "." + (if (noKey.isNotEmpty()) " Add the API key for ${noKey.joinToString(" and ")} in Servers." else "")
 }
 
 /** A switch line with an optional grey detail under the name, and a hairline. */
@@ -196,7 +229,14 @@ private fun Line(title: String, detail: String?, checked: Boolean, divider: Bool
  * decoded servers are handed to [onRestored] to pre-fill the setup form.
  */
 @Composable
-fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modifier = Modifier) {
+fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modifier = Modifier) = RestoreFromBackup(onRestored) { start, error ->
+    OutlinedButton(onClick = start, modifier = modifier, contentPadding = ButtonPadding) { ButtonLabel("Restore from backup") }
+    if (error != null) Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+}
+
+/** Picks a backup file, asks for its passphrase when it has one, and hands over what was in it. [trigger] draws what starts it. */
+@Composable
+fun RestoreFromBackup(onRestored: (BackupContents) -> Unit, trigger: @Composable (start: () -> Unit, error: String?) -> Unit) {
     val context = LocalContext.current
     val restored: (BackupContents) -> Unit = { contents ->
         contents.settings?.let { AppSettings.apply(context, it) }
@@ -252,11 +292,7 @@ fun RestoreFromBackupButton(onRestored: (BackupContents) -> Unit, modifier: Modi
         }
     }
 
-    OutlinedButton(onClick = { startRestore() },
-        modifier = modifier, contentPadding = ButtonPadding) { ButtonLabel("Restore from backup") }
-    if (fileBytes == null && error != null) {
-        Text(error!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-    }
+    trigger(::startRestore, error.takeIf { fileBytes == null })
 
     fileBytes?.let { bytes ->
         AlertDialog(

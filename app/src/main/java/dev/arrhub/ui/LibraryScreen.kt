@@ -69,15 +69,26 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk"), LOW("Cam/TS") }
 
 @Composable
-fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
+fun LibraryScreen(
+    client: ArrClient,
+    shared: Loader<List<MediaItem>>? = null,
+    /** The page title, given the View button to put beside it. */
+    titleBar: @Composable (view: @Composable () -> Unit) -> Unit = {},
+    /** Opens the Jellyfin remote, offered while another player is on. Null: Jellyfin isn't set up. */
+    onOpenRemote: (() -> Unit)? = null,
+    /** Opens the downloads, offered when the server can't be reached. Null: no downloads on this device. */
+    onOpenDownloads: (() -> Unit)? = null,
+    /** Percent done by library id, for titles downloading right now. */
+    downloading: Map<Int, Int> = emptyMap(),
+) {
     val own = if (shared == null) rememberLoader(client) { client.library() } else null
     val loader = shared ?: own!!
     var query by rememberSaveable(client.service) { mutableStateOf("") }
     var filter by rememberSaveable(client.service) { mutableStateOf(LibFilter.ALL) }
     var showCollections by rememberSaveable(client.service) { mutableStateOf(false) }
     var unwatchedOnly by rememberSaveable(client.service) { mutableStateOf(false) }
-    // The name filter opens from the layout menu (or stays open while it holds text).
-    var filterOpen by rememberSaveable(client.service) { mutableStateOf(false) }
+    var viewOpen by remember(client) { mutableStateOf(false) }
+    val playingElsewhere = if (onOpenRemote != null) dev.arrhub.jellyfin.rememberPlayingElsewhere() else null
     val radarr = client as? dev.arrhub.api.RadarrClient
     // The collection opened from the library (its TMDb id), when movies are grouped by collection.
     var openCol by rememberSaveable(client.service) { mutableStateOf<Int?>(null) }
@@ -159,7 +170,6 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     // Phones held sideways (and split-screen) leave little height: the search row and filter chips then
     // scroll away with the posters instead of taking most of the screen.
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
-    val chipScroll = rememberScrollState()
     val header: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { edge ->
         Column {
             if (selecting) {
@@ -189,71 +199,38 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
                 }
-            } else if (filterOpen || query.isNotEmpty()) Row(Modifier.padding(start = edge, end = edge, top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                val filterFocus = remember { androidx.compose.ui.focus.FocusRequester() }
-                PillSearchField(
-                    value = query, onValueChange = { query = it },
-                    placeholder = "Filter ${client.service.label().lowercase()}",
-                    modifier = Modifier.weight(1f).focusRequester(filterFocus),
-                )
-                IconButton(onClick = { query = ""; filterOpen = false }) { Icon(dev.arrhub.ui.Glyph.Close, "Close filter") }
-                androidx.compose.runtime.LaunchedEffect(Unit) { if (query.isEmpty()) runCatching { filterFocus.requestFocus() } }
             }
             notice?.let {
                 Text(it, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(horizontal = edge, vertical = 2.dp).padding(top = 8.dp))
             }
-            // Filter chips, then the layout button (list or grid, item size, filter by name, refresh).
-            if (openCol == null && !selecting) Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Row(
-                    Modifier.weight(1f).horizontalScroll(chipScroll).padding(start = edge),
-                    horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
-                ) {
-                    LibFilter.entries.filter { it != LibFilter.LOW }.forEach { f ->
-                        PillChip(f.label, !showCollections && filter == f, { filter = f; showCollections = false })
-                    }
-                    if (matches != null) {
-                        PillChip("Unwatched", !showCollections && unwatchedOnly, { unwatchedOnly = !unwatchedOnly; showCollections = false })
-                    }
-                    if (lowItems.isNotEmpty() || filter == LibFilter.LOW) {
-                        PillChip(LibFilter.LOW.label, !showCollections && filter == LibFilter.LOW, { filter = LibFilter.LOW; showCollections = false })
-                    }
-                    if (radarr != null) {
-                        PillChip("Collections", showCollections, { showCollections = !showCollections })
-                    }
-                }
-                androidx.compose.foundation.layout.Spacer(Modifier.width(8.dp))
-                LayoutMenuButton(
-                    layout, layoutPrefs, { layout = it; layoutPrefs.save(it) },
-                    onFilter = { filterOpen = true }, onRefresh = loader.reload,
-                    modifier = Modifier.padding(end = edge),
+        }
+    }
+    /** Above the cam and telesync list: how many there are, and one button that looks for proper copies. */
+    val camNote: @Composable () -> Unit = {
+        if (openCol == null && !showCollections && filter == LibFilter.LOW && radarr != null && lowItems.isNotEmpty() && !selecting) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(12.dp)) {
+                Text(
+                    if (lowItems.size == 1) "1 cinema recording. Upgrade looks for a proper copy." else "${lowItems.size} cinema recordings. Upgrade looks for a proper copy.",
+                    style = androidx.compose.material3.MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 18.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
+                    color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                 )
-            }
-            if (openCol == null && !showCollections && filter == LibFilter.LOW && radarr != null && lowItems.isNotEmpty() && !selecting) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = edge + 4.dp).padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "${lowItems.size} cam or telesync ${if (lowItems.size == 1) "copy" else "copies"}. Upgrade grabs a proper release where one exists.",
-                        style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
-                        color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
-                    )
-                    dev.arrhub.ui.Button(
-                        enabled = upgrading == null,
-                        onClick = {
-                            upgrading = "1 of ${lowItems.size}"
-                            playScope.launch {
-                                notice = radarr.upgradeAll(lowItems) { n, total -> upgrading = "$n of $total" }
-                                upgrading = null
-                            }
-                        },
-                        contentPadding = ButtonPadding,
-                    ) { ButtonLabel(upgrading?.let { "Upgrading $it" } ?: "Upgrade all") }
-                }
+                InvertedButton(
+                    upgrading?.let { "Upgrading $it" } ?: "Upgrade all", enabled = upgrading == null, height = 40.dp, corner = 20.dp,
+                    onClick = {
+                        upgrading = "1 of ${lowItems.size}"
+                        playScope.launch {
+                            notice = radarr.upgradeAll(lowItems) { n, total -> upgrading = "$n of $total" }
+                            upgrading = null
+                        }
+                    },
+                )
             }
         }
     }
     fun visible(list: List<MediaItem>) = list.filter { item ->
         (query.isBlank() || item.title.contains(query, ignoreCase = true)) &&
-            (!unwatchedOnly || matches == null || jfFor(item)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } == true) &&
+            (!unwatchedOnly || matches == null || (jfFor(item)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } ?: item.missing)) &&
             when (filter) {
                 LibFilter.ALL -> true
                 LibFilter.MISSING -> item.missing
@@ -272,7 +249,39 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
     val colsList = androidx.compose.foundation.lazy.rememberLazyListState()
     val inCollections = radarr != null && showCollections
 
+    // What the View button says: the filter, "+1" when Unwatched only or a name narrows it further.
+    val viewLabel = run {
+        val more = listOf(unwatchedOnly && matches != null && !inCollections, query.isNotBlank()).count { it }
+        val base = if (inCollections) "Collections" else filter.label
+        when {
+            more == 0 -> base
+            !inCollections && filter == LibFilter.ALL && more == 1 -> if (query.isNotBlank()) "“${query.trim().take(10)}”" else "Unwatched"
+            else -> "$base +$more"
+        }
+    }
+
     Column {
+        titleBar {
+            if (openCol == null && !selecting && loader.state !is Load.Failed)
+                DropPill(viewLabel, "View: $viewLabel", { viewOpen = true })
+        }
+        val failed = loader.state as? Load.Failed
+        if (failed != null) {
+            val name = client.service.displayName
+            MessagePage(
+                if (failed.unreachable) "Can't reach $name" else "$name didn't open the library",
+                when {
+                    !failed.unreachable -> failed.message
+                    onOpenDownloads != null -> "Check your connection. What you have downloaded still plays."
+                    else -> "Check your connection, or the address under Settings, Servers."
+                },
+                Modifier.weight(1f),
+            ) {
+                if (onOpenDownloads != null) MainButton("Open Downloads", onOpenDownloads, Modifier.width(220.dp), icon = Glyph.Downloads, iconSize = 20.dp)
+                SideButton("Try again", loader.reload, Modifier.width(220.dp))
+            }
+            return@Column
+        }
         if (!inline) header(20.dp)
 
         LoadContent(loader) { all ->
@@ -303,7 +312,9 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
             androidx.compose.runtime.LaunchedEffect(resumeOrder, entryOrder) {
                 settleUntil[0] = android.os.SystemClock.uptimeMillis() + 700
             }
-            val hasResume = resume.isNotEmpty()
+            // The strip: another player that is on now (opens the remote), then what you are partway through.
+            val playing = playingElsewhere?.takeIf { openCol == null && !selecting && query.isBlank() }
+            val hasResume = resume.isNotEmpty() || playing != null
             androidx.compose.runtime.LaunchedEffect(hasResume, layout.view) {
                 if (!hasResume) return@LaunchedEffect
                 val top = if (inline) 2 else 1
@@ -318,6 +329,8 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         else -> "No matches."
                     },
                     if (all.isEmpty()) dev.arrhub.ui.Glyph.Jellyfin else dev.arrhub.ui.Glyph.Search,
+                    action = if (all.isEmpty() || (query.isBlank() && inCollections)) null
+                        else "Show everything" to { query = ""; filter = LibFilter.ALL; unwatchedOnly = false; showCollections = false },
                 )
             } else if (layout.view == LibraryView.GRID) {
                 LazyVerticalGrid(
@@ -325,7 +338,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     columns = GridCells.Adaptive(layout.size.gridMin),
                     modifier = Modifier.fillMaxWidth(),
                     // Posters with their title and status underneath, 20 dp from the edges (2 columns at Large on phones).
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(layout.size.gridGap),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
@@ -333,10 +346,13 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { header(0.dp) }
                         if (entries.isEmpty()) item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) { NoMatches() }
                     }
-                    if (resume.isNotEmpty()) {
+                    if (hasResume) {
                         item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "resume") {
-                            ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { if (!settling()) open = it }, inGrid = true)
+                            ContinueWatching(resume, ::jfFor, matches, playing, onOpenRemote ?: {}, onPlay = ::play, onOpen = { if (!settling()) open = it }, inGrid = true)
                         }
+                    }
+                    if (filter == LibFilter.LOW && !inCollections && openCol == null && lowItems.isNotEmpty() && !selecting) {
+                        item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }, contentType = "note") { camNote() }
                     }
                     // contentType: a tile leaving the screen is reused for the next one instead of built from scratch.
                     gridItems(entries, key = { it.id ?: it.title.hashCode() }, contentType = { "tile" }) { item ->
@@ -346,7 +362,7 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                             onPlay = if (selecting) null else jf?.let { { play(item) } },
                             onLongClick = { if (selecting) toggle(item) else startSelect(item) },
                             selected = if (selecting && item.groupId == null) item.id in picked else null,
-                            count = countOf(item),
+                            count = countOf(item), downloading = if (item.groupId == null) item.id?.let { downloading[it] } else null,
                         )
                     }
                     if (colMissing.isNotEmpty()) {
@@ -362,13 +378,16 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                         item { header(20.dp) }
                         if (entries.isEmpty()) item { NoMatches() }
                     }
-                    if (resume.isNotEmpty()) {
-                        item(contentType = "resume") { ContinueWatching(resume, ::jfFor, onPlay = ::play, onOpen = { if (!settling()) open = it }) }
+                    if (hasResume) {
+                        item(contentType = "resume") { ContinueWatching(resume, ::jfFor, matches, playing, onOpenRemote ?: {}, onPlay = ::play, onOpen = { if (!settling()) open = it }) }
+                    }
+                    if (filter == LibFilter.LOW && !inCollections && openCol == null && lowItems.isNotEmpty() && !selecting) {
+                        item(contentType = "note") { Box(Modifier.padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 8.dp)) { camNote() } }
                     }
                     items(entries, key = { it.id ?: it.title.hashCode() }, contentType = { "row" }) { item ->
                         val jf = jfFor(item)
                         MediaRow(
-                            item, onClick = { tap(item) }, size = layout.size, jf = jf,
+                            item, onClick = { tap(item) }, size = layout.size, jf = jf, downloading = if (item.groupId == null) item.id?.let { downloading[it] } else null,
                             onLongClick = { if (selecting) toggle(item) else startSelect(item) },
                             selected = if (selecting && item.groupId == null) item.id in picked else null,
                         ) {
@@ -389,6 +408,20 @@ fun LibraryScreen(client: ArrClient, shared: Loader<List<MediaItem>>? = null) {
                     }
                 }
             }
+        }
+    }
+    if (viewOpen) ViewSheet(
+        onDismiss = { viewOpen = false }, onRefresh = loader.reload,
+        layout = layout, onLayout = { layout = it; layoutPrefs.save(it) }, prefs = layoutPrefs,
+        query = query, onQuery = { query = it }, placeholder = "Filter by name",
+        unwatched = if (matches != null) unwatchedOnly else null, onUnwatched = { unwatchedOnly = it; if (it) showCollections = false },
+    ) {
+        LibFilter.entries.filter { it != LibFilter.LOW }.forEach { f ->
+            SlimChip(f.label, !showCollections && filter == f) { filter = f; showCollections = false }
+        }
+        if (radarr != null) SlimChip("Collections", showCollections) { showCollections = !showCollections }
+        if (lowItems.isNotEmpty() || filter == LibFilter.LOW) {
+            SlimChip("${LibFilter.LOW.label} ${lowItems.size}", !showCollections && filter == LibFilter.LOW) { filter = LibFilter.LOW; showCollections = false }
         }
     }
     managing?.let { c ->
@@ -434,34 +467,54 @@ private fun NoMatches() = Text(
 private fun ContinueWatching(
     list: List<MediaItem>,
     jfFor: (MediaItem) -> dev.arrhub.jellyfin.JfItem?,
+    matches: dev.arrhub.jellyfin.JellyfinMatches?,
+    /** Another player that is on right now: its card comes first and opens the remote. */
+    playing: dev.arrhub.jellyfin.PlayingElsewhere?,
+    onRemote: () -> Unit,
     onPlay: (MediaItem) -> Unit,
     onOpen: (MediaItem) -> Unit,
     /** In the poster grid the shelf already sits inside the grid's own 20 dp padding. */
     inGrid: Boolean = false,
 ) {
     val edge = if (inGrid) 0.dp else 20.dp
-    if (list.size == 1) {
-        ResumeCard(list[0], jfFor(list[0]), { onPlay(list[0]) }, { onOpen(list[0]) },
-            Modifier.padding(horizontal = edge).padding(top = 4.dp, bottom = if (inGrid) 4.dp else 10.dp).fillMaxWidth())
+    val resumeCard: @Composable (MediaItem, Modifier) -> Unit = { item, m ->
+        val jf = jfFor(item)
+        val now = remember(jf, matches) { jf?.let { matches?.current(it) ?: it } }
+        val picture = remember(item) { item.facts().fanartUrl ?: item.posterUrl }
+        StripCard(
+            "Continue watching", now?.takeIf { it.isEpisode }?.episodeLabel?.let { "${item.title} $it" } ?: item.title,
+            picture, now?.progress ?: jf?.progress ?: 0f, dev.arrhub.ui.Glyph.Play, 16.dp, "Play", { onPlay(item) }, { onOpen(item) }, m,
+        )
+    }
+    val playingCard: @Composable (dev.arrhub.jellyfin.PlayingElsewhere, Modifier) -> Unit = { p, m ->
+        StripCard(
+            "Playing on ${p.device}", p.title, p.picture, p.progress, dev.arrhub.ui.Glyph.Remote, 20.dp, "Open the remote", onRemote, onRemote, m,
+        )
+    }
+    if (list.size + (if (playing != null) 1 else 0) == 1) {
+        val m = Modifier.padding(horizontal = edge).padding(top = if (inGrid) 0.dp else 16.dp, bottom = if (inGrid) 0.dp else 10.dp).fillMaxWidth()
+        if (playing != null) playingCard(playing, m) else resumeCard(list[0], m)
         return
     }
     androidx.compose.foundation.lazy.LazyRow(
-        Modifier.padding(top = 4.dp, bottom = if (inGrid) 4.dp else 10.dp),
+        Modifier.padding(top = if (inGrid) 0.dp else 16.dp, bottom = if (inGrid) 0.dp else 10.dp),
         contentPadding = PaddingValues(horizontal = edge),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
     ) {
-        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item ->
-            ResumeCard(item, jfFor(item), { onPlay(item) }, { onOpen(item) }, Modifier.width(300.dp))
-        }
+        if (playing != null) item(key = "playing") { playingCard(playing, Modifier.fillParentMaxWidth()) }
+        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item -> resumeCard(item, Modifier.width(300.dp)) }
     }
 }
 
 @Composable
-private fun ResumeCard(item: MediaItem, jf: dev.arrhub.jellyfin.JfItem?, onPlay: () -> Unit, onOpen: () -> Unit, modifier: Modifier) {
+private fun StripCard(
+    label: String, title: String, picture: Any?, progress: Float,
+    glyph: androidx.compose.ui.graphics.vector.ImageVector, glyphSize: androidx.compose.ui.unit.Dp, action: String,
+    onAction: () -> Unit, onOpen: () -> Unit, modifier: Modifier,
+) {
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
     val accent = LocalAccent.current
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-    val picture = remember(item) { item.facts().fanartUrl ?: item.posterUrl }
     Row(
         modifier.height(64.dp).clip(shape).background(cs.surfaceContainer).clickable(onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically,
@@ -470,19 +523,17 @@ private fun ResumeCard(item: MediaItem, jf: dev.arrhub.jellyfin.JfItem?, onPlay:
             if (picture != null) coil3.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp)) {
-            Text("Continue watching", style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), color = cs.onSurfaceVariant, maxLines = 1)
-            Text(item.title, style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
+            Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            val p = jf?.progress
-            if (p != null) Box(Modifier.fillMaxWidth().height(4.dp).background(cs.outlineVariant, androidx.compose.foundation.shape.RoundedCornerShape(2.dp))) {
-                Box(Modifier.fillMaxWidth(p).height(4.dp).background(accent, androidx.compose.foundation.shape.RoundedCornerShape(2.dp)))
-            }
+            Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
+                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            SlimBar(progress)
         }
         Box(
             Modifier.padding(end = 12.dp).size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(accent)
-                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
+                .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = action, onClick = onAction),
             contentAlignment = Alignment.Center,
-        ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }
+        ) { Icon(glyph, action, Modifier.size(glyphSize), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }
     }
 }
 

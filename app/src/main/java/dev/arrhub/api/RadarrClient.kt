@@ -16,7 +16,7 @@ class RadarrClient(override val config: ServerConfig) : ArrClient {
         val hasFile = bool("hasFile") == true
         val status = when {
             id == null -> str("status")?.replaceFirstChar { it.uppercase() } ?: ""
-            hasFile -> "Downloaded · ${formatBytes(long("sizeOnDisk"))}"
+            hasFile -> obj("movieFile")?.obj("quality")?.obj("quality")?.lowQualityName() ?: "On disk"
             bool("isAvailable") == false -> "Not yet released"
             bool("monitored") == true -> "Missing"
             else -> "Unmonitored"

@@ -55,103 +55,158 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.saveable.rememberSaveable
 import dev.arrhub.auth.ArrService
 import dev.arrhub.auth.CredentialStore
 import dev.arrhub.auth.LogoutDialog
 import dev.arrhub.auth.ServerConfig
 import dev.arrhub.jellyfin.JellyfinConfig
 
+/** The pages of Settings. Phones push them over the list; a TV shows them beside it. */
+enum class SettingsPage { SERVERS, RADARR, SONARR, PROWLARR, PROWLARR_SERVER, JELLYFIN, PLAYBACK, NOTIFICATIONS, APPEARANCE, COPY, SAVE_BACKUP, UPDATES, ABOUT }
+
+/** Settings on phones: the list with the theme and accent under it, and the pages it opens. */
 @Composable
-fun SettingsScreen(
-    store: CredentialStore,
-    configs: Map<ArrService, ServerConfig>,
-    onBack: () -> Unit,
-    onEditServers: () -> Unit,
-    onBackup: () -> Unit,
-    onNotifications: () -> Unit = {},
-    /** Opens Prowlarr's indexer management, once Prowlarr is set up. */
-    onProwlarr: () -> Unit = {},
-    onLoggedOut: () -> Unit,
-    jellyfin: JellyfinConfig? = null,
-    onJellyfin: () -> Unit = {},
-    /** Opens "Copy from another device" (this device shows a QR code). */
-    onCopyHere: () -> Unit = {},
-    /** False when Settings is a tab of its own (phone): a plain title, no back arrow. */
-    showBack: Boolean = true,
-    /** TV: only the list, no title (the top row has it), with an Appearance row that calls [onAppearance]. */
-    tvList: Boolean = false,
-    onAppearance: () -> Unit = {},
-) {
+fun SettingsScreen(store: CredentialStore, configs: Map<ArrService, ServerConfig>, jellyfin: JellyfinConfig?, onBack: () -> Unit, onLoggedOut: () -> Unit) {
+    var stack by rememberSaveable { mutableStateOf(listOf<SettingsPage>()) }
+    val updates = dev.arrhub.update.rememberUpdates()
+    val scroll = rememberScrollState()
     var confirmLogout by remember { mutableStateOf(false) }
+    val open = { p: SettingsPage -> stack = stack + p }
+    val back = { stack = stack.dropLast(1) }
+    androidx.activity.compose.BackHandler(enabled = stack.isNotEmpty()) { back() }
+    stack.lastOrNull()?.let { page ->
+        androidx.compose.runtime.key(page) { SettingsPageView(page, store, jellyfin, updates, open, back) }
+        return
+    }
     val all by store.allConfigs.collectAsState(initial = configs)
     Column(Modifier.fillMaxSize()) {
-        if (tvList) Unit
-        else if (showBack) ScreenHeader("Settings", onBack)
-        else AppHeader(leading = { Text("Settings", style = MaterialTheme.typography.headlineSmall) })
-        Column(Modifier.weight(1f).readableWidth().verticalScroll(rememberScrollState()).padding(top = 8.dp)) {
-            // The mockup's rows: a glyph tile, the name with what it is set to under it, a chevron.
-            if (tvList) {
-                val look by ThemePrefs.appearance.collectAsState()
-                SettingsNavRow(Glyph.Appearance, "Appearance", look.mode.label, onAppearance)
-            }
-            val libs = ArrService.entries.filter { it.isLibrary && all[it] != null }
-            SettingsNavRow(
-                Glyph.Servers, "Edit servers",
-                when (libs.size) {
-                    0 -> "Add Radarr or Sonarr"
-                    else -> libs.joinToString(" and ") { it.displayName } + " connected"
-                },
-                onEditServers, glyphColor = LocalAccent.current,
+        ScreenHeader("Settings", onBack)
+        SettingsBody(scroll) {
+            val signedOut = rememberSignedOut(jellyfin)
+            SlimRow(
+                "Servers", { open(SettingsPage.SERVERS) }, glyph = Glyph.Servers, glyphColor = LocalAccent.current, chevron = true,
+                // A 401 never deletes the saved sign-in; it only shows here until the user signs in again.
+                sub = if (signedOut) "Jellyfin signed you out" else serverNames(all, jellyfin).joinToString(", ").ifEmpty { "Add Radarr or Sonarr" },
+                subColor = if (signedOut) MaterialTheme.colorScheme.error else Color.Unspecified,
             )
-            // A 401 never deletes the saved sign-in; it only shows here until the user signs in again.
-            val rejectedToken by dev.arrhub.jellyfin.JellyfinAuthState.rejectedToken.collectAsState()
-            val jellyfinSignedOut = dev.arrhub.jellyfin.JellyfinAuthState.needsSignIn(jellyfin, rejectedToken)
-            SettingsNavRow(
-                Glyph.Jellyfin, "Jellyfin",
-                "Playback and remote · " + when {
-                    jellyfin == null -> "Not set up"
-                    !jellyfin.isReady -> "Sign in to turn on"
-                    jellyfinSignedOut -> "Signed out by Jellyfin"
-                    else -> "Signed in"
-                },
-                onJellyfin, glyphColor = SettingsGlyph.jellyfin(),
-                descriptionColor = if (jellyfinSignedOut) MaterialTheme.colorScheme.error else Color.Unspecified,
-                trailing = if (jellyfinSignedOut) ({
-                    TextButton(onClick = onJellyfin, contentPadding = dev.arrhub.ui.TextButtonPadding) { dev.arrhub.ui.ButtonLabel("Sign in") }
-                }) else null,
+            SlimRow("Playback", { open(SettingsPage.PLAYBACK) }, glyph = Glyph.Jellyfin, glyphColor = SettingsGlyph.jellyfin(), sub = "Quality, subtitles, skipping", chevron = true)
+            SlimRow("Notifications", { open(SettingsPage.NOTIFICATIONS) }, glyph = Glyph.Bell, sub = notificationSummary(jellyfin?.isReady == true), chevron = true)
+            SlimRow("Copy and back up", { open(SettingsPage.COPY) }, glyph = Glyph.Devices, sub = "Move this setup or save it", chevron = true)
+            SlimRow(
+                "Updates", { open(SettingsPage.UPDATES) }, glyph = Glyph.Update, sub = updates.summary, chevron = true, divider = false,
+                glyphColor = if (updates.available) LocalAccent.current else Color.Unspecified, subColor = if (updates.available) LocalAccent.current else Color.Unspecified,
             )
-            ArrService.entries.filter { !it.isLibrary }.forEach { s ->
-                val c = all[s]
-                SettingsNavRow(
-                    Glyph.Indexers, s.displayName,
-                    if (c == null) "Optional · Manage your indexers" else prowlarrSummary(c),
-                    if (c == null) onEditServers else onProwlarr, glyphColor = SettingsGlyph.prowlarr(),
-                )
-            }
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            val notifyOn = remember {
-                val p = dev.arrhub.notify.NotifyPrefs(ctx)
-                val kinds = dev.arrhub.notify.NotifyKind.entries
-                if (!p.masterEnabled) "Off" else "${kinds.count { p.isOn(it) }} of ${kinds.size} on"
-            }
-            SettingsNavRow(Glyph.Bell, "Notifications", notifyOn, onNotifications)
-            dev.arrhub.auth.CopyBetweenDevicesRow(onCopyHere = onCopyHere)
-            SettingsNavRow(Glyph.Backup, "Back up", "Save or restore servers and settings", onBackup)
-            dev.arrhub.update.UpdateRow()
-            SettingsNavRow(
-                Glyph.LogOut, "Log out", "Removes your servers from this " + if (dev.arrhub.tv.LocalIsTv.current) "TV" else "phone",
-                { confirmLogout = true }, divider = false,
-            )
-            if (!tvList) { AppearanceSection(); AboutSection() }
+            AppearanceSection()
+            androidx.compose.foundation.layout.Spacer(Modifier.height(22.dp))
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            SlimRow("About", { open(SettingsPage.ABOUT) }, height = 52.dp, chevron = true)
+            SlimRow("Log out", { confirmLogout = true }, height = 52.dp, divider = false, trailing = { Icon(Glyph.LogOut, null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) })
         }
     }
-    if (confirmLogout) {
-        LogoutDialog(store = store, onDismiss = { confirmLogout = false }, onLoggedOut = { confirmLogout = false; onLoggedOut() })
+    if (confirmLogout) LogoutDialog(store = store, onDismiss = { confirmLogout = false }, onLoggedOut = { confirmLogout = false; onLoggedOut() })
+}
+
+/** One page of Settings. [back] is null for a page beside the TV's list, which needs no title or arrow. */
+@Composable
+fun SettingsPageView(
+    page: SettingsPage, store: CredentialStore, jellyfin: JellyfinConfig?, updates: dev.arrhub.update.Updates,
+    open: (SettingsPage) -> Unit, back: (() -> Unit)?,
+) {
+    val leave = back ?: {}
+    when (page) {
+        SettingsPage.SERVERS -> ServersPage(store, jellyfin, open, back)
+        SettingsPage.RADARR -> dev.arrhub.auth.ServerPage(store, ArrService.RADARR, onDone = leave, onBack = leave)
+        SettingsPage.SONARR -> dev.arrhub.auth.ServerPage(store, ArrService.SONARR, onDone = leave, onBack = leave)
+        SettingsPage.PROWLARR_SERVER -> dev.arrhub.auth.ServerPage(store, ArrService.PROWLARR, onDone = leave, onBack = leave)
+        SettingsPage.PROWLARR -> {
+            val prowlarr by store.prowlarr.collectAsState(initial = null)
+            prowlarr?.let { ProwlarrScreen(it, onBack = leave, onServer = { open(SettingsPage.PROWLARR_SERVER) }) }
+        }
+        SettingsPage.JELLYFIN -> dev.arrhub.jellyfin.JellyfinSetupScreen(
+            dev.arrhub.AppGraph.jellyfinStore, onDone = leave, onBack = leave, onPlayback = { open(SettingsPage.PLAYBACK) },
+        )
+        SettingsPage.PLAYBACK -> dev.arrhub.jellyfin.PlaybackPage(jellyfin, back, onSignIn = { open(SettingsPage.JELLYFIN) })
+        SettingsPage.NOTIFICATIONS -> NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = back)
+        SettingsPage.APPEARANCE -> SettingsFrame("Appearance", back) { AppearanceSection(); AboutText(Modifier.padding(top = 24.dp)) }
+        SettingsPage.COPY -> dev.arrhub.auth.CopyBackupPage(store, back, onSaveBackup = { open(SettingsPage.SAVE_BACKUP) })
+        SettingsPage.SAVE_BACKUP -> dev.arrhub.auth.BackupScreen(store, onBack = leave)
+        SettingsPage.UPDATES -> dev.arrhub.update.UpdatesPage(updates, back)
+        SettingsPage.ABOUT -> SettingsFrame("About", back) { AboutText(Modifier.padding(top = 12.dp)) }
     }
 }
 
+/** A settings page: the title with its back arrow (not beside the TV's list), then the scrolling body. */
+@Composable
+fun SettingsFrame(title: String, onBack: (() -> Unit)?, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
+    Column(Modifier.fillMaxSize()) {
+        if (onBack != null) ScreenHeader(title, onBack, actions)
+        SettingsBody(content = content)
+    }
+
+@Composable
+private fun androidx.compose.foundation.layout.ColumnScope.SettingsBody(
+    scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    Column(
+        Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(scroll).navigationBarsPadding()
+            .padding(start = if (tv) 4.dp else 20.dp, end = if (tv) 4.dp else 20.dp, top = if (tv) 4.dp else 8.dp, bottom = 24.dp),
+        content = content,
+    )
+}
+
+/** The servers that are set up, in the order the Servers page lists them. */
+fun serverNames(all: Map<ArrService, ServerConfig>, jellyfin: JellyfinConfig?): List<String> =
+    listOfNotNull("Radarr".takeIf { ArrService.RADARR in all }, "Sonarr".takeIf { ArrService.SONARR in all }, "Jellyfin".takeIf { jellyfin?.isReady == true }, "Prowlarr".takeIf { ArrService.PROWLARR in all })
+
+@Composable
+internal fun rememberSignedOut(jellyfin: JellyfinConfig?): Boolean {
+    val rejected by dev.arrhub.jellyfin.JellyfinAuthState.rejectedToken.collectAsState()
+    return dev.arrhub.jellyfin.JellyfinAuthState.needsSignIn(jellyfin, rejected)
+}
+
+/** Settings > Servers: one row for each, with how it is doing. */
+@Composable
+private fun ServersPage(store: CredentialStore, jellyfin: JellyfinConfig?, open: (SettingsPage) -> Unit, back: (() -> Unit)?) = SettingsFrame("Servers", back) {
+    val all by store.allConfigs.collectAsState(initial = emptyMap())
+    val red = MaterialTheme.colorScheme.error
+    @Composable fun library(service: ArrService, page: SettingsPage, kind: String, glyph: androidx.compose.ui.graphics.vector.ImageVector) {
+        val config = all[service]
+        // null while it is being asked.
+        val ok by androidx.compose.runtime.produceState<Boolean?>(null, config) { value = null; value = config?.let { dev.arrhub.auth.ArrStatusClient().check(it).isSuccess } }
+        SlimRow(
+            service.displayName, { open(page) }, glyph = glyph, glyphColor = LocalAccent.current, chevron = true,
+            sub = when { config == null -> "$kind · Not set up"; ok == null -> kind; ok == true -> "$kind · Connected"; else -> "$kind · Can't reach it" },
+            subColor = if (config != null && ok == false) red else Color.Unspecified,
+        )
+    }
+    library(ArrService.RADARR, SettingsPage.RADARR, "Movies", Glyph.Film)
+    library(ArrService.SONARR, SettingsPage.SONARR, "Shows", Glyph.Tv)
+    val signedOut = rememberSignedOut(jellyfin)
+    SlimRow(
+        "Jellyfin", { open(SettingsPage.JELLYFIN) }, glyph = Glyph.Jellyfin, glyphColor = SettingsGlyph.jellyfin(), chevron = true,
+        sub = "Playback and remote · " + when {
+            jellyfin == null -> "Not set up"
+            !jellyfin.isReady -> "Sign in to turn on"
+            signedOut -> "Signed out"
+            else -> "Signed in"
+        },
+        subColor = if (signedOut) red else Color.Unspecified,
+    )
+    val prowlarr = all[ArrService.PROWLARR]
+    SlimRow(
+        "Prowlarr", { open(if (prowlarr == null) SettingsPage.PROWLARR_SERVER else SettingsPage.PROWLARR) },
+        glyph = Glyph.Indexers, glyphColor = SettingsGlyph.prowlarr(), chevron = true, divider = false,
+        sub = if (prowlarr == null) "Optional · Manage your indexers" else prowlarrSummary(prowlarr),
+    )
+}
+
 /** Glyph colours for the Jellyfin and Prowlarr rows, darker on the light theme so they keep contrast. */
-private object SettingsGlyph {
+internal object SettingsGlyph {
     @Composable fun light() = MaterialTheme.colorScheme.background.luminance() > 0.5f
     @Composable fun jellyfin() = if (light()) Color(0xFF8A3DB0) else Color(0xFFC08BE6)
     @Composable fun prowlarr() = if (light()) Color(0xFFC2521A) else Color(0xFFFF8A4C)
@@ -170,23 +225,17 @@ private fun prowlarrSummary(config: ServerConfig): String {
     return text
 }
 
-/** TV settings: the Appearance and About part, shown beside the list. */
-@Composable
-fun SettingsAppearance() {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) { AppearanceSection(); AboutSection() }
-}
-
 /** Theme mode pills and accent colour swatches. Changes apply instantly. */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceSection() {
     val a by ThemePrefs.appearance.collectAsState()
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(horizontal = 20.dp)) {
-        SectionLabel("Appearance", Modifier.padding(top = 16.dp, bottom = 10.dp))
+    Column {
+        SlimHeading("Appearance")
         // One segmented switch so all four modes always fit on a single line.
         SegmentedSwitch(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(a.mode), { ThemePrefs.set(a.copy(mode = ThemeMode.entries[it])) }, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp))
-        SectionLabel("Accent colour", Modifier.padding(top = 16.dp, bottom = 4.dp))
+        SlimHeading("Accent colour", bottom = 3.dp)
         // Seven fixed colours, then "Your choice" (any colour, and the wallpaper option on Android 12+).
         val accents = Accent.entries.filter { it != Accent.DYNAMIC }
         var picking by remember { mutableStateOf(false) }
@@ -197,10 +246,10 @@ private fun AppearanceSection() {
                 val on = a.accent == ac || (custom && a.accent == Accent.DYNAMIC)
                 val fill = if (custom) androidx.compose.ui.graphics.Brush.sweepGradient(RAINBOW)
                 else androidx.compose.ui.graphics.SolidColor(ac.seed)
-                // The clickable part is a 48dp circle, so the TV focus ring is round like the swatch.
-                Box(Modifier.weight(1f).height(48.dp), contentAlignment = Alignment.Center) {
+                // The clickable part is a 44dp circle, so the TV focus ring is round like the swatch.
+                Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        Modifier.size(48.dp).clip(CircleShape)
+                        Modifier.size(44.dp).clip(CircleShape)
                             .clickable { if (custom) picking = true else ThemePrefs.set(a.copy(accent = ac)) }
                             .semantics { contentDescription = ac.label; selected = on },
                         contentAlignment = Alignment.Center,
@@ -352,24 +401,18 @@ private fun ColourBar(
 }
 
 @Composable
-private fun AboutSection() {
+private fun AboutText(modifier: Modifier = Modifier) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val version = remember {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
     }
     // Focusable on TV so the remote can scroll down to it (nothing else below it takes focus).
-    Column(Modifier.fillMaxWidth().tvFocusable().padding(horizontal = 20.dp, vertical = 8.dp)) {
-        SectionLabel("About", Modifier.padding(top = 16.dp))
-        androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
+    Column(modifier.fillMaxWidth().tvFocusable(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             "Plundarr is a client for your own self-hosted Radarr, Sonarr and Jellyfin. " +
                 "It has no servers or media of its own, and talks only to the servers you add.",
-            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        if (version.isNotBlank()) {
-            androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
-            Text("Version $version", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        androidx.compose.foundation.layout.Spacer(Modifier.height(16.dp))
+        if (version.isNotBlank()) SlimText("Version $version", 14.sp, androidx.compose.ui.text.font.FontWeight.SemiBold, MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

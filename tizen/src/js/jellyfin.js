@@ -164,8 +164,8 @@ export class Jellyfin {
   async seriesInProgress(uid) {
     const none = () => [];
     const half = {}, finished = {}, out = {};
-    const resume = await this.get('UserItems/Resume', { userId: uid, IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false })
-      .catch(() => this.get('Users/' + uid + '/Items/Resume', { IncludeItemTypes: 'Episode', Limit: 100, EnableImages: false })).then(items).catch(none);
+    const resume = await this.get('UserItems/Resume', { userId: uid, IncludeItemTypes: 'Episode', Limit: 100, ImageTypeLimit: 1, EnableImageTypes: 'Primary' })
+      .catch(() => this.get('Users/' + uid + '/Items/Resume', { IncludeItemTypes: 'Episode', Limit: 100, ImageTypeLimit: 1, EnableImageTypes: 'Primary' })).then(items).catch(none);
     resume.forEach((ep) => { if (ep.seriesId && (!half[ep.seriesId] || ep.lastPlayed > half[ep.seriesId].lastPlayed)) half[ep.seriesId] = ep; });
     // Next Up doesn't say when a show was last watched, so that comes from the episodes finished most recently.
     const done = await this.get('Items', {
@@ -174,13 +174,13 @@ export class Jellyfin {
     }).then(items).catch(none);
     done.forEach((ep) => { if (ep.seriesId) finished[ep.seriesId] = Math.max(finished[ep.seriesId] || 0, ep.lastPlayed); });
     const cutoff = new Date(Date.now() - NEXT_UP_DAYS * 86400000).toISOString();
-    const next = await this.get('Shows/NextUp', { userId: uid, Limit: 200, EnableImages: false, EnableRewatching: false, nextUpDateCutoff: cutoff }).then(items).catch(none);
+    const next = await this.get('Shows/NextUp', { userId: uid, Limit: 200, ImageTypeLimit: 1, EnableImageTypes: 'Primary', EnableRewatching: false, nextUpDateCutoff: cutoff }).then(items).catch(none);
     // An episode abandoned before you watched others of the show isn't where you are now.
-    Object.keys(half).forEach((id) => { if (half[id].lastPlayed >= (finished[id] || 0)) out[id] = { lastWatched: half[id].lastPlayed, halfWatched: half[id].id }; });
+    Object.keys(half).forEach((id) => { if (half[id].lastPlayed >= (finished[id] || 0)) out[id] = { lastWatched: half[id].lastPlayed, halfWatched: half[id].id, ep: half[id] }; });
     next.forEach((ep) => {
       // The very first episode means nothing has been watched yet.
       if (!ep.seriesId || out[ep.seriesId] || (ep.season === 1 && ep.episode === 1 && !ep.canResume)) return;
-      out[ep.seriesId] = { lastWatched: Math.max(finished[ep.seriesId] || 0, ep.lastPlayed), halfWatched: null };
+      out[ep.seriesId] = { lastWatched: Math.max(finished[ep.seriesId] || 0, ep.lastPlayed), halfWatched: null, ep };
     });
     return out;
   }
@@ -322,6 +322,7 @@ export class Jellyfin {
       subtitles: streams.filter((s) => s.Type === 'Subtitle').map((s) => ({
         index: s.Index,
         label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
+        name: trackName(s), tag: subtitleTag(s),
         url: s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
         burnedIn: s.DeliveryMethod === 'Encode',
         picture: s.IsTextSubtitleStream === false,
@@ -376,6 +377,7 @@ export class Jellyfin {
     return (src.MediaStreams || it.MediaStreams || []).filter((s) => s.Type === 'Subtitle').map((s) => ({
       index: s.Index,
       label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
+      name: trackName(s), tag: subtitleTag(s),
       // A file saved next to the video: Jellyfin hands it out as WebVTT.
       url: s.IsTextSubtitleStream !== false && (s.IsExternal || s.DeliveryMethod === 'External')
         ? withKey(base + (s.DeliveryUrl || '/Videos/' + itemId + '/' + (src.Id || mediaSourceId) + '/Subtitles/' + s.Index + '/0/Stream.vtt'), this.cfg.token) : null,
@@ -415,6 +417,18 @@ function preferredAudio(src, lang) {
   return hits.length ? hits[0].Index : null;
 }
 
+/** "English SDH", from Jellyfin's "English SDH - SUBRIP - External": the format goes in its own small tag. */
+function trackName(s) {
+  const lang = language(s.Language);
+  const all = String(s.DisplayTitle || s.Title || (lang && lang.name) || s.Language || 'Track ' + s.Index);
+  const kept = all.split(' - ').filter((x) => !/^(subrip|srt|ass|ssa|pgs|pgssub|hdmv_pgs_subtitle|dvdsub|vobsub|webvtt|vtt|mov_text|external|default)$/i.test(x.trim()));
+  const name = (kept.length ? kept : [all]).join(' ').replace(/\s*\((SRT|SUBRIP|ASS|PGS|PGSSUB|VTT)\)$/i, '').trim();
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+function subtitleTag(s) {
+  const c = String(s.Codec || '').toLowerCase();
+  return { subrip: 'SRT', pgssub: 'PGS', hdmv_pgs_subtitle: 'PGS', dvdsub: 'DVD', dvd_subtitle: 'DVD', webvtt: 'VTT', mov_text: 'SRT' }[c] || c.toUpperCase();
+}
 const label = (s) => ((s.Title || '') + ' ' + (s.DisplayTitle || '')).toLowerCase();
 const fileOf = (s) => String(s.Path || '').split(/[\\/]/).pop().toLowerCase();
 /** Forced by flag, or named that way ("Forced", "Foreign parts", "Signs"), as many rips only label it. */
@@ -600,6 +614,8 @@ export class Matches {
   }
 
   inProgress(jf) { return !!jf && (jf.canResume || (jf.isSeries && jf.id in this.inProgressSeries)); }
+  /** The episode a show is at (half-watched or next), or the movie itself. */
+  current(jf) { return jf && jf.isSeries ? (this.inProgressSeries[jf.id] || {}).ep || null : jf; }
   /** When you last watched it; "Continue watching" sorts on this, newest first. */
   lastWatched(jf) { return !jf ? 0 : jf.id in this.inProgressSeries ? this.inProgressSeries[jf.id].lastWatched : jf.lastPlayed; }
 }

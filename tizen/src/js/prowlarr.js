@@ -2,7 +2,7 @@
 import { store } from './store.js';
 import { ArrClient } from './arr.js';
 import { focus, preferred } from './nav.js';
-import { h, clear, button, dialog, confirmDialog, field, toggle, toast, spinner } from './ui.js';
+import { h, clear, button, pickPanel, confirmDialog, field, toggle, toast, spinner } from './ui.js';
 import { page } from './details.js';
 
 /** Prowlarr sends saved passwords and keys back as this; sending it back unchanged keeps the saved one. */
@@ -40,7 +40,7 @@ function timeText(iso) {
   return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 }
 
-export function prowlarrPage() {
+export function prowlarrPage(onEdit) {
   const c = client();
   if (!c) return;
   page('form', (el) => {
@@ -106,7 +106,8 @@ export function prowlarrPage() {
       wrap.appendChild(h('div', { class: 'actions left' },
         testBtn,
         button('Sync apps', () => c.call('POST', 'command', null, { name: 'ApplicationIndexerSync' }).then(() => toast('Sync started'), (e) => toast('Sync failed: ' + e.message))),
-        button('Refresh', () => load(true), { icon: 'replay' })));
+        button('Refresh', () => load(true), { icon: 'refresh' }),
+        onEdit ? button('Change server', () => { el._back(); onEdit(); }) : null));
       wrap.appendChild(h('div', { style: 'height:36px' }));
 
       if (!list.length) wrap.appendChild(h('p', { class: 'soft', text: 'No indexers yet. Add them in Prowlarr or the phone app.' }));
@@ -121,7 +122,7 @@ export function prowlarrPage() {
         let warn = null;
         if (t && !t.ok) warn = t.problem || 'Test failed';
         else if (paused[ix.id]) warn = 'Paused after errors until ' + timeText(paused[ix.id]);
-        const r = h('div', { class: 'srow f', tabindex: '-1', style: ix.enable ? null : 'opacity:.6' },
+        const r = h('div', { class: 'irow f', tabindex: '-1', style: ix.enable ? null : 'opacity:.6' },
           h('div', { class: 'stext' },
             h('div', { class: 'stitle', text: ix.name + (t ? (t.ok ? '  ✓' : '  ✕') : '') }),
             h('div', { class: 'soft', text: (ix.enable ? 'On' : 'Off') + ' · ' + line }),
@@ -138,13 +139,7 @@ export function prowlarrPage() {
 function choice(label, options, value, onPick) {
   const name = () => { const o = options.find((x) => x[0] === value); return o ? o[1] : 'None'; };
   const btn = button(label + ': ' + name(), () => {
-    dialog(label, (close) => {
-      const box = h('div', { class: 'tracks', style: 'max-height:none' });
-      options.forEach(([v, text]) => box.appendChild(button(text, () => {
-        value = v; onPick(v); btn.querySelector('.label').textContent = label + ': ' + name(); close();
-      }, { cls: 'wide' + (v === value ? ' on' : ''), autofocus: v === value })));
-      return box;
-    });
+    pickPanel(label, options, value, (v) => { value = v; onPick(v); btn.querySelector('.label').textContent = label + ': ' + name(); });
   });
   return btn;
 }

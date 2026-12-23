@@ -25,8 +25,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.arrhub.api.ArrClient
+import kotlinx.coroutines.async
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -37,14 +41,31 @@ private val timeFormat = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT)
 private val rangeFormat = DateTimeFormatter.ofPattern("MMM d")
 private val weekdayFormat = DateTimeFormatter.ofPattern("EEE")
 
-/** Two-week agenda starting today, with arrows to move a week at a time. */
+/** What is due, from every server, and the servers that didn't answer. */
+private data class Agenda(val entries: List<dev.arrhub.api.CalendarEntry>, val unreachable: List<String>)
+
+/** Two-week agenda starting today, movies and shows together, with arrows to move a week at a time. */
 @Composable
-fun CalendarScreen(client: ArrClient) {
+fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
     var startEpochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
     val start = LocalDate.ofEpochDay(startEpochDay)
     val end = start.plusDays(13)
-    val loader = rememberLoader(client, startEpochDay) { client.calendar(start, end) }
+    val loader = rememberLoader(clients, startEpochDay, refresh) {
+        kotlinx.coroutines.coroutineScope {
+            val asked = clients.map { c -> c to async { runCatching { c.calendar(start, end) } } }.map { (c, d) -> c to d.await() }
+            // Nothing answered: say so. One of two answered: show it, and name the other.
+            if (asked.all { it.second.isFailure }) throw asked.first().second.exceptionOrNull()!!
+            Agenda(
+                asked.flatMap { it.second.getOrDefault(emptyList()) }.sortedWith(compareBy({ it.date }, { it.time ?: java.time.Instant.MAX }, { it.title.lowercase() })),
+                asked.filter { it.second.isFailure }.map { it.first.service.displayName },
+            )
+        }
+    }
 
+    if (dev.arrhub.tv.LocalIsTv.current) {
+        TvCalendar(loader, if (start == LocalDate.now()) "Calendar" else "Calendar · ${start.format(rangeFormat)} – ${end.format(rangeFormat)}") { startEpochDay += it }
+        return
+    }
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { startEpochDay -= 7 }) { Icon(dev.arrhub.ui.Glyph.Back, "Previous week") }
@@ -57,7 +78,9 @@ fun CalendarScreen(client: ArrClient) {
             )
             IconButton(onClick = { startEpochDay += 7 }) { Icon(dev.arrhub.ui.Glyph.ChevronRight, "Next week") }
         }
-        LoadContent(loader) { entries ->
+        LoadContent(loader) { agenda ->
+            val entries = agenda.entries
+            agenda.unreachable.forEach { UnreachableLabel(it, 0L, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
             if (entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", dev.arrhub.ui.Glyph.Calendar)
             else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
                 // Grouped by week as in the mockup ("This week", "Next week"); each row carries its own day.
@@ -101,4 +124,45 @@ fun CalendarScreen(client: ArrClient) {
             }
         }
     }
+}
+
+/** The calendar on a TV: its label with the two week arrows, then a row for each day something is due. */
+@Composable
+private fun TvCalendar(loader: Loader<Agenda>, label: String, move: (Long) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.padding(start = 9.dp, end = 9.dp)) {
+        Row(Modifier.fillMaxWidth().height(33.dp), verticalAlignment = Alignment.CenterVertically) {
+            dev.arrhub.tv.ui.TvLabel(label, Modifier.weight(1f))
+            listOf(Triple(dev.arrhub.ui.Glyph.Back, "Previous week", -7L), Triple(dev.arrhub.ui.Glyph.ChevronRight, "Next week", 7L)).forEach { (icon, name, days) ->
+                dev.arrhub.tv.ui.FocusBox({ move(days) }, shape = androidx.compose.foundation.shape.CircleShape) {
+                    androidx.compose.foundation.layout.Box(Modifier.size(33.dp), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(16.5.dp)) }
+                }
+            }
+        }
+        LoadContent(loader) { agenda ->
+            if (agenda.entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", dev.arrhub.ui.Glyph.Calendar)
+            else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 4.dp, end = 4.dp, bottom = 36.dp)) {
+                items(agenda.unreachable) { UnreachableLabel(it, 0L, Modifier.padding(vertical = 4.dp)) }
+                items(agenda.entries) { e ->
+                    Row(Modifier.fillMaxWidth().tvFocusable().height(66.5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(21.dp)) {
+                        Column(Modifier.width(39.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            SlimText(e.date.format(weekdayFormat), 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                            SlimText("${e.date.dayOfMonth}", 19.5.sp, FontWeight.Bold)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.5.dp)) {
+                            SlimText(e.title, 15.sp, FontWeight.SemiBold)
+                            SlimText(dueText(e), 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                        }
+                    }
+                    androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+                }
+            }
+        }
+    }
+}
+
+/** "S02E08 · Today 9:00 PM", or "Downloaded" once it is there. */
+private fun dueText(e: dev.arrhub.api.CalendarEntry): String {
+    val time = e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)?.let { if (e.date == LocalDate.now()) "Today $it" else it }
+    return listOfNotNull(e.detail.ifBlank { null }, if (e.hasFile) "Downloaded" else time).joinToString(" · ")
 }

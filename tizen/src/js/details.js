@@ -1,9 +1,9 @@
 // Full-screen title page: facts, Play/Resume through Jellyfin, episodes, add, search and monitoring.
-import { data, jfFor, reloadLibrary, reloadMatches } from './data.js';
-import { focus, preferred } from './nav.js';
-import { h, clear, button, setLabel, spinner, dialog, toast, clock, runtimeText } from './ui.js';
+import { data, jfFor, onData, offData, reloadLibrary, reloadMatches } from './data.js';
+import { focus, preferred, topScope } from './nav.js';
+import { h, clear, button, setLabel, spinner, panel, prow, pickPanel, bar, toast, clock, runtimeText, minutesText, leftText } from './ui.js';
 import { playJellyfin } from './player.js';
-import { lowQuality } from './arr.js';
+import { lowQuality, formatBytes } from './arr.js';
 
 /** Opens a page over everything else. Back (or close()) removes it and puts focus back. */
 export function page(cls, build) {
@@ -12,7 +12,7 @@ export function page(cls, build) {
   const close = () => {
     el.remove();
     if (el._onClose) el._onClose();
-    if (before && document.body.contains(before)) focus(before);
+    if (before && document.body.contains(before)) focus(before); else focus(preferred(topScope()));
   };
   el._back = close;
   build(el, close);
@@ -21,85 +21,167 @@ export function page(cls, build) {
   return el;
 }
 
+/**
+ * The page of one title. The main button and what belongs beside it stay in view; the rest is under More.
+ * A show has its episodes underneath, with a button that picks the season.
+ */
 export function openDetails(item, opts) {
   opts = opts || {};
   const client = data.clients[item.service];
-  page('details', (el, close) => {
-    // Flat page (no backdrop): the poster carries the colour.
+  page('details', (el) => {
     const body = h('div', { class: 'dbody' });
-    const scroller = h('div', { class: 'dscroll', dataset: { marginY: '160' } }, body);
-    el.appendChild(scroller);
+    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '110' } }, body));
+    let cast = [], show = null, season = null, nextEp = null, searching = false, upgrading = false, drawnFor = '';
+    const isShow = () => item.service === 'SONARR' && item.inLibrary && !!item.id;
+    const stateOf = (jf) => (jf ? [jf.id, jf.positionTicks, jf.played].join(':') : '') + '|' + !!data.jf;
 
-    const draw = (cur) => {
-      item = cur;
-      clear(body);
-      const jf = jfFor(item);
-      // Same layout as the Android TV details page: poster beside the facts, the status line and the buttons.
-      const facts = h('div', { class: 'dfacts' });
-      body.appendChild(h('div', { class: 'dtop' }, detailPoster(item), facts));
-      facts.appendChild(h('h1', { class: 'title', text: item.title }));
-      facts.appendChild(h('div', { class: 'meta soft', text: [item.year, item.runtime ? runtimeText(item.runtime) : null, item.certification, item.network].filter(Boolean).join(' · ') }));
-      facts.appendChild(statusLine(item));
-      if (item.genres && item.genres.length) facts.appendChild(h('div', { class: 'genres soft', text: item.genres.slice(0, 4).join(' · ') }));
-      facts.appendChild(h('p', { class: 'overview clamp3', text: item.overview || 'No summary available.' }));
-
-      const btns = h('div', { class: 'buttons' });
-      facts.appendChild(btns);
-      let first = null;
-      if (jf && (jf.isPlayable || jf.isSeries)) {
-        if (jf.isPlayable) {
-          first = button(jf.canResume ? 'Resume ' + clock(jf.positionTicks) : jf.played ? 'Play again' : 'Play', () => playJellyfin(jf, jf.canResume), { kind: 'primary', icon: 'play' });
-          btns.appendChild(first);
-          if (jf.canResume) btns.appendChild(button('Restart', () => playJellyfin(jf, false), { icon: 'replay' }));
-          // Time left reads better from the sofa than a loose progress line between the buttons.
-          if (jf.canResume && jf.runTimeTicks) {
-            const leftMin = Math.max(0, Math.floor((jf.runTimeTicks - jf.positionTicks) / 6e8));
-            btns.appendChild(h('span', { class: 'soft timeleft', text: leftMin >= 60 ? Math.floor(leftMin / 60) + ' h ' + (leftMin % 60) + ' min left' : leftMin + ' min left' }));
-          }
-        } else {
-          first = button('Play', () => playItem(item, jf, true), { kind: 'primary', icon: 'play' });
-          btns.appendChild(first);
-          data.jf.nextUp(jf.id).then((ep) => {
-            if (ep && document.body.contains(first)) setLabel(first, (ep.canResume ? 'Resume ' : 'Play ') + ep.label);
-          }, () => null);
-        }
-      }
-      if (!item.inLibrary) {
-        if (client) {
-          first = first || button('Add', () => addFlow(client, item, (added) => { if (opts.onAdded) opts.onAdded(); draw(added); }), { kind: 'primary', icon: 'add' });
-          btns.appendChild(first);
-        }
-      } else if (client) {
-        // A cam or telesync copy: swap it for a proper release (the quality chip says which).
-        if (item.service === 'RADARR' && lowQuality(item)) {
-          let busy = false;
-          btns.appendChild(button('Upgrade', (b) => {
-            if (busy) return;
-            busy = true; setLabel(b, 'Searching…');
-            client.upgrade(item).then((r) => {
-              toast(r.result === 'grabbed' ? item.title + ': downloading ' + r.quality + '. It replaces the old copy when done.'
-                : r.result === 'busy' ? item.title + ': already downloading.' : item.title + ': no better release yet.');
-            }, (e) => toast("Couldn't search for an upgrade: " + e.message)).then(() => { busy = false; setLabel(b, 'Upgrade'); });
-          }, { icon: 'upgrade' }));
-        }
-        btns.appendChild(button('Search', (b) => {
-          client.searchNow(item).then(() => toast((item.service === 'RADARR' ? 'Searching for ' : 'Searching for missing episodes of ') + item.title), (e) => toast(e.message));
-        }, { icon: 'search' }));
-        btns.appendChild(button(item.monitored ? 'Monitored' : 'Monitor', (b) => {
-          client.setMonitored(item, !item.monitored).then((updated) => {
-            toast(updated.monitored ? 'Monitoring ' + item.title : 'Stopped monitoring ' + item.title);
-            reloadLibrary(item.service);
-            draw(updated);
-            focus(body.querySelector('.buttons .btn:last-of-type') || body.querySelector('.buttons').lastChild);
-          }, (e) => toast(e.message));
-        }, { icon: item.monitored ? 'bookmark' : 'bookmarkOff' }));
-      }
-      if (first) first.dataset.autofocus = '';
-
-      if (jf && jf.isSeries) body.appendChild(episodes(jf));
-      else if (item.inLibrary && !jf && data.jf && !item.missing) body.appendChild(h('p', { class: 'soft small', text: "Jellyfin doesn't have this yet, so it can't be played here." }));
+    const search = () => {
+      if (searching) return;
+      searching = true;
+      client.searchNow(item).then(() => toast((item.service === 'RADARR' ? 'Searching for ' : 'Searching for missing episodes of ') + item.title), (e) => toast(e.message)).then(() => { searching = false; });
     };
-    draw(item);
+    const setMonitored = (done) => client.setMonitored(item, !item.monitored).then((updated) => {
+      toast(updated.monitored ? 'Monitoring ' + item.title : 'Stopped monitoring ' + item.title);
+      reloadLibrary(item.service);
+      item = updated;
+      draw();
+      if (done) done();
+    }, (e) => toast(e.message));
+    const upgrade = (b) => {
+      if (upgrading) return;
+      upgrading = true;
+      if (b) setLabel(b, 'Searching'); else toast('Looking for an upgrade. This can take a minute.');
+      client.upgrade(item).then((r) => {
+        toast(r.result === 'grabbed' ? item.title + ': downloading ' + r.quality + '. It replaces the old copy when done.'
+          : r.result === 'busy' ? item.title + ': already downloading.' : item.title + ': no better release yet.');
+      }, (e) => toast("Couldn't search for an upgrade: " + e.message)).then(() => { upgrading = false; if (b) setLabel(b, 'Upgrade'); });
+    };
+
+    const more = () => panel(item.title, (box, p) => {
+      const jf = jfFor(item);
+      const rows = [];
+      if (jf && isShow() && nextEp) rows.push(['Play ' + nextEp.label + ' from the start', () => { p.close(); playJellyfin(nextEp, false); }, { icon: 'restart' }]);
+      else if (jf && jf.isPlayable && jf.canResume) rows.push(['Restart', () => { p.close(); playJellyfin(jf, false); }, { icon: 'restart' }]);
+      rows.push(['Monitored', () => setMonitored(() => p.draw()), { icon: 'bookmark', on: item.monitored }]);
+      rows.push(['Search', () => { p.close(); search(); }, { icon: 'search' }]);
+      if (item.service === 'RADARR' && !item.missing && !lowQuality(item)) rows.push(['Upgrade', () => { p.close(); upgrade(); }, { icon: 'upgrade' }]);
+      rows.forEach(([label, go, o], i) => box.appendChild(prow(label, go, Object.assign({ last: i === rows.length - 1 }, o))));
+    });
+
+    const castPanel = () => panel('Cast', (box, p) => cast.forEach((c, i) => {
+      const photo = h('span', { class: 'face' });
+      if (c.photo) photo.style.backgroundImage = 'url("' + c.photo + '")';
+      const r = prow(c.name, () => p.close(), { sub: c.character, last: i === cast.length - 1 });
+      r.insertBefore(photo, r.firstChild);
+      box.appendChild(r);
+    }));
+
+    const pickSeason = () => pickPanel('Season', Object.keys(show).map(Number).sort((x, y) => x - y).map((n) => [n, seasonName(n), onDiskText(show[n])]), season, (n) => { season = n; draw(true); });
+
+    const buttons = () => {
+      const jf = jfFor(item);
+      const row = h('div', { class: 'buttons' });
+      const low = item.service === 'RADARR' && item.inLibrary && lowQuality(item);
+      let first = null;
+      if (jf && jf.isPlayable) first = button(jf.canResume ? 'Resume ' + clock(jf.positionTicks) : jf.played ? 'Play again' : 'Play', () => playJellyfin(jf, jf.canResume), { kind: 'primary', icon: 'play' });
+      else if (jf && jf.isSeries) first = button(nextEp ? (nextEp.canResume ? 'Resume ' : 'Play ') + nextEp.label : 'Play', () => playItem(item, jf, true), { kind: 'primary', icon: 'play' });
+      else if (!item.inLibrary && client) first = button('Add', () => addFlow(client, item, (added) => { if (opts.onAdded) opts.onAdded(); item = added; start(); draw(); }), { kind: 'primary', icon: 'plus' });
+      else if (item.inLibrary && client) first = button('Search', search, { kind: 'primary', icon: 'search' });
+      if (first) { first.dataset.autofocus = ''; row.appendChild(first); }
+      if (item.inLibrary && client) {
+        if (low) row.appendChild(button('Upgrade', upgrade));
+        if (isShow() && season != null) row.appendChild(button(seasonName(season), pickSeason, { icon: 'down' }));
+        if (item.service === 'RADARR' && item.missing) row.appendChild(button(item.monitored ? 'Monitored' : 'Monitor', () => setMonitored(), { icon: item.monitored ? 'check' : 'bookmark' }));
+        else row.appendChild(button('More', more, { icon: 'more' }));
+      }
+      return row;
+    };
+
+    const facts = () => {
+      const f = [];
+      const st = (item.raw && item.raw.statistics) || {};
+      const file = item.raw && item.raw.movieFile;
+      const fact = (name, value, open) => {
+        const e = h('div', { class: 'fact' + (open ? ' f' : ''), tabindex: open ? '-1' : null }, h('div', { class: 'fname', text: name }), h('div', { class: 'fval', text: value }));
+        if (open) e.addEventListener('click', open);
+        f.push(e);
+      };
+      if (item.inLibrary && file) fact('File', [file.quality && file.quality.quality && file.quality.quality.name, file.size ? formatBytes(file.size) : null].filter(Boolean).join(' · ') || 'On disk');
+      if (isShow() && st.episodeFileCount) fact('Files', st.episodeFileCount + (st.episodeFileCount === 1 ? ' file' : ' files') + (st.sizeOnDisk ? ' · ' + formatBytes(st.sizeOnDisk) : ''));
+      if (cast.length) fact('Cast', cast.slice(0, 2).map((c) => c.name).join(', ') + (cast.length > 2 ? ', ' + (cast.length - 2) + ' more' : ''), castPanel);
+      if (item.raw && item.raw.studio) fact('Studio', item.raw.studio);
+      else if (item.network) fact('Network', item.network);
+      return f.length ? h('div', { class: 'facts' }, f) : null;
+    };
+
+    /** Why there is no Play button, when that isn't obvious. */
+    const noPlay = () => (!item.inLibrary || jfFor(item) || item.missing && item.service === 'RADARR' ? ''
+      : !data.jf ? 'Sign in to Jellyfin in Settings to play here.' : data.matches ? "Jellyfin doesn't have this yet." : '');
+
+    const draw = (toEpisode) => {
+      const jf = jfFor(item);
+      drawnFor = stateOf(jf);
+      const mine = el.contains(document.activeElement);
+      const at = mine ? Array.prototype.indexOf.call(body.querySelectorAll('.buttons .f'), document.activeElement) : -1;
+      const s = statusWords(item);
+      clear(body);
+      const title = h('h1', { class: 'title', text: item.title });
+      const meta = h('div', { class: 'meta', text: metaLine(item) });
+      if (isShow()) {
+        body.appendChild(h('div', { class: 'stop' }, detailPoster(item), h('div', { class: 'dfacts' }, title, meta,
+          h('div', { class: 'sline', text: [s && s[0], noPlay()].filter(Boolean).join(' · ') }), buttons())));
+        body.appendChild(episodes(show, season, nextEp));
+        // Read in full with OK.
+        const about = h('div', { class: 'about f', tabindex: '-1' }, h('p', { class: 'overview clamp3', text: item.overview || 'No summary available.' }));
+        about.addEventListener('click', () => panel(item.title, (box, p) => { box.appendChild(h('p', { class: 'ptext', text: item.overview || 'No summary available.' })); box.appendChild(prow('Close', p.close, { last: true })); }));
+        body.appendChild(about);
+        const f = facts(); if (f) body.appendChild(f);
+      } else {
+        const col = h('div', { class: 'dfacts' }, title, meta,
+          s ? h('div', { class: 'sline' }, h('span', { class: 'sdot' + (s[1] ? ' good' : '') }), h('span', { text: s[0] })) : null,
+          h('p', { class: 'overview clamp4', text: item.overview || 'No summary available.' }), buttons());
+        if (jf && jf.canResume && jf.progress) col.appendChild(bar(jf.progress, 'dprog'));
+        const why = noPlay(); if (why) col.appendChild(h('div', { class: 'meta', text: why }));
+        const f = facts(); if (f) col.appendChild(f);
+        body.appendChild(h('div', { class: 'dtop' }, detailPoster(item), col));
+      }
+      if (mine || (el.parentNode && document.activeElement === document.body && topScope() === el)) {
+        const b = body.querySelectorAll('.buttons .f');
+        focus(toEpisode && body.querySelector('.epthumb') || b[Math.max(0, Math.min(at, b.length - 1))] || preferred(el));
+      }
+    };
+
+    // What the page still needs from the servers: the cast, a show's episodes, and the one to play next.
+    const start = () => {
+      if (!client || !item.inLibrary) return;
+      client.cast(item).then((c) => { if (c.length) { cast = c; draw(); } }, () => null);
+      if (isShow()) loadShow();
+    };
+    const loadShow = () => {
+      const jf = jfFor(item);
+      Promise.all([
+        client.episodes(item).catch(() => []),
+        jf ? data.jf.episodes(jf.id).catch(() => []) : [],
+        jf ? data.jf.nextUp(jf.id).catch(() => null) : null,
+      ]).then(([known, playable, next]) => {
+        show = seasonsOf(known, playable);
+        nextEp = next;
+        if (season == null || !show[season]) season = startSeason(show, next);
+        draw();
+      });
+    };
+    // Coming back from the player: Resume and the episodes follow what was just watched.
+    const onChange = () => {
+      const fresh = item.inLibrary && (item.service === 'RADARR' ? data.movies : data.shows || []) || [];
+      const now = fresh.find((x) => x.id === item.id);
+      if (now) item = now;
+      if (stateOf(jfFor(item)) === drawnFor && item.service === 'RADARR') return;
+      if (isShow()) loadShow(); else draw();
+    };
+    onData(onChange);
+    el._onClose = () => offData(onChange);
+    draw();
+    start();
   });
 }
 
@@ -113,60 +195,62 @@ export function playItem(item, jf, resume) {
   }, (e) => toast(e.message));
 }
 
-/** Season tabs and a row of episode cards with pictures, like the Android TV app. */
-function episodes(series) {
+const seasonName = (n) => (n === 0 ? 'Specials' : 'Season ' + n);
+const onDiskText = (rows) => rows.filter((e) => (e.sonarr ? e.sonarr.hasFile : e.jf)).length + ' of ' + rows.length + ' on disk';
+
+/** A show's episodes by season, from Sonarr (what exists and what is on disk) and Jellyfin (what can play). */
+function seasonsOf(known, playable) {
+  const out = {}, inJf = {};
+  const put = (n, row) => (out[n] = out[n] || []).push(row);
+  playable.forEach((e) => { const k = e.season + ':' + e.episode; if (!inJf[k]) inJf[k] = e; });
+  known.forEach((e) => { const k = e.season + ':' + e.number; put(e.season, { number: e.number, title: e.title, sonarr: e, jf: inJf[k] || null }); if (inJf[k]) inJf[k]._used = true; });
+  playable.forEach((e) => { if (!inJf[e.season + ':' + e.episode]._used) put(e.season || 0, { number: e.episode, title: e.name, sonarr: null, jf: e }); });
+  Object.keys(out).forEach((n) => out[n].sort((a, b) => (a.number == null ? 1e9 : a.number) - (b.number == null ? 1e9 : b.number)));
+  return out;
+}
+
+/** The season you are in, then the first with something unwatched, then the newest. */
+function startSeason(show, next) {
+  const all = Object.keys(show).map(Number).sort((a, b) => a - b);
+  if (next && show[next.season]) return next.season;
+  const open = all.filter((n) => n > 0 && show[n].some((e) => e.jf && !e.jf.played))[0];
+  if (open != null) return open;
+  const last = all.filter((n) => n > 0).pop();
+  return last != null ? last : all.length ? all[0] : null;
+}
+
+/** "Season 2 · 7 of 8 on disk" and its episodes; the row opens at the one you are on. */
+function episodes(show, season, next) {
   const wrap = h('div', { class: 'episodes' });
-  const seasonsRow = h('div', { class: 'chips seasons', dataset: { group: 'row' } });
-  const list = h('div', { class: 'row eprowlist', dataset: { marginX: '96' } });
-  wrap.appendChild(h('div', { class: 'shelf', dataset: { row: 'seasons' } }, seasonsRow));
-  wrap.appendChild(h('div', { class: 'shelf', dataset: { row: 'episodes' } }, list));
-  seasonsRow.appendChild(spinner());
-  let shown = null;
-  const showSeason = (s) => {
-    if (shown === s) return;
-    shown = s;
-    Array.prototype.forEach.call(seasonsRow.children, (b) => b.classList.toggle('on', b._season === s));
-    clear(list).appendChild(h('div', { class: 'soft', text: 'Loading episodes…' }));
-    list._gscrollLeft = null; list.scrollLeft = 0;
-    data.jf.episodes(series.id, s.id).then((eps) => {
-      if (shown !== s) return;
-      clear(list);
-      eps.forEach((ep) => list.appendChild(episodeCard(ep)));
-      if (!eps.length) list.appendChild(h('div', { class: 'soft', text: 'No episodes in Jellyfin for this season.' }));
-    }, (e) => { clear(list).appendChild(h('div', { class: 'soft', text: "Couldn't load episodes: " + e.message })); });
-  };
-  data.jf.seasons(series.id).then((seasons) => {
-    clear(seasonsRow);
-    seasons.forEach((s) => {
-      const b = button(s.name, () => showSeason(s), { cls: 'chip' });
-      b._season = s;
-      // Like Android: moving along the tabs opens each season.
-      b.addEventListener('focus', () => showSeason(s));
-      seasonsRow.appendChild(b);
-    });
-    // Start on the season of the next episode to watch.
-    data.jf.nextUp(series.id).then((ep) => ep, () => null).then((ep) => {
-      const s = (ep && seasons.find((x) => x.id === ep.seasonId)) || seasons.find((x) => !x.played) || seasons[0];
-      if (s) showSeason(s);
-    });
-  }, (e) => { clear(seasonsRow).appendChild(h('div', { class: 'soft', text: e.message })); });
+  if (!show || season == null) { wrap.appendChild(h('h3', { text: show ? 'No episodes listed yet.' : 'Loading episodes' })); return wrap; }
+  const rows = show[season];
+  wrap.appendChild(h('h3', { text: seasonName(season) + ' · ' + onDiskText(rows) }));
+  const list = h('div', { class: 'row eprowlist', dataset: { marginX: '96', group: 'row' } });
+  rows.forEach((e) => list.appendChild(episodeCard(e)));
+  wrap.appendChild(list);
+  const at = next ? rows.findIndex((e) => e.jf && e.jf.id === next.id) : -1;
+  if (at >= 0) list._last = list.children[at].firstChild;
+  if (at > 1) setTimeout(() => { list.scrollLeft = (at - 1) * 441; }, 0);
   return wrap;
 }
 
-function episodeCard(ep) {
-  const label = [ep.label, ep.canResume ? clock(ep.positionTicks) + ' in' : ep.played ? 'watched ✓' : null].filter(Boolean).join(' · ');
+function episodeCard(e) {
+  const jf = e.jf, now = Date.now();
+  const upcoming = e.sonarr && e.sonarr.air > now;
+  const missing = !jf && !(e.sonarr && e.sonarr.hasFile) && !upcoming;
+  const line = leftText(jf) || (jf ? (jf.played ? 'Watched' : jf.runTimeTicks ? minutesText(jf.runTimeTicks) : 'On disk')
+    : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
   const box = h('div', { class: 'epthumb f', tabindex: '-1' });
-  if (ep.hasPrimary) {
+  const number = () => h('div', { class: 'eplabel', text: e.number == null ? '' : String(e.number) });
+  if (jf && jf.hasPrimary) {
     const img = h('img', { alt: '', decoding: 'async' });
-    img.onerror = () => { img.remove(); box.appendChild(h('div', { class: 'eplabel', text: ep.label })); };
-    img.src = data.jf.imageUrl(ep.id, 240);
+    img.onerror = () => { img.remove(); box.appendChild(number()); };
+    img.src = data.jf.imageUrl(jf.id, 300);
     box.appendChild(img);
-  } else {
-    box.appendChild(h('div', { class: 'eplabel', text: ep.label }));
-  }
-  if (ep.progress) box.appendChild(h('div', { class: 'epbar', style: 'width:' + Math.round(ep.progress * 100) + '%' }));
-  box.addEventListener('click', () => playJellyfin(ep, ep.canResume));
-  return h('div', { class: 'epcard' }, box, h('div', { class: 'eplab soft', text: label }), h('div', { class: 'epname', text: ep.name }));
+  } else box.appendChild(number());
+  box.addEventListener('click', () => { if (jf) playJellyfin(jf, jf.canResume); else toast(e.sonarr.hasFile ? "Jellyfin doesn't have this episode yet." : upcoming ? 'Not out yet.' : 'This episode is missing. More > Search looks for it.'); });
+  return h('div', { class: 'epcard' }, box, h('div', { class: 'epname', text: (e.number == null ? '' : e.number + '. ') + e.title }),
+    h('div', { class: 'eplab' + (missing ? ' hot' : ''), text: line }), jf && jf.canResume && jf.progress ? bar(jf.progress) : null);
 }
 
 function detailPoster(item) {
@@ -179,60 +263,65 @@ function detailPoster(item) {
   return box;
 }
 
-/** Downloaded / Missing / Unmonitored, quality and rating, as small coloured chips (Android's StatusChip). */
-/** A dot in the status colour, then status · quality · rating, as on Android TV. */
-function statusLine(item) {
-  const parts = [];
-  let tone = 'idle';
-  if (item.inLibrary) {
-    if (item.service === 'RADARR' && !item.missing) { parts.push('Downloaded'); tone = 'good'; }
-    else if (item.service === 'RADARR' && item.monitored) { parts.push('Missing'); tone = 'bad'; }
-    else if (item.service === 'SONARR' && item.status) { parts.push(item.status.split(' ·')[0]); tone = item.missing ? 'warn' : 'good'; }
-  } else parts.push('Not in your library');
-  const q = item.raw && item.raw.movieFile && item.raw.movieFile.quality && item.raw.movieFile.quality.quality;
-  if (q && q.name) parts.push(q.name);
-  if (item.rating) parts.push('★ ' + item.rating.toFixed(1));
-  if (item.inLibrary && !item.monitored) parts.push('Unmonitored');
-  return h('div', { class: 'sline' }, h('span', { class: 'sdot ' + tone }), h('span', { text: parts.join(' · ') }));
+/** "2024 · 2h 08m · PG-13 · Drama · ★ 7.4"; for a show, the seasons in place of the running time. */
+function metaLine(item) {
+  const raw = item.raw || {};
+  const n = (raw.seasons || []).filter((s) => s.seasonNumber > 0).length || raw.seasonCount || (raw.statistics && raw.statistics.seasonCount);
+  return [item.year, item.service === 'SONARR' && n ? n + (n === 1 ? ' season' : ' seasons') : item.runtime ? runtimeText(item.runtime) : null, item.certification]
+    .concat((item.genres || []).slice(0, 2), item.rating ? '★ ' + item.rating.toFixed(1) : null).filter(Boolean).join(' · ');
 }
 
+/** The one line that says where a title stands, and whether there is something to watch (the dot takes the accent). */
+function statusWords(item) {
+  if (!item.inLibrary) return ['Not in your library', false];
+  const off = item.monitored ? null : 'Unmonitored';
+  if (item.service === 'RADARR') {
+    const low = lowQuality(item);
+    if (low) return ['This copy is a ' + low + '.', true];
+    return [[item.missing ? (item.notReleased ? 'Not released' : 'Missing') : 'On disk', item.missing ? nextRelease(item.raw) : null, off].filter(Boolean).join(' · '), !item.missing];
+  }
+  const st = item.raw.statistics || {};
+  const word = item.raw.status ? item.raw.status.charAt(0).toUpperCase() + item.raw.status.slice(1) : null;
+  return [[word, st.episodeCount ? (st.episodeFileCount || 0) + ' of ' + st.episodeCount + ' on disk' : null, off].filter(Boolean).join(' · '), st.episodeFileCount > 0];
+}
+
+/** "Digital release 29 Dec": the next date a missing movie can be had from. */
+function nextRelease(raw) {
+  const at = (k, word) => { const d = Date.parse(raw[k] || ''); return d > Date.now() ? [d, word] : null; };
+  const next = [at('digitalRelease', 'Digital release'), at('physicalRelease', 'Disc release')].filter(Boolean).sort((a, b) => a[0] - b[0])[0] || at('inCinemas', 'In cinemas');
+  return next ? next[1] + ' ' + new Date(next[0]).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' }) : null;
+}
+
+/** Add: quality and folder, then Add and search or Just add. */
 function addFlow(client, item, onAdded) {
-  dialog('Add ' + item.title, (close) => {
-    const body = h('div', null, spinner());
-    Promise.all([client.qualityProfiles(), client.rootFolders()]).then((r) => {
-      const profiles = r[0], folders = r[1];
-      clear(body);
+  panel('Add ' + item.title, (box, p) => {
+    box.appendChild(spinner());
+    Promise.all([client.qualityProfiles(), client.rootFolders()]).then(([profiles, folders]) => {
       if (!profiles.length || !folders.length) {
-        body.appendChild(h('p', { class: 'soft', text: 'Set up a quality profile and a root folder in ' + (client.service === 'RADARR' ? 'Radarr' : 'Sonarr') + ' first.' }));
-        body.appendChild(h('div', { class: 'actions' }, button('Close', close, { autofocus: true })));
+        clear(box).appendChild(h('p', { class: 'pnote', text: 'Set up a quality profile and a root folder in ' + (client.service === 'RADARR' ? 'Radarr' : 'Sonarr') + ' first.' }));
+        box.appendChild(prow('Close', p.close, { last: true }));
+        focus(preferred(box));
         return;
       }
       let profile = profiles[0], folder = folders[0];
-      const pBtn = button('Quality: ' + profile.name, () => {
-        profile = profiles[(profiles.indexOf(profile) + 1) % profiles.length];
-        setLabel(pBtn, 'Quality: ' + profile.name);
-      }, { cls: 'wide' });
-      const fBtn = button('Folder: ' + folder.path, () => {
-        folder = folders[(folders.indexOf(folder) + 1) % folders.length];
-        setLabel(fBtn, 'Folder: ' + folder.path);
-      }, { cls: 'wide' });
-      body.appendChild(h('p', { class: 'soft small', text: 'Press OK on a setting to change it.' }));
-      body.appendChild(h('div', { class: 'stack' }, pBtn, folders.length > 1 ? fBtn : h('div', { class: 'soft', text: 'Folder: ' + folder.path })));
       const go = (searchNow) => {
-        clear(body).appendChild(spinner());
+        clear(box).appendChild(spinner());
         client.add(item, { qualityProfileId: profile.id, rootFolderPath: folder.path, searchNow }).then((added) => {
-          close();
+          p.close();
           toast('Added ' + item.title + (searchNow ? ' and started searching' : ''));
           reloadLibrary(item.service).then(() => reloadMatches());
           onAdded(added);
-        }, (e) => { close(); toast("Couldn't add it: " + e.message); });
+        }, (e) => { p.close(); toast("Couldn't add it: " + e.message); });
       };
-      body.appendChild(h('div', { class: 'actions' },
-        button('Add and search', () => go(true), { kind: 'primary', autofocus: true }),
-        button('Just add', () => go(false)),
-        button('Cancel', close)));
-      focus(preferred(body.closest('.scope')));
-    }, (e) => { clear(body).appendChild(h('p', { class: 'soft', text: e.message })); });
-    return body;
+      const form = (first) => {
+        clear(box);
+        const q = prow('Quality', () => pickPanel('Quality', profiles.map((x) => [x, x.name]), profile, (x) => { profile = x; form(0); }), { value: profile.name, go: true });
+        const f = prow('Folder', () => { if (folders.length > 1) pickPanel('Folder', folders.map((x) => [x, x.path]), folder, (x) => { folder = x; form(1); }); }, { value: folder.path, go: folders.length > 1 });
+        const main = button('Add and search', () => go(true), { kind: 'primary', cls: 'wide' });
+        [q, f, main, button('Just add', () => go(false), { cls: 'wide' })].forEach((x) => box.appendChild(x));
+        focus(first == null ? main : [q, f][first]);
+      };
+      form();
+    }, (e) => { clear(box).appendChild(h('p', { class: 'pnote', text: e.message })); box.appendChild(prow('Close', p.close, { last: true })); focus(preferred(box)); });
   });
 }

@@ -1,6 +1,6 @@
 # Plundarr for Samsung TV
 
-A separate app for Samsung smart TVs (Tizen), with the same layout as the Android TV version: a top row (Movies / Shows, search, Activity, Settings), filter chips and a poster grid, Radarr and Sonarr libraries with collections, cam and telesync upgrades, Activity (the download queue beside the calendar), Prowlarr indexers, and Jellyfin playback on the TV with audio and subtitle choices. It has no notifications or accent colour picker (it uses the default Gold), and Prowlarr indexers can be edited and tested here but added only from Android.
+A separate app for Samsung smart TVs (Tizen), with the same layout as the Android TV version: a top row (Movies / Shows, search, Activity, Settings), a View button for the filters and a poster grid, Radarr and Sonarr libraries with collections, cam and telesync upgrades, Activity (the download queue beside the calendar), Prowlarr indexers, and Jellyfin playback on the TV with audio and subtitle choices. It has no notifications or accent colour picker (it uses the default Gold), and Prowlarr indexers can be edited and tested here but added only from Android.
 
 Samsung doesn't allow apps from outside its store without a developer certificate, so installing it takes some setup on a computer. If you've installed Jellyfin on a Samsung TV this way before, it's the same process.
 
@@ -34,7 +34,7 @@ Plundarr then shows up under Apps on the TV. A certificate made this way lasts a
 
 ## Setting it up
 
-If Plundarr is already set up on your Android phone, choose **Copy from another device** on the TV's first screen, then on the phone go to Settings > Copy between devices > Send and scan the code. The phone and TV need to be on the same network. Otherwise, type in each server's address, port and API key with the remote.
+If Plundarr is already set up on your Android phone, choose **Copy from another device** on the TV's first screen, then on the phone go to Settings > Copy and back up > Send and scan the code. The phone and TV need to be on the same network. Otherwise, type in each server's address, port and API key with the remote.
 
 ## Build from source
 

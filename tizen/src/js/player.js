@@ -1,11 +1,11 @@
 // Full-screen Jellyfin player on the TV's own video element, laid out like the Android TV player:
-// title, a seek bar you can scrub with the remote, and a row of round buttons (play, skip, next episode,
-// subtitles, audio, speed). With the controls hidden: OK pauses, Left/Right skip, any other key shows
+// one card at the bottom with the title, a seek bar you can scrub with the remote, and the buttons. Audio &
+// subtitles and Options open a panel on the right. With the controls hidden: OK pauses, Left/Right skip, any other key shows
 // them. Back hides the controls first, then stops. Progress goes back to Jellyfin so Resume works everywhere.
 import { data, reloadMatches } from './data.js';
 import { store } from './store.js';
 import { KEY, focus, move } from './nav.js';
-import { h, clear, icon, button, toast, clock, spinner, dialog, confirmDialog } from './ui.js';
+import { h, clear, icon, toast, clock, spinner, panel, prow, confirmDialog } from './ui.js';
 import { page } from './details.js';
 import { request } from './http.js';
 import { language, languageMatches } from './languages.js';
@@ -82,20 +82,15 @@ export function playJellyfin(item, resume) {
     const stateIcon = h('div', { class: 'pstate' });
     const loading = h('div', { class: 'ploading' }, spinner());
     const btnRow = h('div', { class: 'pbtns', dataset: { group: 'row' } });
-    const osd = h('div', { class: 'osd' }, wall,
-      h('div', { class: 'osdbottom' }, sub, title, seek, h('div', { class: 'ptimes' }, tLeft, tRight), btnRow));
+    const osd = h('div', { class: 'osd' }, h('div', { class: 'pcard' },
+      h('div', { class: 'phead' }, title, sub, wall), h('div', { class: 'pline' }, tLeft, seek, tRight), btnRow));
     // "Skip intro" and the countdown to the next episode, bottom right while the controls are hidden.
     const promptBox = h('div', { class: 'pprompt' });
     el.appendChild(video); el.appendChild(promptBox); el.appendChild(osd); el.appendChild(stateIcon); el.appendChild(loading);
 
-    const roundBtn = (name, label, onClick, big) => {
-      const lab = h('span', { class: 'plabel', text: label });
-      const b = h('div', { class: 'pbtn f' + (big ? ' big' : ''), tabindex: '-1' }, h('span', { class: 'disc' }, icon(name)), lab);
-      b.addEventListener('click', () => { onClick(); poke(); });
-      b._icon = (n) => { const d = b.querySelector('.disc'); clear(d).appendChild(icon(n)); };
-      b._label = (t) => { lab.textContent = t; };
-      return b;
-    };
+    const press = (b, onClick) => { b.addEventListener('click', () => { onClick(); poke(); }); return b; };
+    const roundBtn = (content, cls, onClick) => press(h('div', { class: 'pbtn f' + cls, tabindex: '-1' }, content), onClick);
+    const pillBtn = (name, label, onClick) => press(h('div', { class: 'ppill f', tabindex: '-1' }, icon(name), h('span', { text: label })), onClick);
 
     let cur = item, info = null, offset = 0, stopped = false, progressTimer = 0, osdTimer = 0, pendingSeek = null, seekTimer = 0;
     let scrub = null, scrubTimer = 0, scrubHeld = 0, scrubLastKey = 0, speed = 1, nextEp = null;
@@ -111,7 +106,7 @@ export function playJellyfin(item, resume) {
     // Controls stay while paused or while you're moving around them; otherwise they fade after 5 s.
     const poke = () => {
       clearTimeout(osdTimer);
-      if (!video.paused) osdTimer = setTimeout(hideOsd, 5000);
+      if (!video.paused) osdTimer = setTimeout(() => { if (document.querySelector('.layer')) poke(); else hideOsd(); }, 5000);
     };
     const showOsd = (focusEl) => {
       const was = controlsUp();
@@ -121,7 +116,6 @@ export function playJellyfin(item, resume) {
       else if (!was || !el.contains(document.activeElement)) focus(playBtn);
       poke();
     };
-    const wallClock = () => { wall.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
     const timeOfDay = (ms) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const paint = () => {
       const p = scrub != null ? scrub : pendingSeek != null ? pendingSeek : pos();
@@ -130,11 +124,17 @@ export function playJellyfin(item, resume) {
       played.style.width = pct(pos());
       aim.style.width = scrub != null ? pct(scrub) : '0';
       knob.style.left = pct(p);
-      tLeft.textContent = clock(p) + (scrub != null ? '  \u00b7  OK to jump' : '');
-      tLeft.className = scrub != null ? 'aiming' : '';
       const left = Math.max(0, d - p);
-      tRight.textContent = d ? '-' + clock(left) + '  \u00b7  Ends at ' + timeOfDay(Date.now() + left / 1e4 / (speed || 1)) : '';
-      wallClock();
+      tLeft.textContent = clock(p);
+      tRight.textContent = d ? '\u2212' + clock(left) : '';
+      wall.textContent = scrub != null ? 'OK to jump' : timeOfDay(Date.now()) + (d ? ' \u00b7 Ends at ' + timeOfDay(Date.now() + left / 1e4 / (speed || 1)) : '');
+      wall.className = 'pclock' + (scrub != null ? ' aiming' : '');
+    };
+    /** "S02E03 Night Mooring · 1.25× · Auto skip" beside the title. */
+    const paintHead = () => {
+      const ep = cur.type === 'Episode';
+      title.textContent = cur.seriesName || cur.name;
+      sub.textContent = [ep ? [cur.label, cur.name].filter(Boolean).join(' ') : cur.year, speed !== 1 ? speed + '\u00d7' : null, ep && autoSkip ? 'Auto skip' : null].filter(Boolean).join(' \u00b7 ');
     };
 
     // Off picked in the player: the rest of this film stays fully off; later episodes still get the
@@ -177,9 +177,7 @@ export function playJellyfin(item, resume) {
       return jf.playbackInfo(cur.id, Object.assign({ startTicks }, opts)).then((p) => {
         info = p;
         offset = p.transcodeOffsetTicks;
-        title.textContent = cur.seriesName ? cur.name : (cur.seriesName || cur.name);
-        sub.textContent = cur.seriesName ? (cur.seriesName + '  \u00b7  ' + cur.label) : '';
-        sub.style.display = cur.seriesName ? '' : 'none';
+        paintHead();
         refreshNext();
         attachAll(p);
         if (p.autoSearch && !searched[cur.id]) { searched[cur.id] = true; findOnline(p, cur); }
@@ -298,63 +296,79 @@ export function playJellyfin(item, resume) {
       jf.report('stop', info, cur.id, at, false);
       load(at, Object.assign({ audioIndex: info.audioIndex, subtitleIndex: info.subtitleIndex }, opts));
     };
-    const menu = (titleText, rows) => {
-      const wasPaused = video.paused;
-      dialog(titleText, (closeD) => {
-        const box = h('div', { class: 'tracks' });
-        rows.forEach((r) => box.appendChild(button(r.label, () => { closeD(); r.pick(); }, { cls: 'wide' + (r.on ? ' on' : ''), autofocus: r.on })));
-        return box;
-      }, { onClose: () => { if (!wasPaused && video.paused && !stopped) video.play().catch(() => null); showOsd(document.activeElement); } });
+    // A panel keeps the controls up; closing it lands on the button that opened it.
+    const openPanel = (titleText, from, build, opts) => {
+      const p = panel(titleText, build, Object.assign({ onClose: () => { el.classList.remove('quiet'); if (!stopped) showOsd(from); } }, opts));
+      // Timing is judged by eye: the controls make way for the subtitles.
+      if (opts && opts.clear) el.classList.add('quiet');
+      return p;
     };
-    const subtitleMenu = () => {
-      if (!info) return;
+    const subtitleRows = (body, p) => {
       const playing = cur;
       // A picture subtitle is part of the video Jellyfin sends, so leaving it needs a new stream.
       const track = info.subtitles.filter((s) => s.index === info.subtitleIndex)[0];
       const burned = !!track && (track.picture || !track.url);
-      const rows = [{ label: 'Off', on: info.subtitleIndex === -1, pick: () => {
+      const rows = [prow('Off', () => {
         subsOff = true;
         seriesTracks.set(playing, 'sub', 'off');
         if (burned) choose({ subtitleIndex: -1 }); else { info.subtitleIndex = -1; applySubs(); }
-      } }];
-      info.subtitles.forEach((s) => rows.push({ label: s.label + (s.picture ? ' (picture)' : ''), on: s.index === info.subtitleIndex, pick: () => {
+        p.close();
+      }, { tick: !track, autofocus: !track })];
+      info.subtitles.forEach((s) => rows.push(prow(s.name, () => {
+        p.close();
         if (s.index === info.subtitleIndex) return;
         subsOff = false;
         const lang = language(s.language);
         if (lang) seriesTracks.set(playing, 'sub', lang.code + ':' + (s.kind || 'full'));
         if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
-      } }));
-      if (rows.length === 1) { toast('This video has no subtitles.'); return; }
+      }, { tag: s.tag, tick: s === track, autofocus: s === track })));
+      if (rows.length === 1) body.appendChild(h('p', { class: 'pnote', text: 'This video has no subtitles.' }));
       // Timing for a text track the TV draws itself; it's remembered for this video's file.
       if (track && track.url && !track.picture && rawSubs[track.index] != null) {
-        rows.push({ label: 'Timing: ' + delayLabel(trackDelay(track)), pick: () => timingMenu(track) });
+        rows.push(prow('Timing', () => { p.close(); timingPanel(track); }, { icon: 'timing', value: trackDelay(track) ? delayLabel(trackDelay(track)) : '', go: true }));
       }
       // A downloaded file that turned out wrong (other cut, out of sync) can be removed from the server.
-      if (track && track.external) rows.push({ label: 'Delete this subtitle file', pick: () => deleteSub(track) });
-      menu('Subtitles', rows);
+      if (track && track.external) rows.push(prow('Delete this subtitle file', () => { p.close(); deleteSub(track); }, { icon: 'trash' }));
+      return rows;
     };
-    const timingMenu = (s) => {
-      const p = info;
-      const wasPaused = video.paused;
-      dialog('Subtitle timing', () => {
-        const value = h('p', { class: 'timing', text: '' });
-        const show = () => { value.textContent = delayLabel(trackDelay(s)); };
+    const audioRows = (body, p) => {
+      if (!info.audio.length) body.appendChild(h('p', { class: 'pnote', text: 'No audio tracks.' }));
+      return info.audio.map((a) => prow(a.label, () => {
+        p.close();
+        const lang = language(a.language);
+        if (lang) seriesTracks.set(cur, 'audio', lang.code);
+        if (a.index !== info.audioIndex) choose({ audioIndex: a.index });
+      }, { tick: a.index === info.audioIndex, autofocus: a.index === info.audioIndex }));
+    };
+    const tracksPanel = () => {
+      if (!info) return;
+      let tab = 0;
+      openPanel(null, trackBtn, (body, p) => {
+        if (!info) return;
+        body.appendChild(h('div', { class: 'seg' }, ['Subtitles', 'Audio'].map((name, i) => {
+          const b = h('div', { class: 'f' + (i === tab ? ' on' : ''), tabindex: '-1', text: name });
+          b.addEventListener('click', () => { if (tab !== i) { tab = i; p.draw(); } });
+          return b;
+        })));
+        const rows = tab ? audioRows(body, p) : subtitleRows(body, p);
+        rows.forEach((x, i) => { if (i === rows.length - 1) x.classList.add('last'); body.appendChild(x); });
+      });
+    };
+    const timingPanel = (s) => {
+      const from = info;
+      openPanel('Timing', trackBtn, (body, p) => {
         const nudge = (d) => {
-          if (info !== p) return;
-          const ms = d == null ? 0 : Math.max(-60000, Math.min(60000, trackDelay(s) + d));
-          subMemory.set(delayKey(cur.id, s), ms);
+          if (info !== from) return;
+          subMemory.set(delayKey(cur.id, s), d == null ? 0 : Math.max(-60000, Math.min(60000, trackDelay(s) + d)));
           if (rawSubs[s.index] != null) putTrack(s, rawSubs[s.index]);
-          show();
+          p.draw();
         };
-        show();
-        return h('div', null,
-          h('p', { class: 'soft', text: 'Later if the words come before the voices. Remembered for this video.' }),
-          value,
-          h('div', { class: 'actions left' },
-            button('\u22121 s', () => nudge(-1000)), button('\u22120.1 s', () => nudge(-100)),
-            button('+0.1 s', () => nudge(100), { autofocus: true }), button('+1 s', () => nudge(1000)),
-            button('Reset', () => nudge(null))));
-      }, { wide: true, onClose: () => { if (!wasPaused && video.paused && !stopped) video.play().catch(() => null); showOsd(subBtn); } });
+        body.appendChild(h('p', { class: 'pnote', text: 'Later if the words come before the voices. Remembered for this video.' }));
+        body.appendChild(h('div', { class: 'timing', text: delayLabel(trackDelay(s)) }));
+        body.appendChild(prow('Fine', () => nudge(100), { value: '0.1 s', step: (d) => nudge(d * 100), autofocus: true }));
+        body.appendChild(prow('Coarse', () => nudge(1000), { value: '1 s', step: (d) => nudge(d * 1000) }));
+        body.appendChild(prow('Reset', () => nudge(null), { icon: 'restart', last: true }));
+      }, { clear: true });
     };
     const deleteSub = (s) => {
       const p = info, forItem = cur;
@@ -389,20 +403,17 @@ export function playJellyfin(item, resume) {
         }, (e) => toast(e && e.status === 403 ? 'Only a Jellyfin admin can remove subtitle files.' : "Couldn't remove it: " + ((e && e.message) || 'error')));
       });
     };
-    const audioMenu = () => {
-      if (!info) return;
-      if (info.audio.length < 2) { toast(info.audio.length ? 'This video has one audio track: ' + info.audio[0].label : 'No other audio tracks.'); return; }
-      menu('Audio', info.audio.map((a) => ({ label: a.label, on: a.index === info.audioIndex, pick: () => {
-        const lang = language(a.language);
-        if (lang) seriesTracks.set(cur, 'audio', lang.code);
-        if (a.index !== info.audioIndex) choose({ audioIndex: a.index });
-      } })));
-    };
-    const speedMenu = () => {
-      menu('Speed', [0.5, 0.75, 1, 1.25, 1.5, 2].map((r) => ({ label: r === 1 ? 'Normal' : r + '\u00d7', on: r === speed, pick: () => {
-        speed = r; video.playbackRate = r; speedBtn._label(r === 1 ? 'Speed' : 'Speed ' + r + '\u00d7');
-      } })));
-    };
+    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const optionsPanel = () => openPanel('Options', optBtn, (body, p) => {
+      const setSpeed = (i) => {
+        if (i < 0 || i >= SPEEDS.length) return;
+        speed = SPEEDS[i]; video.playbackRate = speed;
+        paintHead(); paint(); p.draw();
+      };
+      const at = SPEEDS.indexOf(speed), ep = cur.type === 'Episode';
+      body.appendChild(prow('Speed', () => setSpeed((at + 1) % SPEEDS.length), { icon: 'speed', value: speed + '\u00d7', step: (d) => setSpeed(at + d), tall: true, last: !ep }));
+      if (ep) body.appendChild(prow('Auto skip', () => { toggleAutoSkip(); p.draw(); }, { icon: 'skip', on: autoSkip, tall: true, last: true }));
+    });
     // [finished]: only the credits were left, so the episode counts as watched wherever they began.
     const playNext = (finished) => {
       if (!nextEp || advancing || !info) return;
@@ -412,7 +423,7 @@ export function playJellyfin(item, resume) {
       load(0);
     };
     const refreshNext = () => {
-      nextEp = null; nextKnown = false; nextBtn.style.display = 'none';
+      nextEp = null; nextKnown = false; if (document.activeElement === nextBtn) focus(playBtn); nextBtn.style.display = 'none';
       if (cur.type !== 'Episode') return;
       const forItem = cur;
       jf.episodeAfter(cur).then((n) => { if (cur !== forItem) return; nextKnown = true; if (n) { nextEp = n; nextBtn.style.display = ''; } }, () => null);
@@ -428,10 +439,8 @@ export function playJellyfin(item, resume) {
       autoSkip = !autoSkip;
       if (autoSkip) { autoSkipped = {}; stayHere = false; }
       store.setJellyfin(Object.assign({}, store.jellyfin, { autoSkip }));
-      paintAutoSkip();
-      toast(autoSkip ? 'Auto skip on: intros, credits, next episode' : 'Auto skip off');
+      paintHead();
     };
-    const paintAutoSkip = () => { autoBtn.style.display = cur.type === 'Episode' ? '' : 'none'; autoBtn.classList.toggle('lit', autoSkip); autoBtn._label(autoSkip ? 'Auto skip on' : 'Auto skip'); };
     const loadSegments = () => {
       segmentsFor = cur.id; autoSkipped = {};
       segments = []; stalled = 0; aside = 0; left = 5000; stayHere = false; showPrompt(null);
@@ -520,19 +529,17 @@ export function playJellyfin(item, resume) {
     promptTimer = setInterval(tickPrompt, TICK);
 
     const sb = Math.round(skipBack / 1e7), sf = Math.round(skipFwd / 1e7);
-    const playBtn = roundBtn('pause', 'Pause', () => toggle(), true);
-    const backBtn = roundBtn('rewind', 'Back ' + sb + ' s', () => skip(-skipBack));
-    const fwdBtn = roundBtn('forward', 'Forward ' + sf + ' s', () => skip(skipFwd));
-    const nextBtn = roundBtn('next', 'Next episode', () => playNext());
-    const subBtn = roundBtn('subtitles', 'Subtitles', subtitleMenu);
-    const audioBtn = roundBtn('audio', 'Audio', audioMenu);
-    const speedBtn = roundBtn('speed', 'Speed', speedMenu);
-    const autoBtn = roundBtn('autoskip', 'Auto skip', toggleAutoSkip);
-    paintAutoSkip();
+    const playBtn = roundBtn(icon('pause'), ' play', () => toggle());
+    const backBtn = roundBtn('\u2212' + sb, '', () => skip(-skipBack));
+    const fwdBtn = roundBtn('+' + sf, '', () => skip(skipFwd));
+    const trackBtn = pillBtn('subs', 'Audio & subtitles', tracksPanel);
+    const optBtn = pillBtn('sliders', 'Options', optionsPanel);
+    const nextBtn = pillBtn('next', 'Next episode', () => playNext());
+    paintHead();
     nextBtn.style.display = 'none';
-    [playBtn, backBtn, fwdBtn, nextBtn, h('span', { class: 'pgap' }), subBtn, audioBtn, speedBtn, autoBtn].forEach((b) => btnRow.appendChild(b));
+    [backBtn, playBtn, fwdBtn, h('span', { class: 'grow' }), trackBtn, optBtn, nextBtn].forEach((b) => btnRow.appendChild(b));
     playBtn.dataset.autofocus = '1';
-    const syncPlayBtn = () => { playBtn._icon(video.paused ? 'play' : 'pause'); playBtn._label(video.paused ? 'Play' : 'Pause'); };
+    const syncPlayBtn = () => { clear(playBtn).appendChild(icon(video.paused ? 'play' : 'pause')); };
 
     // Seek bar: Left/Right move a target (10 s steps, bigger while you keep pressing); OK or a short pause jumps.
     const scrubBy = (dir) => {
@@ -611,7 +618,7 @@ export function playJellyfin(item, resume) {
       if (!el.contains(document.activeElement) && (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.UP || k === KEY.DOWN)) { focus(playBtn); return true; }
       return false;   // arrows move between buttons, OK presses the focused one
     };
-    wallClock();
+    paint();
     load(resume ? item.positionTicks : 0);
   });
 }

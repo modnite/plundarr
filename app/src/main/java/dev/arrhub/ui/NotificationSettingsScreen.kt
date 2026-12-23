@@ -6,31 +6,21 @@ import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.ListItem
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import dev.arrhub.ui.OutlinedButton
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -38,96 +28,92 @@ import androidx.compose.ui.unit.dp
 import dev.arrhub.notify.NotifyKind
 import dev.arrhub.notify.NotifyPrefs
 import dev.arrhub.notify.Notifier
+import dev.arrhub.tv.LocalIsTv
 import kotlinx.coroutines.launch
 
-/** One switch per kind of alert, plus the master switch and Android's permission. */
+/** The three groups of alerts. Every kind keeps its own switch inside its group. */
+private val GROUPS = listOf(
+    "Downloads" to NotifyKind.entries.filter { it.ordinal <= NotifyKind.NEEDS_ATTENTION.ordinal },
+    "Releases and updates" to NotifyKind.entries.filter { it.ordinal > NotifyKind.NEEDS_ATTENTION.ordinal && it.ordinal < NotifyKind.UNREACHABLE.ordinal },
+    "Server health" to NotifyKind.entries.filter { it.ordinal >= NotifyKind.UNREACHABLE.ordinal },
+)
+
+private fun NotifyPrefs.counts(kind: NotifyKind, jellyfinReady: Boolean) = rawOn(kind) && (kind != NotifyKind.READY_JELLYFIN || jellyfinReady)
+
+private fun NotifyPrefs.summary(kinds: List<NotifyKind>, jellyfinReady: Boolean) =
+    if (!masterEnabled) "Off" else "${kinds.count { counts(it, jellyfinReady) }} of ${kinds.size} on"
+
+/** Counts the changes made on the page, so the summary beside it on a TV follows. */
+private var changes by mutableIntStateOf(0)
+
+/** "9 of 13 on" for the Settings list. */
 @Composable
-fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: () -> Unit) {
+fun notificationSummary(jellyfinReady: Boolean): String {
+    val ctx = LocalContext.current
+    return remember(jellyfinReady, changes) { NotifyPrefs(ctx).summary(NotifyKind.entries, jellyfinReady) }
+}
+
+/** The master switch, then one switch per kind of alert in three groups that open, and Android's permission. */
+@Composable
+fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
     val ctx = LocalContext.current
     val prefs = remember { NotifyPrefs(ctx) }
     var tick by remember { mutableIntStateOf(0) }          // bump to re-read prefs after a change
     var allowed by remember { mutableStateOf(Notifier.canPost(ctx)) }
+    var open by rememberSaveable { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         allowed = granted && Notifier.canPost(ctx)
     }
+    val sendTest: () -> Unit = { scope.launch { Notifier.postTest(ctx); Notifier.runCheck(ctx) } }
 
-    // The mockup's list: one line per kind with its switch, hairlines between, "Server health" as a label.
-    Column(Modifier.fillMaxSize()) {
-        BackTopBar("Notifications", onBack)
+    SettingsFrame("Notifications", onBack, actions = { AccentTextButton("Send test", sendTest) }) {
         @Suppress("UNUSED_EXPRESSION") tick
-        Column(Modifier.weight(1f).readableWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp, bottom = 24.dp)) {
-            if (!allowed) {
-                SwitchRow(
-                    "Notifications are blocked", "Tap to allow them for Plundarr", titleColor = MaterialTheme.colorScheme.error,
-                    onClick = {
-                        if (Build.VERSION.SDK_INT >= 33 && !prefs.askedPermission) {
-                            prefs.askedPermission = true
-                            permission.launch(Manifest.permission.POST_NOTIFICATIONS)
-                        } else {
-                            ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
-                        }
-                    },
-                )
-            }
-            SwitchRow("All notifications", "Checked every 15 minutes, and every minute while Plundarr is open", checked = prefs.masterEnabled, onChange = { on ->
-                prefs.masterEnabled = on; tick++
+        if (!allowed) SlimRow(
+            "Notifications are blocked", sub = "Tap to allow them for Plundarr", subColor = MaterialTheme.colorScheme.error,
+            glyph = Glyph.Warning, glyphColor = MaterialTheme.colorScheme.error, chevron = true,
+            onClick = {
+                if (Build.VERSION.SDK_INT >= 33 && !prefs.askedPermission) {
+                    prefs.askedPermission = true
+                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    ctx.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName))
+                }
+            },
+        )
+        SlimSwitchRow(
+            "All notifications", prefs.masterEnabled, glyph = Glyph.Bell, sub = prefs.summary(NotifyKind.entries, jellyfinReady),
+            onChange = { on ->
+                prefs.masterEnabled = on; tick++; changes++
                 Notifier.schedule(ctx)
                 if (on && !allowed && Build.VERSION.SDK_INT >= 33) {
                     prefs.askedPermission = true
                     permission.launch(Manifest.permission.POST_NOTIFICATIONS)
                 }
-            })
-            NotifyKind.entries.forEach { k ->
-                if (k == NotifyKind.UNREACHABLE) SectionLabel("Server health", Modifier.padding(top = 20.dp, bottom = 2.dp))
-                val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
-                SwitchRow(
-                    k.title, if (needsJellyfin) "Set up Jellyfin in Settings to use this" else null,
-                    checked = prefs.rawOn(k) && !needsJellyfin,
-                    enabled = prefs.masterEnabled && !needsJellyfin,
-                    onChange = { prefs.set(k, it); tick++ },
-                    divider = k != NotifyKind.entries.last() && NotifyKind.entries.getOrNull(NotifyKind.entries.indexOf(k) + 1) != NotifyKind.UNREACHABLE,
-                )
+            },
+        )
+        GROUPS.forEachIndexed { g, (name, kinds) ->
+            val expanded = open == g
+            if (g > 0) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            SlimRow(
+                name, { open = if (expanded) -1 else g }, sub = prefs.summary(kinds, jellyfinReady), divider = false,
+                trailing = { Icon(if (expanded) Glyph.ChevronUp else Glyph.ChevronDown, if (expanded) "Close" else "Open", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+            )
+            if (expanded) Column(Modifier.padding(start = 16.dp, bottom = 8.dp)) {
+                kinds.forEach { k ->
+                    val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
+                    SlimSwitchRow(
+                        k.title, prefs.rawOn(k) && !needsJellyfin, { prefs.set(k, it); tick++; changes++ }, height = 48.dp,
+                        sub = if (needsJellyfin) "Set up Jellyfin to use this" else null,
+                        enabled = prefs.masterEnabled && !needsJellyfin, divider = k != kinds.last(),
+                    )
+                }
             }
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        Notifier.postTest(ctx)
-                        Notifier.runCheck(ctx)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth().padding(top = 32.dp).height(48.dp), contentPadding = ButtonPadding,
-            ) { ButtonLabel("Send test") }
         }
-    }
-}
-
-/** One line with a switch at the end (or a tap action), and a hairline under it. */
-@Composable
-private fun SwitchRow(
-    title: String,
-    detail: String? = null,
-    checked: Boolean? = null,
-    enabled: Boolean = true,
-    onChange: (Boolean) -> Unit = {},
-    onClick: (() -> Unit)? = null,
-    titleColor: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
-    divider: Boolean = true,
-) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 47.dp)
-                .let { m -> if (onClick != null) m.softTap(Modifier.clickable(onClick = onClick)) else if (checked != null && enabled) m.softTap(Modifier.clickable { onChange(!checked) }) else m }
-                .padding(vertical = if (detail != null) 8.dp else 0.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), color = if (enabled) titleColor else MaterialTheme.colorScheme.onSurfaceVariant)
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (checked != null) dev.arrhub.ui.AppSwitch(checked = checked, enabled = enabled, onCheckedChange = onChange)
+        // Beside the TV's list there is no title bar to hold it.
+        if (LocalIsTv.current) {
+            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+            SlimRow("Send test", sendTest, divider = false)
         }
-        if (divider) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
     }
 }

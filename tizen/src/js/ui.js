@@ -1,5 +1,5 @@
 // Small DOM helpers and the shared TV pieces: buttons, posters, dialogs, inputs.
-import { focus, preferred } from './nav.js';
+import { KEY, focus, preferred, topScope } from './nav.js';
 
 export function h(tag, props) {
   const el = document.createElement(tag);
@@ -27,50 +27,46 @@ function add(el, c) {
 
 export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
 
-// Material icons (Apache 2.0).
+// Line icons from the approved design: 24 x 24, drawn with a 1.8 stroke. Play, pause and the warning sign are solid.
 const ICONS = {
-  mic: 'M12 14c1.66 0 2.99-1.34 2.99-3L15 5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3zm5.3-3c0 3-2.54 5.1-5.3 5.1S6.7 14 6.7 11H5c0 3.41 2.72 6.23 6 6.72V21h2v-3.28c3.28-.48 6-3.3 6-6.72h-1.7z',
-  search: 'M15.5 14h-.79l-.28-.27A6.471 6.471 0 0016 9.5 6.5 6.5 0 109.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z',
-  home: 'M10 20v-6h4v6h5v-8h3L12 3 2 12h3v8z',
-  movie: 'M18 4l2 4h-3l-2-4h-2l2 4h-3l-2-4H8l2 4H7L5 4H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V4h-4z',
-  tv: 'M21 3H3c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h5v2h8v-2h5c1.1 0 1.99-.9 1.99-2L23 5c0-1.1-.9-2-2-2zm0 14H3V5h18v12z',
-  download: 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z',
-  calendar: 'M19 4h-1V2h-2v2H8V2H6v2H5c-1.11 0-1.99.9-1.99 2L3 20a2 2 0 002 2h14c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zm0 16H5V10h14v10zM9 14H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2zm-8 4H7v-2h2v2zm4 0h-2v-2h2v2zm4 0h-2v-2h2v2z',
-  settings: 'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.49.49 0 00.12-.61l-1.92-3.32a.488.488 0 00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.484.484 0 00-.48-.41h-3.84c-.24 0-.43.17-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96c-.22-.08-.47 0-.59.22L2.74 8.87c-.12.21-.08.47.12.61l2.03 1.58c-.05.3-.09.63-.09.94s.02.64.07.94l-2.03 1.58a.49.49 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32c.12-.22.07-.47-.12-.61l-2.01-1.58zM12 15.6c-1.98 0-3.6-1.62-3.6-3.6s1.62-3.6 3.6-3.6 3.6 1.62 3.6 3.6-1.62 3.6-3.6 3.6z',
-  play: 'M8 5v14l11-7z',
-  upgrade: 'M16 18v2H8v-2h8zM11 7.99V16h2V7.99h3L12 4 8 7.99h3z',
-  pause: 'M6 19h4V5H6v14zm8-14v14h4V5h-4z',
-  info: 'M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z',
-  check: 'M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z',
-  add: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
-  replay: 'M12 5V1L7 6l5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6H4c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z',
-  list: 'M3 13h2v-2H3v2zm0 4h2v-2H3v2zm0-8h2V7H3v2zm4 4h14v-2H7v2zm0 4h14v-2H7v2zM7 7v2h14V7H7z',
-  phone: 'M15.5 1h-8A2.5 2.5 0 005 3.5v17A2.5 2.5 0 007.5 23h8a2.5 2.5 0 002.5-2.5v-17A2.5 2.5 0 0015.5 1zm-4 21c-.83 0-1.5-.67-1.5-1.5s.67-1.5 1.5-1.5 1.5.67 1.5 1.5-.67 1.5-1.5 1.5zm4.5-4H7V4h9v14z',
-  edit: 'M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a.996.996 0 000-1.41l-2.34-2.34a.996.996 0 00-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z',
-  logout: 'M17 7l-1.41 1.41L18.17 11H8v2h10.17l-2.58 2.58L17 17l5-5zM4 5h8V3H4c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h8v-2H4V5z',
-  eye: 'M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z',
-  eyeOff: 'M12 7c2.76 0 5 2.24 5 5 0 .65-.13 1.26-.36 1.83l2.92 2.92c1.51-1.26 2.7-2.89 3.43-4.75-1.73-4.39-6-7.5-11-7.5-1.4 0-2.74.25-3.98.7l2.16 2.16C10.74 7.13 11.35 7 12 7zM2 4.27l2.28 2.28.46.46A11.804 11.804 0 001 12c1.73 4.39 6 7.5 11 7.5 1.55 0 3.03-.3 4.38-.84l.42.42L19.73 22 21 20.73 3.27 3 2 4.27zM7.53 9.8l1.55 1.55c-.05.21-.08.43-.08.65 0 1.66 1.34 3 3 3 .22 0 .44-.03.65-.08l1.55 1.55c-.67.33-1.41.53-2.2.53-2.76 0-5-2.24-5-5 0-.79.2-1.53.53-2.2zm4.31-.78l3.15 3.15.02-.16c0-1.66-1.34-3-3-3l-.17.01z',
-  subtitles: 'M20 4H4c-1.1 0-2 .9-2 2v12c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V6c0-1.1-.9-2-2-2zM4 12h4v2H4v-2zm10 6H4v-2h10v2zm6 0h-4v-2h4v2zm0-4H10v-2h10v2z',
-  audio: 'M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z',
-  next: 'M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z',
-  warning: 'M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z',
-  rewind: 'M11 18V6l-8.5 6 8.5 6zm.5-6l8.5 6V6l-8.5 6z',
-  autoskip: 'M15.5 5H11l5 7-5 7h4.5l5-7zM8.5 5H4l5 7-5 7h4.5l5-7z',
-  forward: 'M4 18l8.5-6L4 6v12zm9-12v12l8.5-6L13 6z',
-  bookmark: 'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2z',
-  bookmarkOff: 'M17 3H7c-1.1 0-1.99.9-1.99 2L5 21l7-3 7 3V5c0-1.1-.9-2-2-2zm0 15l-5-2.18L7 18V5h10v13z',
-  speed: 'M20.38 8.57l-1.23 1.85a8 8 0 01-.22 7.58H5.07A8 8 0 0115.58 6.85l1.85-1.23A10 10 0 003.35 19a2 2 0 001.72 1h13.85a2 2 0 001.74-1 10 10 0 00-.27-10.44zm-9.79 6.84a2 2 0 002.83 0l5.66-8.49-8.49 5.66a2 2 0 000 2.83z',
+  mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
+  search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
+  sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
+  back: '<path d="M14.5 5.5 8 12l6.5 6.5"/>',
+  right: '<path d="m9.5 5.5 6.5 6.5-6.5 6.5"/>',
+  down: '<path d="m6 9.5 6 6 6-6"/>',
+  more: '<g fill="currentColor" stroke="none"><circle cx="5.5" cy="12" r="1.9"/><circle cx="12" cy="12" r="1.9"/><circle cx="18.5" cy="12" r="1.9"/></g>',
+  check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+  speed: '<path d="M5.2 17.5a8.2 8.2 0 1 1 13.6 0"/><path d="m12 13.5 3.8-4.2"/><circle cx="12" cy="13.5" r="1.2"/>',
+  subs: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M7 12h4M14 12h3M7 15.5h7"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4h-4"/>',
+  restart: '<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3"/><path d="M4.5 4.5v4h4"/>',
+  trash: '<path d="M5 7h14M9.5 7V4.8h5V7M7 7l.8 12h8.4L17 7M10.3 10.5v5M13.7 10.5v5"/>',
+  servers: '<rect x="4" y="4.5" width="16" height="6" rx="2"/><rect x="4" y="13.5" width="16" height="6" rx="2"/><path d="M7.5 7.5h.01M7.5 16.5h.01"/>',
+  screen: '<rect x="3.5" y="5" width="17" height="12" rx="2.5"/><path d="M10.5 8.8v4.4l3.6-2.2z"/><path d="M9 20h6"/>',
+  indexers: '<path d="M4 6h9M4 11h5M4 16h5"/><circle cx="15" cy="14" r="3.5"/><path d="m17.6 16.6 2.9 2.9"/>',
+  copy: '<path d="M4 8.5h14M15 5.5l3 3-3 3M20 15.5H6M9 12.5l-3 3 3 3"/>',
+  logout: '<path d="M10 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H10"/><path d="M10 12h9.5M16 8.5l3.5 3.5-3.5 3.5"/>',
+  bookmark: '<path d="M7 4.5h10a1 1 0 0 1 1 1v14l-6-4-6 4v-14a1 1 0 0 1 1-1z"/>',
+  upgrade: '<circle cx="12" cy="12" r="8.5"/><path d="M12 16V8.5M8.8 11.5 12 8.3l3.2 3.2"/>',
+  film: '<rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4"/>',
+  tv: '<rect x="3.5" y="6.5" width="17" height="11.5" rx="2"/><path d="m8.5 3 3.5 3.5L15.5 3M9 21h6"/>',
+  skip: '<path d="M5 5.5v13l8-6.5zM13 5.5v13l8-6.5z"/>',
+  next: '<path d="M6 5.5v13l9.5-6.5z"/><path d="M18.5 5.5v13"/>',
+  volume: '<path d="M4.5 9.5v5H8l4.5 4v-13L8 9.5zM16 9a4.5 4.5 0 0 1 0 6"/>',
+  timing: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  download: '<path d="M12 4.5V15M8.5 11.5 12 15l3.5-3.5"/><path d="M5 15v3a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18v-3"/>',
+  x: '<path d="m6 6 12 12M18 6 6 18"/>',
+  play: '<path d="M7 4.5v15l13-7.5z"/>',
+  pause: '<rect x="6" y="5" width="4.5" height="14" rx="1"/><rect x="13.5" y="5" width="4.5" height="14" rx="1"/>',
 };
+const SOLID = { play: true, pause: true };
 
 export function icon(name, cls) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = document.createElementNS(ns, 'svg');
-  svg.setAttribute('viewBox', '0 0 24 24');
-  svg.setAttribute('class', 'icon' + (cls ? ' ' + cls : ''));
-  const p = document.createElementNS(ns, 'path');
-  p.setAttribute('d', ICONS[name] || '');
-  svg.appendChild(p);
-  return svg;
+  const box = document.createElement('div');
+  box.innerHTML = '<svg viewBox="0 0 24 24" class="icon' + (SOLID[name] ? ' solid' : '') + (cls ? ' ' + cls : '') + '">' + (ICONS[name] || '') + '</svg>';
+  return box.firstChild;
 }
 
 /** Pill button. kind: 'primary' (the screen's main action, accent fill), 'accent' (Jellyfin purple) or default outline. */
@@ -88,23 +84,21 @@ export function setLabel(btn, label) { btn.querySelector('.label').textContent =
 
 /**
  * Poster card with its title under it. opts.lazy: the picture's address waits in data-src until the row is
- * near (see main.js). opts.status: a grey year · status line under the title (then no corner dot).
+ * near (see main.js). opts.status: the grey line under the title ({ text, hot }; hot takes the accent).
  */
 export function poster(item, onClick, onFocus, opts) {
+  opts = opts || {};
   const card = h('div', { class: 'card' });
   const box = h('div', { class: 'poster f', tabindex: '-1' });
   if (item.poster) {
     // decoding=async keeps picture decoding off the moment the remote moves. The browser's own lazy
     // loading is left off when we pace pictures ourselves (it costs a visibility check per poster).
-    const img = h('img', { alt: '', loading: opts && opts.lazy ? null : 'lazy', decoding: 'async' });
+    const img = h('img', { alt: '', loading: opts.lazy ? null : 'lazy', decoding: 'async' });
     img.onerror = () => { img.remove(); box.appendChild(h('div', { class: 'ptitle', text: item.title })); };
-    if (opts && opts.lazy) img.dataset.src = item.poster; else img.src = item.poster;
+    if (opts.lazy) img.dataset.src = item.poster; else img.src = item.poster;
     box.appendChild(img);
   } else {
     box.appendChild(h('div', { class: 'ptitle', text: item.title }));
-  }
-  if (item.inLibrary && item.missing && !(opts && opts.status)) {
-    box.appendChild(h('span', { class: 'dot ' + (item.monitored ? 'red' : 'grey') }));
   }
   if (item.count) box.appendChild(h('span', { class: 'count', text: String(item.count) }));
   if (item.progress) box.appendChild(h('div', { class: 'pbar' }, h('i', { style: 'width:' + Math.round(item.progress * 100) + '%' })));
@@ -112,12 +106,12 @@ export function poster(item, onClick, onFocus, opts) {
   if (onFocus) box.addEventListener('focus', () => onFocus(item, box));
   card.appendChild(box);
   card.appendChild(h('div', { class: 'cardtitle', text: item.title }));
-  if (opts && opts.status) {
-    const st = [item.year, item.status].filter(Boolean).join(' · ');
-    if (st) card.appendChild(h('div', { class: 'cardstatus', text: st }));
-  }
+  if (opts.status) card.appendChild(h('div', { class: 'cardstatus' + (opts.status.hot ? ' hot' : ''), text: opts.status.text }));
   return card;
 }
+
+/** A thin progress bar; [part] runs from 0 to 1. */
+export function bar(part, cls) { return h('div', { class: 'thin' + (cls ? ' ' + cls : '') }, h('i', { style: 'width:' + (part * 100).toFixed(1) + '%' })); }
 
 export function spinner() { return h('div', { class: 'spinner' }); }
 
@@ -143,7 +137,7 @@ export function dialog(title, build, opts) {
     if (!layer.parentNode) return;
     layer.remove();
     if (opts.onClose) opts.onClose();
-    if (before && document.body.contains(before)) focus(before);
+    if (before && document.body.contains(before)) focus(before); else focus(preferred(topScope()));
   };
   layer._back = close;
   const box = h('div', { class: 'dialog' + (opts.wide ? ' wide' : '') }, title ? h('h2', { text: title }) : null);
@@ -152,6 +146,79 @@ export function dialog(title, build, opts) {
   document.body.appendChild(layer);
   setTimeout(() => focus(preferred(layer)), 0);
   return close;
+}
+
+/**
+ * The panel that slides over the right side: every menu is one of these. [build] fills [body] and gets
+ * { close, draw }; draw() fills it again and keeps the remote on the same row. Back closes it, and focus
+ * goes back to the button that opened it.
+ */
+export function panel(title, build, opts) {
+  opts = opts || {};
+  const before = document.activeElement;
+  const layer = h('div', { class: 'layer side scope' + (opts.clear ? ' clear' : '') });
+  const body = h('div', { class: 'sidebody', dataset: { marginY: '110' } });
+  const at = () => Array.prototype.indexOf.call(body.querySelectorAll('.f'), document.activeElement);
+  const ctx = {
+    layer,
+    close() {
+      if (!layer.parentNode) return;
+      layer.remove();
+      if (before && document.body.contains(before)) focus(before); else focus(preferred(topScope()));
+      if (opts.onClose) opts.onClose();
+    },
+    draw(start) {
+      const i = start ? -1 : at();
+      clear(body);
+      build(body, ctx);
+      const rows = body.querySelectorAll('.f');
+      focus(i >= 0 && rows.length ? rows[Math.min(i, rows.length - 1)] : preferred(body));
+    },
+  };
+  layer._back = ctx.close;
+  // Left and Right change a row that has steps (Speed); elsewhere they do nothing, so focus stays in the panel.
+  layer._keys = (e) => {
+    const a = document.activeElement;
+    if (e.keyCode !== KEY.LEFT && e.keyCode !== KEY.RIGHT) return false;
+    if (a && a._step) { a._step(e.keyCode === KEY.RIGHT ? 1 : -1); return true; }
+    return !(a && a.closest && a.closest('.seg, .actions'));
+  };
+  layer.appendChild(h('div', { class: 'sidebox' }, title ? h('h2', { text: title }) : null, body));
+  document.body.appendChild(layer);
+  build(body, ctx);
+  setTimeout(() => { if (layer.parentNode && !layer.contains(document.activeElement)) focus(preferred(layer)); }, 0);
+  return ctx;
+}
+
+export function switchMark(on) { return h('span', { class: 'switch' + (on ? ' on' : '') }); }
+
+/**
+ * One row of a panel or a settings page. o: icon, tag (small grey word after the label), value (grey, right),
+ * tick, go (arrow), on (true/false draws a switch), step (function for Left/Right, draws the arrows around
+ * value), sub (second line), tall, last (no line under it), autofocus.
+ */
+export function prow(label, onClick, o) {
+  o = o || {};
+  const r = h('div', { class: 'prow f' + (o.tall ? ' tall' : '') + (o.last ? ' last' : ''), tabindex: '-1' },
+    o.icon ? icon(o.icon, 'mut') : null,
+    h('span', { class: 'plab' }, h('span', { text: label }), o.tag ? h('span', { class: 'ptag', text: o.tag }) : null, o.sub ? h('div', { class: 'psubl', text: o.sub }) : null),
+    o.step ? h('span', { class: 'pstep' }, icon('back', 'mut'), h('b', { text: o.value }), icon('right', 'mut')) : o.value ? h('span', { class: 'pval', text: o.value }) : null,
+    o.tick ? icon('check', 'acc') : null,
+    o.on != null ? switchMark(o.on) : null,
+    o.go ? icon('right', 'mut go') : null);
+  if (o.step) r._step = o.step;
+  if (o.autofocus) r.dataset.autofocus = '';
+  r.addEventListener('click', () => { if (onClick) onClick(r); });
+  return r;
+}
+
+/** A panel with one list to pick from. options: [[value, label, note]]; [note] is the text above the list. */
+export function pickPanel(title, options, value, onPick, note) {
+  panel(title, (body, p) => {
+    if (note) body.appendChild(h('p', { class: 'pnote', text: note }));
+    options.forEach(([v, label, right], i) => body.appendChild(prow(label, () => { p.close(); onPick(v); },
+      { value: right, tick: v === value, autofocus: v === value, last: i === options.length - 1 })));
+  });
 }
 
 export function confirmDialog(title, text, yesLabel, onYes) {
@@ -208,7 +275,18 @@ export function toggle(label, on, onChange) {
 export function runtimeText(min) {
   if (!min) return '';
   const hrs = Math.floor(min / 60), m = min % 60;
-  return hrs ? hrs + 'h ' + (m ? m + 'm' : '') : m + 'm';
+  return hrs ? hrs + 'h ' + (m ? ('0' + m).slice(-2) + 'm' : '') : m + 'm';
+}
+
+/** "1h 26m" or "24 min". */
+export function minutesText(ticks) {
+  const m = Math.max(1, Math.floor(ticks / 6e8));
+  return m >= 60 ? runtimeText(m).trim() : m + ' min';
+}
+
+/** "24 min left" for something started, else ''. */
+export function leftText(jf) {
+  return jf && jf.canResume && jf.runTimeTicks > jf.positionTicks ? minutesText(jf.runTimeTicks - jf.positionTicks) + ' left' : '';
 }
 
 export function clock(ticks) {

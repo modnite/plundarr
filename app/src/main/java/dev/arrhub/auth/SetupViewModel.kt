@@ -296,6 +296,54 @@ class SetupViewModel(
         s.copy(forms = s.forms + (service to change(s.forms.getValue(service))))
     }
 
+    /** Puts one server's saved details back in its form, for its page in Settings. */
+    fun load(service: ArrService) {
+        viewModelScope.launch {
+            val saved = store.allConfigs.first()[service]
+            _state.update { s ->
+                s.copy(
+                    forms = s.forms + (service to (saved?.let(ServiceForm::from) ?: ServiceForm(service, enabled = true))),
+                    saving = false, error = null, offerSaveAnyway = false, notice = null,
+                )
+            }
+        }
+    }
+
+    /** "Test and save" on one server's page: the others are left alone. */
+    fun saveOne(service: ArrService, onDone: () -> Unit, force: Boolean = false) {
+        if (_state.value.saving) return
+        val form = _state.value.forms.getValue(service)
+        if (form.enabled && !form.isValid) {
+            setForm(service) { it.copy(showErrors = true, expanded = true, test = TestState.Failed(missingMessage(it))) }
+            _state.update { it.copy(error = "Some details are missing. They're marked in red.") }
+            return
+        }
+        viewModelScope.launch {
+            if (!form.enabled) {
+                if (service.isLibrary && store.allConfigs.first().keys.none { it.isLibrary && it != service }) {
+                    _state.update { it.copy(error = "Plundarr needs Radarr or Sonarr. To remove both, use Log out in Settings.") }
+                    return@launch
+                }
+                store.clear(service)
+                onDone()
+                return@launch
+            }
+            _state.update { it.copy(saving = true, error = null, offerSaveAnyway = false) }
+            if (!force && form.test !is TestState.Ok) {
+                setForm(service) { it.copy(test = TestState.Running) }
+                val r = checkWithHttpsFallback(form)
+                setForm(service) { it.copy(test = r.fold({ st -> TestState.Ok(st) }, { e -> TestState.Failed(e.message ?: "Failed") })) }
+                if (r.isFailure) {
+                    _state.update { it.copy(saving = false, error = "A connection test failed.", offerSaveAnyway = true) }
+                    return@launch
+                }
+            }
+            store.save(_state.value.forms.getValue(service).toConfig())
+            _state.update { it.copy(saving = false) }
+            onDone()
+        }
+    }
+
     /** Tests every enabled server that hasn't passed yet, then saves if all pass. */
     fun save(onDone: () -> Unit, force: Boolean = false) {
         val s = _state.value

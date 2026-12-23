@@ -54,7 +54,7 @@ data class QueueEntry(
 
     /** "Harbour S02E04" for an episode, the movie's title otherwise. */
     val rowTitle: String
-        get() = Regex("^S\\d+E\\d+").find(detail)?.let { "$title ${it.value}" } ?: title
+        get() = Regex("^S\\d+E\\d+").find(detail)?.let { "$title ${it.value}" } ?: title.replace(Regex(" \\(\\d{4}\\)$"), "")
 
     val canManualImport: Boolean
         get() = downloadId != null && phase in setOf(

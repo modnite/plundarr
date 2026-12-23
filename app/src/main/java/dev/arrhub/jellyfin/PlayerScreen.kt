@@ -56,7 +56,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 
-internal enum class Menu { NONE, SUBTITLES, AUDIO, SPEED, TOGETHER, CAST }
+/** What the side panel shows: its two panels, or a page behind one of their rows ([parent] is where Back goes). */
+internal enum class Menu(val parent: Menu? = null) {
+    NONE, TRACKS, ONLINE(TRACKS), TIMING(TRACKS), OPTIONS, DOWNLOAD(OPTIONS), TOGETHER(OPTIONS), CAST
+}
 
 
 /** The full-screen player: video, our subtitles, and the controls overlay with its menus. */
@@ -102,10 +105,8 @@ fun PlayerScreen(
         }
     }
     // Hide controls after a few seconds of playback without touches.
-    // A small menu open in the controls (the download sizes) keeps them up until it closes.
-    var holdControls by remember { mutableStateOf(false) }
-    LaunchedEffect(controlsVisible, c.isPlaying, interaction, menu, holdControls) {
-        if (controlsVisible && c.isPlaying && menu == Menu.NONE && !holdControls) { delay(4_000); controlsVisible = false }
+    LaunchedEffect(controlsVisible, c.isPlaying, interaction, menu) {
+        if (controlsVisible && c.isPlaying && menu == Menu.NONE) { delay(4_000); controlsVisible = false }
     }
     // Skip intro / next episode. With a remote, the centre key presses the highlighted button while the controls
     // are hidden, so the offer steps aside (and its countdown waits) while the controls are up.
@@ -118,21 +119,29 @@ fun PlayerScreen(
         // Controls left over from skipping with the remote make way for the countdown once; called up again, they stay.
         if (prompt is SkipPrompt.UpNext && keyMode) {
             delay(750)
-            if (controlsVisible && c.isPlaying && menu == Menu.NONE && !holdControls) controlsVisible = false
+            if (controlsVisible && c.isPlaying && menu == Menu.NONE) controlsVisible = false
         }
     }
-    SideEffect { c.holdCountdown = !inPip && (menu != Menu.NONE || holdControls || dragging != null || (remoteBusy && !c.autoSkipping)) }
+    SideEffect { c.holdCountdown = !inPip && (menu != Menu.NONE || dragging != null || (remoteBusy && !c.autoSkipping)) }
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
+    // Closing a panel goes back to the button that opened it.
+    val menuFocus = remember { mapOf(Menu.TRACKS to FocusRequester(), Menu.OPTIONS to FocusRequester()) }
+    var opener by remember { mutableStateOf(Menu.NONE) }
     LaunchedEffect(controlsVisible, keyMode, menu) {
-        if (menu != Menu.NONE) return@LaunchedEffect
-        if (controlsVisible && keyMode) { delay(80); runCatching { playFocus.requestFocus() } }
+        if (menu != Menu.NONE) { if (menu in menuFocus) opener = menu; return@LaunchedEffect }
+        if (controlsVisible && keyMode) {
+            delay(80)
+            val back = menuFocus[opener].takeIf { isTv }
+            opener = Menu.NONE
+            if (back == null || runCatching { back.requestFocus() }.isFailure) runCatching { playFocus.requestFocus() }
+        }
         else if (!controlsVisible) runCatching { rootFocus.requestFocus() }
     }
     LaunchedEffect(seekFlash) { if (seekFlash > 0) { delay(1_500); seekFlash = 0 } }
     // Back hides the controls first; a second Back leaves the player.
     BackHandler(enabled = controlsVisible && menu == Menu.NONE && c.error == null && !inPip) { controlsVisible = false }
-    BackHandler(enabled = menu != Menu.NONE && !inPip) { menu = Menu.NONE; interaction++ }
+    BackHandler(enabled = menu != Menu.NONE && !inPip) { menu = menu.parent ?: Menu.NONE; interaction++ }
 
     // Reads only state: the key handler keeps the first onKey it was given, so plain values would go stale in it.
     fun onKey(e: KeyEvent): Boolean {
@@ -141,7 +150,7 @@ fun PlayerScreen(
         // Back: Compose turns it into "leave focus" when a control has focus, so the BackHandler never fires
         // on a TV remote. Handle it here: first Back hides the controls, the next leaves the player.
         if (e.key == Key.Back && menu != Menu.NONE) {
-            if (e.type == KeyEventType.KeyUp) { menu = Menu.NONE; interaction++ }
+            if (e.type == KeyEventType.KeyUp) { menu = menu.parent ?: Menu.NONE; interaction++ }
             return true
         }
         if (e.key == Key.Back) {
@@ -244,7 +253,7 @@ fun PlayerScreen(
             // Above the centre so it never sits behind the play button.
             Column(
                 Modifier.align(BiasAlignment(0f, -0.45f))
-                    .padding(end = if (menu != Menu.NONE && !inPip) (if (isTv) 420.dp else 340.dp) else 0.dp).padding(horizontal = 24.dp),
+                    .padding(end = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp).padding(horizontal = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -255,11 +264,14 @@ fun PlayerScreen(
             }
         }
 
+        // The controls stay up behind an open panel, except on a TV while the subtitles are being adjusted.
+        val controlsUp = controlsVisible && c.error == null && !(isTv && menu == Menu.TIMING)
+
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
             modifier = Modifier.fillMaxSize()
-                .padding(end = if (menu != Menu.NONE && !inPip) (if (isTv) 420.dp else 340.dp) else 0.dp)
-                .padding(bottom = if (controlsVisible && menu == Menu.NONE && !inPip) (if (isTv) 230.dp else 96.dp) else 8.dp),
+                .padding(end = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp)
+                .padding(bottom = if (controlsUp && !inPip) (if (isTv) 196.dp else 112.dp) else if (seekFlash > 0 && !inPip) 48.dp else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
                 v.setCues(c.cues)
@@ -269,7 +281,8 @@ fun PlayerScreen(
             },
         )
 
-        if (c.loading && c.error == null) CircularProgressIndicator(Modifier.align(Alignment.Center), color = playerAccent)
+        // While the phone's controls are up the ring turns around their play button instead.
+        if (c.loading && c.error == null && (isTv || inPip || !controlsUp)) CircularProgressIndicator(Modifier.align(Alignment.Center), color = playerAccent)
 
         c.error?.let { msg ->
             Column(
@@ -282,28 +295,25 @@ fun PlayerScreen(
         }
 
         if (!inPip) {
-            AnimatedVisibility(visible = controlsVisible && menu == Menu.NONE && c.error == null, enter = fadeIn(), exit = fadeOut()) {
+            AnimatedVisibility(visible = controlsUp, enter = fadeIn(), exit = fadeOut()) {
                 if (isTv) TvPlayerControls(
                     c = c, position = position, duration = duration,
                     onMenu = { menu = it; interaction++ }, onInteract = { interaction++ },
-                    playFocus = playFocus, onFocusState = { controlsFocused = it },
+                    playFocus = playFocus, menuFocus = menuFocus, onFocusState = { controlsFocused = it },
                 ) else PhonePlayerControls(
                     c = c, position = position, duration = duration, dragging = dragging,
                     onDrag = { dragging = it; interaction++ },
                     onDragEnd = { dragging?.let { f -> c.seekTo((f * duration).toLong()) }; dragging = null },
-                    onBack = onBack, onPip = onPip, onMenu = { menu = it; interaction++ },
+                    onBack = onBack, onMenu = { menu = it; interaction++ },
                     onInteract = { interaction++ },
-                    pipSupported = pipSupported, playFocus = playFocus,
-                    fullBrightness = phone?.fullBrightness, onToggleBrightness = { phone?.onToggleBrightness?.invoke(); interaction++ },
-                    onFocusState = { controlsFocused = it },
-                    onHold = { holdControls = it; interaction++ },
+                    playFocus = playFocus, onFocusState = { controlsFocused = it },
                 )
             }
             if (promptShown && prompt != null) SkipPromptView(
                 prompt, imageUrl = { id -> c.jellyfin?.imageUrl(id, 270) }, tv = isTv, selected = if (keyMode) promptChoice else -1,
                 onAccept = { c.acceptPrompt() }, onDismiss = { c.dismissPrompt() },
                 modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding()
-                    .padding(end = if (isTv) 48.dp else 16.dp, bottom = if (isTv) 48.dp else if (controlsVisible) 104.dp else 24.dp),
+                    .padding(end = if (isTv) 48.dp else 16.dp, bottom = if (isTv) 48.dp else if (controlsVisible) 118.dp else 24.dp),
             )
             // Seeking with the remote while the controls are hidden: a small position bar instead of the full overlay.
             if (seekFlash > 0 && !controlsVisible && duration > 0) {
@@ -336,7 +346,7 @@ fun PlayerScreen(
                     Text("2×", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
-            if (menu != Menu.NONE) PlayerPanel(c, menu, isTv) { menu = Menu.NONE; interaction++ }
+            if (menu != Menu.NONE) PlayerPanel(c, menu, isTv, phone, onPip.takeIf { pipSupported && !isTv }) { menu = it; interaction++ }
             c.toast?.let {
                 Text(
                     it, color = Color.White,

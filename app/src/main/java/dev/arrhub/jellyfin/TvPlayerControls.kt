@@ -11,8 +11,6 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -38,90 +36,89 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.draw.drawBehind
+import dev.arrhub.ui.Glyph
+import dev.arrhub.ui.SlimText
 import kotlinx.coroutines.delay
-import java.text.DateFormat
-import java.util.Date
 
 /**
- * TV-first player controls (remote / D-pad). Everything sits in one bottom panel:
- * title, a seek bar, and a row of round buttons. Focus starts on play/pause; Up reaches the seek bar,
- * where Left/Right scrub (faster the longer the key is held) and the jump happens on Centre or after
- * a short pause. Focused elements fill white, so the highlight is obvious from the sofa.
+ * TV-first player controls (remote / D-pad): one dark panel at the bottom with the title and the clock, the seek
+ * bar, then back, play/pause and forward on the left and Audio & subtitles, Options and Next episode on the right.
+ * Focus starts on play/pause; Up reaches the seek bar, where Left/Right scrub (faster the longer the key is
+ * held) and the jump happens on Centre or after a short pause. A white ring marks where the remote is.
  */
 @Composable
 internal fun TvPlayerControls(
     c: PlayerController, position: Long, duration: Long,
-    onMenu: (Menu) -> Unit, onInteract: () -> Unit, playFocus: FocusRequester, onFocusState: (Boolean) -> Unit,
+    onMenu: (Menu) -> Unit, onInteract: () -> Unit, playFocus: FocusRequester,
+    menuFocus: Map<Menu, FocusRequester>, onFocusState: (Boolean) -> Unit,
 ) {
-    val white = Color.White
     val seekFocus = remember { FocusRequester() }
-    Box(
-        Modifier.fillMaxSize().onFocusChanged { onFocusState(it.hasFocus) }.background(
-            Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.45f), 0.22f to Color.Transparent, 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.88f))
-        ),
-    ) {
-        // Top right: wall clock, handy on a TV.
-        val now by produceState(System.currentTimeMillis()) { while (true) { value = System.currentTimeMillis(); delay(15_000) } }
-        Text(
-            DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(now)),
-            Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = 48.dp),
-            color = white.copy(alpha = 0.9f), style = MaterialTheme.typography.titleMedium,
-        )
-
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 48.dp).padding(bottom = 28.dp)) {
-            c.subtitleLine()?.let {
-                Text(it, color = white.copy(alpha = 0.75f), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            Text(c.title(), color = white, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Spacer(Modifier.height(14.dp))
-
-            TvSeekBar(c, position, duration, onInteract, Modifier.focusRequester(seekFocus).focusProperties { down = playFocus })
-            Spacer(Modifier.height(18.dp))
-
-            val upMod = Modifier.focusProperties { up = seekFocus }
-            Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                RoundButton(if (c.isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow, if (c.isPlaying) "Pause" else "Play", upMod.focusRequester(playFocus), big = true) {
-                    c.togglePlay(); onInteract()
+    Box(Modifier.fillMaxSize().onFocusChanged { onFocusState(it.hasFocus) }) {
+        Column(
+            Modifier.align(Alignment.BottomCenter).padding(start = 48.dp, end = 48.dp, bottom = 33.dp).fillMaxWidth().height(156.dp)
+                .background(Color(0xD90B0B10), RoundedCornerShape(18.dp)).padding(start = 24.dp, end = 24.dp, top = 19.5.dp),
+        ) {
+            Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.5.dp)) {
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.5.dp)) {
+                    SlimText(c.title(), 21.sp, FontWeight.Bold, OnPicture, Modifier.weight(1f, fill = false))
+                    playingLine(c)?.let { SlimText(it, 12.75.sp, FontWeight.Medium, Color(0xFFC9CBD6)) }
                 }
-                RoundButton(skipIcon(back = true, c.skipBackMs), "Back ${c.skipBackMs / 1000} s", upMod) { c.skipBack(); onInteract() }
-                RoundButton(skipIcon(back = false, c.skipForwardMs), "Forward ${c.skipForwardMs / 1000} s", upMod) { c.skipForward(); onInteract() }
-                if (c.hasNext) RoundButton(Icons.Filled.SkipNext, "Next episode", upMod) { c.nextEpisode(); onInteract() }
-                Spacer(Modifier.width(18.dp))
-                RoundButton(Icons.Filled.Subtitles, "Subtitles", upMod) { onMenu(Menu.SUBTITLES) }
-                RoundButton(Icons.Filled.Audiotrack, "Audio", upMod) { onMenu(Menu.AUDIO) }
-                RoundButton(Icons.Filled.Speed, if (c.speed == 1f) "Speed" else "Speed ${c.speed}×", upMod) { onMenu(Menu.SPEED) }
-                if (c.item?.isEpisode == true) RoundButton(Icons.Filled.DoubleArrow, if (c.autoSkip) "Auto skip on" else "Auto skip", upMod, tint = if (c.autoSkip) playerAccent else null) { c.toggleAutoSkip(); onInteract() }
-                RoundButton(Icons.Filled.Groups, "Together", upMod, tint = if (c.sync.inGroup) playerAccent else null) { onMenu(Menu.TOGETHER) }
+                SlimText(clockLine((duration - position).coerceAtLeast(0), c.speed), 12.75.sp, FontWeight.SemiBold, OnPicture)
+            }
+            TvSeekBar(c, position, duration, onInteract, Modifier.focusRequester(seekFocus).focusProperties { down = playFocus })
+            val up = Modifier.focusProperties { this.up = seekFocus }
+            Row(Modifier.fillMaxWidth().padding(top = 7.5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TvRound("Back ${c.skipBackMs / 1000} seconds", up, text = "\u2212${c.skipBackMs / 1000}") { c.skipBack(); onInteract() }
+                TvRound(if (c.isPlaying) "Pause" else "Play", up.focusRequester(playFocus), icon = if (c.isPlaying) Glyph.Pause else Glyph.Play) { c.togglePlay(); onInteract() }
+                TvRound("Forward ${c.skipForwardMs / 1000} seconds", up, text = "+${c.skipForwardMs / 1000}") { c.skipForward(); onInteract() }
+                Spacer(Modifier.weight(1f))
+                TvPill("Audio & subtitles", Glyph.Subs, up.focusRequester(menuFocus.getValue(Menu.TRACKS))) { onMenu(Menu.TRACKS) }
+                TvPill("Options", Glyph.Settings, up.focusRequester(menuFocus.getValue(Menu.OPTIONS))) { onMenu(Menu.OPTIONS) }
+                if (c.hasNext) TvPill("Next episode", Glyph.NextTrack, up) { c.nextEpisode(); onInteract() }
             }
         }
     }
 }
 
-/** Round icon button: translucent at rest, white with a dark icon when focused, label shown under it while focused. */
+/** A white ring just outside the round or pill-shaped control that has focus. */
 @Composable
-private fun RoundButton(
-    icon: ImageVector, label: String, modifier: Modifier = Modifier, big: Boolean = false, tint: Color? = null, onClick: () -> Unit,
-) {
-    val src = remember { MutableInteractionSource() }
+private fun Modifier.outerRing(): Modifier {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.1f else 1f, label = "btn")
-    val size = if (big) 64.dp else 52.dp
-    Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.width(if (big) 88.dp else 76.dp)) {
-        Box(
-            modifier.size(size).scale(scale).clip(CircleShape)
-                .background(if (focused) Color.White else Color(0x990B0B10))
-                .onFocusChanged { focused = it.isFocused }
-                .clickable(src, indication = null, onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(icon, label, Modifier.size(if (big) 38.dp else 30.dp), tint = if (focused) Color(0xFF101014) else (tint ?: Color.White))
+    return onFocusChanged { focused = it.isFocused }.drawBehind {
+        if (focused) {
+            val w = 2.25.dp.toPx(); val o = 3.dp.toPx() + w / 2
+            drawRoundRect(
+                Color.White, androidx.compose.ui.geometry.Offset(-o, -o), androidx.compose.ui.geometry.Size(size.width + 2 * o, size.height + 2 * o),
+                androidx.compose.ui.geometry.CornerRadius(size.height / 2 + o), style = androidx.compose.ui.graphics.drawscope.Stroke(w),
+            )
         }
-        Spacer(Modifier.height(8.dp))
-        // Label space is always reserved so the row doesn't jump as focus moves.
-        Text(
-            label, color = if (focused) Color.White else Color.Transparent,
-            style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false,
-        )
+    }
+}
+
+/** Play/pause (white, with a glyph) and the skip buttons (dark, with the seconds). */
+@Composable
+private fun TvRound(label: String, modifier: Modifier, icon: ImageVector? = null, text: String? = null, onClick: () -> Unit) {
+    Box(
+        modifier.outerRing().size(45.dp).clip(CircleShape).background(if (icon != null) OnPicture else Color(0xFF0B0B10))
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClickLabel = label, onClick = onClick),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (icon != null) Icon(icon, label, Modifier.size(21.dp), tint = Color(0xFF0B0B10))
+        else SlimText(text.orEmpty(), 13.5.sp, FontWeight.Bold, OnPicture)
+    }
+}
+
+@Composable
+private fun TvPill(label: String, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.outerRing().height(42.dp).clip(CircleShape).background(Color(0xFF0B0B10))
+            .clickable(remember { MutableInteractionSource() }, indication = null, onClick = onClick).padding(horizontal = 16.5.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.5.dp),
+    ) {
+        Icon(icon, null, Modifier.size(16.5.dp), tint = OnPicture)
+        SlimText(label, 13.5.sp, FontWeight.SemiBold, OnPicture)
     }
 }
 
@@ -143,13 +140,14 @@ private fun TvSeekBar(c: PlayerController, position: Long, duration: Long, onInt
     val shown = target ?: position
     val fraction = if (duration > 0) (shown.toFloat() / duration).coerceIn(0f, 1f) else 0f
     val played = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
-    val barH by animateDpAsState(if (focused) 10.dp else 5.dp, label = "bar")
+    val barH by animateDpAsState(if (focused) 9.dp else 4.5.dp, label = "bar")
     var widthPx by remember { mutableIntStateOf(0) }
     val density = LocalDensity.current
 
-    Column {
+    Row(Modifier.height(30.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.5.dp)) {
+        SlimText(clock(shown * TICKS_PER_MS), 12.sp, FontWeight.SemiBold, if (target != null) playerAccent else OnPicture)
         Box(
-            Modifier.fillMaxWidth().height(30.dp)
+            Modifier.weight(1f).height(30.dp)
                 .onSizeChanged { widthPx = it.width }
                 .onPreviewKeyEvent { e ->
                     if (duration <= 0) return@onPreviewKeyEvent false
@@ -176,12 +174,12 @@ private fun TvSeekBar(c: PlayerController, position: Long, duration: Long, onInt
             contentAlignment = Alignment.CenterStart,
         ) {
             // Track, played part, and (while scrubbing) the target.
-            Box(Modifier.fillMaxWidth().height(barH).clip(CircleShape).background(Color.White.copy(alpha = 0.28f))) {
+            Box(Modifier.fillMaxWidth().height(barH).clip(CircleShape).background(Color.White.copy(alpha = 0.3f))) {
                 Box(Modifier.fillMaxWidth(played).fillMaxHeight().background(if (focused) Color.White else playerAccent))
                 if (target != null) Box(Modifier.fillMaxWidth(fraction).fillMaxHeight().background(playerAccent.copy(alpha = 0.85f)))
             }
             if (focused && widthPx > 0) {
-                val knob = 22.dp
+                val knob = 18.dp
                 val x = with(density) { (fraction * widthPx).toDp() } - knob / 2
                 Box(
                     Modifier.offset(x = x.coerceAtLeast(0.dp)).size(knob).clip(CircleShape).background(Color.White)
@@ -189,19 +187,6 @@ private fun TvSeekBar(c: PlayerController, position: Long, duration: Long, onInt
                 )
             }
         }
-        Row(Modifier.fillMaxWidth()) {
-            Text(
-                clock(shown * TICKS_PER_MS) + if (target != null) "  ·  Centre to jump" else "",
-                color = if (target != null) playerAccent else Color.White.copy(alpha = 0.85f),
-                style = MaterialTheme.typography.labelLarge,
-            )
-            Spacer(Modifier.weight(1f))
-            val remaining = (duration - shown).coerceAtLeast(0)
-            val ends = DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(System.currentTimeMillis() + remaining))
-            Text(
-                "-${clock(remaining * TICKS_PER_MS)}  ·  Ends at $ends",
-                color = Color.White.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge,
-            )
-        }
+        SlimText("\u2212" + clock((duration - shown).coerceAtLeast(0) * TICKS_PER_MS), 12.sp, FontWeight.SemiBold, OnPicture)
     }
 }

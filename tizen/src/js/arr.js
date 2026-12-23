@@ -54,7 +54,7 @@ function toItem(service, raw) {
   if (service === 'RADARR') {
     const hasFile = raw.hasFile === true;
     if (id == null) status = raw.status ? raw.status[0].toUpperCase() + raw.status.slice(1) : '';
-    else if (hasFile) status = 'Downloaded · ' + formatBytes(raw.sizeOnDisk);
+    else if (hasFile) status = lowName(raw.movieFile && raw.movieFile.quality && raw.movieFile.quality.quality) || 'On disk';
     else if (raw.isAvailable === false) status = 'Not yet released';
     else if (raw.monitored) status = 'Missing';
     else status = 'Unmonitored';
@@ -64,7 +64,7 @@ function toItem(service, raw) {
     const have = st.episodeFileCount || 0, total = st.episodeCount || 0;
     status = id == null
       ? [raw.network, raw.seasonCount ? raw.seasonCount + ' seasons' : null].filter(Boolean).join(' · ')
-      : have + '/' + total + ' episodes · ' + formatBytes(st.sizeOnDisk);
+      : have + '/' + total + ' episodes';
     missing = id != null && have < total;
   }
   const ratings = raw.ratings || {};
@@ -228,6 +228,21 @@ export class ArrClient {
     }
   }
 
+  /** Who is in a movie of the library, main parts first: [{ name, character, photo }]. */
+  async cast(item) {
+    if (this.service !== 'RADARR' || !item.id) return [];
+    const list = await this.call('GET', 'credit', { movieId: item.id });
+    return (list || []).filter((c) => String(c.type).toLowerCase() === 'cast').sort((a, b) => (a.order == null ? 999 : a.order) - (b.order == null ? 999 : b.order))
+      .slice(0, 12).map((c) => ({ name: c.personName || '', character: c.character || '', photo: castPhoto(c) })).filter((c) => c.name);
+  }
+
+  /** Every episode Sonarr knows of a show. */
+  async episodes(item) {
+    return ((await this.call('GET', 'episode', { seriesId: item.id })) || []).map((e) => ({
+      season: e.seasonNumber, number: e.episodeNumber, title: e.title || 'TBA', hasFile: e.hasFile === true, air: Date.parse(e.airDateUtc || '') || 0,
+    }));
+  }
+
   searchNow(item) {
     if (!item.id) return Promise.resolve();
     const cmd = this.service === 'RADARR'
@@ -253,12 +268,12 @@ export class ArrClient {
       let title, detail;
       if (this.service === 'RADARR') {
         const m = o.movie;
-        title = m ? (m.title || 'Unknown') + (m.year > 0 ? ' (' + m.year + ')' : '') : (o.title || 'Unknown');
-        detail = o.title || '';
+        title = m ? (m.title || 'Unknown') : (o.title || 'Unknown');
+        detail = '';
       } else {
         const ep = o.episode;
-        title = (o.series && o.series.title) || o.title || 'Unknown';
-        detail = ep ? 'S' + pad(ep.seasonNumber) + 'E' + pad(ep.episodeNumber) + ' · ' + (ep.title || '') : (o.title || '');
+        title = ((o.series && o.series.title) || o.title || 'Unknown') + (ep ? ' S' + pad(ep.seasonNumber) + 'E' + pad(ep.episodeNumber) : '');
+        detail = (ep && ep.title) || '';
       }
       const size = o.size || 0, left = o.sizeleft || 0;
       const phase = queuePhase(o);
@@ -268,6 +283,11 @@ export class ArrClient {
         service: this.service,
         key: this.service + ':' + (o.id != null ? o.id : (o.downloadId || o.title)),
         title, detail,
+        itemId: o.movieId || o.seriesId || (o.movie && o.movie.id) || (o.series && o.series.id) || null,
+        poster: image(o.movie || o.series || {}, 'poster', 185),
+        release: o.title || '',
+        quality: (o.quality && o.quality.quality && o.quality.quality.name) || '',
+        size, client: o.downloadClient || '', indexer: o.indexer || '',
         progress: done ? 1 : (size > 0 ? Math.max(0, Math.min(1, 1 - left / size)) : 0),
         phase,
         status: info[0],
@@ -305,6 +325,11 @@ export class ArrClient {
       service: 'SONARR',
     }));
   }
+}
+
+function castPhoto(c) {
+  const img = (c.images || []).find((i) => i && i.remoteUrl);
+  return img ? sizedImageUrl(img.remoteUrl, 185) : null;
 }
 
 function pad(n) { return ('0' + (n || 0)).slice(-2); }

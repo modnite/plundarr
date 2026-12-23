@@ -121,7 +121,7 @@ fun RoundOutlineButton(description: String, onClick: () -> Unit, modifier: Modif
 @Composable
 fun LibraryHeader(title: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp).heightIn(min = 44.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 12.dp).heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.weight(1f)) { title() }
@@ -314,47 +314,11 @@ fun SettingsRow(
     }
 }
 
-/**
- * The Settings list row from the mockup: a 40dp soft tile holding the glyph, the title with a one-line
- * muted description under it, and a chevron. 64dp high, a hairline under it unless it is the last.
- */
+/** A word in the accent at the end of a header: "Send test". */
 @Composable
-fun SettingsNavRow(
-    icon: ImageVector,
-    title: String,
-    description: String?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    glyphColor: Color = Color.Unspecified,
-    descriptionColor: Color = Color.Unspecified,
-    divider: Boolean = true,
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val cs = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 64.dp).softTap(Modifier.clickable(onClick = onClick)),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            Box(
-                Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer),
-                contentAlignment = Alignment.Center,
-            ) { Icon(icon, null, Modifier.size(22.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurface else glyphColor) }
-            Column(Modifier.weight(1f).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold, lineHeight = 20.sp), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (description != null) Text(
-                    description, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium, lineHeight = 16.sp),
-                    color = if (descriptionColor == Color.Unspecified) cs.onSurfaceVariant else descriptionColor,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (trailing != null) trailing()
-            else Icon(Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-        }
-        if (divider) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-    }
-}
+fun AccentTextButton(label: String, onClick: () -> Unit) = Box(
+    Modifier.height(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp), contentAlignment = Alignment.Center,
+) { SlimText(label, 14.sp, FontWeight.SemiBold, MaterialTheme.colorScheme.primary) }
 
 /** A small count bubble in the accent (the Queue badge, "Queue 3"). */
 @Composable
