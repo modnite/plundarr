@@ -62,29 +62,43 @@ import dev.arrhub.tv.PendingSearch
 import dev.arrhub.tv.SearchRequest
 import dev.arrhub.tv.VoiceListeningDialog
 import dev.arrhub.tv.rememberVoiceInput
+import dev.arrhub.api.facts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 
+/** One server's part of the results. */
+private class Found(val client: ArrClient, val state: Load<List<MediaItem>>, val reload: () -> Unit)
+
+/**
+ * Search and add, over every server at once: Movies and Shows under their own headings, the field at the
+ * bottom. Results you already have say so; the others can be added.
+ */
 @Composable
-fun SearchScreen(
-    client: ArrClient,
-    /** Phone: the bottom bar, given the search field to put in it (the field then lives there, not on top). */
-    bottomBar: (@Composable (field: @Composable (Modifier) -> Unit) -> Unit)? = null,
-) {
-    var term by rememberSaveable(client.service) { mutableStateOf("") }
-    var submitted by rememberSaveable(client.service) { mutableStateOf("") }
-    val added = remember(client) { mutableStateListOf<String>() }
-    var adding by remember(client) { mutableStateOf<MediaItem?>(null) }
-    var details by remember(client) { mutableStateOf<MediaItem?>(null) }
+fun SearchScreen(clients: List<ArrClient>) {
+    var term by rememberSaveable { mutableStateOf("") }
+    var submitted by rememberSaveable { mutableStateOf("") }
+    val added = remember(clients) { mutableStateListOf<String>() }
+    var adding by remember(clients) { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
+    var details by remember(clients) { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
     val snackbar = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
-    val isMovies = client.service.name == "RADARR"
     // Results are refreshed after an add, so movies added with a collection get ticked straight away.
-    val results = rememberLoader(client, submitted) { if (submitted.isBlank()) emptyList() else client.lookup(submitted) }
-
-    // Voice search: the mic in the field, the TV remote's search button, or "search Plundarr for …".
-    val voice = rememberVoiceInput(if (isMovies) "Say a movie name" else "Say a show name") { text ->
-        term = text; submitted = text.trim(); focus.clearFocus()
+    val found = clients.map { c ->
+        androidx.compose.runtime.key(c.service) {
+            val l = rememberLoader(c, submitted) { if (submitted.isBlank()) emptyList() else c.lookup(submitted) }
+            Found(c, l.state) { l.reload() }
+        }
     }
+    fun keyOf(c: ArrClient, i: MediaItem) = c.service.name + i.title + i.year
+
+    // Voice search: the mic in the field, or "search Plundarr for …".
+    val voice = rememberVoiceInput("Say a title") { text -> term = text; submitted = text.trim(); focus.clearFocus() }
     val pending by PendingSearch.request.collectAsState()
     LaunchedEffect(pending) {
         when (val r = pending) {
@@ -94,97 +108,109 @@ fun SearchScreen(
         }
     }
     VoiceListeningDialog(voice)
-    val mic: (@Composable () -> Unit)? = voice.start?.let { start ->
-        @Composable { IconButton(onClick = start) { Icon(dev.arrhub.ui.Glyph.Mic, "Voice search", tint = MaterialTheme.colorScheme.onSurfaceVariant) } }
-    }
-
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Opened from the bar's field: straight to the keyboard (not when it opened to listen, or to show results).
-    LaunchedEffect(Unit) {
-        if (bottomBar != null && term.isEmpty() && pending == null) runCatching { fieldFocus.requestFocus() }
-    }
-    val resultList: @Composable () -> Unit = {
-        SnackbarHost(snackbar)
-        if (submitted.isBlank()) {
-            EmptyBox("Search by name. Results come from the server's own lookup (TMDb for movies, TheTVDB for shows).", dev.arrhub.ui.Glyph.Search)
-        } else {
-            LoadContent(results) { list ->
-                if (list.isEmpty()) EmptyBox("No results for \"$submitted\".", dev.arrhub.ui.Glyph.Search)
-                else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 8.dp)) {
-                    itemsIndexed(list) { _, item ->
-                        val already = item.inLibrary || item.title + item.year in added
-                        MediaRow(item, onClick = { details = item }, onPosterClick = { details = item }, compact = true) {
-                            if (already) {
-                                InLibraryPill()
-                            } else {
-                                Button(onClick = { adding = item }, contentPadding = ButtonPadding, shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)) { ButtonLabel("Add") }
+    LaunchedEffect(Unit) { if (term.isEmpty() && pending == null) runCatching { fieldFocus.requestFocus() } }
+    val cs = MaterialTheme.colorScheme
+
+    // imePadding keeps the field being typed in above the keyboard.
+    Column(Modifier.imePadding()) {
+        Box(Modifier.weight(1f).readableWidth(960.dp)) {
+            when {
+                submitted.isBlank() -> EmptyBox("Search by name for movies and shows to add.", Glyph.Search)
+                found.all { it.state is Load.Loading } -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                found.all { (it.state as? Load.Ok)?.value?.isEmpty() == true } -> EmptyBox("No results for \"$submitted\".", Glyph.Search)
+                else -> LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+                    found.forEachIndexed { i, f ->
+                        if ((f.state as? Load.Ok)?.value?.isEmpty() == true) return@forEachIndexed
+                        item(key = "h" + f.client.service.name) { SlimHeading(f.client.service.label(), top = if (i == 0) 18.dp else 22.dp) }
+                        when (val st = f.state) {
+                            Load.Loading -> item(key = "l" + f.client.service.name) { ProgressBar(Modifier.fillMaxWidth()) }
+                            is Load.Failed -> item(key = "f" + f.client.service.name) {
+                                SlimRow("Can't search ${f.client.service.displayName}", f.reload, sub = st.message, value = "Try again", divider = false)
+                            }
+                            is Load.Ok -> itemsIndexed(st.value) { _, item ->
+                                ResultRow(item, item.inLibrary || keyOf(f.client, item) in added, onOpen = { details = f.client to item }, onAdd = { adding = f.client to item })
                             }
                         }
                     }
                 }
             }
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        }
+        Row(
+            Modifier.fillMaxWidth().drawBehind { drawLine(cs.outlineVariant, androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
+                .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
+        ) {
+            BarSearchField(
+                term, { term = it }, Modifier.weight(1f), placeholder = "Search or add",
+                onSearch = { submitted = term.trim(); focus.clearFocus() }, onMic = voice.start, focusRequester = fieldFocus,
+            )
         }
     }
 
-    if (bottomBar != null) {
-        // imePadding keeps the bar (and the field being typed in) above the keyboard.
-        Column(Modifier.imePadding()) {
-            Column(Modifier.weight(1f)) { resultList() }
-            bottomBar { m ->
-                BarSearchField(
-                    term, { term = it }, m,
-                    placeholder = if (isMovies) "Search for a movie" else "Search for a show",
-                    onSearch = { submitted = term.trim(); focus.clearFocus() },
-                    onMic = voice.start, focusRequester = fieldFocus,
-                )
+    details?.let { (client, item) ->
+        val already = item.inLibrary || keyOf(client, item) in added
+        MediaDetailsDialog(
+            client = client, item = item, onDismiss = { details = null },
+            action = if (already) null else ("Add" to { details = null; adding = client to item }),
+        )
+    }
+    val scope = rememberCoroutineScope()
+    adding?.let { (client, item) ->
+        AddTitleDialog(client, item, onDismiss = { adding = null }) { message ->
+            added += keyOf(client, item)
+            adding = null
+            found.firstOrNull { it.client == client }?.reload?.invoke()
+            scope.launch { snackbar.showSnackbar(message) }
+        }
+    }
+}
+
+/** The Add options for one search result, with "Also add the rest of <collection>" for a movie that is in one. */
+@Composable
+fun AddTitleDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val radarr = client as? RadarrClient
+    val collection = item.raw.obj("collection")
+    val collectionTitle = collection?.let { it.str("title") ?: it.str("name") }
+    var withCollection by remember(item) { mutableStateOf(false) }
+    AddOptionsDialog(
+        client = client,
+        title = "Add ${item.title}",
+        subtitle = listOfNotNull(if (radarr != null) "Movie" else "Show", item.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
+        extra = if (radarr != null && collectionTitle != null) {
+            { dev.arrhub.ui.SwitchLine("Also add the rest of $collectionTitle", withCollection, { withCollection = it }) }
+        } else null,
+        onDismiss = onDismiss,
+        onConfirm = { opts ->
+            if (radarr != null && withCollection) radarr.addWithCollection(item, opts)
+            else { client.add(item, opts); "Added ${item.title}" }
+        },
+        onDone = onDone,
+    )
+}
+
+/** A result: small poster, title, year and kind, then "In library" or Add. */
+@Composable
+private fun ResultRow(item: MediaItem, already: Boolean, onOpen: () -> Unit, onAdd: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val facts = remember(item) { item.facts() }
+    Row(Modifier.fillMaxWidth().heightIn(min = 76.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            Modifier.weight(1f).softTap(Modifier.clickable(onClick = onOpen)), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Box(Modifier.size(40.dp, 60.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
+                item.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SlimText(item.title, 16.sp, FontWeight.SemiBold)
+                val meta = listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), facts.extra?.substringBefore(" · ") ?: facts.genres.firstOrNull())
+                if (meta.isNotEmpty()) SlimText(meta.joinToString(" · "), 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
             }
         }
-    } else Column {
-        PillSearchField(
-            value = term, onValueChange = { term = it },
-            placeholder = if (isMovies) "Search for a movie" else "Search for a show",
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-            onSearch = { submitted = term.trim(); focus.clearFocus() },
-            trailing = mic,
-        )
-        resultList()
-    }
-
-    details?.let { item ->
-        val already = item.inLibrary || item.title + item.year in added
-        MediaDetailsDialog(
-            client = client,
-            item = item,
-            onDismiss = { details = null },
-            action = if (already) null else ("Add" to { details = null; adding = item }),
-        )
-    }
-
-    adding?.let { item ->
-        val scope = rememberCoroutineScope()
-        val radarr = client as? RadarrClient
-        val collection = item.raw.obj("collection")
-        val collectionTitle = collection?.let { it.str("title") ?: it.str("name") }
-        var withCollection by remember(item) { mutableStateOf(false) }
-        AddOptionsDialog(
-            client = client,
-            title = "Add ${item.title}",
-            subtitle = listOfNotNull(if (isMovies) "Movie" else "Show", item.year?.takeIf { it > 0 }?.toString()).joinToString(" · "),
-            extra = if (radarr != null && collectionTitle != null) {
-                { dev.arrhub.ui.SwitchLine("Also add the rest of $collectionTitle", withCollection, { withCollection = it }) }
-            } else null,
-            onDismiss = { adding = null },
-            onConfirm = { opts ->
-                if (radarr != null && withCollection) radarr.addWithCollection(item, opts)
-                else { client.add(item, opts); "Added ${item.title}" }
-            },
-            onDone = { message ->
-                added += item.title + item.year
-                adding = null
-                results.reload()
-                scope.launch { snackbar.showSnackbar(message) }
-            },
-        )
+        if (already) SlimText("In library", 13.sp, FontWeight.SemiBold, cs.primary)
+        else OutlineSlim("Add", onAdd, corner = 22.dp, fontSize = 14.sp, pad = 20.dp)
     }
 }
 

@@ -70,10 +70,10 @@ object Glyph {
     val Update by lazy { stroked("update", "M19.5 12a7.5 7.5 0 1 1-2.2-5.3", "M19.5 4.5v4h-4") }
     val LogOut by lazy { stroked("log-out", "M10 4.5H6.5A1.5 1.5 0 0 0 5 6v12a1.5 1.5 0 0 0 1.5 1.5H10", "M10 12h9.5M16 8.5l3.5 3.5-3.5 3.5") }
     val Appearance by lazy { stroked("appearance", circle(12f, 12f, 8.5f), "M12 3.5v17", "M12 3.5a8.5 8.5 0 0 1 0 17") }
-    val Trash by lazy { stroked("trash", "M5 7h14M10 4.5h4", "M7 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h5.4a1.5 1.5 0 0 0 1.5-1.4L17 7") }
+    val Trash by lazy { stroked("trash", "M5 7h14M9.5 7V4.8h5V7M7 7l.8 12h8.4L17 7M10.3 10.5v5M13.7 10.5v5") }
     val Bookmark by lazy { stroked("bookmark", "M7 4.5h10v15l-5-3.5-5 3.5z") }
     val Folder by lazy { stroked("folder", "M4 7.5A1.5 1.5 0 0 1 5.5 6H10l2 2h6.5A1.5 1.5 0 0 1 20 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z") }
-    val Tv by lazy { stroked("tv", rrect(3.5f, 5f, 17f, 12f, 2f), "M9 20h6") }
+    val Tv by lazy { stroked("tv", rrect(3.5f, 6.5f, 17f, 11.5f, 2f), "M8.5 3l3.5 3.5L15.5 3M9 21h6") }
     val Warning by lazy { stroked("warning", "M12 4.5 3.5 19h17z", "M12 10v4M12 16.8v.01") }
     val Info by lazy { stroked("info", circle(12f, 12f, 8.5f), "M12 11v5M12 8v.01") }
     val Eye by lazy { stroked("eye", "M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z", circle(12f, 12f, 2.8f)) }
@@ -96,4 +96,30 @@ object Glyph {
     val Cast by lazy { stroked("cast", "M3.5 9V7a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5", "M3.5 13a6 6 0 0 1 6 6M3.5 16.5a2.5 2.5 0 0 1 2.5 2.5") }
     val Forward by lazy { stroked("forward", "M13.5 6.5 19 12l-5.5 5.5M19 12H5") }
     val Stop by lazy { filled("stop", "M7 6h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z") }
+
+    // Added with the slimmer interface, from its mockups.
+    val MoreHorizontal by lazy { filled("more-horizontal", circle(5.5f, 12f, 1.9f), circle(12f, 12f, 1.9f), circle(18.5f, 12f, 1.9f)) }
+    val Download by lazy { stroked("download", "M12 4.5V15M8.5 11.5 12 15l3.5-3.5", "M5 15v3a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18v-3") }
+    val Film by lazy { stroked("film", rrect(4f, 5f, 16f, 14f, 2f), "M8 5v14M16 5v14M4 9.7h4M4 14.3h4M16 9.7h4M16 14.3h4") }
+    val Antenna by lazy { stroked("antenna", rrect(3.5f, 6.5f, 17f, 11.5f, 2f), "M8.5 3 12 6.5 15.5 3M9 21h6") }
+    val SkipAhead by lazy { stroked("skip-ahead", "M5 5.5v13l8-6.5zM13 5.5v13l8-6.5z") }
+    val NextTrack by lazy { stroked("next-track", "M6 5.5v13l9.5-6.5z", "M18.5 5.5v13") }
+    val Speed by lazy { stroked("speed", "M5.2 17.5a8.2 8.2 0 1 1 13.6 0", "m12 13.5 3.8-4.2", circle(12f, 13.5f, 1.2f)) }
+    val Sun by lazy { stroked("sun", circle(12f, 12f, 3.8f), "M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18") }
+    val Pip by lazy {
+        ImageVector.Builder("pip", 24.dp, 24.dp, 24f, 24f).apply {
+            addPath(addPathNodes(rrect(3.5f, 5f, 17f, 14f, 2.5f)), stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f)
+            addPath(addPathNodes(rrect(11.5f, 11.5f, 6f, 4.5f, 1f)), fill = SolidColor(Color.Black), stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f)
+        }.build()
+    }
+    val People by lazy { stroked("people", circle(9f, 9f, 3.2f), "M3.5 18.5a5.5 5.5 0 0 1 11 0", "M15.5 6.2a3 3 0 0 1 0 5.6M17.5 14a5 5 0 0 1 3 4.5") }
+    val Subs by lazy { stroked("subs", rrect(3.5f, 5f, 17f, 14f, 2.5f), "M7 12h4M14 12h3M7 15.5h7") }
+    val File by lazy { stroked("file", "M7 3.5h6.5L18 8v11a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 19V5", "M13.5 3.5V8H18") }
+    val Volume by lazy { stroked("volume", "M4.5 9.5v5H8l4.5 4v-13L8 9.5zM16 9a4.5 4.5 0 0 1 0 6") }
+    val Globe by lazy { stroked("globe", circle(12f, 12f, 8.5f), "M3.5 12h17M12 3.5c5 5 5 12 0 17M12 3.5c-5 5-5 12 0 17") }
+    val Gesture by lazy { stroked("gesture", "M12 3.5v17M3.5 12h17M9.5 6 12 3.5 14.5 6M9.5 18l2.5 2.5 2.5-2.5M6 9.5 3.5 12 6 14.5M18 9.5l2.5 2.5-2.5 2.5") }
+    val Headphones by lazy { stroked("headphones", "M4 14v-3a8 8 0 0 1 16 0v3", rrect(3.5f, 13.5f, 4f, 6f, 1.5f), rrect(16.5f, 13.5f, 4f, 6f, 1.5f)) }
+    val Timing by lazy { stroked("timing", circle(12f, 12f, 8.5f), "M12 7v5l3.2 2") }
+    val Minus by lazy { stroked("minus", "M5 12h14") }
+    val Wifi by lazy { stroked("wifi", "M3.5 9.5a12.5 12.5 0 0 1 17 0M6.5 13a8 8 0 0 1 11 0M9.6 16.3a3.6 3.6 0 0 1 4.8 0M12 19.4v.01") }
 }

@@ -47,16 +47,13 @@ import dev.arrhub.jellyfin.JellyfinSetupScreen
 private val Green = Color(0xFF2E7D32)
 
 /**
- * First-run setup, and "Edit servers" from Settings. Calls [onDone] once servers are saved.
+ * First-run setup. Settings has a page per server instead ([ServerPage]). Calls [onDone] once servers are saved.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SetupScreen(
     store: CredentialStore,
     onDone: () -> Unit,
-    onBack: (() -> Unit)? = null,
-    /** Open "Copy from another device" straight away (from the Settings row). */
-    startCopy: Boolean = false,
 ) {
     val vm: SetupViewModel = viewModel(factory = object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
@@ -74,7 +71,7 @@ fun SetupScreen(
     }
 
     val context = androidx.compose.ui.platform.LocalContext.current
-    var copyFromPhone by rememberSaveable { mutableStateOf(startCopy) }
+    var copyFromPhone by rememberSaveable { mutableStateOf(false) }
     if (copyFromPhone) {
         CopyFromDeviceDialog(
             onReceived = { contents ->
@@ -91,8 +88,6 @@ fun SetupScreen(
     val tabs = ArrService.entries.filter { it.isLibrary } + listOf<ArrService?>(null) + ArrService.entries.filter { !it.isLibrary }
     var tab by rememberSaveable { mutableStateOf(0) }
     Column(Modifier.fillMaxSize().imePadding()) {
-        // Same header as the other secondary screens; first-run setup has nowhere to go back to.
-        if (onBack != null) dev.arrhub.ui.BackHeader("Connect your servers", onBack)
         // Copy / Restore sit at the bottom of the screen when there is room, and scroll with the rest when not.
         BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
         val viewport = maxHeight
@@ -102,11 +97,11 @@ fun SetupScreen(
                 .heightIn(min = viewport)
                 .fillMaxWidth()
                 .readableWidth()
-                .padding(start = 20.dp, end = 20.dp, top = if (onBack != null) 12.dp else 0.dp, bottom = 24.dp),
+                .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
         Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            if (onBack == null) Column(Modifier.statusBarsPadding().padding(top = 36.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.statusBarsPadding().padding(top = 36.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // First run: the app's name in the accent over a large title.
                 Text("Plundarr", style = MaterialTheme.typography.titleMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = dev.arrhub.ui.LocalAccent.current)
                 Text("Connect your servers", style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp))
@@ -146,28 +141,7 @@ fun SetupScreen(
                 }
             }
 
-            state.error?.let {
-                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-            }
-            Button(
-                onClick = { vm.save(onDone) },
-                enabled = !state.saving,
-                modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) {
-                if (state.saving) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
-                    Spacer(Modifier.width(8.dp))
-                    ButtonLabel("Testing…")
-                } else ButtonLabel("Test and save")
-            }
-            if (state.offerSaveAnyway) {
-                Text(
-                    "The server may just be offline right now. You can save these details and it will connect later.",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                TextButton(onClick = { vm.save(onDone, force = true) }, modifier = Modifier.fillMaxWidth(), contentPadding = TextButtonPadding) {
-                    ButtonLabel("Save anyway")
-                }
-            }
+            SaveServers(state, "Test and save") { force -> vm.save(onDone, force) }
         }
             // Phones and TVs alike: the new device shows a QR code and a phone that's set up scans it and sends.
             Column(Modifier.padding(top = 24.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -177,6 +151,55 @@ fun SetupScreen(
         }
         }
         }
+    }
+}
+
+/** Settings > Servers > Radarr, Sonarr or Prowlarr: that server's own page. Saving touches only this server. */
+@Composable
+fun ServerPage(store: CredentialStore, service: ArrService, onDone: () -> Unit, onBack: () -> Unit) {
+    val vm: SetupViewModel = viewModel(key = "servers", factory = object : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T = SetupViewModel(store) as T
+    })
+    val state by vm.state.collectAsState()
+    // What is saved, each time the page opens; edits in progress survive turning the phone.
+    var loaded by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) { if (!loaded) { vm.load(service); loaded = true } }
+    Column(Modifier.fillMaxSize().imePadding()) {
+        dev.arrhub.ui.BackHeader(service.displayName, onBack)
+        Column(
+            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            ServiceForm(
+                form = state.forms.getValue(service),
+                onEdit = { change -> vm.edit(service, change) },
+                onHost = { vm.onHostChanged(service, it) },
+                onPort = { vm.onPortChanged(service, it) },
+                onHttps = { vm.onHttpsChanged(service, it) },
+                onTest = { vm.test(service) },
+            )
+            state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = dev.arrhub.ui.LocalAccent.current) }
+            SaveServers(state, if (state.forms.getValue(service).enabled) "Test and save" else "Save") { force -> vm.saveOne(service, onDone, force) }
+        }
+    }
+}
+
+/** What went wrong, the main button, and "Save anyway" after a failed test. */
+@Composable
+private fun SaveServers(state: SetupUiState, label: String, save: (force: Boolean) -> Unit) {
+    state.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+    Button(onClick = { save(false) }, enabled = !state.saving, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) {
+        if (state.saving) {
+            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = LocalContentColor.current)
+            Spacer(Modifier.width(8.dp))
+            ButtonLabel("Testing…")
+        } else ButtonLabel(label)
+    }
+    if (state.offerSaveAnyway) {
+        Text("The server may just be offline right now. You can save these details and it will connect later.", style = MaterialTheme.typography.bodySmall)
+        TextButton(onClick = { save(true) }, modifier = Modifier.fillMaxWidth(), contentPadding = TextButtonPadding) { ButtonLabel("Save anyway") }
     }
 }
 

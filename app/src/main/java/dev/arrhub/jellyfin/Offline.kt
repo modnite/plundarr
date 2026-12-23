@@ -29,6 +29,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import dev.arrhub.tv.isTv
 import dev.arrhub.AppGraph
 import dev.arrhub.api.ArrHttp
 import kotlinx.coroutines.CoroutineScope
@@ -174,7 +175,7 @@ object Offline {
     val entries: StateFlow<Map<String, OfflineEntry>> = _entries
 
     /** Phones and tablets only: TVs stream. */
-    fun supported(context: Context): Boolean = !context.packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    fun supported(context: Context): Boolean = !context.isTv()
 
     /** Downloads need a Jellyfin user (not an API key), so resume points and watched state belong to someone. */
     fun allowed(config: JellyfinConfig?): Boolean =

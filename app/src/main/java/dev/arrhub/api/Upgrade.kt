@@ -7,7 +7,7 @@ import kotlinx.serialization.json.JsonPrimitive
 private val LOW_NAMES = setOf("CAM", "TELESYNC", "TELECINE", "WORKPRINT", "DVDSCR", "REGIONAL")
 private val LOW_SOURCES = mapOf("cam" to "CAM", "telesync" to "TELESYNC", "telecine" to "TELECINE", "workprint" to "WORKPRINT")
 
-private fun JsonObject.lowQualityName(): String? {
+internal fun JsonObject.lowQualityName(): String? {
     val name = str("name")?.uppercase()
     if (name != null && name in LOW_NAMES) return name
     return LOW_SOURCES[str("source")?.lowercase()]

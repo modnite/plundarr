@@ -97,7 +97,7 @@ import java.time.format.DateTimeFormatter
  * Searching stays in Radarr and Sonarr; this is only for looking after the indexers.
  */
 @Composable
-fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
+fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit, onServer: () -> Unit) {
     val client = remember(config) { ProwlarrClient(config) }
     val snackbar = remember { SnackbarHostState() }
     var adding by rememberSaveable { mutableStateOf(false) }
@@ -130,7 +130,7 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
         Column(Modifier.fillMaxSize()) {
             BackHeader("Prowlarr", onBack)
             Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
-                IndexerList(client, version, snackbar, onEdit = { editing = it }, onAdd = { adding = true })
+                IndexerList(client, version, snackbar, onEdit = { editing = it }, onAdd = { adding = true }, onServer = onServer)
             }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
@@ -140,7 +140,7 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit) {
 // ---- Indexer list ----
 
 @Composable
-private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit, onAdd: () -> Unit) {
+private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit, onAdd: () -> Unit, onServer: () -> Unit) {
     val loader = rememberLoader(client, version) { client.indexers() }
     val health = rememberLoader(client, version) { runCatching { client.health() }.getOrDefault(emptyList()) }
     val apps = rememberLoader(client) { runCatching { client.apps() }.getOrDefault(emptyList()) }
@@ -171,6 +171,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                             RoundOutlineButton("Refresh", { reloadAll() }, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(18.dp)) }
                         }
                     }
+                    item { SlimRow("Change server", onServer, sub = "Address, port and API key", chevron = true) }
                     val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
                     items(warnings) { h ->
                         Text(h.message, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, modifier = Modifier.padding(vertical = 4.dp))

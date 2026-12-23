@@ -45,7 +45,7 @@ import java.net.URI
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit) {
+fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit, onPlayback: (() -> Unit)? = null) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val existing by store.config.collectAsState(initial = null)
@@ -212,25 +212,81 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         }
     }
 
-    // Signed in: the mockup's page (status line, the settings as rows, Remove at the bottom), with the
-    // sign-in form one tap away. Not signed in yet: the form.
+    // Signed in: how the connection is doing, then rows for who watches, the sign-in, playback and Remove, with
+    // the sign-in form one tap away. Not signed in yet: the form.
     var editingLink by rememberSaveable { mutableStateOf(false) }
     val signedIn = existing?.isReady == true && !signedOut
+    val saved = existing?.takeIf { it.isReady }
+    val link by produceState<LinkState>(LinkState.Checking, saved) {
+        value = LinkState.Checking
+        value = try {
+            LinkState.Ok(JellyfinClient.checkToken(saved ?: return@produceState).serverName)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w(LOG_TAG, "saved connection check failed: ${e.javaClass.simpleName}: ${e.message}")
+            LinkState.Failed(e.message ?: "Couldn't reach Jellyfin.", signedOut = (e as? JellyfinException)?.code == 401)
+        }
+    }
+    androidx.activity.compose.BackHandler(enabled = signedIn && editingLink) { editingLink = false }
     Column(Modifier.fillMaxSize().imePadding()) {
-        dev.arrhub.ui.BackHeader("Jellyfin", onBack)
+        if (signedIn && !editingLink) {
+            dev.arrhub.ui.SettingsFrame("Jellyfin", onBack) {
+                val cs = MaterialTheme.colorScheme
+                val bad = link is LinkState.Failed
+                Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Box(Modifier.size(48.dp).background(cs.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
+                        Icon(dev.arrhub.ui.Glyph.Jellyfin, null, Modifier.size(26.dp), tint = dev.arrhub.ui.SettingsGlyph.jellyfin())
+                    }
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        dev.arrhub.ui.SlimText("Signed in", 17.sp, androidx.compose.ui.text.font.FontWeight.Bold)
+                        dev.arrhub.ui.SlimText(
+                            when (val s = link) {
+                                LinkState.Checking -> "Checking your server…"
+                                is LinkState.Ok -> "Connected to ${s.serverName ?: "your server"}"
+                                is LinkState.Failed -> "Can't reach it right now. ${s.reason}"
+                            },
+                            13.sp, color = if (bad) cs.error else cs.onSurfaceVariant, maxLines = 3,
+                        )
+                    }
+                }
+                val config = existing!!
+                if (config.auth == JellyfinAuth.API_KEY) {
+                    val users by produceState<List<JfUser>?>(null, config.token) {
+                        value = runCatching { JellyfinClient(config).users() }.getOrDefault(emptyList())
+                    }
+                    var picking by remember { mutableStateOf(false) }
+                    val list = users.orEmpty()
+                    dev.arrhub.ui.SlimRow(
+                        "Watch as", { picking = true }, chevron = true, enabled = list.isNotEmpty(),
+                        sub = if (config.userId == null) "Pick whose resume points to use" else "Shown when you use an API key",
+                        subColor = if (config.userId == null) cs.error else Color.Unspecified,
+                        value = config.userName ?: "Choose",
+                    )
+                    if (picking) dev.arrhub.ui.PickSheet("Watch as", list.map { it.name }, list.indexOfFirst { it.id == config.userId }, { picking = false }) { i ->
+                        scope.launch { store.save(config.copy(userId = list[i].id, userName = list[i].name)) }
+                    }
+                }
+                dev.arrhub.ui.SlimRow("Change server or sign-in", { editingLink = true }, sub = "API key, username or Quick Connect", chevron = true)
+                if (onPlayback != null) dev.arrhub.ui.SlimRow("Playback settings", onPlayback, sub = "Quality, subtitles, skipping", chevron = true)
+                dev.arrhub.ui.SlimRow("Remove Jellyfin", { confirmRemove = true }, enabled = !busy, chevron = true, divider = false)
+            }
+            return@Column
+        }
+        dev.arrhub.ui.BackHeader(if (signedIn) "Server and sign-in" else "Jellyfin", { if (signedIn) editingLink = false else onBack() })
         Column(
-            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
+            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            existing?.takeIf { it.isReady }?.let { saved -> LiveStatus(saved) }
-            if (signedIn && !editingLink) {
-                PlaybackSettings(existing!!, onChange = { scope.launch { store.save(it) } })
-                Column(Modifier.padding(top = 18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedButton(onClick = { editingLink = true }, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Change server or sign-in") }
-                    OutlinedButton(onClick = { confirmRemove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Remove Jellyfin") }
-                }
-                return@Column
-            }
+            val failed = link as? LinkState.Failed
+            if (saved != null && (signedOut || failed != null)) Text(
+                when {
+                    !signedOut && failed?.signedOut != true -> "Saved, but Jellyfin isn't reachable right now. ${failed?.reason.orEmpty()}"
+                    saved.auth == JellyfinAuth.USER -> "Jellyfin signed this device out. Enter your password to sign in again."
+                    else -> "Jellyfin no longer accepts this API key. Enter a new one."
+                },
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 21.sp), color = MaterialTheme.colorScheme.error,
+            )
             if (existing == null) Text(
                 "Optional. Connect Jellyfin to watch your Radarr and Sonarr library right in Plundarr, and to " +
                     "control any Jellyfin player (pause, skip, seek, volume). Everything else works the same without it.",
@@ -374,153 +430,8 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
     }
 }
 
-private val QUALITIES = listOf<Pair<Int?, String>>(
-    null to "Original (direct play when possible)",
-    40_000_000 to "40 Mbps", 20_000_000 to "20 Mbps", 10_000_000 to "10 Mbps",
-    6_000_000 to "6 Mbps", 3_000_000 to "3 Mbps", 1_500_000 to "1.5 Mbps (mobile data)",
-)
-
-/** Settings for watching in Plundarr, as the mockup's rows. Changes save straight away. */
-@Composable
-private fun PlaybackSettings(config: JellyfinConfig, onChange: (JellyfinConfig) -> Unit) {
-    val phone = !dev.arrhub.tv.LocalIsTv.current
-    val skips = (5..30 step 5).map { it to "$it s" }
-    Column {
-        if (config.auth == JellyfinAuth.API_KEY) {
-            val users by produceState<List<JfUser>?>(null, config.token) {
-                value = runCatching { JellyfinClient(config).users() }.getOrDefault(emptyList())
-            }
-            Picker(
-                label = "Watch as",
-                value = config.userName ?: "Choose a user",
-                options = users.orEmpty().map { it to it.name },
-                isError = config.userId == null,
-                help = if (config.userId == null) "Pick whose resume points and watched status to use." else null,
-            ) { u -> onChange(config.copy(userId = u.id, userName = u.name)) }
-        }
-        ToggleRow("Play in Plundarr", null, config.playbackEnabled) { onChange(config.copy(playbackEnabled = it)) }
-        if (!config.playbackEnabled) return@Column
-        Picker(
-            label = "Streaming quality",
-            value = (QUALITIES.firstOrNull { it.first == config.maxBitrate }?.second ?: "Original").substringBefore(" ("),
-            options = QUALITIES,
-        ) { bitrate -> onChange(config.copy(maxBitrate = bitrate)) }
-        if (phone) ToggleRow("Background play", null, config.backgroundPlay) { onChange(config.copy(backgroundPlay = it)) }
-        ToggleRow("Auto skip", "For shows: intros, credits, next episode", config.autoSkip) { onChange(config.copy(autoSkip = it)) }
-        // Subtitles: pick them by language, and fetch missing ones through the server's downloader plugin.
-        ToggleRow("Subtitles on automatically", null, config.autoSubtitles) { onChange(config.copy(autoSubtitles = it)) }
-        if (config.autoSubtitles) {
-            Picker(
-                label = "Subtitle language",
-                value = SubtitleLanguages.byCode(config.subtitleLanguage).name,
-                options = SubtitleLanguages.all.map { it.code to it.name },
-            ) { onChange(config.copy(subtitleLanguage = it)) }
-            val providers by produceState<List<String>?>(null, config.token, config.downloadSubtitles) {
-                value = if (config.downloadSubtitles) runCatching { JellyfinClient(config).subtitleProviders() }.getOrNull() else null
-            }
-            // Only say something when the server names its downloader; an empty or hidden list proves nothing.
-            ToggleRow(
-                "Download missing subtitles",
-                providers?.takeIf { it.isNotEmpty() }?.let { "Through ${it.joinToString(", ")}" },
-                config.downloadSubtitles,
-            ) { onChange(config.copy(downloadSubtitles = it)) }
-        }
-        Picker(
-            label = "Audio language",
-            value = config.audioLanguage.takeIf { it.isNotBlank() }?.let { SubtitleLanguages.byCode(it).name } ?: "The file's default",
-            options = listOf("" to "The file's default") + SubtitleLanguages.all.map { it.code to it.name },
-        ) { onChange(config.copy(audioLanguage = it)) }
-        // Offline downloads come with a username sign-in only.
-        if (phone && config.auth == JellyfinAuth.USER) {
-            val ctx = androidx.compose.ui.platform.LocalContext.current
-            ToggleRow("Download on Wi-Fi only", null, config.downloadWifiOnly) {
-                val next = config.copy(downloadWifiOnly = it)
-                onChange(next)
-                Offline.applyRequirements(ctx, next)
-            }
-        }
-        Picker(label = "Skip back", value = "${config.skipBackSec} s", options = skips) { onChange(config.copy(skipBackSec = it)) }
-        Picker(label = "Skip forward", value = "${config.skipForwardSec} s", options = skips) { onChange(config.copy(skipForwardSec = it)) }
-        // Phone-only player options (the TV player has no touch screen, brightness or background).
-        if (phone) {
-            ToggleRow("Swipe to seek", null, config.swipeSeek) { onChange(config.copy(swipeSeek = it)) }
-            ToggleRow("Swipe for brightness and volume", null, config.swipeBrightnessVolume) { onChange(config.copy(swipeBrightnessVolume = it)) }
-            ToggleRow("Full brightness while watching", null, config.fullBrightness, divider = false) { onChange(config.copy(fullBrightness = it)) }
-        }
-    }
-}
-
-@Composable
-private fun ToggleRow(title: String, detail: String?, checked: Boolean, divider: Boolean = true, onChange: (Boolean) -> Unit) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp)
-                .softTap(Modifier.toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange))
-                .padding(vertical = if (detail != null) 8.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            dev.arrhub.ui.AppSwitch(checked = checked, onCheckedChange = null)
-        }
-        if (divider) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
-
-/** A row with its current choice in grey on the right; tapping opens the choices. */
-@Composable
-private fun <T> Picker(label: String, value: String, options: List<Pair<T, String>>, isError: Boolean = false, help: String? = null, onPick: (T) -> Unit) {
-    Column {
-        dev.arrhub.ui.ChoiceRow(label, value, options, { it.second }, { onPick(it.first) }, divider = help == null)
-        if (help != null) {
-            Text(help, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-        }
-    }
-}
-
 private sealed interface LinkState {
     data object Checking : LinkState
     data class Ok(val serverName: String?) : LinkState
     data class Failed(val reason: String, val signedOut: Boolean = false) : LinkState
-}
-
-/** Checks the saved connection each time the screen opens, instead of trusting that it worked once. */
-@Composable
-private fun LiveStatus(saved: JellyfinConfig) {
-    val state by produceState<LinkState>(LinkState.Checking, saved) {
-        value = LinkState.Checking
-        value = try {
-            LinkState.Ok(JellyfinClient.checkToken(saved).serverName)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            android.util.Log.w(LOG_TAG, "saved connection check failed: ${e.javaClass.simpleName}: ${e.message}")
-            LinkState.Failed(e.message ?: "Couldn't reach Jellyfin.", signedOut = (e as? JellyfinException)?.code == 401)
-        }
-    }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        when (val s = state) {
-            // The mockup's status line: a small dot, then the words.
-            LinkState.Checking -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
-            is LinkState.Ok -> Box(Modifier.size(8.dp).background(dev.arrhub.ui.LocalAccent.current, androidx.compose.foundation.shape.CircleShape))
-            is LinkState.Failed -> Box(Modifier.size(8.dp).background(MaterialTheme.colorScheme.error, androidx.compose.foundation.shape.CircleShape))
-        }
-        Spacer(Modifier.width(10.dp))
-        Text(
-            when (val s = state) {
-                LinkState.Checking -> "Checking ${saved.serverName ?: saved.baseUrl}..."
-                is LinkState.Ok -> if (saved.userName != null) "Signed in" else "Connected with an API key"
-                is LinkState.Failed -> when {
-                    !s.signedOut -> "Saved, but Jellyfin isn't reachable right now. ${s.reason}"
-                    saved.auth == JellyfinAuth.USER -> "Jellyfin signed this device out. Enter your password to sign in again."
-                    else -> "Jellyfin no longer accepts this API key. Enter a new one."
-                }
-            },
-            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-            color = if (state is LinkState.Failed) MaterialTheme.colorScheme.error else Color.Unspecified,
-        )
-    }
 }

@@ -74,107 +74,80 @@ private fun statusLine(e: OfflineEntry): String = when {
     else -> "Waiting to download"
 }
 
+/** This title's download on this phone, or null. */
+@Composable
+fun rememberOfflineEntry(itemId: String): OfflineEntry? {
+    val userId = rememberOfflineUser() ?: return null
+    val entries by Offline.entries.collectAsState()
+    return entries[itemId]?.takeIf { it.info.userId == userId }
+}
+
+/** The download button's words: "Download", "Downloading 41%", "Downloaded". */
+fun downloadLabel(e: OfflineEntry?): String = when {
+    e == null -> "Download"
+    e.done -> "Downloaded"
+    e.failed -> "Download failed"
+    else -> statusLine(e)
+}
+
+/** One thing that can be done about a download: start the original or a smaller copy, cancel it, remove it. */
+class DownloadLine(val title: String, val sub: String?, val run: (() -> Unit)?)
+
 /**
- * Download button for a movie or episode (phone only). Opens a small menu: the original file or a smaller copy,
- * with their sizes; once started it shows progress, and then lets you remove the download.
+ * The choices for [jf]: Original and Smaller with their sizes, or Cancel / Remove once it is on the phone.
+ * The details pages show them in a sheet, the player in its side panel.
  */
 @Composable
-fun DownloadButton(
-    client: JellyfinClient, jf: JfItem, size: Dp = 48.dp, plain: Boolean = false,
-    /** Told when the menu opens and closes (the player keeps its controls up meanwhile). */
-    onOpenChange: (Boolean) -> Unit = {},
-) {
-    val userId = rememberOfflineUser() ?: return
-    val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val entries by Offline.entries.collectAsState()
-    val entry = entries[jf.id]?.takeIf { it.info.userId == userId }
-    var open by remember { mutableStateOf(false) }
-    var choices by remember { mutableStateOf<List<DownloadChoice>?>(null) }
-    var problem by remember { mutableStateOf<String?>(null) }
-    var message by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(open) { onOpenChange(open) }
-
-    val accent = playerAccent
-    val icon: @Composable () -> Unit = {
-        when {
-            entry == null -> Icon(dev.arrhub.ui.Glyph.Downloads, "Download", Modifier.size(22.dp))
-            entry.done -> Icon(dev.arrhub.ui.Glyph.Downloaded, "Downloaded", Modifier.size(22.dp), tint = accent)
-            entry.failed -> Icon(dev.arrhub.ui.Glyph.Warning, "Download failed", Modifier.size(22.dp), tint = MaterialTheme.colorScheme.error)
-            else -> Box(contentAlignment = Alignment.Center) {
-                val p = entry.percent
-                if (p != null && p > 0f) CircularProgressIndicator(progress = { p / 100f }, Modifier.size(size * 0.62f), color = accent, strokeWidth = 2.5.dp)
-                else CircularProgressIndicator(Modifier.size(size * 0.62f), color = accent, strokeWidth = 2.5.dp)
-                Icon(dev.arrhub.ui.Glyph.Downloads, "Downloading", Modifier.size(14.dp))
-            }
+fun rememberDownloadLines(client: JellyfinClient, jf: JfItem): List<DownloadLine> {
+    val userId = rememberOfflineUser() ?: return listOf(DownloadLine("Downloads need a Jellyfin sign-in", "Sign in with a user in Settings, Servers.", null))
+    val ctx = LocalContext.current.applicationContext
+    val entry = rememberOfflineEntry(jf.id)
+    val choices = dev.arrhub.ui.rememberLoader(jf.id, entry == null) { if (entry == null) Offline.choices(client, userId, jf) else emptyList() }
+    if (entry != null) return listOf(
+        DownloadLine(if (entry.done || entry.failed) "Remove download" else "Cancel download", statusLine(entry)) { Offline.remove(ctx, jf.id) },
+    )
+    return when (val st = choices.state) {
+        dev.arrhub.ui.Load.Loading -> listOf(DownloadLine("Checking sizes", null, null))
+        is dev.arrhub.ui.Load.Failed -> listOf(DownloadLine("Can't reach Jellyfin", st.message, null))
+        is dev.arrhub.ui.Load.Ok -> st.value.map { c ->
+            DownloadLine(
+                if (c.converted) "Smaller" else "Original",
+                when {
+                    !c.playable -> "Won't play on this phone"
+                    c.sizeBytes != null -> (if (c.converted) "About " else "") + sizeText(c.sizeBytes)
+                    else -> null
+                },
+                if (!c.playable) null else ({
+                    AppScope.launch {
+                        val message = try {
+                            Offline.start(ctx, client, jf, c)
+                            "Downloading " + (jf.episodeLabel?.let { "$it " } ?: "") + jf.name
+                        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message ?: "Couldn't start the download." }
+                        android.widget.Toast.makeText(ctx, message, android.widget.Toast.LENGTH_SHORT).show()
+                    }
+                }),
+            )
         }
-    }
-    val onClick = {
-        open = true; problem = null
-        if (entry == null) {
-            choices = null
-            scope.launch {
-                try {
-                    choices = Offline.choices(client, userId, jf)
-                } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                    problem = e.message ?: "Couldn't reach Jellyfin."
-                }
-            }
-        }
-    }
-    Box {
-        if (plain) IconButton(onClick = onClick, Modifier.size(size)) { icon() }
-        else dev.arrhub.ui.RoundIconButton(dev.arrhub.ui.Glyph.Downloads, "Download", onClick = onClick, size = size, content = icon)
-        DropdownMenu(
-            expanded = open, onDismissRequest = { open = false },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            when {
-                entry != null -> {
-                    DropdownMenuItem(text = { Text(statusLine(entry)) }, onClick = {}, enabled = false)
-                    DropdownMenuItem(
-                        text = { Text(if (entry.done || entry.failed) "Remove download" else "Cancel download") },
-                        leadingIcon = { Icon(dev.arrhub.ui.Glyph.Trash, null) },
-                        onClick = { open = false; Offline.remove(ctx, jf.id) },
-                    )
-                }
-                problem != null -> DropdownMenuItem(text = { Text(problem!!) }, onClick = {}, enabled = false)
-                choices == null -> DropdownMenuItem(text = { Text("Checking sizes…") }, onClick = {}, enabled = false)
-                else -> choices!!.forEach { c ->
-                    val label = (if (c.converted) "Smaller" else "Original") +
-                        when {
-                            !c.playable -> " · won't play here"
-                            c.sizeBytes != null -> (if (c.converted) " · about " else " · ") + sizeText(c.sizeBytes)
-                            else -> ""
-                        }
-                    DropdownMenuItem(
-                        text = { Text(label, maxLines = 1) },
-                        enabled = c.playable,
-                        onClick = {
-                            open = false
-                            scope.launch {
-                                message = try {
-                                    Offline.start(ctx, client, jf, c)
-                                    "Downloading " + (jf.episodeLabel?.let { "$it " } ?: "") + jf.name
-                                } catch (e: CancellationException) { throw e } catch (e: Exception) {
-                                    e.message ?: "Couldn't start the download."
-                                }
-                            }
-                        },
-                    )
-                }
-            }
-        }
-    }
-    LaunchedEffect(message) {
-        message?.let { android.widget.Toast.makeText(ctx, it, android.widget.Toast.LENGTH_SHORT).show(); message = null }
     }
 }
 
-/** Everything downloaded on this phone: play it offline, follow progress, or delete it. */
+/** The download choices for a movie or an episode, from the bottom of a details page. */
 @Composable
-fun DownloadsScreen(onBack: () -> Unit) {
+fun DownloadSheet(client: JellyfinClient, jf: JfItem, onDismiss: () -> Unit) {
+    val lines = rememberDownloadLines(client, jf)
+    dev.arrhub.ui.AppSheet(onDismiss, if (jf.isEpisode) listOfNotNull(jf.seriesName, jf.episodeLabel).joinToString(" ") else jf.name) { sheet ->
+        lines.forEachIndexed { i, l ->
+            dev.arrhub.ui.SlimRow(
+                l.title, l.run?.let { run -> { sheet.close(run) } }, enabled = l.run != null, sub = l.sub, divider = i < lines.lastIndex,
+                glyph = if (l.title.endsWith("download")) dev.arrhub.ui.Glyph.Trash else dev.arrhub.ui.Glyph.Download,
+            )
+        }
+    }
+}
+
+/** Activity's Downloads tab: everything saved on this phone. Play it offline, follow progress, or delete it. */
+@Composable
+fun DownloadsScreen() {
     val ctx = LocalContext.current
     val userId = rememberOfflineUser()
     val list = rememberOfflineEntries(userId)
@@ -189,40 +162,40 @@ fun DownloadsScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize()) {
-        dev.arrhub.ui.BackHeader("Downloads", onBack)
         val used = list.sumOf { it.bytes }
+        val free = Offline.freeBytes()
+        // Downloading first, then newest first.
+        val rows = list.sortedBy { !it.active }
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
         ) {
-            item {
-                Text(
-                    "Saved on this phone to watch without a connection. Using ${sizeText(used)}, ${sizeText(Offline.freeBytes())} free.",
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp), color = cs.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
+            item(key = "space") {
+                Column(Modifier.padding(bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row {
+                        dev.arrhub.ui.SlimText(sizeText(used) + " used", 14.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        dev.arrhub.ui.SlimText(sizeText(free) + " free", 14.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                    }
+                    dev.arrhub.ui.SlimBar(if (used + free > 0) used.toFloat() / (used + free) else 0f)
+                }
             }
-            if (list.isEmpty()) item {
-                Text(
-                    "Nothing downloaded yet. Use the download button next to Play on a movie or episode.",
-                    style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 12.dp),
-                )
-            }
-            itemsIndexed(list, key = { _, it -> it.info.itemId }) { i, e -> DownloadRow(e, onDelete = { confirm = e }, divider = i < list.lastIndex) }
-        }
-        config?.let { c ->
-            Row(
-                Modifier.navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp).fillMaxWidth().height(56.dp)
-                    .softTap(Modifier.toggleable(value = c.downloadWifiOnly, role = androidx.compose.ui.semantics.Role.Switch) { on ->
+            config?.let { c ->
+                item(key = "wifi") {
+                    dev.arrhub.ui.SlimSwitchRow("Download on Wi-Fi only", c.downloadWifiOnly, { on ->
                         val next = c.copy(downloadWifiOnly = on)
                         scope.launch { AppGraph.jellyfinStore.save(next) }
                         Offline.applyRequirements(ctx, next)
-                    }),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Download on Wi-Fi only", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f))
-                dev.arrhub.ui.AppSwitch(checked = c.downloadWifiOnly, onCheckedChange = null)
+                    }, glyph = dev.arrhub.ui.Glyph.Wifi)
+                }
             }
+            if (rows.isEmpty()) item(key = "none") {
+                Text(
+                    "Nothing downloaded yet. Use Download on a movie or an episode to watch it without a connection.",
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp), color = cs.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 20.dp),
+                )
+            }
+            itemsIndexed(rows, key = { _, it -> it.info.itemId }) { i, e -> DownloadRow(e, onDelete = { confirm = e }, divider = i < rows.lastIndex) }
         }
     }
     confirm?.let { e ->
@@ -245,45 +218,49 @@ private fun DownloadRow(e: OfflineEntry, onDelete: () -> Unit, divider: Boolean)
     val ctx = LocalContext.current
     val info = e.info
     val cs = MaterialTheme.colorScheme
+    val title = if (info.isEpisode) listOfNotNull(info.seriesName ?: info.name, info.episodeLabel).joinToString(" ") else info.name
     Column {
-        Row(
-            Modifier.fillMaxWidth().softTap(Modifier.clickable(enabled = e.done) { JellyfinPlayerActivity.start(ctx, info.itemId) }).padding(vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val shape = RoundedCornerShape(8.dp)
-            Box(Modifier.width(44.dp).aspectRatio(2f / 3f).clip(shape).background(cs.surfaceContainer)) {
-                AsyncImage(
-                    model = Offline.posterFile(info.itemId), contentDescription = null,
-                    contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
-                )
-                val run = info.runTimeTicks ?: 0L
-                if (e.done && run > 0 && info.positionTicks > 0) {
-                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(3.dp).background(Color.Black.copy(alpha = 0.5f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth((info.positionTicks.toFloat() / run).coerceIn(0f, 1f)).background(playerAccent))
+        Row(Modifier.fillMaxWidth().heightIn(min = 77.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).softTap(Modifier.clickable(enabled = e.done) { JellyfinPlayerActivity.start(ctx, info.itemId) }).padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                Box(Modifier.size(40.dp, 60.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer)) {
+                    AsyncImage(
+                        model = Offline.posterFile(info.itemId), contentDescription = null,
+                        contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
+                    )
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    dev.arrhub.ui.SlimText(title, 16.sp, FontWeight.SemiBold)
+                    dev.arrhub.ui.SlimText(rowLine(e), 13.sp, FontWeight.Medium, if (e.failed) cs.error else cs.onSurfaceVariant)
+                    if (e.active) {
+                        val p = e.percent
+                        if (p != null && p > 0f) dev.arrhub.ui.SlimBar(p / 100f)
+                        else dev.arrhub.ui.ProgressBar(Modifier.fillMaxWidth(), color = dev.arrhub.ui.LocalAccent.current)
                     }
                 }
             }
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
-                    if (info.isEpisode) listOfNotNull(info.seriesName ?: info.name, info.episodeLabel).joinToString(" ") else info.name,
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    (if (info.converted) "Smaller · " else "Original · ") + statusLine(e),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                    color = if (e.failed) cs.error else cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
-                if (e.active) {
-                    Spacer(Modifier.height(3.dp))
-                    val p = e.percent
-                    if (p != null && p > 0f) dev.arrhub.ui.ThinProgress(p / 100f, dev.arrhub.ui.LocalAccent.current, height = 4.dp)
-                    else dev.arrhub.ui.ProgressBar(Modifier.fillMaxWidth(), color = dev.arrhub.ui.LocalAccent.current)
-                }
-            }
-            // Removing stays one tap away, quieter than in the old list.
-            IconButton(onClick = onDelete) { Icon(dev.arrhub.ui.Glyph.Close, if (e.done) "Delete download" else "Cancel download", Modifier.size(18.dp), tint = cs.onSurfaceVariant) }
+            dev.arrhub.ui.PlainIconButton(
+                if (e.active) dev.arrhub.ui.Glyph.Close else dev.arrhub.ui.Glyph.Trash, (if (e.active) "Cancel " else "Delete ") + title, onDelete,
+                Modifier.offset(x = 10.dp), tint = cs.onSurface,
+            )
         }
         if (divider) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
     }
+}
+
+/** "1.2 GB · 24 min left to watch", "4.8 GB · 1h 47m", with "Smaller" for a converted copy. */
+private fun rowLine(e: OfflineEntry): String {
+    if (!e.done) return statusLine(e)
+    val run = (e.info.runTimeTicks ?: 0L) / TICKS_PER_MS / 60_000
+    val at = e.info.positionTicks / TICKS_PER_MS / 60_000
+    return listOfNotNull(
+        sizeText(e.bytes.takeIf { it > 0 } ?: e.info.sizeBytes ?: 0), "Smaller copy".takeIf { e.info.converted },
+        when {
+            run <= 0 -> null
+            at in 1 until run -> (if (run - at >= 60) dev.arrhub.ui.runtimeText((run - at).toInt()) else "${run - at} min") + " left to watch"
+            else -> dev.arrhub.ui.runtimeText(run.toInt())
+        },
+    ).joinToString(" · ")
 }

@@ -92,6 +92,11 @@ fun AlertDialog(
             decorFitsSystemWindows = false,
         ),
     ) {
+        val window = (androidx.compose.ui.platform.LocalView.current.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window
+        androidx.compose.runtime.SideEffect {
+            window?.setLayout(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT)
+            if (android.os.Build.VERSION.SDK_INT >= 30) window?.attributes = window?.attributes?.apply { fitInsetsTypes = 0 }
+        }
         Box(
             Modifier.fillMaxSize()
                 .clickable(remember { MutableInteractionSource() }, indication = null) {
@@ -104,6 +109,8 @@ fun AlertDialog(
                 modifier
                     .widthIn(max = 640.dp).fillMaxWidth()
                     .heightIn(max = maxHeight)
+                    // The dialog can stop above the navigation bar; carry the sheet's colour on past it.
+                    .drawBehind { drawRect(cs.background, Offset(0f, size.height - 1f), size.copy(height = 200.dp.toPx())) }
                     .clip(sheetShape)
                     .background(cs.background)
                     .drawBehind { drawLine(cs.outlineVariant, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }

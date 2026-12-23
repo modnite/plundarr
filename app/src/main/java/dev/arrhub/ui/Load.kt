@@ -27,12 +27,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.CancellationException
 
 sealed interface Load<out T> {
     data object Loading : Load<Nothing>
     data class Ok<T>(val value: T) : Load<T>
-    data class Failed(val message: String) : Load<Nothing>
+    /** [unreachable]: no answer at all (offline, wrong address), rather than an answer that says no. */
+    data class Failed(val message: String, val unreachable: Boolean = false) : Load<Nothing>
 }
 
 /**
@@ -57,7 +59,10 @@ fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
             throw e
         } catch (e: Exception) {
             if (keepOnError) return@LaunchedEffect
-            Load.Failed(e.message ?: e::class.simpleName ?: "Something went wrong")
+            Load.Failed(
+                e.message ?: e::class.simpleName ?: "Something went wrong",
+                unreachable = e is java.io.IOException && e !is dev.arrhub.api.ArrApiException,
+            )
         }
     }
     return Loader(state, reload = { tick++ }, refresh = { quiet = true; tick++ })
@@ -95,7 +100,11 @@ fun ErrorBox(message: String, retry: () -> Unit) {
  * so "nothing here" never reads as "still loading" or "broken".
  */
 @Composable
-fun EmptyBox(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector = dev.arrhub.ui.Glyph.Activity) {
+fun EmptyBox(
+    text: String, icon: androidx.compose.ui.graphics.vector.ImageVector = dev.arrhub.ui.Glyph.Activity,
+    /** One way out, such as "Show everything". */
+    action: Pair<String, () -> Unit>? = null,
+) {
     Column(
         Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp, Alignment.CenterVertically),
@@ -107,6 +116,7 @@ fun EmptyBox(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.widthIn(max = 420.dp),
         )
+        if (action != null) OutlineSlim(action.first, action.second, corner = 14.dp, fontSize = 14.sp, pad = 18.dp)
     }
 }
 

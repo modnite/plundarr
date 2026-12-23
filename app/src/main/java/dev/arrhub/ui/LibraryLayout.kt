@@ -92,46 +92,38 @@ fun rememberLibraryLayoutPrefs(): LibraryLayoutPrefs {
 }
 
 /**
- * The library's one layout button (a round outline button after the filter chips). Its menu: grid or list,
- * the item size, Filter by name and Refresh.
+ * Everything about what the library shows and how: which titles ([show] holds the chips), Unwatched only, a
+ * filter by name, grid or list, the item size, and Refresh. Changes apply at once behind the sheet.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-fun LayoutMenuButton(
-    layout: LibraryLayout, prefs: LibraryLayoutPrefs, onChange: (LibraryLayout) -> Unit,
-    onFilter: () -> Unit, onRefresh: () -> Unit, modifier: Modifier = Modifier,
-) {
-    var menu by remember { mutableStateOf(false) }
-    Box(modifier) {
-        RoundOutlineButton("Layout and item size", { menu = true }, size = 36.dp) {
-            Icon(if (layout.view == LibraryView.GRID) dev.arrhub.ui.Glyph.Layout else dev.arrhub.ui.Glyph.ListView, null, Modifier.size(20.dp))
-        }
-        DropdownMenu(
-            expanded = menu, onDismissRequest = { menu = false },
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-        ) {
-            LibraryView.entries.forEach { v ->
-                DropdownMenuItem(
-                    text = { Text(if (v == LibraryView.GRID) "Show as grid" else "Show as list") },
-                    trailingIcon = { if (v == layout.view) Icon(dev.arrhub.ui.Glyph.Check, null, tint = LocalAccent.current) },
-                    onClick = { menu = false; if (v != layout.view) onChange(LibraryLayout(v, prefs.sizeFor(v))) },
-                )
-            }
-            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            Text("Item size", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
-            ItemSize.entries.forEach { s ->
-                DropdownMenuItem(
-                    text = { Text(s.label) },
-                    trailingIcon = { if (s == layout.size) Icon(dev.arrhub.ui.Glyph.Check, null, tint = LocalAccent.current) },
-                    onClick = { menu = false; onChange(layout.copy(size = s)) },
-                )
-            }
-            androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            DropdownMenuItem(text = { Text("Filter by name") }, leadingIcon = { Icon(dev.arrhub.ui.Glyph.Search, null) }, onClick = { menu = false; onFilter() })
-            DropdownMenuItem(text = { Text("Refresh") }, leadingIcon = { Icon(dev.arrhub.ui.Glyph.Refresh, null) }, onClick = { menu = false; onRefresh() })
-        }
+fun ViewSheet(
+    onDismiss: () -> Unit, onRefresh: () -> Unit,
+    layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit, prefs: LibraryLayoutPrefs,
+    query: String, onQuery: (String) -> Unit, placeholder: String,
+    /** Null: Jellyfin isn't set up, so nothing knows what was watched. */
+    unwatched: Boolean?, onUnwatched: (Boolean) -> Unit,
+    show: @Composable () -> Unit,
+) = AppSheet(onDismiss) { sheet ->
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        SlimText("View", 20.sp, androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.weight(1f))
+        OutlineSlim("Refresh", { sheet.close(onRefresh) }, height = 40.dp, corner = 20.dp, fontSize = 14.sp, pad = 14.dp, icon = Glyph.Refresh)
     }
+    SlimHeading("Show", top = 12.dp)
+    androidx.compose.foundation.layout.FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) { show() }
+    if (unwatched != null) SlimSwitchRow("Unwatched only", unwatched, onUnwatched, sub = "Works with Missing and On disk", height = 68.dp, divider = false)
+    else androidx.compose.foundation.layout.Spacer(Modifier.size(16.dp))
+    SlimFilterField(query, onQuery, placeholder)
+    SlimHeading("Layout")
+    SegmentedSwitch(
+        listOf("Grid", "List"), if (layout.view == LibraryView.GRID) 0 else 1,
+        { i -> (if (i == 0) LibraryView.GRID else LibraryView.LIST).let { v -> if (v != layout.view) onLayout(LibraryLayout(v, prefs.sizeFor(v))) } },
+        fontSize = 14.sp,
+    )
+    SlimHeading("Item size")
+    SegmentedSwitch(ItemSize.entries.map { it.label }, layout.size.ordinal, { onLayout(layout.copy(size = ItemSize.entries[it])) }, fontSize = 14.sp)
 }
 
 private val PosterShape = RoundedCornerShape(12.dp)
@@ -144,6 +136,8 @@ fun MediaTile(
     onLongClick: (() -> Unit)? = null, selected: Boolean? = null,
     /** A collection: how many of its movies are in the library, shown in the corner instead of the status dot. */
     count: Int? = null,
+    /** Percent done while it downloads: said under the poster instead of the status. */
+    downloading: Int? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     // On phones the poster shows the tap, in its own rounded shape; TVs keep their focus ring on the whole tile.
@@ -220,15 +214,11 @@ fun MediaTile(
                     fontSize = if (size == ItemSize.LARGE) 15.sp else 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
                 ),
             )
-            val status = listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.takeIf { it.isNotBlank() }).joinToString(" · ")
+            val status = if (downloading != null) "Downloading $downloading%" else listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.takeIf { it.isNotBlank() }).joinToString(" · ")
             if (status.isNotEmpty()) Text(
                 status, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = if (size == ItemSize.LARGE) 13.sp else 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium),
-                color = when {
-                    !item.inLibrary -> cs.onSurfaceVariant
-                    item.missing && item.monitored -> cs.onSurfaceVariant
-                    else -> cs.onSurfaceVariant
-                },
+                color = if (downloading != null) cs.primary else cs.onSurfaceVariant,
             )
         }
     }

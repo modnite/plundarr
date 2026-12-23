@@ -47,10 +47,11 @@ enum class Tab(val title: String, val icon: ImageVector) {
     LIBRARY("Library", dev.arrhub.ui.Glyph.Jellyfin),
     QUEUE("Queue", dev.arrhub.ui.Glyph.Downloads),
     CALENDAR("Calendar", dev.arrhub.ui.Glyph.Calendar),
+    DOWNLOADS("Downloads", dev.arrhub.ui.Glyph.Downloads),
     SETTINGS("Settings", dev.arrhub.ui.Glyph.Settings),
 }
 
-private enum class Overlay { NONE, EDIT_SERVERS, BACKUP, JELLYFIN_SETUP, JELLYFIN_REMOTE, NOTIFICATIONS, PROWLARR, COPY_HERE, DOWNLOADS }
+private enum class Overlay { NONE, JELLYFIN_SETUP, JELLYFIN_REMOTE }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -62,17 +63,13 @@ fun AppRoot(store: CredentialStore) {
     androidx.compose.runtime.LaunchedEffect(openSettings) { if (openSettings) { PendingSettings.open.value = false; overlay = Overlay.NONE; tab = Tab.SETTINGS } }
     // Optional Jellyfin remote: null (or no token) means the feature is off and hidden.
     val jellyfin by AppGraph.jellyfinStore.config.collectAsState(initial = null)
-    var jellyfinSetupReturn by rememberSaveable { mutableStateOf(Overlay.NONE) }
-    // Optional Prowlarr: no button unless it's set up.
-    val prowlarr by store.prowlarr.collectAsState(initial = null)
     // Details pages open over everything (tabs and nav bar included), whichever screen asked.
     val details = remember { DetailsHost() }
-    // Offline downloads (phone, Jellyfin user): a header button once something is downloaded, also with no network.
+    // Offline downloads (phone, Jellyfin user): a tab in Activity, which also works with no network.
     val offlineUser = dev.arrhub.jellyfin.rememberOfflineUser()
-    val downloads = dev.arrhub.jellyfin.rememberOfflineEntries(offlineUser)
     val openDownloads by PendingSettings.downloads.collectAsState()
     androidx.compose.runtime.LaunchedEffect(openDownloads, offlineUser) {
-        if (openDownloads && offlineUser != null) { PendingSettings.downloads.value = false; overlay = Overlay.DOWNLOADS }
+        if (openDownloads && offlineUser != null) { PendingSettings.downloads.value = false; overlay = Overlay.NONE; tab = Tab.DOWNLOADS }
     }
     // Signed in as another Jellyfin user: the previous user's downloads are theirs, so they are deleted.
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -83,6 +80,7 @@ fun AppRoot(store: CredentialStore) {
     }
 
     val current = configs
+    val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     // Same accent tint as the TV app (tvTinted): backgrounds about 9%, panels about 13%, so the accent colours
     // the whole screen. Flat colours only, no extra drawing work. Light themes are left as they are.
     val base = androidx.compose.material3.MaterialTheme.colorScheme
@@ -95,72 +93,37 @@ fun AppRoot(store: CredentialStore) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         current.isEmpty() -> SetupScreen(store = store, onDone = { overlay = Overlay.NONE })
-        overlay == Overlay.EDIT_SERVERS -> {
-            BackHandler { overlay = Overlay.NONE }
-            SetupScreen(store = store, onDone = { overlay = Overlay.NONE }, onBack = { overlay = Overlay.NONE })
-        }
-        overlay == Overlay.COPY_HERE -> {
-            BackHandler { overlay = Overlay.NONE }
-            SetupScreen(store = store, onDone = { overlay = Overlay.NONE }, onBack = { overlay = Overlay.NONE }, startCopy = true)
-        }
-        overlay == Overlay.BACKUP -> {
-            BackHandler { overlay = Overlay.NONE }
-            BackupScreen(store = store, onBack = { overlay = Overlay.NONE })
-        }
+        // From the remote. Everything else about servers is inside Settings.
         overlay == Overlay.JELLYFIN_SETUP -> {
-            BackHandler { overlay = jellyfinSetupReturn }
-            JellyfinSetupScreen(
-                store = AppGraph.jellyfinStore,
-                onDone = { overlay = jellyfinSetupReturn },
-                onBack = { overlay = jellyfinSetupReturn },
-            )
+            val back = { overlay = Overlay.JELLYFIN_REMOTE }
+            BackHandler { back() }
+            JellyfinSetupScreen(store = AppGraph.jellyfinStore, onDone = back, onBack = back)
         }
         overlay == Overlay.JELLYFIN_REMOTE && jellyfin?.isReady == true -> {
             BackHandler { overlay = Overlay.NONE }
             JellyfinRemoteScreen(
                 config = jellyfin!!,
                 onBack = { overlay = Overlay.NONE },
-                onEditSetup = { jellyfinSetupReturn = Overlay.JELLYFIN_REMOTE; overlay = Overlay.JELLYFIN_SETUP },
+                onEditSetup = { overlay = Overlay.JELLYFIN_SETUP },
             )
         }
-        overlay == Overlay.PROWLARR && prowlarr != null -> {
-            BackHandler { overlay = Overlay.NONE }
-            ProwlarrScreen(config = prowlarr!!, onBack = { overlay = Overlay.NONE })
-        }
-        overlay == Overlay.DOWNLOADS && offlineUser != null -> {
-            BackHandler { overlay = Overlay.NONE }
-            Box(Modifier.fillMaxSize().readableWidth(960.dp)) { dev.arrhub.jellyfin.DownloadsScreen(onBack = { overlay = Overlay.NONE }) }
-        }
-        overlay == Overlay.NOTIFICATIONS -> {
-            BackHandler { overlay = Overlay.NONE }
-            NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = { overlay = Overlay.NONE })
-        }
-        else -> Box(Modifier.fillMaxSize()) {
+        // Coming back from the remote lands on the same tab, View and scroll position.
+        else -> homeState.SaveableStateProvider("home") { Box(Modifier.fillMaxSize()) {
             Home(
                 configs = current,
                 tab = tab,
                 onTab = { tab = it },
                 onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
-                onOpenDownloads = if (downloads.isNotEmpty()) ({ overlay = Overlay.DOWNLOADS }) else null,
+                offline = offlineUser != null,
                 settings = {
                     SettingsScreen(
-                        store = store,
-                        configs = current,
-                        onBack = { tab = Tab.LIBRARY },
-                        onEditServers = { overlay = Overlay.EDIT_SERVERS },
-                        onBackup = { overlay = Overlay.BACKUP },
-                        onCopyHere = { overlay = Overlay.COPY_HERE },
-                        onNotifications = { overlay = Overlay.NOTIFICATIONS },
-                        onProwlarr = { overlay = Overlay.PROWLARR },
-                        jellyfin = jellyfin,
-                        onJellyfin = { jellyfinSetupReturn = Overlay.NONE; overlay = Overlay.JELLYFIN_SETUP },
-                        onLoggedOut = { overlay = Overlay.NONE; tab = Tab.LIBRARY },
-                        showBack = true,
+                        store = store, configs = current, jellyfin = jellyfin,
+                        onBack = { tab = Tab.LIBRARY }, onLoggedOut = { homeState.removeState("home"); overlay = Overlay.NONE; tab = Tab.LIBRARY },
                     )
                 },
             )
             DetailsHostOverlay(details)
-        }
+        } }
     }
     }
     }
@@ -173,7 +136,8 @@ private fun Home(
     tab: Tab,
     onTab: (Tab) -> Unit,
     onOpenRemote: (() -> Unit)? = null,
-    onOpenDownloads: (() -> Unit)? = null,
+    /** This device can keep downloads (a phone signed in to Jellyfin as a user): Activity gets its Downloads tab. */
+    offline: Boolean = false,
     settings: @Composable () -> Unit,
 ) {
     val available = ArrService.entries.filter { it in configs && it != ArrService.PROWLARR }
@@ -204,13 +168,14 @@ private fun Home(
         radarrSummary?.let { ArrService.RADARR.accent() to it },
         sonarrSummary?.let { ArrService.SONARR.accent() to it },
     )
-    // Activity = Queue + Calendar on one screen; which half is open.
-    val activityTab = if (tab == Tab.CALENDAR) Tab.CALENDAR else Tab.QUEUE
-    val selectedSummary = if (selected == ArrService.RADARR) radarrSummary else sonarrSummary
+    // Activity = the queue, the calendar and the downloads on one screen; which one is open.
+    val activityTabs = listOfNotNull(Tab.QUEUE, Tab.CALENDAR, Tab.DOWNLOADS.takeIf { offline })
+    val activityTab = tab.takeIf { it in activityTabs } ?: Tab.QUEUE
+    val clientList = remember(clients) { clients.values.toList() }
     val queueCount = queueBadges.sumOf { it.second.downloading + it.second.attention }
     val activityIcon: @Composable () -> Unit = { Icon(ActivityIcon, null) }
     val activityBadge: @Composable () -> Unit = { QueueBadges(queueBadges) }
-    val activityLabel = "Queue and calendar" + if (queueCount > 0) ", $queueCount in queue" else ""
+    val activityLabel = "Activity" + if (queueCount > 0) ", $queueCount in queue" else ""
     // Voice search from the bar's mic: open Search and add and listen there.
     val startVoice = { dev.arrhub.tv.PendingSearch.request.value = dev.arrhub.tv.SearchRequest.Listen; searching = true }
 
@@ -218,21 +183,7 @@ private fun Home(
         BackHandler { searching = false }
         androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
             ScreenHeader("Search and add", { searching = false })
-            if (available.size > 1) SegmentedSwitch(
-                available.map { it.label() }, available.indexOf(selected), { selected = available[it] },
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp).readableWidth(560.dp),
-            )
-            Box(Modifier.weight(1f).readableWidth(960.dp)) {
-                tabStates.SaveableStateProvider("search" + selected.name) {
-                    SearchScreen(client, bottomBar = { field ->
-                        PhoneBottomBar(
-                            field = field, activityIcon = activityIcon, activityDescription = activityLabel, activityBadge = activityBadge,
-                            onActivity = { searching = false; onTab(Tab.QUEUE) },
-                            onSettings = { searching = false; onTab(Tab.SETTINGS) },
-                        )
-                    })
-                }
-            }
+            Box(Modifier.weight(1f)) { tabStates.SaveableStateProvider("search") { SearchScreen(clientList) } }
         }
         return
     }
@@ -241,44 +192,39 @@ private fun Home(
 
     when (tab) {
         Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { tabStates.SaveableStateProvider("settings") { settings() } }
-        Tab.QUEUE, Tab.CALENDAR -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+        Tab.QUEUE, Tab.CALENDAR, Tab.DOWNLOADS -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
             ScreenHeader("Activity", { onTab(Tab.LIBRARY) }) {
-                // Which server's queue and calendar: the same Movies / Shows words, smaller.
-                if (available.size > 1) TitleSwitch(available, selected, { selected = it }, size = 17.sp, gap = 12.dp, modifier = Modifier.padding(end = 8.dp))
+                if (onOpenRemote != null) PlainIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote)
             }
-            val ownCount = selectedSummary?.let { it.downloading + it.attention } ?: 0
             SegmentedSwitch(
-                listOf(if (ownCount > 0) "Queue $ownCount" else "Queue", "Calendar"),
-                if (activityTab == Tab.QUEUE) 0 else 1,
-                { onTab(if (it == 0) Tab.QUEUE else Tab.CALENDAR) },
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 8.dp).readableWidth(560.dp),
+                activityTabs.map { if (it == Tab.QUEUE && queueCount > 0) "Queue $queueCount" else it.title },
+                activityTabs.indexOf(activityTab), { onTab(activityTabs[it]) },
+                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp).readableWidth(560.dp), fontSize = 14.sp,
             )
             Box(Modifier.weight(1f).fillMaxSize().readableWidth(960.dp)) {
-                tabStates.SaveableStateProvider(activityTab.name + selected.name) {
-                    if (activityTab == Tab.QUEUE) QueueScreen(
-                        client,
-                        // The badge counts both servers; say so here when the other one raised it.
-                        elsewhere = listOfNotNull(
-                            radarrSummary?.takeIf { selected != ArrService.RADARR && it.attention > 0 }
-                                ?.let { QueueElsewhere("Movies", it) { selected = ArrService.RADARR } },
-                            sonarrSummary?.takeIf { selected != ArrService.SONARR && it.attention > 0 }
-                                ?.let { QueueElsewhere("Shows", it) { selected = ArrService.SONARR } },
-                        ),
-                    ) else CalendarScreen(client)
+                tabStates.SaveableStateProvider(activityTab.name) {
+                    when (activityTab) {
+                        Tab.CALENDAR -> CalendarScreen(clientList)
+                        Tab.DOWNLOADS -> dev.arrhub.jellyfin.DownloadsScreen()
+                        else -> QueueScreen(clientList)
+                    }
                 }
             }
         }
         Tab.LIBRARY -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-            LibraryHeader(
-                title = { TitleSwitch(available, selected, { selected = it }) },
-                actions = {
-                    if (onOpenRemote != null) PlainIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote)
-                    if (onOpenDownloads != null) PlainIconButton(dev.arrhub.ui.Glyph.Downloads, "Downloads", onOpenDownloads)
-                },
-            )
             Box(Modifier.weight(1f).fillMaxSize()) {
                 // Keeps each server's saved state (filter, scroll position) while you visit other screens.
-                tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) { LibraryScreen(client, library) }
+                tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) {
+                    LibraryScreen(
+                        client, library,
+                        titleBar = { view ->
+                            LibraryHeader(title = { TitleSwitch(available, selected, { selected = it }, gap = 10.dp) }, actions = { view() })
+                        },
+                        onOpenRemote = onOpenRemote,
+                        onOpenDownloads = if (offline) ({ onTab(Tab.DOWNLOADS) }) else null,
+                        downloading = (if (selected == ArrService.RADARR) radarrSummary else sonarrSummary)?.percent.orEmpty(),
+                    )
+                }
             }
             PhoneBottomBar(
                 field = { m -> BarSearchField("", {}, m, onOpen = { searching = true }, onMic = startVoice) },

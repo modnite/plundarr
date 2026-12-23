@@ -28,6 +28,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.media3.session.MediaSession
+import dev.arrhub.tv.isTv
 import dev.arrhub.AppGraph
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collectLatest
@@ -72,7 +73,7 @@ class JellyfinPlayerActivity : AppCompatActivity() {
     private var session: MediaSession? = null
     private val backgroundPlay: Boolean get() = !isTv && prefs?.backgroundPlay == true
     /** Android TV / Google TV: driven by a remote, and picture-in-picture is off (most TVs don't support it). */
-    private val isTv by lazy { packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) }
+    private val isTv by lazy { isTv() }
     private val pipSupported by lazy { !isTv && packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE) }
 
     private val pipReceiver = object : BroadcastReceiver() {
@@ -117,7 +118,7 @@ class JellyfinPlayerActivity : AppCompatActivity() {
 
         setContent {
             // Coloured parts (seek bar, selected pills, toggles, bubbles) follow the accent picked in Appearance.
-            MaterialTheme(colorScheme = dev.arrhub.ui.playerColorScheme()) {
+            dev.arrhub.ui.PlayerTheme {
                 // TV: same clear focus ring as the rest of the app (menus, chips, radio rows).
                 dev.arrhub.tv.TvProviders {
                     val p = prefs

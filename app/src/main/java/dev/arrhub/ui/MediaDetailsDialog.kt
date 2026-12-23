@@ -75,6 +75,14 @@ import dev.arrhub.api.long
 import dev.arrhub.api.obj
 import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
+import dev.arrhub.jellyfin.JfItem
+import dev.arrhub.jellyfin.episodes
+import dev.arrhub.jellyfin.leftText
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
 import dev.arrhub.api.lowQuality
 import dev.arrhub.api.upgrade
@@ -131,6 +139,8 @@ fun DetailsHostOverlay(host: DetailsHost) {
     key(r.token, r.item.id ?: r.item.title) { DetailsPage(r) }
 }
 
+private enum class DetailsSheet { MORE, DOWNLOAD, PLAYERS, CAST }
+
 @Composable
 fun DetailsPage(r: DetailsRequest) {
     BackHandler { r.onDismiss() }
@@ -139,170 +149,147 @@ fun DetailsPage(r: DetailsRequest) {
     val service = client.service
     val facts = remember(item) { item.facts() }
     val cs = MaterialTheme.colorScheme
-    val jf = if (item.inLibrary) dev.arrhub.jellyfin.rememberJellyfinMatches()?.forItem(service, item) else null
+    val context = LocalContext.current
+    val matches = if (item.inLibrary) dev.arrhub.jellyfin.rememberJellyfinMatches() else null
+    val jf = matches?.forItem(service, item)
+    val isShow = service == ArrService.SONARR && item.inLibrary
     var monitored by remember(item.id) { mutableStateOf(item.monitored) }
     var note by remember(item.id) { mutableStateOf<String?>(null) }
     var searching by remember(item.id) { mutableStateOf(false) }
     var upgrading by remember(item.id) { mutableStateOf(false) }
+    var sheet by remember(item.id) { mutableStateOf<DetailsSheet?>(null) }
+    var downloading by remember(item.id) { mutableStateOf<JfItem?>(null) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
-    val isShow = service == ArrService.SONARR && item.inLibrary
+    val offline = dev.arrhub.jellyfin.rememberOfflineUser() != null
+    val radarr = client as? dev.arrhub.api.RadarrClient
+    val low = item.lowQuality?.takeIf { radarr != null && item.inLibrary }
+    val cast = rememberLoader(client, item.raw) { client.cast(item) }
+    val people = (cast.state as? Load.Ok<List<CastMember>>)?.value.orEmpty()
+
+    // What Play plays: the movie itself, or the show's half-watched or next episode.
+    val nextUp = rememberLoader(jf?.id, matches) { if (isShow && jf != null) matches.episodeFor(jf) else null }
+    val playable: JfItem? = if (isShow) (nextUp.state as? Load.Ok<JfItem?>)?.value else jf
+
+    val setMonitored: () -> Unit = {
+        val want = !monitored
+        monitored = want
+        scope.launch {
+            note = try {
+                client.setMonitored(item, want)
+                if (want) "Monitoring is on. It downloads when a release is found." else "Monitoring is off. It won't be downloaded or upgraded."
+            } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
+        }
+    }
+    val search: () -> Unit = {
+        searching = true
+        scope.launch {
+            note = try {
+                if (client.searchNow(item) != null) "Search started. It shows in Activity if a release is found." else "Couldn't start a search."
+            } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
+            searching = false
+        }
+    }
+    val upgrade: () -> Unit = {
+        upgrading = true
+        scope.launch {
+            note = try { radarr!!.upgrade(item).describe(item.title) }
+            catch (e: Exception) { "Couldn't search for an upgrade: ${e.message ?: "unknown error"}" }
+            upgrading = false
+        }
+    }
+    val more = { sheet = DetailsSheet.MORE }
 
     Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
         Box(Modifier.fillMaxSize()) {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 28.dp),
-            ) {
-                // Shows (XShow): a page header, then the poster beside the facts. Movies (XMovie): a flat
-                // backdrop (no fades), then the title, facts and status line on the page.
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 28.dp)) {
+                fun page(top: Int) = Modifier.padding(top = top.dp).padding(horizontal = Stream.edge).widthIn(max = 720.dp).fillMaxWidth()
                 if (isShow) {
                     BackHeader(item.title, r.onDismiss)
-                } else Box(Modifier.fillMaxWidth().height(200.dp).background(cs.surfaceContainerHigh)) {
-                    val pic = facts.fanartUrl ?: item.posterUrl
-                    if (pic != null) AsyncImage(pic, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                }
-                Row(
-                    Modifier.padding(horizontal = Stream.edge).padding(top = if (isShow) 8.dp else 20.dp).widthIn(max = 720.dp).fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                if (isShow) {
-                    Box(Modifier.width(96.dp).height(144.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp)).background(cs.surfaceContainerHigh)) {
-                        item.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-                    }
-                    Spacer(Modifier.width(16.dp))
-                }
-                Column(
-                    Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    if (!isShow) Text(
-                        item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 33.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, letterSpacing = (-0.6).sp),
-                    )
-                    val meta = listOfNotNull(
-                        item.year?.toString(),
-                        facts.runtimeMinutes?.let(::runtimeText),
-                        facts.certification,
-                        facts.extra,
-                    ) + facts.genres.take(2)
-                    if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    // Status line: a dot in the status colour, then status · quality · rating.
-                    val status = statusChip(item, service)
-                    val parts = listOfNotNull(
-                        status?.first, qualityName(item), facts.rating?.let { "★ %.1f".format(it) },
-                        if (item.inLibrary && !monitored) "Unmonitored" else null,
-                    )
-                    if (parts.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Box(Modifier.size(8.dp).clip(CircleShape).background(status?.second?.takeIf { it != StatusColors.good } ?: LocalAccent.current))
-                        Text(parts.joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
-                    }
-                }
-                }
-
-                Column(
-                    Modifier.padding(horizontal = Stream.edge).padding(top = 18.dp).widthIn(max = 720.dp).fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    // Main button: play (Jellyfin) for library titles, or the screen's own action (Add) for search results.
-                    if (jf != null) dev.arrhub.jellyfin.JellyfinPlaySection(service, item, jf, accent = service.accent(), episodesToggle = false)
-                    r.action?.let { (label, onClick) ->
-                        PrimaryPill(label, onClick, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else dev.arrhub.ui.Glyph.Plus, height = 52.dp)
-                    }
-                    // XShow: the season pills and episodes come straight after Play.
-                    if (isShow) {
-                        if (jf != null) dev.arrhub.jellyfin.JellyfinEpisodes(jf)
-                        else item.id?.let { SonarrEpisodes(client, it) }
-                    }
-
-                    if (item.inLibrary && item.id != null) {
-                        val radarr = client as? dev.arrhub.api.RadarrClient
-                        val low = item.lowQuality
-                        // A cam or telesync copy: said in one line, with Upgrade among the buttons below.
-                        if (radarr != null && low != null) Text("This copy is a $low.", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = StatusColors.warn)
-                        // The mockup's row of equal outline buttons (four to a row).
-                        val tiles = buildList<@Composable (Modifier) -> Unit> {
-                            add { m ->
-                                ActionTile(
-                                    if (monitored) dev.arrhub.ui.Glyph.BookmarkFilled else dev.arrhub.ui.Glyph.Bookmark,
-                                    if (monitored) "Monitored" else "Monitor",
-                                    onClick = {
-                                        val want = !monitored
-                                        monitored = want
-                                        scope.launch {
-                                            note = try {
-                                                client.setMonitored(item, want)
-                                                if (want) "Monitoring on: it gets downloaded when a release is found." else "Monitoring off: it won't be downloaded or upgraded."
-                                            } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
-                                        }
-                                    },
-                                    modifier = m,
-                                )
-                            }
-                            add { m ->
-                                ActionTile(
-                                    dev.arrhub.ui.Glyph.Search, if (searching) "Searching" else "Search",
-                                    onClick = {
-                                        searching = true
-                                        scope.launch {
-                                            note = try {
-                                                if (client.searchNow(item) != null) "Search started. It shows in the Queue if a release is found." else "Couldn't start a search."
-                                            } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
-                                            searching = false
-                                        }
-                                    },
-                                    enabled = !searching, modifier = m,
-                                )
-                            }
-                            if (radarr != null && low != null) add { m ->
-                                ActionTile(
-                                    dev.arrhub.ui.Glyph.Upgrade, if (upgrading) "Searching" else "Upgrade",
-                                    onClick = {
-                                        upgrading = true
-                                        scope.launch {
-                                            note = try { radarr.upgrade(item).describe(item.title) }
-                                            catch (e: Exception) { "Couldn't search for an upgrade: ${e.message ?: "unknown error"}" }
-                                            upgrading = false
-                                        }
-                                    },
-                                    enabled = !upgrading, modifier = m,
-                                )
-                            }
-                            if (r.onDelete != null) add { m -> ActionTile(dev.arrhub.ui.Glyph.Trash, "Remove", r.onDelete, m) }
+                    Row(page(16), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        Box(Modifier.width(96.dp).height(144.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHigh)) {
+                            item.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
                         }
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            tiles.chunked(4).forEach { row ->
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    row.forEach { it(Modifier.weight(1f)) }
-                                    repeat(if (tiles.size > 4) 4 - row.size else 0) { Spacer(Modifier.weight(1f)) }
-                                }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                            SlimText(metaLine(item, facts), 14.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2)
+                            StatusLine(item, service, monitored, jf)
+                            when {
+                                playable != null -> SlimText("Next up: " + listOfNotNull(playable.name, playable.leftText).joinToString(", "), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2)
+                                jf?.played == true && nextUp.state is Load.Ok -> SlimText("All watched", 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
                             }
                         }
-                        note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant) }
                     }
+                } else {
+                    Box(Modifier.fillMaxWidth().height(200.dp).background(cs.surfaceContainerHigh)) {
+                        val pic = facts.fanartUrl ?: item.posterUrl
+                        if (pic != null) AsyncImage(pic, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    }
+                    Column(page(20), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 30.sp, lineHeight = 36.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.6).sp),
+                        )
+                        metaLine(item, facts).takeIf { it.isNotEmpty() }?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2) }
+                        StatusLine(item, service, monitored, jf)
+                    }
+                }
 
+                Column(page(18), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // A cam or telesync copy: said in one line, with the way out beside it.
+                    if (low != null) Row(
+                        Modifier.fillMaxWidth().background(cs.surfaceContainer, RoundedCornerShape(16.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        SlimText("This copy is a $low.", 14.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                        InvertedButton(if (upgrading) "Searching" else "Upgrade", upgrade, enabled = !upgrading, corner = 12.dp, pad = 18.dp)
+                    }
+                    val resume = playable?.canResume == true
+                    val act = r.action
+                    when {
+                        act != null -> MainButton(act.first, act.second, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else Glyph.Plus, iconSize = 20.dp)
+                        !item.inLibrary || item.id == null -> {}
+                        isShow -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            if (playable != null) MainButton(
+                                (if (resume) "Resume " else "Play ") + (playable.episodeLabel ?: "next"),
+                                { dev.arrhub.jellyfin.playJellyfin(context, playable, resume = true) }, Modifier.weight(1f), icon = Glyph.Play,
+                            ) else MainButton(if (searching) "Searching" else "Search", search, Modifier.weight(1f), icon = Glyph.Search, iconSize = 20.dp, enabled = !searching)
+                            SideButton("More", more, Modifier.widthIn(min = 107.dp), icon = Glyph.MoreHorizontal)
+                        }
+                        else -> {
+                            if (playable != null) {
+                                MainButton(
+                                    if (resume) "Resume ${dev.arrhub.jellyfin.clock(playable.positionTicks)}" else if (playable.played) "Play again" else "Play",
+                                    { dev.arrhub.jellyfin.playJellyfin(context, playable, resume = resume) }, Modifier.fillMaxWidth(), icon = Glyph.Play,
+                                )
+                                playable.progress?.let { SlimBar(it) }
+                            } else if (item.missing) MainButton(if (searching) "Searching" else "Search", search, Modifier.fillMaxWidth(), icon = Glyph.Search, iconSize = 20.dp, enabled = !searching)
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val half = Modifier.weight(1f)
+                                if (playable != null && offline) {
+                                    val entry = dev.arrhub.jellyfin.rememberOfflineEntry(playable.id)
+                                    SideButton(dev.arrhub.jellyfin.downloadLabel(entry), { downloading = playable; sheet = DetailsSheet.DOWNLOAD }, half, icon = if (entry?.done == true) Glyph.Check else Glyph.Download)
+                                } else if (playable != null && resume) SideButton("Restart", { dev.arrhub.jellyfin.playJellyfin(context, playable, resume = false) }, half, icon = Glyph.Restart)
+                                else SideButton(if (monitored) "Monitored" else "Monitor", setMonitored, half, icon = if (monitored) Glyph.Check else Glyph.Bookmark)
+                                SideButton("More", more, half, icon = Glyph.MoreHorizontal)
+                            }
+                        }
+                    }
+                    note?.let { SlimText(it, 13.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 4) }
+                }
+
+                if (isShow && item.id != null) Episodes(
+                    client, item.id, matches, jf, playable?.season, offline, page(20),
+                    onDownload = { downloading = it; sheet = DetailsSheet.DOWNLOAD },
+                )
+
+                Column(page(18), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     Overview(item.overview?.ifBlank { null } ?: "No summary available.")
-
-                    // Facts as plain rows between hairlines (the mockup's Cast / File / Studio list).
-                    val info = remember(item) { infoFacts(item, service, facts.studioOrNetwork) }
                     Column {
-                        InfoCard(info)
-                        // Files sits with the facts (the button row keeps the mockup's four).
-                        r.onFiles?.let { open ->
-                            if (info.isEmpty()) androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
-                            Row(
-                                Modifier.fillMaxWidth().softTap(Modifier.clickable(onClick = open)).padding(vertical = 14.dp),
-                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text("Files", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
-                                Text("On disk", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp))
-                                Icon(dev.arrhub.ui.Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
-                            }
-                            androidx.compose.material3.HorizontalDivider(color = cs.outlineVariant)
-                        }
+                        fileFact(item, service)?.let { (main, detail) -> FactRow(if (service == ArrService.RADARR) "File" else "Files", main, detail, r.onFiles) }
+                        if (people.isNotEmpty()) FactRow("Cast", castLine(people), null) { sheet = DetailsSheet.CAST }
+                        facts.studioOrNetwork?.takeIf { it.isNotBlank() }?.let { FactRow(if (service == ArrService.RADARR) "Studio" else "Network", it, null, null) }
                     }
-
                 }
-                CastSection(client, item)
             }
             // Once scrolled, a band behind the status bar keeps the clock readable over the page.
             if (scroll.value > 0 && !isShow) Box(
@@ -310,9 +297,272 @@ fun DetailsPage(r: DetailsRequest) {
                     .background(cs.background.copy(alpha = 0.9f)),
             )
             if (!isShow) RoundIconButton(
-                dev.arrhub.ui.Glyph.Back, "Back", r.onDismiss,
+                Glyph.Back, "Back", r.onDismiss,
                 Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp), overImage = true,
             )
+        }
+    }
+
+    // A row that opens another sheet sets it after this one has slid away, so closing must not clear the new one.
+    when (sheet) {
+        DetailsSheet.MORE -> AppSheet({ if (sheet == DetailsSheet.MORE) sheet = null }, item.title) { s ->
+            val rows = buildList<@Composable (Boolean) -> Unit> {
+                if (playable != null && (playable.canResume || isShow)) add { d ->
+                    SlimRow(if (isShow) "Play ${playable.episodeLabel ?: "it"} from the start" else "Restart", { s.close { dev.arrhub.jellyfin.playJellyfin(context, playable, resume = false) } }, glyph = Glyph.Restart, height = 60.dp, divider = d)
+                }
+                if (playable != null) add { d -> SlimRow("Play on another device", { s.close { sheet = DetailsSheet.PLAYERS } }, glyph = Glyph.Antenna, height = 60.dp, divider = d, chevron = true) }
+                if (isShow && playable != null && offline) add { d ->
+                    SlimRow("Download ${playable.episodeLabel ?: "next episode"}", { s.close { downloading = playable; sheet = DetailsSheet.DOWNLOAD } }, glyph = Glyph.Download, height = 60.dp, divider = d, chevron = true)
+                }
+                add { d -> SlimSwitchRow("Monitored", monitored, { setMonitored() }, glyph = Glyph.Bookmark, height = 60.dp, divider = d) }
+                add { d -> SlimRow(if (searching) "Searching" else "Search", { s.close(search) }, glyph = Glyph.Search, height = 60.dp, divider = d, enabled = !searching) }
+                if (radarr != null && !item.missing) add { d -> SlimRow(if (upgrading) "Looking for an upgrade" else "Upgrade", { s.close(upgrade) }, glyph = Glyph.Upgrade, height = 60.dp, divider = d, enabled = !upgrading) }
+                r.onFiles?.let { open -> add { d -> SlimRow("Files", { s.close(open) }, glyph = Glyph.File, value = fileCount(item, service).toString(), height = 60.dp, divider = d, chevron = true) } }
+                r.onDelete?.let { remove -> add { d -> SlimRow("Remove", { s.close(remove) }, glyph = Glyph.Trash, height = 60.dp, divider = d, chevron = true) } }
+            }
+            rows.forEachIndexed { i, row -> row(i < rows.lastIndex) }
+        }
+        DetailsSheet.DOWNLOAD -> downloading?.let { d -> matches?.let { m -> dev.arrhub.jellyfin.DownloadSheet(m.client, d) { sheet = null } } }
+        DetailsSheet.PLAYERS -> playable?.let { p -> matches?.let { m -> dev.arrhub.jellyfin.PlayersSheet(m.client, p) { sheet = null } } }
+        DetailsSheet.CAST -> CastSheet(people) { sheet = null }
+        null -> {}
+    }
+}
+
+/** "2024 · 2h 08m · PG-13 · Drama · ★ 7.4"; for a show, the seasons in place of the running time. */
+internal fun metaLine(item: MediaItem, facts: dev.arrhub.api.MediaFacts): String {
+    val seasons = facts.extra?.substringBefore(" · ")
+    return (listOfNotNull(item.year?.toString(), seasons ?: facts.runtimeMinutes?.let(::runtimeText), facts.certification) +
+        facts.genres.take(2) + listOfNotNull(facts.rating?.let { "★ %.1f".format(it) })).joinToString(" · ")
+}
+
+/**
+ * What is on disk, and whether that is good news (the dot takes the accent) or not: "On disk · 1h 26m left",
+ * "Missing · Digital release 29 Dec", "Continuing · 21 of 24 on disk".
+ */
+internal fun statusWords(item: MediaItem, service: ArrService, monitored: Boolean, jf: JfItem?): Pair<String, Boolean>? {
+    if (!item.inLibrary) return null
+    val off = "Unmonitored".takeIf { !monitored }
+    if (service == ArrService.RADARR) {
+        val words = if (!item.missing) listOfNotNull("On disk", jf?.leftText, off)
+        else listOfNotNull(if (item.status.startsWith("Not yet")) "Not released" else "Missing", nextRelease(item), off)
+        return words.joinToString(" · ") to !item.missing
+    }
+    val stats = item.raw.obj("statistics")
+    val have = stats?.int("episodeFileCount") ?: 0
+    val total = stats?.int("episodeCount") ?: 0
+    val words = listOfNotNull(item.raw.str("status")?.replaceFirstChar { it.uppercase() }, "$have of $total on disk".takeIf { total > 0 }, off)
+    return if (words.isEmpty()) null else words.joinToString(" · ") to (have > 0)
+}
+
+@Composable
+private fun StatusLine(item: MediaItem, service: ArrService, monitored: Boolean, jf: JfItem?) {
+    val (words, good) = statusWords(item, service, monitored, jf) ?: return
+    DotLine(words, if (good) LocalAccent.current else MaterialTheme.colorScheme.onSurfaceVariant)
+}
+
+/** "Digital release 29 Dec": the next date a missing movie can be had from, or null when they have all passed. */
+private fun nextRelease(item: MediaItem): String? {
+    val now = java.time.Instant.now()
+    fun date(key: String) = item.raw.str(key)?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }?.takeIf { it.isAfter(now) }
+    val (word, at) = listOfNotNull(
+        date("digitalRelease")?.let { "Digital release" to it }, date("physicalRelease")?.let { "Disc release" to it },
+    ).minByOrNull { it.second } ?: date("inCinemas")?.let { "In cinemas" to it } ?: return null
+    val day = at.atZone(java.time.ZoneOffset.UTC).toLocalDate()
+    val pattern = if (day.year == java.time.LocalDate.now().year) "d MMM" else "d MMM yyyy"
+    return "$word ${day.format(java.time.format.DateTimeFormatter.ofPattern(pattern))}"
+}
+
+internal fun fileCount(item: MediaItem, service: ArrService): Int =
+    if (service == ArrService.RADARR) (if (item.missing) 0 else 1) else item.raw.obj("statistics")?.int("episodeFileCount") ?: 0
+
+/** The one File line: "Bluray-1080p · 8.4 GB" over "H.264 · DTS-HD 5.1", or a show's files and size. */
+internal fun fileFact(item: MediaItem, service: ArrService): Pair<String, String?>? {
+    if (!item.inLibrary) return null
+    if (service != ArrService.RADARR) {
+        val stats = item.raw.obj("statistics") ?: return null
+        val n = stats.int("episodeFileCount") ?: 0
+        if (n == 0) return null
+        return listOfNotNull("$n file" + if (n == 1) "" else "s", stats.long("sizeOnDisk")?.let(::formatBytesPublic)).joinToString(" · ") to null
+    }
+    val file = item.raw.obj("movieFile") ?: return null
+    val mi = file.obj("mediaInfo")
+    val channels = (mi?.get("audioChannels") as? kotlinx.serialization.json.JsonPrimitive)?.content
+    val audio = listOfNotNull(mi?.str("audioCodec")?.takeIf { it.isNotBlank() }, channels?.takeIf { it != "0" }).joinToString(" ")
+    val detail = listOfNotNull(
+        mi?.str("videoCodec")?.takeIf { it.isNotBlank() }, mi?.str("videoDynamicRangeType")?.takeIf { it.isNotBlank() }, audio.takeIf { it.isNotBlank() },
+    ).joinToString(" · ")
+    val main = listOfNotNull(qualityName(item), file.long("size")?.let(::formatBytesPublic)).joinToString(" · ")
+    return main.ifEmpty { "On disk" } to detail.ifEmpty { null }
+}
+
+internal fun castLine(people: List<CastMember>): String =
+    people.take(2).joinToString(", ") { it.name } + if (people.size > 2) ", ${people.size - 2} more" else ""
+
+/** Name in grey on the left, value on the right, a hairline above; an arrow when it opens something. */
+@Composable
+private fun FactRow(name: String, value: String, detail: String?, onClick: (() -> Unit)?) {
+    val cs = MaterialTheme.colorScheme
+    Column {
+        androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 51.dp).let { if (onClick != null) it.softTap(Modifier.clickable(onClick = onClick)) else it },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            SlimText(name, 14.sp, FontWeight.Medium, cs.onSurfaceVariant)
+            Column(Modifier.weight(1f).padding(vertical = 6.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SlimText(value, 14.sp, FontWeight.SemiBold)
+                if (detail != null) SlimText(detail, 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
+            }
+            if (onClick != null) Icon(Glyph.ChevronRight, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppSheet(onDismiss, "Cast") { _ ->
+    val cs = MaterialTheme.colorScheme
+    people.forEachIndexed { i, c ->
+        Row(Modifier.fillMaxWidth().tvFocusable().height(64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(Modifier.size(44.dp).clip(CircleShape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                if (c.photoUrl != null) AsyncImage(c.photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                else Icon(Icons.Filled.Person, null, tint = cs.onSurfaceVariant)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                SlimText(c.name, 16.sp, FontWeight.SemiBold)
+                c.character?.takeIf { it.isNotBlank() }?.let { SlimText(it, 13.sp, FontWeight.Medium, cs.onSurfaceVariant) }
+            }
+        }
+        if (i < people.lastIndex) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+    }
+}
+
+/** One episode, from Sonarr (what exists and what is on disk) and Jellyfin (what can play and what was watched). */
+class EpisodeRow(val number: Int?, val title: String, val sonarr: EpisodeRef?, val jf: JfItem?) {
+    val onDisk get() = sonarr?.hasFile ?: (jf != null)
+    private val air = sonarr?.airDateUtc?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    private val upcoming = air != null && air.isAfter(java.time.Instant.now())
+    val missing get() = jf == null && sonarr?.hasFile != true && !upcoming
+    val line: String = when {
+        jf?.canResume == true -> "In progress"
+        jf?.played == true -> "Watched"
+        jf?.runTimeTicks != null -> dev.arrhub.jellyfin.minutesText(jf.runTimeTicks)
+        jf != null || sonarr?.hasFile == true -> "On disk"
+        upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air)
+        else -> "Missing"
+    }
+}
+
+fun seasonName(n: Int) = if (n == 0) "Specials" else "Season $n"
+fun List<EpisodeRow>.onDiskText() = "${count { it.onDisk }} of $size on disk"
+
+/** A show's episodes by season, from both servers; empty while loading or when neither has any. */
+class ShowEpisodes(val seasons: Map<Int, List<EpisodeRow>>, val loading: Boolean, val error: String?) {
+    /** The season you are in, then the first with something unwatched, then the newest. */
+    fun start(next: Int?): Int? = next?.takeIf { it in seasons }
+        ?: seasons.keys.firstOrNull { n -> n > 0 && seasons.getValue(n).any { it.jf != null && !it.jf.played } }
+        ?: seasons.keys.lastOrNull { it > 0 } ?: seasons.keys.lastOrNull()
+}
+
+@Composable
+fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.jellyfin.JellyfinMatches?, jf: JfItem?): ShowEpisodes {
+    val sonarr = rememberLoader(client, seriesId) { client.episodes(seriesId) }
+    val jellyfin = rememberLoader(jf?.id, matches) { if (jf != null && matches != null) matches.client.episodes(matches.userId, jf.id, null) else emptyList() }
+    val known = (sonarr.state as? Load.Ok<List<EpisodeRef>>)?.value.orEmpty()
+    val playable = (jellyfin.state as? Load.Ok<List<JfItem>>)?.value.orEmpty()
+    val seasons = remember(known, playable) {
+        val bySeason = java.util.TreeMap<Int, MutableList<EpisodeRow>>()
+        val inJellyfin = playable.groupBy { it.season to it.episode }
+        known.forEach { e -> bySeason.getOrPut(e.season) { mutableListOf() } += EpisodeRow(e.number, e.title, e, inJellyfin[e.season to e.number]?.firstOrNull()) }
+        val have = known.mapTo(HashSet<Pair<Int?, Int?>>()) { it.season to it.number }
+        playable.filter { (it.season to it.episode) !in have }.forEach { bySeason.getOrPut(it.season ?: 0) { mutableListOf() } += EpisodeRow(it.episode, it.name, null, it) }
+        bySeason.mapValues { (_, l) -> l.sortedBy { it.number ?: Int.MAX_VALUE } }
+    }
+    return ShowEpisodes(seasons, sonarr.state is Load.Loading || jellyfin.state is Load.Loading, (sonarr.state as? Load.Failed)?.message)
+}
+
+/** The season button, how many of its episodes are on disk, and the episodes. */
+@Composable
+private fun Episodes(
+    client: ArrClient, seriesId: Int, matches: dev.arrhub.jellyfin.JellyfinMatches?, jf: JfItem?, nextSeason: Int?,
+    offline: Boolean, modifier: Modifier, onDownload: (JfItem) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val show = rememberShowEpisodes(client, seriesId, matches, jf)
+    var picked by androidx.compose.runtime.saveable.rememberSaveable(seriesId) { mutableStateOf<Int?>(null) }
+    var choosing by remember { mutableStateOf(false) }
+    val season = picked?.takeIf { it in show.seasons } ?: show.start(nextSeason)
+    if (season == null) {
+        Column(modifier) {
+            when {
+                show.loading -> ProgressBar(Modifier.fillMaxWidth())
+                show.error != null -> SlimText("Couldn't load episodes: ${show.error}", 13.sp, color = cs.error, maxLines = 4)
+                else -> SlimText("No episodes listed yet.", 14.sp, color = cs.onSurfaceVariant)
+            }
+        }
+        return
+    }
+    val numbers = show.seasons.keys.toList()
+    val rows = show.seasons.getValue(season)
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.height(44.dp).softTap(Modifier.clickable(enabled = numbers.size > 1, onClickLabel = "Choose a season") { choosing = true }),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                SlimText(seasonName(season), 20.sp, FontWeight.Bold)
+                if (numbers.size > 1) Icon(Glyph.ChevronDown, null, Modifier.size(20.dp))
+            }
+            Spacer(Modifier.weight(1f))
+            SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
+        }
+        rows.forEach { e -> EpisodeLine(e, offline, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload) }
+    }
+    if (choosing) PickSheet("Season", numbers.map(::seasonName), numbers.indexOf(season), { choosing = false }, numbers.map { show.seasons.getValue(it).onDiskText() }) { picked = numbers[it] }
+}
+
+@Composable
+private fun EpisodeLine(e: EpisodeRow, offline: Boolean, onPlay: (JfItem) -> Unit, onDownload: (JfItem) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val jf = e.jf
+    Column {
+        Row(Modifier.fillMaxWidth().heightIn(min = 59.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier.weight(1f).heightIn(min = 59.dp).let { if (jf != null) it.softTap(Modifier.clickable { onPlay(jf) }) else it },
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                SlimText("${e.number ?: ""}", 15.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.widthIn(min = 22.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    SlimText(e.title, 16.sp, FontWeight.SemiBold)
+                    SlimText(e.line, 13.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
+                }
+            }
+            if (jf != null && offline) DownloadGlyph(jf, e.title) { onDownload(jf) }
+        }
+        androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+    }
+}
+
+/** The episode's own download button: the arrow, a ring while it downloads, a tick once it is on the phone. */
+@Composable
+private fun DownloadGlyph(jf: JfItem, title: String, onClick: () -> Unit) {
+    val entry = dev.arrhub.jellyfin.rememberOfflineEntry(jf.id)
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.offset(x = 10.dp).size(44.dp).clip(CircleShape).clickable(onClick = onClick)
+            .semantics { contentDescription = if (entry?.done == true) "$title is on this phone" else "Download $title" },
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            entry == null -> Icon(Glyph.Download, null, Modifier.size(22.dp))
+            entry.done -> Icon(Glyph.Check, null, Modifier.size(22.dp), tint = cs.primary)
+            entry.failed -> Icon(Glyph.Warning, null, Modifier.size(22.dp), tint = cs.error)
+            else -> {
+                val p = entry.percent
+                if (p != null && p > 0f) androidx.compose.material3.CircularProgressIndicator({ p / 100f }, Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.5.dp)
+                else androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.5.dp)
+            }
         }
     }
 }
@@ -340,135 +590,6 @@ private fun Overview(text: String) {
     }
 }
 
-/** Status chip text and colour: on disk (green), missing (red), not released or partial (amber). */
-private fun statusChip(item: MediaItem, service: ArrService): Pair<String, androidx.compose.ui.graphics.Color>? {
-    if (!item.inLibrary) return null
-    return if (service == ArrService.RADARR) {
-        when {
-            !item.missing -> "Downloaded" to StatusColors.good
-            item.status.startsWith("Not yet") -> "Not released" to StatusColors.warn
-            item.monitored -> "Missing" to StatusColors.bad
-            else -> null
-        }
-    } else {
-        val stats = item.raw.obj("statistics")
-        val have = stats?.int("episodeFileCount") ?: 0
-        val total = stats?.int("episodeCount") ?: 0
-        when {
-            total == 0 -> null
-            have >= total -> "All episodes" to StatusColors.good
-            have == 0 -> "None downloaded" to StatusColors.bad
-            else -> "$have of $total episodes" to StatusColors.warn
-        }
-    }
-}
-
 /** Radarr's quality name for the file on disk, e.g. "Bluray-1080p". */
 internal fun qualityName(item: MediaItem): String? =
     item.raw.obj("movieFile")?.obj("quality")?.obj("quality")?.str("name")?.takeIf { it.isNotBlank() && it != "Unknown" }
-
-private fun infoFacts(item: MediaItem, service: ArrService, studio: String?): List<Pair<String, String>> {
-    if (!item.inLibrary) return listOfNotNull(studio?.let { (if (service == ArrService.RADARR) "Studio" else "Network") to it })
-    return if (service == ArrService.RADARR) {
-        val file = item.raw.obj("movieFile") ?: return listOfNotNull(studio?.let { "Studio" to it })
-        val mi = file.obj("mediaInfo")
-        val video = listOfNotNull(
-            mi?.str("videoCodec")?.takeIf { it.isNotBlank() },
-            mi?.str("resolution")?.takeIf { it.isNotBlank() },
-            mi?.str("videoDynamicRangeType")?.takeIf { it.isNotBlank() },
-        ).joinToString(" · ")
-        val channels = (mi?.get("audioChannels") as? kotlinx.serialization.json.JsonPrimitive)?.content
-        val audio = listOfNotNull(mi?.str("audioCodec")?.takeIf { it.isNotBlank() }, channels?.takeIf { it != "0" }).joinToString(" ")
-        listOfNotNull(
-            qualityName(item)?.let { "Quality" to it },
-            file.long("size")?.let { "Size" to formatBytesPublic(it) },
-            video.takeIf { it.isNotBlank() }?.let { "Video" to it },
-            audio.takeIf { it.isNotBlank() }?.let { "Audio" to it },
-            studio?.let { "Studio" to it },
-        )
-    } else {
-        val stats = item.raw.obj("statistics")
-        listOfNotNull(
-            stats?.let { "Episodes" to "${it.int("episodeFileCount") ?: 0} of ${it.int("episodeCount") ?: 0}" },
-            stats?.long("sizeOnDisk")?.let { "Size" to formatBytesPublic(it) },
-            studio?.let { "Network" to it },
-            item.raw.str("status")?.let { "Status" to it.replaceFirstChar { c -> c.uppercase() } },
-        )
-    }
-}
-
-/** Without Jellyfin: Sonarr's own seasons and episodes, showing what's on disk. */
-@Composable
-private fun SonarrEpisodes(client: ArrClient, seriesId: Int) {
-    val eps = rememberLoader(client, seriesId) { client.episodes(seriesId) }
-    when (val s = eps.state) {
-        Load.Loading -> ProgressBar(Modifier.fillMaxWidth())
-        is Load.Failed -> Text("Couldn't load episodes: ${s.message}", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
-        is Load.Ok -> {
-            val bySeason = remember(s.value) { s.value.groupBy { it.season }.toSortedMap() }
-            if (bySeason.isEmpty()) { Text("No episodes listed yet.", style = MaterialTheme.typography.bodySmall); return }
-            val seasons = bySeason.keys.toList()
-            var selected by remember(seasons) { mutableIntStateOf(seasons.indexOfLast { it > 0 }.takeIf { it >= 0 } ?: seasons.lastIndex) }
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    seasons.forEachIndexed { i, n -> PillChip(if (n == 0) "Specials" else "Season $n", i == selected, { selected = i }) }
-                }
-                val eps = bySeason[seasons[selected.coerceIn(0, seasons.lastIndex)]].orEmpty().sortedBy { it.number }
-                Column { eps.forEachIndexed { i, e -> EpisodeLine(e, divider = i < eps.lastIndex) } }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EpisodeLine(ep: EpisodeRef, divider: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    // The mockup's row: number, title, and one word on the right (Downloaded, Missing, or the air date).
-    val air = remember(ep.airDateUtc) { ep.airDateUtc?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() } }
-    val upcoming = air != null && air.isAfter(java.time.Instant.now())
-    Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 58.dp).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("${ep.number}", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), color = cs.onSurfaceVariant, modifier = Modifier.width(38.dp))
-            Text(ep.title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            Spacer(Modifier.width(12.dp))
-            val (word, color) = when {
-                ep.hasFile -> "Downloaded" to cs.onSurfaceVariant
-                upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air) to cs.onSurfaceVariant
-                else -> "Missing" to StatusColors.warn
-            }
-            Text(word, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, fontWeight = FontWeight.Medium), color = color)
-        }
-        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-    }
-}
-
-@Composable
-private fun CastSection(client: ArrClient, item: MediaItem) {
-    val cast = rememberLoader(client, item.raw) { client.cast(item) }
-    val list = (cast.state as? Load.Ok<List<CastMember>>)?.value.orEmpty()
-    if (list.isEmpty()) return
-    Column(Modifier.padding(top = 22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        SectionHeader("Cast")
-        LazyRow(contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = Stream.edge), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            items(list) { c ->
-                Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Box(
-                        Modifier.size(68.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainerHigh),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        if (c.photoUrl != null) {
-                            AsyncImage(model = c.photoUrl, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                        } else {
-                            Icon(Icons.Filled.Person, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(c.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-                    c.character?.let {
-                        Text(it, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, textAlign = TextAlign.Center, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-            }
-        }
-    }
-}

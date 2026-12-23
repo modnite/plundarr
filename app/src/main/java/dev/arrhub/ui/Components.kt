@@ -218,24 +218,26 @@ fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit)
  * takes focus and toggles it, and draws a pill-shaped ring that follows the switch (the app-wide ring
  * would otherwise draw a circle around it).
  *
- * Drawn like the mockup: on is an accent track with a dark 24dp knob; off is a grey ring with a grey knob.
+ * Drawn like the mockup: on is an accent track with a dark knob; off is a grey track with a light knob.
  */
+@Composable
+fun SwitchMark(checked: Boolean) = SwitchTrack(checked, enabled = true)
+
 @Composable
 private fun SwitchTrack(checked: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val accent = LocalAccent.current
-    val x by animateDpAsState(if (checked) 24.dp else 4.dp, label = "knob")
+    // The TV draws everything at three quarters of the phone's size.
+    val k = if (dev.arrhub.tv.LocalIsTv.current) 0.75f else 1f
+    val x by animateDpAsState((if (checked) 21.dp else 3.dp) * k, label = "knob")
     val fade = if (enabled) 1f else 0.4f
-    val pill = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(13.dp)
+    val off = if (cs.background.luminance() > 0.5f) Color(0xFF8A8D99) else Color(0xFF5A5C68)
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(
-            Modifier.size(52.dp, 32.dp).clip(pill)
-                .background(if (checked) accent.copy(alpha = fade) else Color.Transparent)
-                .border(2.dp, if (checked) Color.Transparent else cs.onSurfaceVariant.copy(alpha = fade), pill),
-        ) {
+        Box(Modifier.size(44.dp * k, 26.dp * k).background((if (checked) accent else off).copy(alpha = fade), pill)) {
             Box(
-                Modifier.offset(x = x, y = 4.dp).size(24.dp).clip(CircleShape)
-                    .background(if (checked) Color(0xFF0B0B10) else cs.onSurfaceVariant.copy(alpha = fade)),
+                Modifier.offset(x = x, y = 3.dp * k).size(20.dp * k)
+                    .background(if (checked) Color(0xFF0B0B10) else Color(0xFFF4F4F6).copy(alpha = fade), CircleShape),
             )
         }
     }
@@ -251,7 +253,7 @@ fun AppSwitch(
     if (!dev.arrhub.tv.LocalIsTv.current || onCheckedChange == null) {
         SwitchTrack(
             checked, enabled,
-            modifier.minimumInteractiveComponentSize().let { m ->
+            modifier.let { if (dev.arrhub.tv.LocalIsTv.current) it else it.minimumInteractiveComponentSize() }.let { m ->
                 if (onCheckedChange == null) m else m.toggleable(
                     value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch,
                     interactionSource = null, indication = null, onValueChange = onCheckedChange,

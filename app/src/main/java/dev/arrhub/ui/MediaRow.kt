@@ -22,6 +22,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import dev.arrhub.api.formatBytesPublic
+import dev.arrhub.api.long
 import dev.arrhub.api.MediaItem
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -36,6 +38,7 @@ fun MediaRow(
     selected: Boolean? = null,
     /** Search results as in the mockup: a 44dp thumbnail, the title, then "year · status"; no summary. */
     compact: Boolean = false,
+    downloading: Int? = null,
     trailing: @Composable () -> Unit = {},
 ) {
     val w = if (compact) 44.dp else size.posterWidth
@@ -82,9 +85,11 @@ fun MediaRow(
                 // Jellyfin purple is a little light for small text on the light theme: a deeper shade there.
                 Text(state, style = MaterialTheme.typography.labelMedium, color = if (LocalIsDark.current) dev.arrhub.jellyfin.JellyfinAccent else androidx.compose.ui.graphics.Color(0xFF7E3F96))
             }
-            val line = if (compact) listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), item.status.ifBlank { null }).joinToString(" · ") else item.status
+            val line = if (downloading != null) "Downloading $downloading%" else if (compact) listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), posterStatus(item)).joinToString(" · ")
+                // The list has room for the size too; a show's status already carries it.
+                else listOfNotNull(item.status.ifBlank { null }, item.raw.long("sizeOnDisk")?.takeIf { item.inLibrary && it > 0 }?.let(::formatBytesPublic)).joinToString(" · ")
             if (line.isNotBlank()) {
-                Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = if (downloading != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (!compact && size.overviewLines > 0) item.overview?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.subText, maxLines = size.overviewLines, overflow = TextOverflow.Ellipsis)
@@ -97,3 +102,7 @@ fun MediaRow(
 /** "Title (2021)", unless the title already ends with its year, as Sonarr names some shows ("A Different World (2026)"). */
 fun titleWithYear(title: String, year: Int?): String =
     if (year == null || year <= 0 || title.trimEnd().endsWith("($year)")) title else "$title ($year)"
+
+/** The status under a poster. A show's size doesn't fit there; the list and the details have it. */
+internal fun posterStatus(item: MediaItem): String? =
+    (if (item.inLibrary) item.status.replace(Regex(" · [\\d.,]+ [KMGT]?B$"), "") else item.status).ifBlank { null }
