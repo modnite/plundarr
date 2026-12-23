@@ -290,6 +290,39 @@ object QrSync {
             )).joinToString(", ")
         }
 
+    // ---- Plundarr Server ----
+    //
+    // Its page (Settings > People and devices > Add a device) shows plundarr://server?u=<address>&c=<code>. The code
+    // works once and is traded for a key made for this device, in the same form as a backup file.
+
+    data class ServerTicket(val address: String, val code: String)
+
+    fun parseServer(text: String?): ServerTicket? = runCatching {
+        val u = Uri.parse(text ?: return null)
+        if (u.scheme != "plundarr" || u.host != "server") return null
+        val address = u.getQueryParameter("u")!!.trimEnd('/')
+        if (Uri.parse(address).scheme !in setOf("http", "https")) return null
+        ServerTicket(address, u.getQueryParameter("c")!!.ifBlank { return null })
+    }.getOrNull()
+
+    /** Trades the code for this device's own key and every server's address. */
+    suspend fun redeem(ticket: ServerTicket): BackupContents = withContext(Dispatchers.IO) {
+        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+        val body = org.json.JSONObject().put("code", ticket.code).toString().toRequestBody("application/json".toMediaType())
+        val answer = try {
+            client.newCall(Request.Builder().url("${ticket.address}/plundarr/v1/pair").post(body).build()).execute().use { r ->
+                val json = runCatching { org.json.JSONObject(r.body?.string().orEmpty()) }.getOrNull()
+                if (!r.isSuccessful) throw BackupException(json?.optString("error")?.takeIf { it.isNotBlank() } ?: "Plundarr Server didn't accept the code. Show a new one and scan again.")
+                json?.optJSONObject("file")
+            }
+        } catch (e: javax.net.ssl.SSLException) {
+            throw BackupException("This phone doesn't trust the certificate of ${ticket.address}. Open Plundarr by its http address on the computer and scan the code there.", e)
+        } catch (e: java.io.IOException) {
+            throw BackupException("Couldn't reach ${ticket.address}. Check that this phone is on the same network.", e)
+        } ?: throw BackupException("That address isn't a Plundarr Server.")
+        BackupCodec.decode(answer.toString().encodeToByteArray(), null)
+    }
+
     private class HttpRequest(val method: String, val path: String, val body: ByteArray)
 
     private fun readRequest(input: InputStream): HttpRequest {
