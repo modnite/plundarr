@@ -230,7 +230,8 @@ fun TvDetails(
                 buttons()
                 playable?.progress?.takeIf { playable.canResume }?.let { SlimBar(it, Modifier.padding(top = 1.5.dp).width(157.5.dp), 3.dp) }
                 noPlay?.let { SlimText(it, 12.75.sp, FontWeight.Medium, cs.onSurfaceVariant) }
-                factsRow()
+                // Under the bar or the note the line has room already; straight under the buttons it needs its own.
+                Box(Modifier.padding(top = if (playable?.canResume == true || noPlay != null) 0.dp else 12.dp)) { factsRow() }
             }
         } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 48.dp, bottom = 36.dp)) {
             Row(Modifier.padding(horizontal = TvDims.edge).heightIn(min = 193.5.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -60,6 +60,9 @@ import kotlinx.coroutines.launch
 /** True on Android TV / Google TV, where the app is driven by a D-pad remote instead of touch. */
 val LocalIsTv = staticCompositionLocalOf { false }
 
+/** Settings pages that swap their own content call this on a TV, so the remote lands on what is now showing. */
+val LocalPaneRefocus = staticCompositionLocalOf<() -> Unit> { {} }
+
 /** How many items are drawing TvFocusIndication's ring right now (0 or 1 in practice). */
 class TvRingCount {
     val count = androidx.compose.runtime.mutableIntStateOf(0)

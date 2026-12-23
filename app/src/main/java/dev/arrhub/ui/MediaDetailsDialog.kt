@@ -423,7 +423,7 @@ private fun FactRow(name: String, value: String, detail: String?, onClick: (() -
 internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppSheet(onDismiss, "Cast") { _ ->
     val cs = MaterialTheme.colorScheme
     people.forEachIndexed { i, c ->
-        Row(Modifier.fillMaxWidth().tvFocusable().height(64.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(Modifier.fillMaxWidth().tvFocusable().height(64.dp).padding(horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             Box(Modifier.size(44.dp).clip(CircleShape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
                 if (c.photoUrl != null) AsyncImage(c.photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                 else Icon(Icons.Filled.Person, null, tint = cs.onSurfaceVariant)

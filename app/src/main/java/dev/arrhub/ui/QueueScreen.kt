@@ -657,7 +657,7 @@ private fun RemoveDialog(items: List<QueueEntry>, onDismiss: () -> Unit, onConfi
                     else items.take(4).joinToString("\n") { it.title } + if (items.size > 4) "\n…and ${items.size - 4} more" else "",
                     style = MaterialTheme.typography.bodySmall,
                 )
-                if (!allPending) CheckRow("Remove from download client (deletes the download)", fromClient) { fromClient = it }
+                if (!allPending) CheckRow("Delete the download too", fromClient) { fromClient = it }
                 CheckRow("Blocklist ${if (items.size == 1) "this release" else "these releases"}", blocklist) { blocklist = it }
                 if (blocklist) CheckRow("Don't search for a replacement", skipRedownload) { skipRedownload = it }
             }

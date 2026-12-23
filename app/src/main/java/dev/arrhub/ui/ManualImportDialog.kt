@@ -2,6 +2,7 @@ package dev.arrhub.ui
 
 import dev.arrhub.tv.tvTextInput
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -113,7 +114,9 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
         run {
             // The mockup's page: back header, a soft card per file with its match as plain rows,
             // "When importing" as a segmented switch, then Import and Cancel at the bottom.
-            Column(Modifier.fillMaxSize()) {
+            // A TV keeps its wider margins, and puts the two buttons side by side to leave the height to the files.
+            val isTv = dev.arrhub.tv.LocalIsTv.current
+            Column(Modifier.fillMaxSize().padding(horizontal = if (isTv) 28.dp else 0.dp)) {
                 BackHeader(if (entries.size == 1) "Manual import" else "Manual import · ${entries.size} downloads", { if (!busy) onDismiss() })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
@@ -163,28 +166,32 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    Button(
-                        modifier = Modifier.fillMaxWidth().height(52.dp),
-                        enabled = !busy && ready.isNotEmpty(),
-                        onClick = {
-                            busy = true; error = null
-                            scope.launch {
-                                val started = System.currentTimeMillis()
-                                runCatching { client.manualImport(ready.map { files[it] }, mode.api) }
-                                    .onSuccess { onImported(ready.size, it) }
-                                    .onFailure { ex ->
-                                        // The request may have reached the server even though we got an error
-                                        // (e.g. a timeout). Look for a ManualImport queued since we pressed Import.
-                                        delay(1_500)
-                                        val accepted = runCatching { client.recentCommands("ManualImport") }.getOrNull()
-                                            ?.firstOrNull { (it.queuedAt?.toEpochMilli() ?: 0) >= started - 5_000 }
-                                        if (accepted != null) onImported(ready.size, accepted.id)
-                                        else { error = (ex.message ?: "Import failed") + " (nothing was started on the server)"; busy = false }
-                                    }
-                            }
-                        }, contentPadding = ButtonPadding,
-                    ) { ButtonLabel(if (busy) "Importing…" else if (files.size > 1) "Import ${ready.size} file${if (ready.size == 1) "" else "s"}" else "Import") }
-                    OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Cancel") }
+                    val wide = if (isTv) Modifier.width(240.dp) else Modifier.fillMaxWidth()
+                    val buttons: @Composable () -> Unit = {
+                        Button(
+                            modifier = wide.height(if (isTv) 48.dp else 52.dp),
+                            enabled = !busy && ready.isNotEmpty(),
+                            onClick = {
+                                busy = true; error = null
+                                scope.launch {
+                                    val started = System.currentTimeMillis()
+                                    runCatching { client.manualImport(ready.map { files[it] }, mode.api) }
+                                        .onSuccess { onImported(ready.size, it) }
+                                        .onFailure { ex ->
+                                            // The request may have reached the server even though we got an error
+                                            // (e.g. a timeout). Look for a ManualImport queued since we pressed Import.
+                                            delay(1_500)
+                                            val accepted = runCatching { client.recentCommands("ManualImport") }.getOrNull()
+                                                ?.firstOrNull { (it.queuedAt?.toEpochMilli() ?: 0) >= started - 5_000 }
+                                            if (accepted != null) onImported(ready.size, accepted.id)
+                                            else { error = (ex.message ?: "Import failed") + " (nothing was started on the server)"; busy = false }
+                                        }
+                                }
+                            }, contentPadding = ButtonPadding,
+                        ) { ButtonLabel(if (busy) "Importing…" else if (files.size > 1) "Import ${ready.size} file${if (ready.size == 1) "" else "s"}" else "Import") }
+                        OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = wide.height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Cancel") }
+                    }
+                    if (isTv) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() } else buttons()
                 }
             }
         }
@@ -232,7 +239,7 @@ private fun CandidateCard(service: ArrService, f: ImportCandidate, checked: Bool
         Column {
             rows.forEachIndexed { i, (k, v) ->
                 Row(
-                    Modifier.fillMaxWidth().height(56.dp).softTap(Modifier.clickable(onClick = onEdit)),
+                    Modifier.fillMaxWidth().height(56.dp).softTap(Modifier.clickable(onClick = onEdit)).padding(horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
                     Text(k, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))

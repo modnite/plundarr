@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import dev.arrhub.tv.tvFocusRing
 import dev.arrhub.tv.tvOwnRing
 import dev.arrhub.tv.tvTextInput
 import androidx.compose.ui.focus.focusProperties
@@ -147,7 +148,7 @@ fun PillSearchField(
         modifier = modifier.fillMaxWidth().height(52.dp).tvTextInput(interaction),
         decorationBox = { inner ->
             Row(
-                Modifier.fillMaxWidth().fillMaxHeight().clip(CircleShape).background(cs.surfaceContainerHigh)
+                Modifier.fillMaxWidth().fillMaxHeight().clip(CircleShape).background(cs.surfaceContainer)
                     .then(if (focusRing) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
                     .padding(start = 18.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -454,6 +455,17 @@ fun FullPage(onDismiss: () -> Unit, content: @Composable () -> Unit) {
         androidx.compose.material3.Surface(
             Modifier.fillMaxSize().drawBehind { drawRect(cs.background, size = size.copy(height = size.height + 200.dp.toPx())) },
             color = cs.background, contentColor = cs.onBackground,
-        ) { content() }
+        ) {
+            // Its own ring count: the row behind that opened this page still counts as focused in the page below.
+            if (!dev.arrhub.tv.LocalIsTv.current) content()
+            else {
+                val rings = remember { dev.arrhub.tv.TvRingCount() }
+                val colour = cs.onSurface
+                androidx.compose.runtime.CompositionLocalProvider(
+                    dev.arrhub.tv.LocalTvRingCount provides rings,
+                    androidx.compose.foundation.LocalIndication provides remember(colour) { dev.arrhub.tv.TvFocusIndication(colour, rings) },
+                ) { Box(Modifier.fillMaxSize().tvFocusRing()) { content() } }
+            }
+        }
     }
 }

@@ -43,11 +43,14 @@ private fun NotifyPrefs.counts(kind: NotifyKind, jellyfinReady: Boolean) = rawOn
 private fun NotifyPrefs.summary(kinds: List<NotifyKind>, jellyfinReady: Boolean) =
     if (!masterEnabled) "Off" else "${kinds.count { counts(it, jellyfinReady) }} of ${kinds.size} on"
 
+/** Counts the changes made on the page, so the summary beside it on a TV follows. */
+private var changes by mutableIntStateOf(0)
+
 /** "9 of 13 on" for the Settings list. */
 @Composable
 fun notificationSummary(jellyfinReady: Boolean): String {
     val ctx = LocalContext.current
-    return remember(jellyfinReady) { NotifyPrefs(ctx).summary(NotifyKind.entries, jellyfinReady) }
+    return remember(jellyfinReady, changes) { NotifyPrefs(ctx).summary(NotifyKind.entries, jellyfinReady) }
 }
 
 /** The master switch, then one switch per kind of alert in three groups that open, and Android's permission. */
@@ -81,7 +84,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
         SlimSwitchRow(
             "All notifications", prefs.masterEnabled, glyph = Glyph.Bell, sub = prefs.summary(NotifyKind.entries, jellyfinReady),
             onChange = { on ->
-                prefs.masterEnabled = on; tick++
+                prefs.masterEnabled = on; tick++; changes++
                 Notifier.schedule(ctx)
                 if (on && !allowed && Build.VERSION.SDK_INT >= 33) {
                     prefs.askedPermission = true
@@ -100,7 +103,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
                 kinds.forEach { k ->
                     val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
                     SlimSwitchRow(
-                        k.title, prefs.rawOn(k) && !needsJellyfin, { prefs.set(k, it); tick++ }, height = 48.dp,
+                        k.title, prefs.rawOn(k) && !needsJellyfin, { prefs.set(k, it); tick++; changes++ }, height = 48.dp,
                         sub = if (needsJellyfin) "Set up Jellyfin to use this" else null,
                         enabled = prefs.masterEnabled && !needsJellyfin, divider = k != kinds.last(),
                     )

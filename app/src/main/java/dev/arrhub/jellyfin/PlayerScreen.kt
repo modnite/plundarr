@@ -271,7 +271,7 @@ fun PlayerScreen(
         AndroidView(
             modifier = Modifier.fillMaxSize()
                 .padding(end = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp)
-                .padding(bottom = if (controlsUp && !inPip) (if (isTv) 196.dp else 112.dp) else 8.dp),
+                .padding(bottom = if (controlsUp && !inPip) (if (isTv) 196.dp else 112.dp) else if (seekFlash > 0 && !inPip) 48.dp else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
                 v.setCues(c.cues)

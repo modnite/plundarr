@@ -2,6 +2,10 @@ package dev.arrhub.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +21,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -73,6 +79,8 @@ fun TvSettings(store: CredentialStore, jellyfin: JellyfinConfig?, place: TvSetti
     var confirmLogout by remember { mutableStateOf(false) }
     val selectedRow = remember { FocusRequester() }
     val pane = remember { FocusRequester() }
+    var paneFocused by remember { mutableStateOf(false) }
+    var swaps by remember { mutableIntStateOf(0) }
     androidx.activity.compose.BackHandler(enabled = place.stack.isNotEmpty()) { place.stack = place.stack.dropLast(1) }
 
     // tvFocusRing: Material buttons and fields on the pages get the TV focus ring too.
@@ -97,25 +105,29 @@ fun TvSettings(store: CredentialStore, jellyfin: JellyfinConfig?, place: TvSetti
         }
         Spacer(Modifier.width(47.dp))
         val page = place.stack.lastOrNull() ?: place.root
-        Box(Modifier.weight(1f).fillMaxHeight().padding(top = 7.dp).focusRequester(pane).focusGroup()) {
+        Box(Modifier.weight(1f).fillMaxHeight().padding(top = 7.dp).consumeWindowInsets(WindowInsets.statusBars).onFocusChanged { paneFocused = it.hasFocus }.focusRequester(pane).focusGroup()) {
             androidx.compose.runtime.key(page, place.stack.size) {
-                SettingsPageView(
-                    page, store, jellyfin, updates,
-                    open = { place.stack = place.stack + it },
-                    back = if (place.stack.isEmpty()) null else ({ place.stack = place.stack.dropLast(1) }),
-                )
+                CompositionLocalProvider(dev.arrhub.tv.LocalPaneRefocus provides { swaps++ }) {
+                    SettingsPageView(
+                        page, store, jellyfin, updates,
+                        open = { place.stack = place.stack + it },
+                        back = if (place.stack.isEmpty()) null else ({ place.stack = place.stack.dropLast(1) }),
+                    )
+                }
             }
         }
     }
     // Opening or leaving a sub-page removes the row that had focus: put the remote on the page now showing.
     var depth by remember { mutableStateOf(place.stack.size) }
-    LaunchedEffect(place.stack) {
+    LaunchedEffect(place.stack, swaps) {
         if (place.stack.size == depth && place.stack.isEmpty()) return@LaunchedEffect
         val moved = place.stack.size != depth
         depth = place.stack.size
-        if (moved || place.stack.isNotEmpty()) repeat(5) {
+        // The page may need a moment before it has something to focus, and the old row takes the focus with it as it goes.
+        if (moved || place.stack.isNotEmpty()) repeat(15) {
             kotlinx.coroutines.delay(60)
-            if (runCatching { pane.requestFocus() }.isSuccess) return@LaunchedEffect
+            if (paneFocused && it > 1) return@LaunchedEffect
+            if (!paneFocused) runCatching { pane.requestFocus() }
         }
     }
     if (confirmLogout) LogoutDialog(store = store, onDismiss = { confirmLogout = false }, onLoggedOut = { confirmLogout = false; onLoggedOut() })

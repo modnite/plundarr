@@ -1,6 +1,7 @@
 package dev.arrhub.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -73,9 +74,11 @@ fun AlertDialog(
         ) {
         androidx.compose.material3.AlertDialog(
             // A dialog is its own window, outside the page's tvFocusRing, so it rings its own buttons.
-            onDismissRequest = onDismissRequest, confirmButton = confirmButton, modifier = modifier.then(Modifier.tvFocusRing()),
+            onDismissRequest = onDismissRequest, confirmButton = confirmButton,
+            // The colours of the side panels: the page's own, set off by a hairline.
+            modifier = modifier.then(Modifier.tvFocusRing()).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
             dismissButton = dismissButton, icon = icon, title = title, text = text, shape = shape,
-            containerColor = containerColor, iconContentColor = iconContentColor, titleContentColor = titleContentColor,
+            containerColor = if (containerColor == AlertDialogDefaults.containerColor) MaterialTheme.colorScheme.background else containerColor, iconContentColor = iconContentColor, titleContentColor = titleContentColor,
             textContentColor = textContentColor, tonalElevation = tonalElevation, properties = properties,
         )
         }

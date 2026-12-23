@@ -106,6 +106,10 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit, onServer: () -> Uni
     var notice by remember { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
 
+    val refocus = dev.arrhub.tv.LocalPaneRefocus.current
+    var shown by remember { mutableStateOf(editing to adding) }
+    LaunchedEffect(editing, adding) { if (shown != (editing to adding)) { shown = editing to adding; refocus() } }
+
     editing?.let { id ->
         BackHandler { editing = null }
         EditIndexerScreen(
@@ -200,8 +204,11 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
             Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
+            // A TV is wide and low: all three share one row, which leaves the height to the list.
+            val isTv = dev.arrhub.tv.LocalIsTv.current
+            if (!isTv) Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (isTv) Button(onClick = onAdd, modifier = Modifier.weight(1f).height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
                 OutlinedButton(
                     enabled = !testing, contentPadding = ButtonPadding, modifier = Modifier.weight(1f).height(48.dp),
                     onClick = {
@@ -246,7 +253,7 @@ private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, a
         Row(Modifier.fillMaxWidth().heightIn(min = 65.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             // The name and details open the edit page (which also removes it); the switch turns it on or off.
             Column(
-                Modifier.weight(1f).softTap(Modifier.clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)).padding(vertical = 10.dp),
+                Modifier.weight(1f).softTap(Modifier.clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)).padding(vertical = 10.dp, horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 Text(
