@@ -29,6 +29,7 @@ object ArrHttp {
     val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
+        .apply { with(ServerTrust) { trustOwnServers() } }
         .build()
 
     /** For calls the server answers slowly, such as a release search across every indexer. */

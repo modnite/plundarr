@@ -24,7 +24,7 @@ data class SystemStatus(
 class ConnectionTestException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 class ArrStatusClient(
-    private val http: OkHttpClient = OkHttpClient.Builder()
+    private val http: OkHttpClient = dev.arrhub.api.ArrHttp.client.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .build(),

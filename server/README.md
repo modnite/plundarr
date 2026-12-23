@@ -28,7 +28,7 @@ You sign in with a Jellyfin account. Plundarr checks the password with Jellyfin 
 
 ## Phones and TVs
 
-In **Settings, People and devices**, choose **Add a device**. In the app on a new phone (1.4.2 or later), choose **Plundarr Server**, scan the code and sign in to Jellyfin. The code works once and stops after 10 minutes. Open Plundarr by its network address first, because the phone uses the same address. If that is HTTPS, the phone has to trust the certificate, and one you made yourself is not enough.
+In **Settings, People and devices**, choose **Add a device**. In the app on a new phone, choose **Plundarr Server**, scan the code and sign in to Jellyfin. On a phone that is already set up, the same button is in **Settings, Copy and back up** (1.4.3 or later). The code works once and stops after 10 minutes. Open Plundarr by its network address first, because the phone uses the same address. If that is HTTPS with a certificate you made yourself, see below.
 
 On a TV, choose **Copy from another device** and scan its code with a phone that already has Plundarr.
 
@@ -45,6 +45,10 @@ The file contains your real API keys and accounts, so keep it private. It doesn'
 ## HTTPS
 
 Traffic is plain HTTP. Outside your home network, put Plundarr behind a reverse proxy with HTTPS. Browsers also need HTTPS for casting and for notifications.
+
+A home address such as `plundarr.lan` usually has a certificate from your own authority, for example Caddy's `tls internal`, and phones refuse those. Copy the authority's certificate to Plundarr's config folder as `ca.crt` (Caddy keeps it in `pki/authorities/local/root.crt`). Never copy the key next to it. The code in **Add a device** then carries the certificate's fingerprint, and the app trusts it for that address only.
+
+A Chromecast or a Samsung TV can't be given a certificate. Set `PLUNDARR_CAST_URL` to an address they can open, such as `http://192.0.2.10:7575`.
 
 ## Other apps
 
@@ -69,6 +73,8 @@ The servers' own web pages, backups, log files and host settings can't be reache
 | `PLUNDARR_RADARR_URL`, `_SONARR_URL`, `_PROWLARR_URL`, `_JELLYFIN_URL` | | Addresses. Can also be set in Plundarr |
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
 | `PLUNDARR_JELLYFIN_BACKUPS` | found by itself | Jellyfin's backup folder |
+| `PLUNDARR_CA` | `ca.crt` in the config folder | Your own certificate authority, handed to phones |
+| `PLUNDARR_CAST_URL` | | Plain address for Chromecasts and Samsung TVs |
 
 ## Working on it
 

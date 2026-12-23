@@ -22,6 +22,11 @@ object AppGraph {
         if (!::jellyfinStore.isInitialized) {
             jellyfinStore = EncryptedJellyfinStore(context.applicationContext)
         }
+        dev.arrhub.api.ServerTrust.load(context)
+        // Posters come from the same servers, so they use the same client. Only the first call counts.
+        coil3.SingletonImageLoader.setSafe { ctx ->
+            coil3.ImageLoader.Builder(ctx).components { add(coil3.network.okhttp.OkHttpNetworkFetcherFactory(callFactory = { dev.arrhub.api.ArrHttp.client })) }.build()
+        }
         dev.arrhub.jellyfin.JellyfinDevice.init(context)
         if (dev.arrhub.jellyfin.Offline.supported(context)) dev.arrhub.jellyfin.Offline.init(context)
     }

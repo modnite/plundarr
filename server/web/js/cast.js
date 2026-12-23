@@ -44,9 +44,9 @@ export async function pickDevice() {
 export async function castItem(item, at, tracks) {
   const s = window.cast.framework.CastContext.getInstance().getCurrentSession(), M = window.chrome.cast.media;
   if (!s) throw new Error('The TV isn’t connected any more.');
-  const [p, { token }] = await Promise.all([playbackInfo(item, { convert: true, profile, audio: tracks.audio, sub: tracks.sub }), own.get('stream-token')]);
+  const [p, { token, address }] = await Promise.all([playbackInfo(item, { convert: true, profile, audio: tracks.audio, sub: tracks.sub }), own.get('stream-token')]);
   // The TV has no sign-in of its own, so its addresses carry the key.
-  const full = (u) => location.origin + u + (u.includes('?') ? '&' : '?') + 'ApiKey=' + encodeURIComponent(token);
+  const full = (u) => (address || location.origin) + u + (u.includes('?') ? '&' : '?') + 'ApiKey=' + encodeURIComponent(token);
   const info = new M.MediaInfo(full(p.url), 'application/x-mpegurl'), meta = item.seriesId ? new M.TvShowMediaMetadata() : new M.MovieMediaMetadata();
   meta.title = item.name; if (item.seriesId) { meta.seriesTitle = item.seriesName; meta.season = item.season; meta.episode = item.episode; }
   meta.images = [new window.chrome.cast.Image(full(jfImage(item.seriesId || item.id, 'Primary', 720)))];
