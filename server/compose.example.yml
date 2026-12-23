@@ -1,0 +1,49 @@
+# Plundarr Server in front of Radarr, Sonarr, Prowlarr and Jellyfin.
+# Already running some of these? Leave them out and point the PLUNDARR_*_URL lines at them instead.
+# Downloaders (qBittorrent, NZBGet, SABnzbd...) are yours to run and link in Radarr and Sonarr.
+services:
+  plundarr:
+    build: .
+    container_name: plundarr
+    ports: ["7575:7575"]
+    environment:
+      PLUNDARR_RADARR_URL: http://radarr:7878
+      PLUNDARR_SONARR_URL: http://sonarr:8989
+      PLUNDARR_PROWLARR_URL: http://prowlarr:9696
+      PLUNDARR_JELLYFIN_URL: http://jellyfin:8096
+      # Keys are read from the config folders below. For servers on another machine, set them here:
+      # PLUNDARR_RADARR_KEY: ...
+    volumes:
+      - ./config/plundarr:/config
+      - ./config/radarr:/engines/radarr:ro
+      - ./config/sonarr:/engines/sonarr:ro
+      - ./config/prowlarr:/engines/prowlarr:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  # The ports below are for setting each server up in its own page. Remove them once you no longer need that.
+  radarr:
+    image: ghcr.io/hotio/radarr
+    ports: ["7878:7878"]
+    volumes: ["./config/radarr:/config", "${DATA:?set DATA to your media folder}:/data"]
+    restart: unless-stopped
+
+  sonarr:
+    image: ghcr.io/hotio/sonarr
+    ports: ["8989:8989"]
+    volumes: ["./config/sonarr:/config", "${DATA}:/data"]
+    restart: unless-stopped
+
+  prowlarr:
+    image: ghcr.io/hotio/prowlarr
+    ports: ["9696:9696"]
+    volumes: ["./config/prowlarr:/config"]
+    restart: unless-stopped
+
+  jellyfin:
+    image: ghcr.io/hotio/jellyfin
+    ports: ["8096:8096"]
+    volumes: ["./config/jellyfin:/config", "${DATA}:/data"]
+    restart: unless-stopped
