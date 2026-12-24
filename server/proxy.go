@@ -126,12 +126,14 @@ func ownJellyfinKey(r *http.Request) bool {
 }
 
 func jellyfinAuth(x *Session) string {
-	clean := func(s string) string { return strings.Map(func(c rune) rune {
-		if c == '"' || c == ',' || c < 32 || c > 126 {
-			return -1
-		}
-		return c
-	}, s) }
+	clean := func(s string) string {
+		return strings.Map(func(c rune) rune {
+			if c == '"' || c == ',' || c < 32 || c > 126 {
+				return -1
+			}
+			return c
+		}, s)
+	}
 	h := `MediaBrowser Client="Plundarr", Device="` + clean(x.Agent) + `", DeviceId="` + clean(x.DeviceID) + `", Version="` + clean(version) + `"`
 	if x.Token != "" {
 		h += `, Token="` + clean(x.Token) + `"`

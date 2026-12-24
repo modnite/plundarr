@@ -24,6 +24,8 @@ services:
       - ./config/radarr:/engines/radarr:ro
       - ./config/sonarr:/engines/sonarr:ro
       - ./config/prowlarr:/engines/prowlarr:ro
+      # Only to play films from Usenet while SABnzbd downloads them: SABnzbd's own settings folder.
+      # - ./config/sabnzbd:/engines/sabnzbd:ro
       # Puts Jellyfin's part (people, watch history) in Plundarr's backups.
       - ./config/jellyfin:/engines/jellyfin
     read_only: true

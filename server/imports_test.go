@@ -86,7 +86,7 @@ func TestNudgeAndQuickLibrary(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if saves != 1 || number(conf["LibraryMonitorDelay"]) != 2 || number(conf["LibraryUpdateDuration"]) != 45 || conf["Other"] != "kept" {
+	if saves != 1 || number(conf["LibraryMonitorDelay"]) != 1 || number(conf["LibraryUpdateDuration"]) != 45 || conf["Other"] != "kept" {
 		t.Fatal(saves, conf)
 	}
 }

@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -27,18 +29,22 @@ type Arriving struct {
 	Name    string    `json:"name"`
 	Strm    string    `json:"strm"`
 	Item    string    `json:"item,omitempty"` // Jellyfin's id for it
+	News    string    `json:"news,omitempty"` // the release, when it comes from Usenet
 	Started time.Time `json:"started"`
 }
 
 const (
 	arrivingKeep  = ".plundarr" // Jellyfin skips a folder that is completely empty, and would keep showing what was in it
 	arrivingFront = 12 << 20    // how much of the start has to be there before playing
+
+	arrivingLinger = 3 * time.Minute // how long to wait for Jellyfin to find the saved copy
 )
 
 var (
 	videoFile   = regexp.MustCompile(`(?i)\.(mkv|mp4|m4v|avi|webm|ts|mov|wmv)$`)
 	sampleFile  = regexp.MustCompile(`(?i)(^|[/._ -])sample([/._ -]|$)`)
 	episodeName = regexp.MustCompile(`(?i)s(\d{1,3})[ ._-]*e(\d{1,4})`)
+	artFile     = regexp.MustCompile(`(?i)\.(jpe?g|png|webp|svg|nfo)$`)
 	badInName   = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]`)
 )
 
@@ -73,6 +79,9 @@ type arrivingItem struct {
 	tmdb, tvdb int
 	file       qbFile
 	torrent    qbTorrent
+	news       string
+	upgrade    bool // there is a file already
+	pack       bool // one of several episodes
 }
 
 type arrMedia struct {
@@ -82,18 +91,29 @@ type arrMedia struct {
 	TMDB    int    `json:"tmdbId"`
 	TVDB    int    `json:"tvdbId"`
 	Runtime int    `json:"runtime"`
+	HasFile bool   `json:"hasFile"`
 }
 
 type arrivingRecord struct {
-	DownloadID string `json:"downloadId"`
-	Protocol   string `json:"protocol"`
-	Movie      *arrMedia
-	Series     *arrMedia
-	Episode    *struct {
+	DownloadID string    `json:"downloadId"`
+	Protocol   string    `json:"protocol"`
+	Size       float64   `json:"size"`
+	SizeLeft   float64   `json:"sizeleft"`
+	TimeLeft   string    `json:"timeleft"`
+	EventType  string    `json:"eventType"`
+	Release    string    `json:"sourceTitle"`
+	Date       time.Time `json:"date"`
+	Data       struct {
+		Path string `json:"importedPath"`
+	} `json:"data"`
+	Movie   *arrMedia
+	Series  *arrMedia
+	Episode *struct {
 		ID            int    `json:"id"`
 		SeasonNumber  int    `json:"seasonNumber"`
 		EpisodeNumber int    `json:"episodeNumber"`
 		Title         string `json:"title"`
+		HasFile       bool   `json:"hasFile"`
 	}
 }
 
@@ -120,12 +140,125 @@ func (s *Server) torrentClient() *qbit {
 	return s.qbit
 }
 
-// arrivingList is every video in Radarr's and Sonarr's queue that qBittorrent is downloading, or only those of one title.
+// canArrive says whether there is a download client Plundarr can read along with.
+func (s *Server) canArrive() bool { return s.torrentClient() != nil || s.news.on() }
+
+// arrivingList is every video on its way for Radarr and Sonarr, or only those of one title.
 func (s *Server) arrivingList(ctx context.Context, engine string, media int) ([]*arrivingItem, error) {
-	q := s.torrentClient()
-	if q == nil {
-		return nil, nil
+	var out []*arrivingItem
+	if s.torrentClient() != nil {
+		list, err := s.arrivingTorrents(ctx, engine, media)
+		if err != nil {
+			return nil, err
+		}
+		out = list
 	}
+	if s.news.on() {
+		list, err := s.arrivingNews(ctx, engine, media)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, list...)
+	}
+	return out, nil
+}
+
+// arrivingNews lists what comes from Usenet. A release is in the history at once, but takes several seconds to reach the queue.
+func (s *Server) arrivingNews(ctx context.Context, engine string, media int) ([]*arrivingItem, error) {
+	var out []*arrivingItem
+	started := map[string]Arriving{}
+	s.store.Read(func(d *data) {
+		for _, a := range d.Arriving {
+			started[a.Hash+"/"+strconv.Itoa(a.File)] = a
+		}
+	})
+	for _, id := range []string{"radarr", "sonarr"} {
+		e := s.engine(id)
+		if e == nil || e.Addr() == "" || engine != "" && engine != id {
+			continue
+		}
+		var past, queue struct{ Records []arrivingRecord }
+		if err := s.arr(ctx, e, "GET", "history?pageSize=100&sortKey=date&sortDirection=descending&includeMovie=true&includeSeries=true&includeEpisode=true", nil, &past); err != nil {
+			return nil, err
+		}
+		if err := s.arr(ctx, e, "GET", "queue?pageSize="+strconv.Itoa(importListed)+"&protocol=usenet", nil, &queue); err != nil {
+			return nil, err
+		}
+		waiting := map[string]arrivingRecord{}
+		for _, r := range queue.Records {
+			if r.Protocol == "usenet" {
+				waiting[r.DownloadID] = r
+			}
+		}
+		over, by := map[string]bool{}, map[string][]arrivingRecord{}
+		saved := map[string][]string{}
+		var ids []string
+		for _, r := range past.Records { // newest first
+			title := r.DownloadID
+			if r.Episode != nil {
+				title += "/" + strconv.Itoa(r.Episode.ID)
+			}
+			if r.EventType != "grabbed" {
+				over[title] = true
+				if r.Data.Path != "" && r.DownloadID != "" {
+					saved[r.DownloadID] = append(saved[r.DownloadID], r.Data.Path)
+				}
+				continue
+			}
+			if l := saved[r.DownloadID]; l != nil {
+				s.news.saved(r.Release, l)
+			}
+			_, queued := waiting[r.DownloadID]
+			if r.DownloadID == "" || over[title] || r.Movie == nil && r.Series == nil || !queued && time.Since(r.Date) > newsFresh {
+				continue
+			}
+			if media != 0 && !(r.Movie != nil && r.Movie.ID == media || r.Series != nil && r.Series.ID == media) {
+				continue
+			}
+			if by[r.DownloadID] == nil {
+				ids = append(ids, r.DownloadID)
+			}
+			by[r.DownloadID] = append(by[r.DownloadID], r)
+		}
+		for _, d := range ids {
+			rec, state := by[d], "waiting"
+			j := s.news.job(rec[0].Release)
+			files := []qbFile{{Name: "video.mkv", Priority: 1}} // not looked into yet
+			switch {
+			case j == nil:
+				if _, queued := waiting[d]; !queued { // a torrent, or SABnzbd hasn't started on it
+					continue
+				}
+			case j.ready():
+				state, files = "ready", nil
+				for i, v := range j.videos {
+					files = append(files, qbFile{Index: i, Name: v.Name, Size: v.Size, Priority: 1})
+				}
+			case !j.over():
+				state = "soon"
+			}
+			for _, it := range arrivingVideos(id, rec, files) {
+				it.Hash, it.State, it.news = strings.ToLower(d), state, jobKey(rec[0].Release)
+				it.pack = len(rec) > 1
+				it.Item = started[it.Hash+"/"+strconv.Itoa(it.File)].Item
+				if r := waiting[d]; r.Size > 0 {
+					it.Progress = min(1, max(0, 1-r.SizeLeft/r.Size))
+					if it.Size == 0 {
+						it.Size = int64(r.Size)
+					}
+					if left, ok := timeLeft(r.TimeLeft); ok {
+						it.Left = int64(left.Seconds())
+					}
+				}
+				out = append(out, it)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Server) arrivingTorrents(ctx context.Context, engine string, media int) ([]*arrivingItem, error) {
+	q := s.torrentClient()
 	var out []*arrivingItem
 	started := map[string]Arriving{}
 	s.store.Read(func(d *data) {
@@ -208,7 +341,9 @@ func arrivingVideos(engine string, rec []arrivingRecord, files []qbFile) []*arri
 		return &arrivingItem{Engine: engine, MediaID: m.ID, Title: m.Title, Year: m.Year, tmdb: m.TMDB, tvdb: m.TVDB, File: f.Index, Size: f.Size, Progress: f.Progress, file: f}
 	}
 	if m := rec[0].Movie; m != nil {
-		return []*arrivingItem{item(m, slices.MaxFunc(videos, func(a, b qbFile) int { return int(min(max(a.Size-b.Size, -1), 1)) }))}
+		it := item(m, slices.MaxFunc(videos, func(a, b qbFile) int { return int(min(max(a.Size-b.Size, -1), 1)) }))
+		it.upgrade = m.HasFile
+		return []*arrivingItem{it}
 	}
 	var out []*arrivingItem
 	for _, r := range rec {
@@ -232,6 +367,7 @@ func arrivingVideos(engine string, rec []arrivingRecord, files []qbFile) []*arri
 		}
 		it := item(r.Series, videos[at])
 		it.Episode = &arrivingEpisode{ID: r.Episode.ID, Season: r.Episode.SeasonNumber, Episode: r.Episode.EpisodeNumber, Title: r.Episode.Title}
+		it.upgrade = r.Episode.HasFile
 		out = append(out, it)
 	}
 	return out
@@ -301,7 +437,7 @@ func (s *Server) known(h http.HandlerFunc) http.HandlerFunc {
 
 func (s *Server) arrivingNow(w http.ResponseWriter, r *http.Request) {
 	// Plundarr needs a Jellyfin key of its own for this, and only an administrator's sign-in can make one.
-	if x := s.session(r); x != nil && s.jellyKey().Token == "" && s.torrentClient() != nil && s.store.Role(x) == RoleAdmin {
+	if x := s.session(r); x != nil && s.jellyKey().Token == "" && s.canArrive() && s.store.Role(x) == RoleAdmin {
 		if _, err := s.jellyfinKey(r.Context(), x); err != nil {
 			log.Print("error: can't make a Jellyfin key: ", err)
 		}
@@ -315,7 +451,7 @@ func (s *Server) arrivingNow(w http.ResponseWriter, r *http.Request) {
 	if list == nil {
 		list = []*arrivingItem{}
 	}
-	reply(w, 200, map[string]any{"on": s.torrentClient() != nil, "items": list})
+	reply(w, 200, map[string]any{"on": s.canArrive(), "items": list})
 }
 
 // jellyKey is Plundarr's own Jellyfin sign-in, for work that isn't tied to one person.
@@ -367,13 +503,31 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 		reply(w, 200, map[string]string{"item": it.Item, "state": it.State})
 		return
 	}
-	if err := s.torrentClient().inOrder(ctx, it.torrent); err != nil {
-		failErr(w, err)
+	if it.news != "" && it.State != "ready" {
+		fail(w, http.StatusConflict, "This one can't play before it is complete. It won't be long.")
 		return
 	}
-	if s.jellyKey().Token == "" {
-		fail(w, http.StatusConflict, "An administrator has to open Plundarr in a browser once before this works.")
+	id, err := s.standIn(ctx, it)
+	if err != nil {
+		if ctx.Err() == nil {
+			failErr(w, err)
+		}
 		return
+	}
+	log.Printf("Playing %s while it downloads", it.Title)
+	reply(w, 200, map[string]string{"item": id, "state": it.State})
+}
+
+// standIn puts a download in Jellyfin's library before it is complete, and returns Jellyfin's id for it.
+func (s *Server) standIn(ctx context.Context, it *arrivingItem) (string, error) {
+	name := it.file.Name
+	if it.news == "" {
+		if err := s.torrentClient().inOrder(ctx, it.torrent); err != nil {
+			return "", err
+		}
+	}
+	if s.jellyKey().Token == "" {
+		return "", errors.New("An administrator has to open Plundarr in a browser once before this works.")
 	}
 	token, strm := newKey(), it.strm()
 	s.store.Read(func(d *data) {
@@ -383,15 +537,19 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	})
-	a := Arriving{Engine: it.Engine, Hash: it.Hash, File: it.File, Name: it.Title, Strm: strm, Started: time.Now().UTC()}
-	link := selfURL() + "/plundarr/v1/arriving/stream/" + token + "/" + url.PathEscape(path.Base(it.file.Name))
+	a := Arriving{Engine: it.Engine, Hash: it.Hash, File: it.File, Name: it.Title, Strm: strm, News: it.news, Started: time.Now().UTC()}
+	link := selfURL() + "/plundarr/v1/arriving/stream/" + token + "/" + url.PathEscape(path.Base(name))
 	if err := os.MkdirAll(path.Dir(strm), 0o755); err != nil {
-		failErr(w, errors.New("Plundarr can't write in its folder for arriving downloads"))
-		return
+		return "", errors.New("Plundarr can't write in its folder for arriving downloads")
 	}
-	if err := os.WriteFile(strm, []byte(link), 0o644); err != nil {
-		failErr(w, errors.New("Plundarr can't write in its folder for arriving downloads"))
-		return
+	s.describe(ctx, it, strm)
+	err := os.WriteFile(strm, []byte(link), 0o644)
+	if err != nil { // the sweep can take an empty folder away in between
+		os.MkdirAll(path.Dir(strm), 0o755)
+		err = os.WriteFile(strm, []byte(link), 0o644)
+	}
+	if err != nil {
+		return "", errors.New("Plundarr can't write in its folder for arriving downloads")
 	}
 	if err := s.store.Change(func(d *data) {
 		if d.Arriving == nil {
@@ -399,25 +557,73 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 		}
 		d.Arriving[token] = a
 	}); err != nil {
-		failErr(w, err)
-		return
+		return "", err
 	}
 	x := s.jellyKey()
 	s.toldJellyfin(ctx, x, strm, "Created")
 	for end := time.Now().Add(25 * time.Second); time.Now().Before(end); {
 		if id := s.jellyfinItem(ctx, x, strm); id != "" {
 			s.store.Change(func(d *data) { a.Item = id; d.Arriving[token] = a })
-			log.Printf("Playing %s while it downloads", it.Title)
-			reply(w, 200, map[string]string{"item": id, "state": it.State})
-			return
+			return id, nil
 		}
 		select {
 		case <-ctx.Done():
-			return
-		case <-time.After(700 * time.Millisecond):
+			return "", ctx.Err()
+		case <-time.After(400 * time.Millisecond):
 		}
 	}
-	fail(w, http.StatusBadGateway, "Jellyfin hasn't picked it up yet. Try again in a moment.")
+	return "", errors.New("Jellyfin hasn't picked it up yet. Try again in a moment.")
+}
+
+// describe puts the title, its ids and its poster beside a stand-in. Without them Jellyfin looks everything up on the
+// internet first, which can take ten seconds for a show it hasn't seen in this folder.
+func (s *Server) describe(ctx context.Context, it *arrivingItem, strm string) {
+	type id struct {
+		Type  string `xml:"type,attr"`
+		Value int    `xml:",chardata"`
+	}
+	type info struct {
+		XMLName xml.Name
+		Title   string `xml:"title"`
+		Year    int    `xml:"year,omitempty"`
+		Season  int    `xml:"season,omitempty"`
+		Episode int    `xml:"episode,omitempty"`
+		IDs     []id   `xml:"uniqueid"`
+		Lock    bool   `xml:"lockdata"`
+	}
+	write := func(file, kind string, i info) {
+		i.XMLName.Local, i.Lock = kind, true
+		if raw, err := xml.Marshal(i); err == nil {
+			os.WriteFile(file, append([]byte(xml.Header), raw...), 0o644)
+		}
+	}
+	own, dir := strings.TrimSuffix(strm, ".strm")+".nfo", path.Dir(strm)
+	if it.Episode == nil {
+		write(own, "movie", info{Title: it.Title, Year: it.Year, IDs: []id{{"tmdb", it.tmdb}}})
+	} else {
+		write(own, "episodedetails", info{Title: it.Episode.Title, Season: it.Episode.Season, Episode: it.Episode.Episode})
+		dir = path.Dir(dir)
+		write(path.Join(dir, "tvshow.nfo"), "tvshow", info{Title: it.Title, Year: it.Year, IDs: []id{{"tvdb", it.tvdb}}})
+	}
+	e := s.engine(it.Engine)
+	if e == nil {
+		return
+	}
+	c, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	q, err := http.NewRequestWithContext(c, "GET", e.Addr()+"/api/v3/mediacover/"+strconv.Itoa(it.MediaID)+"/poster-500.jpg", nil)
+	if err != nil {
+		return
+	}
+	q.Header.Set("X-Api-Key", e.APIKey())
+	res, err := http.DefaultClient.Do(q)
+	if err != nil {
+		return
+	}
+	defer res.Body.Close()
+	if raw, err := io.ReadAll(io.LimitReader(res.Body, 4<<20)); err == nil && res.StatusCode == 200 && strings.HasPrefix(http.DetectContentType(raw), "image/") {
+		os.WriteFile(path.Join(dir, "folder.jpg"), raw, 0o644)
+	}
 }
 
 func (s *Server) toldJellyfin(ctx context.Context, x *Session, file, change string) error {
@@ -444,6 +650,10 @@ func (s *Server) streamArriving(w http.ResponseWriter, r *http.Request) {
 	var a Arriving
 	ok := false
 	s.store.Read(func(d *data) { a, ok = d.Arriving[r.PathValue("token")] })
+	if ok && a.News != "" {
+		s.streamNews(w, r, a)
+		return
+	}
 	q := s.torrentClient()
 	if !ok || q == nil {
 		http.NotFound(w, r)
@@ -457,16 +667,114 @@ func (s *Server) streamArriving(w http.ResponseWriter, r *http.Request) {
 	g.serve(w, r)
 }
 
-func (s *Server) arrivingLoop(ctx context.Context) {
-	folders, said := false, ""
+func (s *Server) streamNews(w http.ResponseWriter, r *http.Request, a Arriving) {
+	j := s.news.resume(a.News)
+	if j == nil {
+		http.NotFound(w, r)
+		return
+	}
+	select {
+	case <-j.done:
+	case <-r.Context().Done():
+		return
+	}
+	if j.err != nil || a.File < 0 || a.File >= len(j.videos) {
+		http.NotFound(w, r)
+		return
+	}
+	j.videos[a.File].serve(w, r)
+}
+
+// inspect has Jellyfin find out what is in a file.
+func (s *Server) inspect(ctx context.Context, item string) {
+	x := s.jellyKey()
+	var users []struct{ Id string }
+	if s.jelly(ctx, x, "GET", "/Users", nil, &users) == nil && len(users) > 0 {
+		s.jelly(ctx, x, "POST", "/Items/"+item+"/PlaybackInfo?UserId="+users[0].Id, map[string]any{}, nil)
+	}
+}
+
+// newsLoop opens what SABnzbd starts on, and has Jellyfin know it before anyone presses play.
+func (s *Server) newsLoop(ctx context.Context) {
+	told := map[*newsJob]time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(15 * time.Second):
+		case <-time.After(250 * time.Millisecond):
+		}
+		if !s.news.on() {
+			continue
+		}
+		s.news.look()
+		due := false
+		for _, j := range s.news.fresh() {
+			at, seen := told[j]
+			if !seen {
+				told[j] = time.Time{}
+			}
+			due = due || !at.Equal(newsTold) && time.Since(at) > time.Second && time.Since(j.seen) < time.Minute
+		}
+		if !due || s.jellyKey().Token == "" {
+			continue
+		}
+		c, cancel := context.WithTimeout(ctx, 15*time.Second)
+		list, _ := s.arrivingNews(c, "", 0)
+		for _, j := range s.news.fresh() {
+			if !told[j].Equal(newsTold) {
+				told[j] = time.Now()
+			}
+		}
+		for _, it := range list {
+			j := s.news.job(it.news)
+			// A pack is only known once it is open. For the rest, Jellyfin can be told meanwhile.
+			if j == nil || told[j].Equal(newsTold) || it.State == "waiting" || it.State == "soon" && it.Episode != nil && it.pack {
+				continue
+			}
+			told[j] = newsTold
+			if it.Item == "" && !it.upgrade { // with a file already there, Jellyfin would list the film twice
+				go func() {
+					c, cancel := context.WithTimeout(ctx, time.Minute)
+					defer cancel()
+					id, err := s.standIn(c, it)
+					if err != nil {
+						log.Printf("error: can't show %s early: %v", it.Title, err)
+						return
+					}
+					// Jellyfin looks through a file before its first play, which can take seconds. It may as well do that now.
+					select {
+					case <-j.done:
+					case <-c.Done():
+					}
+					if j.ready() {
+						s.inspect(c, id)
+					}
+				}()
+			}
+		}
+		cancel()
+		for j := range told {
+			if time.Since(j.seen) > time.Hour {
+				delete(told, j)
+			}
+		}
+	}
+}
+
+func (s *Server) arrivingLoop(ctx context.Context) {
+	folders, said, swept := false, "", time.Time{}
+	for {
+		if s.canArrive() && time.Since(swept) > time.Minute {
+			sweepArriving()
+			swept = time.Now()
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
 		}
 		c, cancel := context.WithTimeout(ctx, time.Minute)
-		if x := s.jellyKey(); !folders && x.Token != "" && s.torrentClient() != nil {
+		if x := s.jellyKey(); !folders && x.Token != "" && s.canArrive() {
 			if err := s.arrivingFolders(c, x); err == nil {
 				folders = true
 			} else if err.Error() != said {
@@ -474,9 +782,31 @@ func (s *Server) arrivingLoop(ctx context.Context) {
 				log.Print("error: can't prepare playing downloads early: ", said)
 			}
 		}
+		if s.watchingNews() {
+			s.arrivingNews(c, "", 0) // finds the copy that was saved meanwhile
+		}
 		s.tidyArriving(c)
+		s.news.tidy(func(key string) bool {
+			used := false
+			s.store.Read(func(d *data) {
+				for _, a := range d.Arriving {
+					used = used || a.News == key
+				}
+			})
+			return used
+		})
 		cancel()
 	}
+}
+
+func (s *Server) watchingNews() bool {
+	is := false
+	s.store.Read(func(d *data) {
+		for _, a := range d.Arriving {
+			is = is || a.News != ""
+		}
+	})
+	return is
 }
 
 // tidyArriving removes the stand-ins of downloads that left the queue, but never while someone is watching one.
@@ -508,17 +838,153 @@ func (s *Server) tidyArriving(ctx context.Context) {
 		return
 	}
 	for token, a := range have {
-		if queued[a.Hash] || time.Since(a.Started) < 30*time.Second || slices.ContainsFunc(playing, func(p struct{ NowPlayingItem *struct{ Id string } }) bool {
+		j := s.news.job(a.News)
+		gone := j != nil && j.over() && !j.ready() // it can't play early after all
+		if !gone && (queued[a.Hash] || time.Since(a.Started) < 30*time.Second) || slices.ContainsFunc(playing, func(p struct{ NowPlayingItem *struct{ Id string } }) bool {
 			return p.NowPlayingItem != nil && p.NowPlayingItem.Id == a.Item
 		}) {
 			continue
 		}
+		if !gone && a.Item != "" {
+			// The saved copy takes over where people stopped. Until Jellyfin has found it, the stand-in stays.
+			if found, err := s.carryOver(ctx, x, a.Item); err != nil || !found && s.lingers(token) {
+				continue
+			}
+		}
+		s.mu.Lock()
+		delete(s.linger, token)
+		s.mu.Unlock()
 		if err := removeStrm(a.Strm); err != nil {
 			log.Print("error: can't remove a stand-in: ", err)
 			continue
 		}
 		s.toldJellyfin(ctx, x, a.Strm, "Deleted")
 		s.store.Change(func(d *data) { delete(d.Arriving, token) })
+	}
+}
+
+// lingers is true for a few minutes from the first time it is asked.
+func (s *Server) lingers(token string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.linger == nil {
+		s.linger = map[string]time.Time{}
+	}
+	if s.linger[token].IsZero() {
+		s.linger[token] = time.Now()
+	}
+	return time.Since(s.linger[token]) < arrivingLinger
+}
+
+type jellyItem struct {
+	ID          string            `json:"Id"`
+	Type        string            `json:"Type"`
+	Path        string            `json:"Path"`
+	Series      string            `json:"SeriesName"`
+	Season      int               `json:"ParentIndexNumber"`
+	Episode     int               `json:"IndexNumber"`
+	ProviderIds map[string]string `json:"ProviderIds"`
+	UserData    struct {
+		Position int64  `json:"PlaybackPositionTicks"`
+		Played   bool   `json:"Played"`
+		Count    int    `json:"PlayCount"`
+		Favorite bool   `json:"IsFavorite"`
+		Last     string `json:"LastPlayedDate"`
+	} `json:"UserData"`
+}
+
+// carryOver gives the saved copy what each person did with the stand-in: where they stopped, or that they watched it.
+// It says whether Jellyfin has the saved copy.
+func (s *Server) carryOver(ctx context.Context, x *Session, item string) (bool, error) {
+	var users []struct{ Id string }
+	if err := s.jelly(ctx, x, "GET", "/Users", nil, &users); err != nil {
+		return false, err
+	}
+	to := ""
+	for _, u := range users {
+		var got struct{ Items []jellyItem }
+		if err := s.jelly(ctx, x, "GET", "/Items?ids="+item+"&Fields=ProviderIds,Path&userId="+u.Id, nil, &got); err != nil {
+			return false, err
+		}
+		if len(got.Items) == 0 { // Jellyfin has dropped it, or this person can't see it
+			continue
+		}
+		from := got.Items[0]
+		if to == "" {
+			q := "/Items?Recursive=true&Fields=ProviderIds,Path&userId=" + u.Id + "&IncludeItemTypes=" + from.Type
+			if from.Type == "Episode" {
+				q += "&ParentIndexNumber=" + strconv.Itoa(from.Season)
+			}
+			var all struct{ Items []jellyItem }
+			if err := s.jelly(ctx, x, "GET", q, nil, &all); err != nil {
+				return false, err
+			}
+			for _, i := range all.Items {
+				if i.Path != "" && !strings.HasPrefix(i.Path, arrivingDir()+"/") && sameTitle(from, i) {
+					to = i.ID
+				}
+			}
+			if to == "" {
+				return false, nil
+			}
+		}
+		d := from.UserData
+		if d.Position == 0 && !d.Played && !d.Favorite {
+			continue
+		}
+		set := map[string]any{"PlaybackPositionTicks": d.Position, "Played": d.Played, "PlayCount": d.Count, "IsFavorite": d.Favorite}
+		if d.Last != "" {
+			set["LastPlayedDate"] = d.Last
+		}
+		if err := s.jelly(ctx, x, "POST", "/UserItems/"+to+"/UserData?userId="+u.Id, set, nil); err != nil {
+			return false, err
+		}
+	}
+	return to != "", nil
+}
+
+func sameTitle(a, b jellyItem) bool {
+	if a.Type != b.Type {
+		return false
+	}
+	if a.Type == "Episode" {
+		return a.Season == b.Season && a.Episode == b.Episode && a.Series != "" && jobKey(a.Series) == jobKey(b.Series)
+	}
+	id := a.ProviderIds["Tmdb"]
+	return id != "" && id == b.ProviderIds["Tmdb"]
+}
+
+// clearArt removes the pictures Jellyfin saves beside a stand-in, once no stand-in is left there.
+func clearArt(dir string) {
+	files, _ := os.ReadDir(dir)
+	if slices.ContainsFunc(files, func(f os.DirEntry) bool { return f.IsDir() || path.Ext(f.Name()) == ".strm" }) {
+		return
+	}
+	for _, f := range files {
+		if artFile.MatchString(f.Name()) {
+			os.Remove(path.Join(dir, f.Name()))
+		}
+	}
+}
+
+// sweepArriving clears folders without a stand-in. Jellyfin can still be saving pictures when one goes away.
+func sweepArriving() {
+	for _, kind := range []string{"movies", "shows"} {
+		root := path.Join(arrivingDir(), kind)
+		var walk func(dir string)
+		walk = func(dir string) {
+			list, _ := os.ReadDir(dir)
+			for _, d := range list {
+				if d.IsDir() {
+					walk(path.Join(dir, d.Name()))
+				}
+			}
+			if dir != root {
+				clearArt(dir)
+				os.Remove(dir) // only when it is empty
+			}
+		}
+		walk(root)
 	}
 }
 
@@ -531,6 +997,7 @@ func removeStrm(file string) error {
 	if err := os.Remove(file); err != nil && !os.IsNotExist(err) {
 		return err
 	}
+	clearArt(path.Dir(file))
 	for d := path.Dir(file); strings.Count(strings.TrimPrefix(d, root), "/") >= 1; d = path.Dir(d) {
 		if os.Remove(d) != nil {
 			break

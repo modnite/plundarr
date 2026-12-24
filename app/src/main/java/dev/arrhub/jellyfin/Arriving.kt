@@ -31,7 +31,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.roundToInt
 
-/** A torrent that can be watched before it has finished downloading. Plundarr Server does the work. */
+/** A download that can be watched before it is complete. Plundarr Server does the work. */
 @Serializable
 data class Arriving(
     val hash: String, val file: Int, val engine: String = "", val mediaId: Int = 0, val episode: ArrivingEpisode? = null,
@@ -117,7 +117,7 @@ fun rememberArriving(client: ArrClient, id: Int?, wanted: Boolean, tell: (String
         owner.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
                 try { all = PlundarrServer.list(client.config, id) } catch (e: CancellationException) { throw e } catch (_: Exception) {}
-                delay(if (all.isEmpty()) 10_000 else 3_000)
+                delay(2_500)
             }
         }
     }
