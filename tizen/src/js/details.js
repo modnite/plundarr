@@ -249,7 +249,7 @@ function episodes(show, season, next, onSeason, picks, acts, onSearch) {
     const some = rows.filter((e) => picks.has(keyOf(e)));
     const box = bar || clear(head).appendChild(h('div', { class: 'selbar' }));
     fillBar(box, some.length, acts(some), {
-      hint: 'Press OK on each one you want', done: () => { picks.stop(); mark(); }, allOn: some.length === rows.length,
+      hint: 'Press OK to pick', done: () => { picks.stop(); mark(); }, allOn: some.length === rows.length,
       all: () => { picks.set(rows.map(keyOf)); mark(); }, none: () => { picks.set([]); mark(); },
     });
   };

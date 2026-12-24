@@ -71,6 +71,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -383,7 +384,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         AlertDialog(
             onDismissRequest = { confirmBlocklistSearch = null },
             icon = { Icon(dev.arrhub.ui.Glyph.Block, null) },
-            title = { Text("Blocklist and search?") },
+            title = { Text("Block and search?") },
             text = {
                 Text(
                     (if (items.size == 1) "\"${items[0].entry.releaseName.ifBlank { items[0].entry.title }}\"" else "${items.size} releases") +
@@ -396,7 +397,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                     bulk(items, "Blocklisted and searching for") {
                         it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
                     }
-                }, contentPadding = TextButtonPadding) { DangerLabel("Blocklist and search") }
+                }, contentPadding = TextButtonPadding) { DangerLabel("Block and search") }
             },
             dismissButton = { TextButton(onClick = { confirmBlocklistSearch = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
         )
@@ -509,7 +510,13 @@ private fun TvQueue(
         }
     }
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 36.dp)) {
+    // Radarr and Sonarr answer one after the other. A list keeps the row it shows in place when others come in above
+    // it, which hid "Needs attention": until the remote is in the list, it stays at the top.
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    var inside by remember { mutableStateOf(false) }
+    val top = groups.firstOrNull()?.let { (heading, rows) -> heading to rows.firstOrNull()?.key }
+    LaunchedEffect(top) { if (!inside) state.scrollToItem(0) }
+    LazyColumn(Modifier.fillMaxSize().onFocusChanged { inside = it.hasFocus }, state, contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 36.dp)) {
     groups.forEachIndexed { i, (heading, rows) ->
         item(key = "h:$heading") { dev.arrhub.tv.ui.TvLabel(heading.removePrefix("In ").replace("queue", "waiting").replaceFirstChar { it.uppercase() }, Modifier.padding(start = 13.dp, top = if (i == 0) 0.dp else 12.dp, bottom = 4.dp)) }
         items(rows, key = { it.key }) { row ->
@@ -557,7 +564,7 @@ private fun TvQueueDetails(e: QueueEntry, onDismiss: () -> Unit, onManualImport:
         }
         if (e.canManualImport) SlimRow("Import by hand", { sheet.close(onManualImport) }, glyph = Glyph.Folder)
         if (e.phase == QueuePhase.DELAYED) SlimRow("Grab now", { sheet.close(onGrab) }, glyph = Glyph.Download)
-        SlimRow("Blocklist and search", { sheet.close(onBlocklistSearch) }, glyph = Glyph.Block)
+        SlimRow("Block and search", { sheet.close(onBlocklistSearch) }, glyph = Glyph.Block)
         SlimRow("Remove", { sheet.close(onRemove) }, glyph = Glyph.Trash, divider = false)
         Column(Modifier.padding(start = 9.dp, end = 9.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             queueDetailRows(e).forEach { (k, v) ->
@@ -648,7 +655,7 @@ private fun QueueDetails(
         if (e.phase == QueuePhase.DELAYED) {
             SettingsRow("Grab now", onGrab, supporting = "Skip the delay profile and send it to the download client", icon = dev.arrhub.ui.Glyph.Downloads)
         }
-        SettingsRow("Blocklist and search", onBlocklistSearch, supporting = "Drop this release and look for a different one", icon = dev.arrhub.ui.Glyph.Block)
+        SettingsRow("Block and search", onBlocklistSearch, supporting = "Drop this release and look for a different one", icon = dev.arrhub.ui.Glyph.Block)
         SettingsRow("Remove…", onRemove, titleColor = MaterialTheme.colorScheme.error, icon = dev.arrhub.ui.Glyph.Trash, divider = false)
         Spacer(Modifier.size(16.dp))
     }

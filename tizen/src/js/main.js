@@ -392,7 +392,7 @@ function renderLibrary(service) {
     v._fillBar = (box) => {
       const items = all().filter((it) => picks.has(it.key)), list = shown();
       fillBar(box, items.length, titleActs(items, service, () => stopPicking(v)), {
-        hint: 'Press OK on each one you want', done: () => stopPicking(v), allOn: items.length > 0 && items.length === list.length,
+        hint: 'Press OK to pick', done: () => stopPicking(v), allOn: items.length > 0 && items.length === list.length,
         all: () => { picks.set(list.map((it) => it.key)); mark(); }, none: () => { picks.set([]); mark(); },
       });
     };
@@ -702,7 +702,7 @@ function renderQueue(v) {
     fill: (box, stop) => {
       const items = entriesNow.filter((e) => picks.has(e.key));
       fillBar(box, items.length, queueActs(items, () => { stop(); load(true); }), {
-        hint: 'Press OK on each one you want', done: stop, allOn: items.length > 0 && items.length === entriesNow.length,
+        hint: 'Press OK to pick', done: stop, allOn: items.length > 0 && items.length === entriesNow.length,
         all: () => { picks.set(entriesNow.map((e) => e.key)); mark(); }, none: () => { picks.set([]); mark(); },
       });
     },

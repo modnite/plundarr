@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -130,31 +131,28 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
 @Composable
 private fun TvCalendar(loader: Loader<Agenda>, label: String, move: (Long) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.padding(start = 9.dp, end = 9.dp)) {
-        Row(Modifier.fillMaxWidth().height(33.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp).height(33.dp), verticalAlignment = Alignment.CenterVertically) {
             dev.arrhub.tv.ui.TvLabel(label, Modifier.weight(1f))
             listOf(Triple(dev.arrhub.ui.Glyph.Back, "Previous week", -7L), Triple(dev.arrhub.ui.Glyph.ChevronRight, "Next week", 7L)).forEach { (icon, name, days) ->
-                dev.arrhub.tv.ui.FocusBox({ move(days) }, shape = androidx.compose.foundation.shape.CircleShape) {
-                    androidx.compose.foundation.layout.Box(Modifier.size(33.dp), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(16.5.dp)) }
+                dev.arrhub.tv.ui.FocusBox({ move(days) }, Modifier.padding(start = 6.dp), androidx.compose.foundation.shape.RoundedCornerShape(8.dp)) { focused ->
+                    androidx.compose.foundation.layout.Box(Modifier.size(33.dp).background(if (focused) androidx.compose.ui.graphics.Color.Transparent else cs.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(16.5.dp)) }
                 }
             }
         }
         LoadContent(loader) { agenda ->
             if (agenda.entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", dev.arrhub.ui.Glyph.Calendar)
-            else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 4.dp, end = 4.dp, bottom = 36.dp)) {
+            else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 36.dp)) {
                 items(agenda.unreachable) { UnreachableLabel(it, 0L, Modifier.padding(vertical = 4.dp)) }
                 items(agenda.entries) { e ->
-                    Row(Modifier.fillMaxWidth().tvFocusable().height(66.5.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(21.dp)) {
-                        Column(Modifier.width(39.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                            SlimText(e.date.format(weekdayFormat), 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                            SlimText("${e.date.dayOfMonth}", 19.5.sp, FontWeight.Bold)
-                        }
+                    Row(Modifier.fillMaxWidth().tvFocusable().height(66.5.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        SlimText("${e.date.format(weekdayFormat)} ${e.date.dayOfMonth}", 15.sp, FontWeight.Medium, cs.onSurfaceVariant, modifier = Modifier.width(56.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.5.dp)) {
                             SlimText(e.title, 15.sp, FontWeight.SemiBold)
                             SlimText(dueText(e), 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
                         }
                     }
-                    androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+                    androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 9.dp), thickness = 1.dp, color = cs.outlineVariant)
                 }
             }
         }
