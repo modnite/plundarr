@@ -1,9 +1,9 @@
 // The library, the queue and what Jellyfin knows about it, shared by every page.
 import { draw, pad, plural, toast, date } from './ui.js';
-import { radarr, sonarr, jf, command } from './api.js';
+import { radarr, sonarr, jf, own, command } from './api.js';
 
 export const S = {
-  me: null, movies: null, shows: null, err: {}, queue: [], queueErr: {}, matches: null, sessions: [],
+  me: null, movies: null, shows: null, err: {}, queue: [], arriving: [], queueErr: {}, matches: null, sessions: [],
   ver: { lib: 0, queue: 0, match: 0 },
 };
 export const can = (what) => { const r = S.me && S.me.role; return what === 'admin' ? r === 'admin' : what === 'add' ? r === 'admin' || r === 'add' : true; };
@@ -149,7 +149,17 @@ export async function loadQueue(fresh) {
   if (sig !== sigNow) { sigNow = sig; S.ver.queue++; draw(); }
   if (gone.length) { [...new Set(gone.map((x) => x.kind))].forEach((k) => loadLibrary(k)); if (S.matches) setTimeout(loadMatches, 20000); }
   S.queueLoaded = true;
+  loadArriving();
 }
+/** Torrents that can be watched before they are complete, as Plundarr Server sees them. */
+let arrivingNow = '';
+async function loadArriving() {
+  if (!S.queue.some((q) => q.protocol === 'torrent' && q.phase === 'downloading') && !S.arriving.length) return;
+  const l = (await own.get('arriving').catch(() => null) || {}).items || [], sig = JSON.stringify(l.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), a.item]));
+  S.arriving = l;
+  if (sig !== arrivingNow) { arrivingNow = sig; S.ver.queue++; draw(); }
+}
+export const arrivingFor = (item, episodeId) => S.arriving.find((a) => a.engine === serverOf(item.kind) && a.mediaId === item.id && (episodeId == null || (a.episode && a.episode.id === episodeId)));
 export const inQueue = (item) => S.queue.filter((q) => q.kind === item.kind && q.itemId === item.id);
 
 // ---- Jellyfin: which titles play, and where you stopped
@@ -338,6 +348,8 @@ export function start() {
   started = true;
   const every = (ms, fn) => setInterval(() => { if (!document.hidden && S.me && !S.me.setup) fn(); }, ms);
   every(15000, () => { if (location.hash !== '#/activity') loadQueue(); loadSessions(); });
+  // A title page counts along with its download, because the Play now button waits for it.
+  every(3000, () => { if (/^#\/(movie|show)\//.test(location.hash) && S.queue.some((q) => q.protocol === 'torrent' && q.phase === 'downloading')) loadArriving(); });
   every(180000, () => { loadLibrary(); loadMatches(); });
   let hidden = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) hidden = Date.now(); else if (Date.now() - hidden > 60000 && S.me && !S.me.setup) refresh(); });

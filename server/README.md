@@ -68,7 +68,8 @@ Works for torrents, with qBittorrent. Plundarr asks for the start of the file fi
 
 - Radarr, Sonarr, qBittorrent, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
 - Skipping far ahead waits until the download gets there.
-- Apps ask `GET /plundarr/v1/arriving` what can be played, and start it with `POST /plundarr/v1/arriving/play`.
+- An app that is linked straight to Radarr or Sonarr finds Plundarr by itself when it runs on the same machine, on port 7575. Otherwise add the device to Plundarr.
+- Apps ask `GET /plundarr/v1/arriving` what can be played (`?engine=radarr&id=5` for one title), and start it with `POST /plundarr/v1/arriving/play`.
 
 ## Settings for the container
 

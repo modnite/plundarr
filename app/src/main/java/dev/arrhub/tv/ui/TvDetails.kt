@@ -149,6 +149,12 @@ fun TvDetails(
             }
         }
     }
+    // A torrent on its way: it can be watched before it is complete.
+    val arriving = dev.arrhub.jellyfin.rememberArriving(client, item.id, matches != null && (isShow || item.missing), tell)
+    val coming = if (playable == null) arriving.first else null
+    val canPlayNow = coming?.ready == true && !arriving.starting
+    // The remote waits on the button below the grey one, and goes to Play now once that can be pressed.
+    val waiting = remember { booleanArrayOf(false, false) } // the button was grey, the one below it has the focus
     val setMonitored: () -> Unit = { monitoring.set(!monitoring.on, tell) }
     val upgrade: () -> Unit = { if (radarr != null) dev.arrhub.ui.Upgrades.start(radarr, item, tell) }
     // Quality, Watched and Remove: the same questions as after Select in the library.
@@ -181,6 +187,11 @@ fun TvDetails(
         when {
             !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, main, icon = Glyph.Plus, primary = true, height = big)
             !item.inLibrary -> TvButton("Added", {}, main, icon = Glyph.Check, height = big)
+            coming != null && canPlayNow -> TvButton("Play now${coming.code}", { arriving.play(coming) }, main, icon = Glyph.Play, primary = true, height = big)
+            // Not a button yet: the remote starts on the one below it.
+            coming != null -> Box(Modifier.height(big).background(cs.surfaceVariant, RoundedCornerShape(10.dp)).padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
+                SlimText(if (arriving.starting) "Starting" else coming.whyNot, if (isShow) 15.sp else 16.5.sp, FontWeight.SemiBold, cs.onSurfaceVariant)
+            }
             playable != null -> TvButton(
                 when {
                     isShow -> (if (playable.canResume) "Resume " else "Play ") + (playable.episodeLabel ?: "next")
@@ -197,11 +208,11 @@ fun TvDetails(
         if (playable != null && playable.canResume) TvButton("Start over", { playJellyfin(ctx, playable, resume = false) }, icon = Glyph.Restart, height = big)
     }
     /** Search is already the main button when there is nothing to play. */
-    val searchIsMain = playable == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
+    val searchIsMain = playable == null && coming == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
     /** Everything else you can do with this title, all on the page. */
     val sideButtons: @Composable () -> Unit = {
         if (item.inLibrary && item.id != null) {
-            TvButton(if (monitored) "Monitored" else "Monitor", setMonitored, icon = if (monitored) Glyph.Check else Glyph.Bookmark)
+            TvButton(if (monitored) "Monitored" else "Monitor", setMonitored, Modifier.onFocusChanged { waiting[1] = it.isFocused }.then(if (coming != null && !canPlayNow) Modifier.focusRequester(first) else Modifier), icon = if (monitored) Glyph.Check else Glyph.Bookmark)
             if (!searchIsMain) TvButton(if (searching) "Searching" else "Search", search, icon = Glyph.Search)
             if (radarr != null && !item.missing) TvButton(if (upgrading) "Searching" else "Upgrade", upgrade, icon = Glyph.Upgrade)
         }
@@ -230,7 +241,7 @@ fun TvDetails(
                 BigTitle(item.title, 40.sp, 46.sp)
                 SlimText(metaLine(item, facts), 16.sp, FontWeight.Medium, cs.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    status?.let { (words, good) -> TvDotLine(listOfNotNull(words, fileFact(item, service)?.first).joinToString(" · "), good) }
+                    if (coming != null) TvDotLine(coming.words + " · " + dev.arrhub.api.formatBytes(coming.size), true) else status?.let { (words, good) -> TvDotLine(listOfNotNull(words, fileFact(item, service)?.first).joinToString(" · "), good) }
                     studio?.let { SlimText(it, 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.weight(1f, fill = false)) }
                 }
                 Text(
@@ -241,7 +252,7 @@ fun TvDetails(
                 )
                 Column(buttonRow) {
                     Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons(); watchedButton(big) }
-                    playable?.progress?.takeIf { playable.canResume }?.let { SlimBar(it, Modifier.padding(top = 11.dp).width(216.dp)) }
+                    (coming?.progress ?: playable?.progress?.takeIf { playable.canResume })?.let { SlimBar(it, Modifier.padding(top = 11.dp).width(216.dp)) }
                     noPlay?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 11.dp)) }
                     Row(Modifier.padding(top = 19.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { sideButtons() }
                     if (manage != null) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { careButtons() }
@@ -254,14 +265,14 @@ fun TvDetails(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     BigTitle(item.title, 36.sp, 40.5.sp)
                     SlimText(listOfNotNull(metaLine(item, facts).ifBlank { null }, studio).joinToString(" · "), 15.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                    SlimText(listOfNotNull(status?.first, fileFact(item, service)?.first, noPlay).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
+                    SlimText(listOfNotNull(status?.first, coming?.words, fileFact(item, service)?.first, noPlay.takeIf { coming == null }).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
                     Column(buttonRow.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
                         if (manage != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { watchedButton(40.dp); careButtons() }
                     }
                 }
             }
-            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 16.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }, { episode = it; sheet = TvSheet.EPISODE }) { pickedSeason = it }
+            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 16.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }, arriving, { episode = it; sheet = TvSheet.EPISODE }) { pickedSeason = it }
             Text(
                 item.overview?.ifBlank { null } ?: "No summary available.",
                 Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 16.dp).widthIn(max = 620.dp),
@@ -274,11 +285,13 @@ fun TvDetails(
 
     // The main button can change once Jellyfin answers (Loading, then Play), which drops focus with the old
     // button. Put it back on the new one; also retry in case the first request came too early.
-    LaunchedEffect(playable?.id, matches != null, nextUp.state is Load.Loading) {
+    LaunchedEffect(playable?.id, matches != null, nextUp.state is Load.Loading, coming != null, canPlayNow) {
+        val now = canPlayNow && waiting[0] && waiting[1]
+        waiting[0] = coming != null && !canPlayNow
         repeat(3) { attempt ->
             delay(if (attempt == 0) 80 else 300)
             // Not once the remote has been among the episodes: marking some as watched reloads them, and it stays there.
-            if ((!buttonsFocused && !inEpisodes[0] || untouched[0]) && sheet == null) runCatching { first.requestFocus() }
+            if ((!buttonsFocused && !inEpisodes[0] || untouched[0] || now && attempt == 0) && sheet == null) runCatching { first.requestFocus() }
         }
     }
 
@@ -289,8 +302,10 @@ fun TvDetails(
         TvSheet.FILES -> dev.arrhub.ui.MediaFilesDialog(client, item, close)
         // An episode there is nothing to play of: look for it instead.
         TvSheet.EPISODE -> episode?.let { e -> AppSheet(close, listOfNotNull(e.number?.toString(), e.title).joinToString(". ")) { s ->
-            SlimText(e.line, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp))
+            val now = arriving.episode(e.sonarr?.id)
+            SlimText(now?.let { if (it.ready) it.words else it.words + ". " + it.whyNot } ?: e.line, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp))
             val id = e.sonarr?.id
+            if (now?.ready == true) SlimRow("Play now", { s.close { arriving.play(now) } }, glyph = Glyph.Play)
             if (id != null) {
                 SlimRow("Search", { s.close { dev.arrhub.jellyfin.AppScope.launch {
                     tell(try { client.searchEpisode(id); "Searching for ${e.title}" } catch (x: Exception) { "Couldn't start a search: ${x.message ?: "unknown error"}" })
@@ -320,7 +335,7 @@ private fun TvDotLine(text: String, good: Boolean) = Row(verticalAlignment = Ali
 
 /** The seasons as words, how much of the current one is on disk, and its episodes; the row opens at the one you are on. */
 @Composable
-private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, onNothingToPlay: (EpisodeRow) -> Unit, onSeason: (Int) -> Unit) {
+private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, arriving: dev.arrhub.jellyfin.ArrivingTitle, onNothingToPlay: (EpisodeRow) -> Unit, onSeason: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     if (season == null) {
@@ -362,7 +377,7 @@ private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: 
             ) {
                 itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { i, e ->
                     val first by remember(list) { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex } }
-                    EpisodeCard(e, matches, picks, if (i == first) Modifier.focusRequester(firstCard) else Modifier) {
+                    EpisodeCard(e, matches, picks, arriving.episode(e.sonarr?.id), if (i == first) Modifier.focusRequester(firstCard) else Modifier) {
                         if (picks.on) picks.toggle(e.pickKey) else if (e.jf != null) playJellyfin(ctx, e.jf, resume = true) else if (e.sonarr != null) onNothingToPlay(e)
                     }
                 }
@@ -372,7 +387,7 @@ private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: 
 }
 
 @Composable
-private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, picks: dev.arrhub.ui.Picks, modifier: Modifier, onClick: () -> Unit) {
+private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, picks: dev.arrhub.ui.Picks, coming: dev.arrhub.jellyfin.Arriving?, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val w = 198.dp
     FocusBox(onClick, modifier.width(w), shape = RoundedCornerShape(14.dp), clipContent = false, outset = TvDims.card) { Column {
@@ -384,7 +399,7 @@ private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, picks: dev.arr
         Spacer(Modifier.height(11.dp))
         SlimText(listOfNotNull(e.number?.toString(), e.title).joinToString(". "), 14.5.sp, FontWeight.SemiBold)
         Spacer(Modifier.height(3.dp))
-        SlimText(e.jf?.leftText ?: e.line, 12.5.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
+        SlimText(e.jf?.leftText ?: coming?.words ?: e.line, 12.5.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
         e.jf?.takeIf { it.canResume }?.progress?.let { SlimBar(it, Modifier.padding(top = 6.dp)) }
     } }
 }
