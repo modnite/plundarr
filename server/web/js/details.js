@@ -120,7 +120,7 @@ function episodeActs(it, l) {
       await sonarr.del('episodefile/bulk', null, { episodeFileIds: ids });
       await Promise.all([stale('sonarr/episode'), refreshItem('show', it.id)]);
       toast(plural(ids.length, 'file') + ' deleted'); done();
-    }, { dis: !files.length }],
+    }, { dis: !files.length, danger: 1 }],
   ];
 }
 const filesDialog = (it, list) => dialog(() => {

@@ -5,10 +5,10 @@ import { S, can, arrOf, serverOf, serverName, jfFor, loadLibrary, loadMatches, l
 import { need, stale, radarr, sonarr, jf } from './api.js';
 
 /** The button that starts selecting. It always says so in words. */
-export const selectButton = (f, o = {}) => outl(ic('select', 18), 'Select', { s: 40, p: 16, f, ...o });
+export const selectButton = (f, o = {}) => outl(ic('select', 18), 'Select', { s: 38, p: 14, f, ...o });
 
 /** The bar shown while selecting; it stays in sight while the page scrolls. acts: [icon, label, what it does, {menu, dis}] */
-export const bulkBar = (n, acts, o) => `<header style="${flex} flex-wrap: wrap; gap: 10px; min-height: 88px; box-sizing: border-box; padding: 12px ${o.inset == null ? 48 : o.inset}px; position: sticky; top: 0; z-index: 5; background: var(--bg)">${icb('x', 'Stop selecting', { f: o.done, x: 'margin-left: -10px' })}${h1(n ? n + ' selected' : o.hint || 'Pick some titles', 24)}<span style="width: 4px"></span>${small(o.allName || 'All', { f: o.all })}${small('None', { f: o.none, dis: !n })}${grow}${acts.filter(Boolean).map(([g, s, f, x = {}]) => outl(ic(g, 18), s, { s: 40, p: 14, f, dis: !n || x.dis }) + '').join('')}</header>`;
+export const bulkBar = (n, acts, o) => `<header style="${flex} flex-wrap: wrap; gap: 10px; min-height: 88px; box-sizing: border-box; padding: 12px ${o.inset == null ? 48 : o.inset}px; position: sticky; top: 0; z-index: 5; background: var(--bg)">${icb('x', 'Stop selecting', { f: o.done, x: 'margin-left: -10px' })}${h1(n ? n + ' selected' : o.hint || 'Pick some titles', 24)}<span style="width: 4px"></span>${small(o.allName || 'All', { f: o.all })}${small('None', { f: o.none, dis: !n })}${grow}${acts.filter(Boolean).map(([g, s, f, x = {}]) => outl(ic(g, 18), s, { s: 38, p: 14, f, dis: !n || x.dis, danger: x.danger }) + '').join('')}</header>`;
 
 const kinds = (items) => ['movie', 'show'].map((k) => [k, items.filter((x) => x.kind === k)]).filter((x) => x[1].length);
 const names = (items) => { const [[k, l], other] = kinds(items); return other ? plural(items.length, 'title') : items.length === 1 ? l[0].title : plural(l.length, k); };
@@ -69,7 +69,7 @@ export function titleActs(items, done, o) {
     can('admin') && ['sliders', 'Quality and folder', () => qualityMany(items, done)],
     can('admin') && low.length && ['upgrade', `Upgrade (${low.length})`, () => { done(); o.upgrade(low); }],
     S.me.linked.jellyfin && ['eye', 'Watched', (e, el) => watchedMenu(el, async (v) => { await watchedMany(items, v); done(); }), { dis: !seen }],
-    can('admin') && ['trash', 'Remove', () => o.remove(items)],
+    can('admin') && ['trash', 'Remove', () => o.remove(items), { danger: 1 }],
   ];
 }
 
