@@ -168,7 +168,9 @@ fun DownloadsScreen() {
         // Resume points from offline viewing go to Jellyfin when it can be reached.
         AppGraph.jellyfinStore.current()?.takeIf { Offline.allowed(it) }?.let { runCatching { Offline.syncPending(JellyfinClient(it)) } }
     }
-    var confirm by remember { mutableStateOf<OfflineEntry?>(null) }
+    var confirm by remember { mutableStateOf<List<OfflineEntry>?>(null) }
+    val picks = remember { dev.arrhub.ui.Picks() }
+    androidx.activity.compose.BackHandler(enabled = picks.on) { picks.stop() }
     val config by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     val scope = rememberCoroutineScope()
     val cs = MaterialTheme.colorScheme
@@ -177,6 +179,10 @@ fun DownloadsScreen() {
         val free = Offline.freeBytes()
         // Downloading first, then newest first.
         val rows = list.sortedBy { !it.active }
+        val chosen = rows.filter { it.info.itemId in picks }
+        val delete = dev.arrhub.ui.BulkAction(dev.arrhub.ui.Glyph.Trash, "Delete") { confirm = chosen }
+        androidx.compose.runtime.SideEffect { if (picks.on) { picks.there = rows.map { it.info.itemId }; picks.actions = listOf(delete) } }
+        if (picks.on) dev.arrhub.ui.PickHeader(picks, Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp))
         LazyColumn(
             Modifier.weight(1f).fillMaxWidth(),
             contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 24.dp),
@@ -206,16 +212,21 @@ fun DownloadsScreen() {
                     modifier = Modifier.padding(top = 20.dp),
                 )
             }
-            itemsIndexed(rows, key = { _, it -> it.info.itemId }) { i, e -> DownloadRow(e, onDelete = { confirm = e }, divider = i < rows.lastIndex) }
+            if (rows.size > 1 && !picks.on) item(key = "select") {
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) { dev.arrhub.ui.SelectButton({ picks.start() }) }
+            }
+            itemsIndexed(rows, key = { _, it -> it.info.itemId }) { i, e -> DownloadRow(e, picks, onDelete = { confirm = listOf(e) }, divider = i < rows.lastIndex) }
         }
+        if (picks.on) dev.arrhub.ui.BulkBar(picks)
     }
-    confirm?.let { e ->
+    confirm?.let { many ->
+        val e = many.singleOrNull()
         AlertDialog(
             onDismissRequest = { confirm = null },
-            title = { Text(if (e.done) "Delete download?" else "Cancel download?") },
-            text = { Text("${DownloadNotices.title(e.info)} is removed from this phone. It stays in Jellyfin.") },
+            title = { Text(if (e == null) "Delete ${many.size} downloads?" else if (e.done) "Delete download?" else "Cancel download?") },
+            text = { Text(if (e == null) "They are removed from this phone and stay in Jellyfin." else "${DownloadNotices.title(e.info)} is removed from this phone. It stays in Jellyfin.") },
             confirmButton = {
-                TextButton(danger = true, onClick = { Offline.remove(ctx, e.info.itemId); confirm = null }, contentPadding = TextButtonPadding) {
+                TextButton(danger = true, onClick = { many.forEach { Offline.remove(ctx, it.info.itemId) }; confirm = null; picks.stop() }, contentPadding = TextButtonPadding) {
                     DangerLabel("Delete")
                 }
             },
@@ -225,7 +236,7 @@ fun DownloadsScreen() {
 }
 
 @Composable
-private fun DownloadRow(e: OfflineEntry, onDelete: () -> Unit, divider: Boolean) {
+private fun DownloadRow(e: OfflineEntry, picks: dev.arrhub.ui.Picks, onDelete: () -> Unit, divider: Boolean) {
     val ctx = LocalContext.current
     val info = e.info
     val cs = MaterialTheme.colorScheme
@@ -233,9 +244,10 @@ private fun DownloadRow(e: OfflineEntry, onDelete: () -> Unit, divider: Boolean)
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 77.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).softTap(Modifier.clickable(enabled = e.done) { JellyfinPlayerActivity.start(ctx, info.itemId) }).padding(vertical = 8.dp),
+                Modifier.weight(1f).softTap(Modifier.clickable(enabled = e.done || picks.on) { if (picks.on) picks.toggle(info.itemId) else JellyfinPlayerActivity.start(ctx, info.itemId) }).padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (picks.on) dev.arrhub.ui.SelectBadge(info.itemId in picks, onPicture = false)
                 Box(Modifier.size(40.dp, 60.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer)) {
                     AsyncImage(
                         model = Offline.posterFile(info.itemId), contentDescription = null,
@@ -252,7 +264,7 @@ private fun DownloadRow(e: OfflineEntry, onDelete: () -> Unit, divider: Boolean)
                     }
                 }
             }
-            dev.arrhub.ui.PlainIconButton(
+            if (!picks.on) dev.arrhub.ui.PlainIconButton(
                 if (e.active) dev.arrhub.ui.Glyph.Close else dev.arrhub.ui.Glyph.Trash, (if (e.active) "Cancel " else "Delete ") + title, onDelete,
                 Modifier.offset(x = 10.dp), tint = cs.onSurface,
             )

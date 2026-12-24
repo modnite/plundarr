@@ -161,6 +161,9 @@ fun DetailsPage(r: DetailsRequest) {
     var downloading by remember(item.id) { mutableStateOf<JfItem?>(null) }
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
+    // Picking several episodes; the bar along the bottom says what can be done with them.
+    val picks = remember(item.id) { Picks() }
+    BackHandler(enabled = picks.on) { picks.stop() }
     val offline = dev.arrhub.jellyfin.rememberOfflineUser() != null
     val radarr = client as? dev.arrhub.api.RadarrClient
     val low = item.lowQuality?.takeIf { radarr != null && item.inLibrary }
@@ -202,7 +205,7 @@ fun DetailsPage(r: DetailsRequest) {
 
     Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
         Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = 28.dp)) {
+            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = if (picks.on) 100.dp else 28.dp)) {
                 fun page(top: Int) = Modifier.padding(top = top.dp).padding(horizontal = Stream.edge).widthIn(max = 720.dp).fillMaxWidth()
                 if (isShow) {
                     BackHeader(item.title, r.onDismiss)
@@ -278,7 +281,7 @@ fun DetailsPage(r: DetailsRequest) {
                 }
 
                 if (isShow && item.id != null) Episodes(
-                    client, item.id, matches, jf, playable?.season, offline, page(20),
+                    client, item.id, matches, jf, playable?.season, offline, page(20), picks,
                     onDownload = { downloading = it; sheet = DetailsSheet.DOWNLOAD },
                 )
 
@@ -296,6 +299,7 @@ fun DetailsPage(r: DetailsRequest) {
                 Modifier.fillMaxWidth().windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
                     .background(cs.background.copy(alpha = 0.9f)),
             )
+            if (picks.on) BulkBar(picks, Modifier.align(Alignment.BottomCenter))
             if (!isShow) RoundIconButton(
                 Glyph.Back, "Back", r.onDismiss,
                 Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp), overImage = true,
@@ -457,7 +461,7 @@ fun seasonName(n: Int) = if (n == 0) "Specials" else "Season $n"
 fun List<EpisodeRow>.onDiskText() = "${count { it.onDisk }} of $size on disk"
 
 /** A show's episodes by season, from both servers; empty while loading or when neither has any. */
-class ShowEpisodes(val seasons: Map<Int, List<EpisodeRow>>, val loading: Boolean, val error: String?) {
+class ShowEpisodes(val seasons: Map<Int, List<EpisodeRow>>, val loading: Boolean, val error: String?, val reload: () -> Unit = {}) {
     /** The season you are in, then the first with something unwatched, then the newest. */
     fun start(next: Int?): Int? = next?.takeIf { it in seasons }
         ?: seasons.keys.firstOrNull { n -> n > 0 && seasons.getValue(n).any { it.jf != null && !it.jf.played } }
@@ -478,14 +482,14 @@ fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.j
         playable.filter { (it.season to it.episode) !in have }.forEach { bySeason.getOrPut(it.season ?: 0) { mutableListOf() } += EpisodeRow(it.episode, it.name, null, it) }
         bySeason.mapValues { (_, l) -> l.sortedBy { it.number ?: Int.MAX_VALUE } }
     }
-    return ShowEpisodes(seasons, sonarr.state is Load.Loading || jellyfin.state is Load.Loading, (sonarr.state as? Load.Failed)?.message)
+    return ShowEpisodes(seasons, sonarr.state is Load.Loading || jellyfin.state is Load.Loading, (sonarr.state as? Load.Failed)?.message) { sonarr.reload(); jellyfin.reload() }
 }
 
 /** The season button, how many of its episodes are on disk, and the episodes. */
 @Composable
 private fun Episodes(
     client: ArrClient, seriesId: Int, matches: dev.arrhub.jellyfin.JellyfinMatches?, jf: JfItem?, nextSeason: Int?,
-    offline: Boolean, modifier: Modifier, onDownload: (JfItem) -> Unit,
+    offline: Boolean, modifier: Modifier, picks: Picks, onDownload: (JfItem) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -505,8 +509,10 @@ private fun Episodes(
     }
     val numbers = show.seasons.keys.toList()
     val rows = show.seasons.getValue(season)
+    if (picks.on) EpisodeBulk(client, rows, picks, matches, offline, show.reload)
     Column(modifier) {
-        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (picks.on) PickHeader(picks, Modifier.padding(bottom = 4.dp), outdent = 10.dp)
+        else Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
                 Modifier.height(44.dp).softTap(Modifier.clickable(enabled = numbers.size > 1, onClickLabel = "Choose a season") { choosing = true }),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -516,29 +522,32 @@ private fun Episodes(
             }
             Spacer(Modifier.weight(1f))
             SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
+            Spacer(Modifier.width(10.dp))
+            SelectButton({ picks.start() })
         }
-        rows.forEach { e -> EpisodeLine(e, offline, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload) }
+        rows.forEach { e -> EpisodeLine(e, offline, picks, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload) }
     }
     if (choosing) PickSheet("Season", numbers.map(::seasonName), numbers.indexOf(season), { choosing = false }, numbers.map { show.seasons.getValue(it).onDiskText() }) { picked = numbers[it] }
 }
 
 @Composable
-private fun EpisodeLine(e: EpisodeRow, offline: Boolean, onPlay: (JfItem) -> Unit, onDownload: (JfItem) -> Unit) {
+private fun EpisodeLine(e: EpisodeRow, offline: Boolean, picks: Picks, onPlay: (JfItem) -> Unit, onDownload: (JfItem) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val jf = e.jf
     Column {
         Row(Modifier.fillMaxWidth().heightIn(min = 59.dp), verticalAlignment = Alignment.CenterVertically) {
             Row(
-                Modifier.weight(1f).heightIn(min = 59.dp).let { if (jf != null) it.softTap(Modifier.clickable { onPlay(jf) }) else it },
+                Modifier.weight(1f).heightIn(min = 59.dp).let { if (picks.on) it.softTap(Modifier.clickable { picks.toggle(e.pickKey) }) else if (jf != null) it.softTap(Modifier.clickable { onPlay(jf) }) else it },
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
+                if (picks.on) SelectBadge(e.pickKey in picks, onPicture = false)
                 SlimText("${e.number ?: ""}", 15.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.widthIn(min = 22.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     SlimText(e.title, 16.sp, FontWeight.SemiBold)
                     SlimText(e.line, 13.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
                 }
             }
-            if (jf != null && offline) DownloadGlyph(jf, e.title) { onDownload(jf) }
+            if (jf != null && offline && !picks.on) DownloadGlyph(jf, e.title) { onDownload(jf) }
         }
         androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
     }

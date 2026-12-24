@@ -158,7 +158,7 @@ fun MediaTile(
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .let { if (url == null) it.background(cs.surfaceVariant, PosterShape) else it }
-                .let { if (selected == true) it.border(3.dp, cs.primary, PosterShape) else it }
+                
                 .let { if (tv) it else it.indication(taps, press) },
             contentAlignment = Alignment.Center,
         ) {
@@ -178,6 +178,7 @@ fun MediaTile(
             } else {
                 Text(item.title, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 4)
             }
+            if (selected == true) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.28f), PosterShape))
             if (selected != null) SelectBadge(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
             // Corner dot: green when on disk, red when missing, grey when unmonitored.
             val dot = when {
@@ -230,12 +231,12 @@ fun MediaTile(
 
 /** Round tick shown on posters in selection mode. */
 @Composable
-fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
+fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier, onPicture: Boolean = true) {
     val cs = MaterialTheme.colorScheme
     Box(
         modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape)
-            .background(if (selected) cs.primary else Color.Black.copy(alpha = 0.45f))
-            .border(2.dp, if (selected) cs.primary else Color.White.copy(alpha = 0.85f), androidx.compose.foundation.shape.CircleShape),
+            .background(if (selected) cs.primary else if (onPicture) Color.Black.copy(alpha = 0.45f) else Color.Transparent)
+            .border(2.dp, if (selected) cs.primary else if (onPicture) Color.White.copy(alpha = 0.85f) else cs.onSurfaceVariant, androidx.compose.foundation.shape.CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         if (selected) androidx.compose.material3.Icon(dev.arrhub.ui.Glyph.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)

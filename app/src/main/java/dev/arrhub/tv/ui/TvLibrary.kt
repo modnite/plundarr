@@ -98,6 +98,8 @@ class LibraryPlace {
     /** What the Show panel is set to. */
     var filter by mutableStateOf(TvFilter.ALL)
     var unwatched by mutableStateOf(false)
+    /** Picking several titles (the Select button beside View). */
+    val picks = dev.arrhub.ui.Picks()
     class Inner { val list = LazyListState(); var focusedKey: String? = null }
 }
 
@@ -178,6 +180,7 @@ fun TvLibrary(
     takeFocus: Boolean = true,
     /** Movies: offers Collections, each poster opening to that collection's movies. */
     radarr: RadarrClient? = null,
+    client: dev.arrhub.api.ArrClient,
     /** False while the page is kept in the background (another section is showing). */
     active: Boolean = true,
     /** Percent done by library id, for titles downloading right now. */
@@ -208,12 +211,14 @@ fun TvLibrary(
             val info = colInfo[col]
             val name = info?.title ?: members.first().raw.obj("collection")?.str("title") ?: "Collection"
             val missing = remember(info) { info?.missing?.map { it.asItem() }.orEmpty() }
+            if (place.picks.on) dev.arrhub.ui.TitleBulk(radarr, all, members, place.picks, matches)
             androidx.compose.runtime.key(col) {
                 ShelfPage(
                     place.inside.list, { place.inside.focusedKey }, { place.inside.focusedKey = it }, takeFocus, all, matches, missing, service, downloading,
                     makeShelves = { perRow -> collectionShelves(name, members, missing, perRow) },
                     onFocusTaken = { holding = false },
-                    onOpen = { m -> if (m.inLibrary) onOpen(m) else scope.launch { onOpen(radarr.lookupMovie(m)) } },
+                    picks = place.picks,
+                    onOpen = { m -> if (place.picks.on) { if (m.inLibrary) m.id?.let { place.picks.toggle(it) } } else if (m.inLibrary) onOpen(m) else scope.launch { onOpen(radarr.lookupMovie(m)) } },
                 )
             }
         } else androidx.compose.runtime.key("library") {
@@ -222,15 +227,19 @@ fun TvLibrary(
             val cols = remember(all, colInfo) { if (grouped) collectionEntries(all, colInfo).entries else emptyList() }
             val filter = place.filter
             val unwatched = place.unwatched && matches != null
+            val picking = place.picks.on
+            if (picking) dev.arrhub.ui.TitleBulk(client, all, remember(all, matches, filter, unwatched, low) { shelves(service, all, matches, GRID_COLUMNS, filter, unwatched, low, cols, true).flatMap { it.items } }, place.picks, matches)
             ShelfPage(
-                place.list, { place.focusedKey }, { place.focusedKey = it }, takeFocus, all, matches, listOf(colInfo, filter, unwatched, cols.size), service, downloading,
-                makeShelves = { perRow -> shelves(service, all, matches, perRow, filter, unwatched, low, cols) },
+                place.list, { place.focusedKey }, { place.focusedKey = it }, takeFocus, all, matches, listOf(colInfo, filter, unwatched, cols.size, picking), service, downloading,
+                makeShelves = { perRow -> shelves(service, all, matches, perRow, filter, unwatched, low, cols, picking) },
+                picks = place.picks,
                 onFocusTaken = { holding = false },
                 onOpen = { m ->
                     val g = m.groupId
-                    if (g != null) { hold(); place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
+                    if (picking) m.id?.let { place.picks.toggle(it) }
+                    else if (g != null) { hold(); place.inside = LibraryPlace.Inner(); place.collection = g } else onOpen(m)
                 },
-                lead = { if (radarr != null && filter == TvFilter.LOW && low.isNotEmpty()) UpgradeAllButton(radarr, low) },
+                lead = { if (radarr != null && filter == TvFilter.LOW && low.isNotEmpty() && !picking) UpgradeAllButton(radarr, low) },
             )
         }
     }
@@ -251,6 +260,7 @@ private fun ShelfPage(
     downloading: Map<Int, Int>,
     makeShelves: (perRow: Int) -> List<Shelf>,
     onFocusTaken: () -> Unit,
+    picks: dev.arrhub.ui.Picks,
     onOpen: (MediaItem) -> Unit,
     /** Something to put beside the grid's heading (the "Upgrade all" button of Cam/TS), or nothing. */
     lead: @Composable () -> Unit = {},
@@ -271,6 +281,11 @@ private fun ShelfPage(
             val fallback = getFocused().let { it == null || it !in keys }
             val place = remember(list) { CardPlace(getFocused, setFocused) }
             val restore = remember { FocusRequester() }
+            // Select was pressed: the remote goes to the first poster.
+            val picking = picks.on
+            LaunchedEffect(picking) {
+                if (picking) { setFocused(""); list.scrollToItem(0); delay(80); runCatching { restore.requestFocus() } }
+            }
             LaunchedEffect(first) {
                 val move = late
                 still[1] = first == "resume"
@@ -306,7 +321,7 @@ private fun ShelfPage(
                             }
                             // The grid, as plain rows so it scrolls cheaply.
                             Row(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = if (shelf.key == "all0") 9.dp else 0.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(GridGapX)) {
-                                shelf.items.forEach { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, service, matches, downloading, onOpen) }
+                                shelf.items.forEach { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, service, matches, downloading, picks, onOpen) }
                             }
                         } else {
                             RowTitle(shelf.title)
@@ -316,7 +331,7 @@ private fun ShelfPage(
                                     contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 9.dp, bottom = if (shelf.key == "resume") 0.dp else 9.dp),
                                     horizontalArrangement = Arrangement.spacedBy(GridGapX),
                                 ) {
-                                    items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, service, matches, downloading, onOpen) }
+                                    items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, service, matches, downloading, picks, onOpen) }
                                 }
                             }
                         }
@@ -344,7 +359,7 @@ private class CardPlace(val get: () -> String?, val set: (String) -> Unit) {
 private fun Card(
     m: MediaItem, shelf: Shelf, firstShelf: String?, fallback: Boolean, place: CardPlace, restore: FocusRequester,
     width: androidx.compose.ui.unit.Dp, height: androidx.compose.ui.unit.Dp,
-    service: ArrService, matches: JellyfinMatches?, downloading: Map<Int, Int>, onOpen: (MediaItem) -> Unit,
+    service: ArrService, matches: JellyfinMatches?, downloading: Map<Int, Int>, picks: dev.arrhub.ui.Picks, onOpen: (MediaItem) -> Unit,
 ) {
     val key = shelf.key + ":" + keyOf(m)
     val target = place.focusedKey == key || (fallback && shelf.items.firstOrNull() === m && shelf.key == firstShelf)
@@ -359,7 +374,7 @@ private fun Card(
         onClick = { place.focusedKey = key; onOpen(m) },
         modifier = if (target) Modifier.focusRequester(restore) else Modifier,
         onFocused = { place.focusedKey = key },
-        badge = if (n != null) ({ TvCountBadge(n) }) else null,
+        badge = if (n != null) ({ TvCountBadge(n) }) else ({ dev.arrhub.ui.TvPickMark(picks, m.id) }),
         width = width, height = height,
         status = if (n != null) null else percent?.let { "Downloading $it%" } ?: posterStatus(m),
         highlight = percent != null,
@@ -425,6 +440,8 @@ internal fun keyOf(m: MediaItem) = (m.id ?: m.title.hashCode()).toString()
 private fun shelves(
     service: ArrService, all: List<MediaItem>, matches: JellyfinMatches?, perRow: Int,
     filter: TvFilter, unwatched: Boolean, low: List<MediaItem>, cols: List<MediaItem>,
+    /** Only the grid: a title is then on the page once. */
+    picking: Boolean = false,
 ): List<Shelf> {
     val out = mutableListOf<Shelf>()
     val az = compareBy<MediaItem> { it.title.lowercase().removePrefix("the ") }
@@ -435,12 +452,12 @@ private fun shelves(
     }
     val (title, grid) = when (filter) {
         TvFilter.ALL -> if (unwatched) "Unwatched" to all.seen().sortedWith(az) else {
-            if (matches != null) {
+            if (matches != null && !picking) {
                 val resume = all.filter { matches.inProgress(matches.forItem(service, it)) }
                     .sortedByDescending { matches.lastWatched(matches.forItem(service, it)) }
                 if (resume.isNotEmpty()) out += Shelf("Continue watching", resume.take(30), "resume")
             }
-            out += Shelf("Recently added", all.sortedByDescending { it.raw.str("added") ?: "" }.take(30), "recent")
+            if (!picking) out += Shelf("Recently added", all.sortedByDescending { it.raw.str("added") ?: "" }.take(30), "recent")
             "All $what" to all.sortedWith(az)
         }
         TvFilter.MISSING -> "Missing" to all.filter { it.missing }.seen().sortedWith(az)

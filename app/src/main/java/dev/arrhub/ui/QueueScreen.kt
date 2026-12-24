@@ -113,7 +113,7 @@ private data class ServerQueue(val entries: List<QueueEntry>? = null, val error:
 /** Every server's queue in one list: what needs a hand first, then what is downloading, then the rest. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh button is pressed. */ refresh: Int = 0) {
+fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh button is pressed. */ refresh: Int = 0, picks: Picks = remember(clients) { Picks() }) {
     val tv = dev.arrhub.tv.LocalIsTv.current
     val servers = remember(clients) { androidx.compose.runtime.mutableStateMapOf<dev.arrhub.auth.ArrService, ServerQueue>() }
     val entries: List<QueueRow>? = remember(clients) {
@@ -131,9 +131,8 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
     var removing by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
     var confirmBlocklistSearch by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
     var importing by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
-    // Bulk selection for manual import. Long-press a card, or use "Select" in the header.
-    var selecting by remember(clients) { mutableStateOf(false) }
-    val picked = remember(clients) { mutableStateListOf<String>() }
+    // Picking several downloads: "Select" in the header (on a TV in the top row), or holding a row on a phone.
+    val selecting = picks.on
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -164,7 +163,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         }
     } } }
 
-    BackHandler(enabled = selecting) { selecting = false; picked.clear() }
+    BackHandler(enabled = selecting && !tv) { picks.stop() }
 
     fun refreshNow() {
         scope.launch {
@@ -254,30 +253,19 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             val list = entries
             val visible = list.orEmpty().filter { filter.matches(it.entry) }
             // One filter button on the left, Refresh and Select at the end of the same row.
-            // A TV has its refresh button beside the page title and the groups say the rest; holding OK on a row selects.
-            if (!tv || selecting) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 14.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (tv) SlimText("${picked.size} selected", 15.sp, FontWeight.SemiBold) else DropPill(filter.label, "Show: ${filter.label}", { filterOpen = true }, fontSize = 14.sp)
+            // A TV has Refresh and Select beside the page title, and the groups say the rest.
+            if (!tv && selecting) PickHeader(picks, Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp))
+            else if (!tv) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 14.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+                DropPill(filter.label, "Show: ${filter.label}", { filterOpen = true }, fontSize = 14.sp)
                 Spacer(Modifier.weight(1f))
-                if (selecting) {
-                    val allPicked = visible.isNotEmpty() && visible.all { it.key in picked }
-                    HeaderText(if (allPicked) "None" else "All", {
-                        picked.clear()
-                        if (!allPicked) picked.addAll(visible.map { it.key })
-                    })
-                    HeaderText("Cancel", { selecting = false; picked.clear() })
-                } else {
-                    PlainIconButton(Glyph.Refresh, "Refresh now", ::refreshNow)
-                    if (list.orEmpty().isNotEmpty()) HeaderText("Select", {
-                        selecting = true; picked.clear()
-                        picked.addAll(visible.filter { it.entry.phase.needsAttention }.map { it.key })
-                    })
-                }
+                PlainIconButton(Glyph.Refresh, "Refresh now", ::refreshNow)
+                if (list.orEmpty().isNotEmpty()) SelectButton({ picks.start() })
             }
             // Only for a server that can't be reached: the live updates say nothing otherwise.
             if (list != null) clients.forEach { cl ->
                 servers[cl.service]?.takeIf { it.error != null }?.let { UnreachableLabel(cl.service.displayName, it.updatedAt, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
             }
-            PullToRefreshBox(isRefreshing = refreshing, onRefresh = ::refreshNow, modifier = Modifier.fillMaxSize()) {
+            PullBox(!tv, refreshing, ::refreshNow, Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     list == null && clients.all { servers[it.service]?.error != null } -> MessagePage(
                         "Can't reach " + clients.joinToString(" or ") { it.service.displayName },
@@ -306,13 +294,11 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                                 "Downloading" to shown.filter { it.entry.phase == QueuePhase.DOWNLOADING },
                                 "In queue" to shown.filter { it.entry.phase != QueuePhase.DOWNLOADING && !it.entry.phase.needsAttention },
                             ).filter { it.second.isNotEmpty() }
-                            if (tv) TvQueue(groups, selecting, picked, onOpen = { e ->
-                                if (selecting) { if (e.key in picked) picked -= e.key else picked += e.key } else selected = e
-                            }, onHold = { e -> selecting = true; if (e.key !in picked) picked += e.key }, onImport = { importing = listOf(it) })
+                            if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) })
                             else
                             LazyColumn(
                                 Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = if (selecting) 140.dp else 24.dp),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 groups.forEachIndexed { gi, (heading, rows) ->
@@ -323,13 +309,11 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                                     QueueCard(
                                         e.entry,
                                         selecting = selecting,
-                                        picked = e.key in picked,
+                                        picked = e.key in picks,
                                         onClick = {
-                                            if (selecting) {
-                                                if (e.key in picked) picked -= e.key else picked += e.key
-                                            } else selected = e
+                                            if (selecting) picks.toggle(e.key) else selected = e
                                         },
-                                        onLongClick = { selecting = true; if (e.key !in picked) picked += e.key },
+                                        onLongClick = { if (selecting) picks.toggle(e.key) else picks.start(e.key) },
                                         onManualImport = { importing = listOf(e) },
                                         onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
                                         onRemove = { removing = listOf(e) },
@@ -341,21 +325,25 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                     }
                 }
             }
-        }
-        if (selecting) {
-            val chosen = entries.orEmpty().filter { it.key in picked }
-            BulkActionBar(
-                chosen = chosen.map { it.entry },
-                modifier = Modifier.align(Alignment.BottomCenter),
-                onImport = { importing = chosen.filter { it.entry.canManualImport }; selecting = false; picked.clear() },
-                onBlocklistSearch = { confirmBlocklistSearch = chosen },
-                onRemove = { removing = chosen },
-                onGrab = {
-                    val delayed = chosen.filter { it.entry.phase == QueuePhase.DELAYED }
-                    selecting = false; picked.clear()
+            // What can be done with the picked ones. A TV shows it in the top row.
+            val chosen = visible.filter { it.key in picks }
+            val imports = chosen.filter { it.entry.canManualImport }
+            val delayed = chosen.filter { it.entry.phase == QueuePhase.DELAYED }
+            fun n(l: List<QueueRow>) = if (l.size == chosen.size) "" else " (${l.size})"
+            val actions = listOfNotNull(
+                if (imports.isNotEmpty()) BulkAction(Glyph.Import, "Import" + n(imports)) { importing = imports; picks.stop() } else null,
+                BulkAction(Glyph.Block, if (tv) "Block and search" else "Block") { confirmBlocklistSearch = chosen },
+                if (delayed.isNotEmpty()) BulkAction(Glyph.Download, "Grab" + n(delayed)) {
+                    picks.stop()
                     bulk(delayed, "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) }
-                },
+                } else null,
+                BulkAction(Glyph.Trash, "Remove", danger = true) { removing = chosen },
             )
+            androidx.compose.runtime.SideEffect {
+                picks.there = visible.map { it.key }
+                if (picks.on) { picks.actions = actions; picks.keepOnly(visible.mapTo(HashSet()) { it.key }) }
+            }
+            if (selecting && !tv) BulkBar(picks)
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
     }
@@ -384,7 +372,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
 
     removing?.let { items ->
         RemoveDialog(items.map { it.entry }, onDismiss = { removing = null }) { opts ->
-            removing = null; selecting = false; picked.clear()
+            removing = null; picks.stop()
             bulk(items, if (opts.blocklist) "Removed and blocklisted" else "Removed") { it.client.removeFromQueue(it.entry.id, opts) }
         }
     }
@@ -402,7 +390,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             },
             confirmButton = {
                 TextButton(danger = true, onClick = {
-                    confirmBlocklistSearch = null; selecting = false; picked.clear()
+                    confirmBlocklistSearch = null; picks.stop()
                     bulk(items, "Blocklisted and searching for") {
                         it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
                     }
@@ -500,13 +488,13 @@ class TvFirstRow {
 
 val LocalTvFirstRow = androidx.compose.runtime.staticCompositionLocalOf<TvFirstRow?> { null }
 
-/** The queue on a TV: each group under its label. OK opens a row's panel, holding OK starts selecting. */
+/** The queue on a TV: each group under its label. OK opens a row's panel, or ticks the row while selecting. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TvQueue(
-    groups: List<Pair<String, List<QueueRow>>>, selecting: Boolean, picked: List<String>,
-    onOpen: (QueueRow) -> Unit, onHold: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit,
-) = LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = if (selecting) 120.dp else 36.dp)) {
+    groups: List<Pair<String, List<QueueRow>>>, picks: Picks,
+    onOpen: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit,
+) = LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 36.dp)) {
     groups.forEachIndexed { i, (heading, rows) ->
         item(key = "h:$heading") { dev.arrhub.tv.ui.TvLabel("Queue: ${heading.removePrefix("In ").lowercase().replace("queue", "waiting")}", Modifier.padding(start = 4.dp, top = if (i == 0) 0.dp else 12.dp, bottom = 4.dp)) }
         items(rows, key = { it.key }) { row ->
@@ -515,17 +503,17 @@ private fun TvQueue(
             val first = LocalTvFirstRow.current?.takeIf { i == 0 && row === rows.first() }
             if (first != null) androidx.compose.runtime.DisposableEffect(first) { first.there = true; onDispose { first.there = false } }
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(10.5.dp, onLongClick = { onHold(row) }) { onOpen(row) }.padding(horizontal = 4.dp, vertical = 4.5.dp),
+                Modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(10.5.dp) { onOpen(row) }.padding(horizontal = 4.dp, vertical = 4.5.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.5.dp),
             ) {
-                if (selecting) Checkbox(checked = row.key in picked, onCheckedChange = null)
+                if (picks.on) TvTick(row.key in picks)
                 dev.arrhub.tv.ui.BakedImage(e.posterUrl, 43.5.dp, 65.25.dp, 4.5.dp)
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.5.dp)) {
                     SlimText(e.rowTitle, 15.sp, FontWeight.SemiBold)
                     SlimText(queueFacts(e).joinToString(" · "), 12.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = if (e.phase.needsAttention) 2 else 1)
                     if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) SlimBar(e.progress, height = 3.dp)
                 }
-                if (e.canManualImport && !selecting) InvertedButton("Manual import", { onImport(row) }, height = 45.dp, corner = 10.5.dp, fontSize = 13.5.sp, pad = 16.5.dp)
+                if (e.canManualImport && !picks.on) InvertedButton("Manual import", { onImport(row) }, height = 45.dp, corner = 10.5.dp, fontSize = 13.5.sp, pad = 16.5.dp)
             }
         }
     }
@@ -577,7 +565,7 @@ private fun QueueCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            if (selecting) Checkbox(checked = picked, onCheckedChange = { onClick() })
+            if (selecting) SelectBadge(picked, onPicture = false)
             Box(Modifier.size(width = 44.dp, height = 66.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
                 e.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
@@ -671,47 +659,6 @@ private fun RemoveDialog(items: List<QueueEntry>, onDismiss: () -> Unit, onConfi
     )
 }
 
-/** Shown at the bottom while selecting: what can be done to all the selected items. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
-@Composable
-private fun BulkActionBar(
-    chosen: List<QueueEntry>,
-    modifier: Modifier,
-    onImport: () -> Unit,
-    onBlocklistSearch: () -> Unit,
-    onRemove: () -> Unit,
-    onGrab: () -> Unit,
-) {
-    val importable = chosen.count { it.canManualImport }
-    val delayed = chosen.count { it.phase == QueuePhase.DELAYED }
-    // Flat bar on the page colour with a hairline above (no shadow). On a TV the count is above the list.
-    Surface(modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.background) {
-        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Column(Modifier.navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp)) {
-            if (!dev.arrhub.tv.LocalIsTv.current) Text(
-                "${chosen.size} selected", style = MaterialTheme.typography.labelLarge,
-                modifier = Modifier.padding(start = 12.dp, bottom = 2.dp),
-            )
-            androidx.compose.foundation.layout.FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                BulkButton(dev.arrhub.ui.Glyph.Folder, "Import${if (importable > 0) " ($importable)" else ""}", importable > 0, onImport)
-                BulkButton(dev.arrhub.ui.Glyph.Block, "Block & search", chosen.isNotEmpty(), onBlocklistSearch)
-                BulkButton(dev.arrhub.ui.Glyph.Trash, "Remove", chosen.isNotEmpty(), onRemove)
-                if (delayed > 0) BulkButton(dev.arrhub.ui.Glyph.Downloads, "Grab ($delayed)", true, onGrab)
-            }
-        }
-    }
-}
-
-@Composable
-private fun BulkButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, enabled: Boolean, onClick: () -> Unit) {
-    TextButton(onClick = onClick, enabled = enabled, contentPadding = TextButtonPadding) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(icon, null)
-            ButtonLabel(label, style = MaterialTheme.typography.labelSmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        }
-    }
-}
-
 @Composable
 fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().softTap(Modifier.clickable { onChange(!checked) }), verticalAlignment = Alignment.CenterVertically) {
@@ -720,3 +667,10 @@ fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     }
 }
 
+/** Pull down to refresh on a phone. On a TV a plain box: the remote's scrolling would drag the circle into view. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun PullBox(pull: Boolean, refreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    if (pull) PullToRefreshBox(isRefreshing = refreshing, onRefresh = onRefresh, modifier = modifier, content = content)
+    else Box(modifier, content = content)
+}

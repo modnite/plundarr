@@ -67,6 +67,7 @@ import dev.arrhub.ui.AddTitleDialog
 import dev.arrhub.ui.AppSheet
 import dev.arrhub.ui.CastSheet
 import dev.arrhub.ui.EpisodeRow
+import dev.arrhub.ui.pickKey
 import dev.arrhub.ui.Glyph
 import dev.arrhub.ui.Load
 import dev.arrhub.ui.LocalAccent
@@ -165,6 +166,7 @@ fun TvDetails(
     val first = remember { FocusRequester() }
     var buttonsFocused by remember { mutableStateOf(false) }
     val untouched = remember { booleanArrayOf(true) } // no key pressed on this page yet
+    val inEpisodes = remember { booleanArrayOf(false) }
     // The one line that says where this title stands; the dot takes the accent when there is something to watch.
     val status: Pair<String, Boolean>? = if (low != null) "This copy is a $low." to true else statusWords(item, service, monitored, null)
     /** Why there is no Play button, when that isn't obvious. */
@@ -247,7 +249,7 @@ fun TvDetails(
                     Row(buttonRow.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
                 }
             }
-            if (show != null) Episodes(show, season, playable, matches, Modifier.padding(top = 22.dp)) { pickedSeason = it }
+            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 22.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }) { pickedSeason = it }
             Text(
                 item.overview?.ifBlank { null } ?: "No summary available.",
                 Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 16.dp).widthIn(max = 620.dp),
@@ -263,7 +265,8 @@ fun TvDetails(
     LaunchedEffect(playable?.id, matches != null, nextUp.state is Load.Loading) {
         repeat(3) { attempt ->
             delay(if (attempt == 0) 80 else 300)
-            if ((!buttonsFocused || untouched[0]) && sheet == null) runCatching { first.requestFocus() }
+            // Not once the remote has been among the episodes: marking some as watched reloads them, and it stays there.
+            if ((!buttonsFocused && !inEpisodes[0] || untouched[0]) && sheet == null) runCatching { first.requestFocus() }
         }
     }
 
@@ -287,7 +290,7 @@ private fun TvDotLine(text: String, good: Boolean) = Row(verticalAlignment = Ali
 
 /** The seasons as words, how much of the current one is on disk, and its episodes; the row opens at the one you are on. */
 @Composable
-private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, onSeason: (Int) -> Unit) {
+private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, onSeason: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     if (season == null) {
@@ -298,16 +301,23 @@ private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: J
         return
     }
     val rows = show.seasons.getValue(season)
+    // Another season starts afresh.
+    val picks = remember(season) { dev.arrhub.ui.Picks() }
+    val firstCard = remember { FocusRequester() }
+    if (picks.on) dev.arrhub.ui.EpisodeBulk(client, rows, picks, matches, false, show.reload)
     Column(modifier) {
         val numbers = show.seasons.keys.toList()
         // The words carry 12dp of their own on both sides, for the highlight.
-        Row(Modifier.fillMaxWidth().padding(start = TvDims.edge - 12.dp, end = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
+        if (picks.on) dev.arrhub.ui.TvBulkRow(picks, Modifier.padding(start = TvDims.edge))
+        else Row(Modifier.fillMaxWidth().padding(start = TvDims.edge - 12.dp, end = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
             LazyRow(
                 Modifier.weight(1f, fill = false), state = rememberLazyListState(initialFirstVisibleItemIndex = (numbers.indexOf(season) - 2).coerceAtLeast(0)),
             ) {
                 items(numbers.size, key = { numbers[it] }) { i -> TvTab(seasonName(numbers[i]), numbers[i] == season, { onSeason(numbers[i]) }) }
             }
             SlimText(rows.onDiskText(), 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(start = 12.dp))
+            Spacer(Modifier.weight(1f))
+            dev.arrhub.ui.TvSelectButton(picks) { firstCard.requestFocus() }
         }
         androidx.compose.runtime.key(season, next?.id) {
             val at = rows.indexOfFirst { next != null && it.jf?.id == next.id }
@@ -316,20 +326,26 @@ private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: J
                 state = list, contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 16.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
-                itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { _, e -> EpisodeCard(e, matches) { e.jf?.let { playJellyfin(ctx, it, resume = true) } } }
+                itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { i, e ->
+                    val first by remember(list) { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex } }
+                    EpisodeCard(e, matches, picks, if (i == first) Modifier.focusRequester(firstCard) else Modifier) {
+                        if (picks.on) picks.toggle(e.pickKey) else e.jf?.let { playJellyfin(ctx, it, resume = true) }
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, onClick: () -> Unit) {
+private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, picks: dev.arrhub.ui.Picks, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val w = 198.dp
-    FocusBox(onClick, Modifier.width(w), shape = RoundedCornerShape(14.dp), clipContent = false, outset = TvDims.card) { Column {
+    FocusBox(onClick, modifier.width(w), shape = RoundedCornerShape(14.dp), clipContent = false, outset = TvDims.card) { Column {
         Box(Modifier.width(w).height(111.dp)) {
             val jf = e.jf
             BakedImage(if (jf != null && jf.hasPrimary) matches?.client?.imageUrl(jf.id, 300) else null, w, 111.dp, 9.dp, e.number?.toString().orEmpty(), big = true)
+            dev.arrhub.ui.TvPickMark(picks, e.pickKey)
         }
         Spacer(Modifier.height(11.dp))
         SlimText(listOfNotNull(e.number?.toString(), e.title).joinToString(". "), 14.5.sp, FontWeight.SemiBold)

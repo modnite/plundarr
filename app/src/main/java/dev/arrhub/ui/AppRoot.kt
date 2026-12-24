@@ -212,6 +212,7 @@ private fun Home(
             }
         }
         Tab.LIBRARY -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+            var picking by remember { mutableStateOf(false) }
             Box(Modifier.weight(1f).fillMaxSize()) {
                 // Keeps each server's saved state (filter, scroll position) while you visit other screens.
                 tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) {
@@ -223,10 +224,11 @@ private fun Home(
                         onOpenRemote = onOpenRemote,
                         onOpenDownloads = if (offline) ({ onTab(Tab.DOWNLOADS) }) else null,
                         downloading = (if (selected == ArrService.RADARR) radarrSummary else sonarrSummary)?.percent.orEmpty(),
+                        onSelecting = { picking = it },
                     )
                 }
             }
-            PhoneBottomBar(
+            if (!picking) PhoneBottomBar(
                 field = { m -> BarSearchField("", {}, m, onOpen = { searching = true }, onMic = startVoice) },
                 activityIcon = activityIcon, activityDescription = activityLabel, activityBadge = activityBadge,
                 onActivity = { onTab(Tab.QUEUE) },

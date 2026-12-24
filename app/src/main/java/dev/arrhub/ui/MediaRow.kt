@@ -51,7 +51,7 @@ fun MediaRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (selected != null) SelectBadge(selected)
+        if (selected != null) SelectBadge(selected, onPicture = false)
         Box(
             Modifier.size(width = w, height = h).clip(RoundedCornerShape(if (size == ItemSize.LARGE) 10.dp else 6.dp))
                 .background(MaterialTheme.colorScheme.surfaceVariant)
