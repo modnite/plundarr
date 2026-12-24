@@ -4,6 +4,7 @@ import { ic, flex, t, cut, B, sw, box, bar, grow, primary, outl, small, icb, bac
 import { S, can, linked, itemOf, arrOf, serverOf, serverName, loadQueue, epCode, loadLibrary, cleanIndexer } from './data.js';
 import { use, need, stale, command, radarr, sonarr } from './api.js';
 import { topbar } from './shell.js';
+import { selectButton, bulkBar } from './bulk.js';
 import { remoteView, remoteOpen, remoteClose } from './remote.js';
 
 const TABS = { '': 'Queue', calendar: 'Calendar', history: 'History', blocklist: 'Blocklist' };
@@ -73,9 +74,9 @@ function queue() {
   const lists = GROUPS.map(([n, f]) => [n, l.filter(f)]).filter((g) => g[1].length), html = lists.map(([n, g], i) => (i ? '<div style="height: 22px"></div>' : '') + lab(n, '', `margin: ${i ? 0 : 6}px 0 6px`) + g.map(row).join('')).join('');
   if (st.sel) {
     const p = l.filter((q) => st.sel.has(q.key)), imp = p.filter(done), gr = p.filter((q) => q.phase === 'delayed');
-    return topbar(backT('Activity'), { on: 'activity' }) + `<div style="${flex} gap: 10px; padding: 0 48px 18px; height: 44px">${icb('x', 'Cancel selection', { f: () => { st.sel = null; }, x: 'margin-left: -10px' })}${t(p.length + ' selected', 18, 700)}<span style="width: 8px"></span>${small('All', { f: () => { st.sel = new Set(l.map((q) => q.key)); } })}${small('None', { f: () => { st.sel = new Set(); } })}${grow}${imp.length ? small(`Import (${imp.length})`, { on: 1, f: () => importAll(imp) }) : ''}${small('Block & search', { dis: !p.length, f: () => blockAndSearch(p) })}${small('Remove', { dis: !p.length, f: () => removeFromQueue(p) })}${gr.length ? small(`Grab (${gr.length})`, { f: () => grabNow(gr) }) : ''}</div><div style="padding: 0 48px 48px; max-width: 960px">${html}</div>`;
+    return bulkBar(p.length, can('admin') ? [imp.length && ['folder', `Import (${imp.length})`, () => importAll(imp)], ['refresh', 'Block & search', () => blockAndSearch(p)], gr.length && ['download', `Grab (${gr.length})`, () => grabNow(gr)], ['trash', 'Remove', () => removeFromQueue(p)]] : [], { done: () => { st.sel = null; }, all: () => { st.sel = new Set(l.map((q) => q.key)); }, none: () => { st.sel = new Set(); }, hint: 'Pick some downloads' }) + `<div style="padding: 0 48px 48px; max-width: 960px">${html}</div>`;
   }
-  const right = remoteB() + val(st.show, [['', 'All'], ['movie', 'Movies'], ['show', 'Shows']], (v) => { st.show = v; }, { text: 'Show: ' + ({ movie: 'Movies', show: 'Shows' }[st.show] || 'All') }) + icb('refresh', 'Refresh now', { f: () => loadQueue(true) }) + (can('admin') && l.length ? small('Select', { f: () => { st.sel = new Set(); } }) : '');
+  const right = remoteB() + val(st.show, [['', 'All'], ['movie', 'Movies'], ['show', 'Shows']], (v) => { st.show = v; }, { text: 'Show: ' + ({ movie: 'Movies', show: 'Shows' }[st.show] || 'All') }) + icb('refresh', 'Refresh now', { f: () => loadQueue(true) }) + (can('admin') && l.length ? selectButton(() => { st.sel = new Set(); }) : '');
   if (!l.length) return act('', right, problems(S.queueErr) + (S.queueLoaded ? empty('Nothing is downloading', 'Searches and downloads show up here.') : loading()));
   const at = l.find((q) => q.key === st.at) || lists[0][1][0];
   if (st.at !== at.key) { st.at = at.key; draw(); }
@@ -192,9 +193,16 @@ function blocklist() {
     for (const k of ks) await arrOf(k).del('blocklist/bulk', null, { ids: l.filter((x) => x.k === k).map((x) => x.r.id) });
     await stale('radarr/blocklist', 'sonarr/blocklist'); toast('Blocklist cleared');
   };
+  const allow = async (some) => {
+    for (const k of ['movie', 'show']) { const ids = some.filter((x) => x.k === k).map((x) => x.r.id); if (ids.length) await arrOf(k).del('blocklist/bulk', null, { ids }); }
+    st.sel = null; await stale('radarr/blocklist', 'sonarr/blocklist'); toast(some.length === 1 ? 'That release may be picked again' : `${some.length} releases may be picked again`);
+  };
+  const idOf = (x) => x.k + x.r.id, p = st.sel ? l.filter((x) => st.sel.has(idOf(x))) : [];
   const trash = async (k, r) => { await arrOf(k).del('blocklist/' + r.id); await stale(serverOf(k) + '/blocklist'); toast('That release may be picked again'); };
-  return act('blocklist', val(hs.kind, KINDS, (v) => { hs.kind = v; }) + (l.length && can('admin') ? outl('', 'Clear blocklist', { s: 40, p: 16, f: clear }) : ''), problems(errs) + `<div style="padding: 0 48px">${l.length ? table('minmax(0, 1.4fr) minmax(0, 2.6fr) 130px 110px 150px 44px', ['Title', 'Release', 'Quality', 'Indexer', ['Blocked', 1, null], ''], l.map(({ k, r }) => {
+  const wrap = (right, body) => (st.sel ? bulkBar(p.length, [['check', 'Allow again', () => allow(p)]], { done: () => { st.sel = null; }, all: () => { st.sel = new Set(l.map(idOf)); }, none: () => { st.sel = new Set(); }, hint: 'Pick some releases' }) + body : act('blocklist', right, body));
+  return wrap(val(hs.kind, KINDS, (v) => { hs.kind = v; }) + (l.length && can('admin') ? selectButton(() => { st.sel = new Set(); }) + outl('', 'Clear blocklist', { s: 40, p: 16, f: clear }) : ''), problems(errs) + `<div style="padding: 0 48px">${l.length ? table((st.sel ? '28px ' : '') + 'minmax(0, 1.4fr) minmax(0, 2.6fr) 130px 110px 150px 44px', [...(st.sel ? [''] : []), 'Title', 'Release', 'Quality', 'Indexer', ['Blocked', 1, null], ''], l.map(({ k, r }) => {
     const { it, title } = nameOf(k, { ...r, episode: null }), c = [titleCell(it, title), r.sourceTitle, r.quality && r.quality.quality.name, cleanIndexer(r.indexer), when(r.date), [can('admin') ? icb('trash', 'Allow this release again', { g: 19, f: () => trash(k, r) }) : '']];
+    if (st.sel) c.unshift([tick(st.sel.has(k + r.id), 'Select ' + title, () => { if (!st.sel.delete(k + r.id)) st.sel.add(k + r.id); })]);
     c.key = k + r.id;
     return c;
   }), { rh: 68 }) : busy ? loading() : empty('Nothing is blocked', 'Releases that failed or that you blocked are listed here.')}</div>`);
