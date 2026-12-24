@@ -1,7 +1,6 @@
 package dev.arrhub.update
 
 import android.content.Context
-import android.widget.Toast
 
 /**
  * A brief "Plundarr updated to X" popup the first time the app opens after an update was installed
@@ -17,7 +16,7 @@ object UpdateNotice {
         if (prefs.getLong(SEEN, -1L) == info.lastUpdateTime) return
         prefs.edit().putLong(SEEN, info.lastUpdateTime).apply()
         if (info.lastUpdateTime > info.firstInstallTime) {
-            Toast.makeText(context, "Plundarr updated to ${info.versionName}", Toast.LENGTH_LONG).show()
+            dev.arrhub.ui.say(context, "Plundarr updated to ${info.versionName}")
         }
     }
 }

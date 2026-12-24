@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.focus.FocusRequester
@@ -332,7 +331,7 @@ fun PlayerScreen(
                 Text(
                     if (back) "−$secs s" else "+$secs s", color = Color.White, style = MaterialTheme.typography.titleLarge,
                     modifier = Modifier.align(if (back) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)).border(2.dp, playerAccent, CircleShape)
+                        .clip(BubbleShape).background(Color.Black.copy(alpha = 0.62f))
                         .padding(horizontal = 20.dp, vertical = 12.dp),
                 )
             }
@@ -340,7 +339,7 @@ fun PlayerScreen(
             if (speedBeforeHold != null) {
                 Row(
                     Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                        .clip(BubbleShape).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 16.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Icon(Icons.Filled.FastForward, null, tint = playerAccent, modifier = Modifier.size(20.dp))
@@ -353,7 +352,7 @@ fun PlayerScreen(
                 Text(
                     it, color = Color.White,
                     modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 64.dp)
-                        .clip(CircleShape).background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 16.dp, vertical = 8.dp),
+                        .clip(BubbleShape).background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
         }
@@ -412,7 +411,10 @@ internal fun PlainSlider(
     )
 }
 
-/** Clear focus outline for remote/D-pad use; invisible until the element is focused. */
+/** What the player says over the picture: a soft rectangle, like every other button and message. */
+private val BubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+
+/** The flat white highlight of the remote; invisible until the element is focused. */
 @Composable
 internal fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape = CircleShape): Modifier {
     var focused by remember { mutableStateOf(false) }

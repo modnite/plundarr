@@ -57,6 +57,7 @@ const ICONS = {
   skip: '<path d="M5 5.5v13l8-6.5zM13 5.5v13l8-6.5z"/>',
   next: '<path d="M6 5.5v13l9.5-6.5z"/><path d="M18.5 5.5v13"/>',
   volume: '<path d="M4.5 9.5v5H8l4.5 4v-13L8 9.5zM16 9a4.5 4.5 0 0 1 0 6"/>',
+  globe: '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c2.6 2.4 3.8 5.2 3.8 8.5s-1.200 6.100-3.800 8.500c-2.600-2.400-3.800-5.200-3.800-8.500s1.200-6.100 3.800-8.500z"/>',
   timing: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   download: '<path d="M12 4.5V15M8.5 11.5 12 15l3.5-3.5"/><path d="M5 15v3a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 18v-3"/>',
@@ -123,7 +124,7 @@ export function toast(text) {
   let t = document.getElementById('toast');
   if (!t) { t = h('div', { id: 'toast' }); document.body.appendChild(t); }
   t.textContent = text;
-  t.classList.add('show');
+  t.className = document.querySelector('.osd') ? 'top show' : 'show';
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 4000);
 }

@@ -6,7 +6,7 @@ import { formatBytes } from './arr.js';
 import { askPanel, plural } from './bulk.js';
 
 const serverName = (c) => (c.service === 'RADARR' ? 'Radarr' : 'Sonarr');
-const heading = (text) => h('h3', { class: 'phead', text });
+const heading = (text) => h('h3', { class: 'panelhead', text });
 
 /** What was chosen the last time something was added, per server. */
 function lastAdd(service, now) {

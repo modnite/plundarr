@@ -5,7 +5,7 @@ import { h, clear, button, setLabel, panel, prow, pickPanel, bar, toast, clock, 
 import { playJellyfin } from './player.js';
 import { lowQuality, formatBytes, nothingToSearch } from './arr.js';
 import { addTitle, releasesPanel, chooseEpisode, filesPanel } from './manage.js';
-import { arriving, arrivingWords, whyNot, playArriving } from './arriving.js';
+import { arriving, arrivingWords, onItsWay as downloads, whyNot, playArriving } from './arriving.js';
 import { Picks, tickMark, fillBar, askPanel, askMonitor, askWatched, markWatched, plural, titleActs } from './bulk.js';
 
 /** Opens a page over everything else. Back (or close()) removes it and puts focus back. */
@@ -102,13 +102,15 @@ export function openDetails(item, opts) {
     const comingUp = () => (jfFor(item) && !isShow() || isShow() && nextEp ? null : coming.slice().sort((a, b) => (a.episode ? a.episode.season * 1e4 + a.episode.episode : 0) - (b.episode ? b.episode.season * 1e4 + b.episode.episode : 0))[0] || null);
     const playComing = (a) => { if (starting) return; starting = true; draw(); playArriving(client, a).then(() => { starting = false; if (document.body.contains(el)) draw(); }); };
     const codeOf = (a) => (a.episode ? ' S' + ('0' + a.episode.season).slice(-2) + 'E' + ('0' + a.episode.episode).slice(-2) : '');
+    let seenPct = downloads.percent[item.key];
     const watchComing = () => {
       clearTimeout(timer);
       if (!document.body.contains(el)) return;
       const again = (ms) => { timer = setTimeout(watchComing, ms); };
       if (!client || !item.inLibrary || (item.service === 'RADARR' && !item.missing)) { again(10000); return; }
       arriving(client, item).then((l) => {
-        const sig = (x) => JSON.stringify(x.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), Math.ceil(a.left / 60)])), changed = sig(l) !== sig(coming);
+        const sig = (x) => JSON.stringify(x.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), Math.ceil(a.left / 60)])), pct = downloads.percent[item.key], changed = sig(l) !== sig(coming) || pct !== seenPct;
+        seenPct = pct;
         coming = l;
         if (changed && !picks.on && document.body.contains(el)) draw();
         again(l.length ? 3000 : 10000);
@@ -144,7 +146,7 @@ export function openDetails(item, opts) {
         if (acts.Watched) (isShow() ? keep : watch).push(button('Watched', acts.Watched, Object.assign({ icon: 'eye' }, size)));
         if (acts.Quality) keep.push(button('Quality', acts.Quality, { icon: 'film' }));
         keep.push(button('Releases', () => { if (isShow()) chooseEpisode(client, item, show); else releasesPanel(client, { movieId: item.id }, item.title); }, { icon: 'download' }));
-        keep.push(button('Files', () => filesPanel(client, item, () => { reloadLibrary(item.service); if (isShow()) loadShow(); }), { icon: 'folder' }));
+        if (isShow() ? ((item.raw.statistics || {}).episodeFileCount || 0) > 0 : !item.missing) keep.push(button('Files', () => filesPanel(client, item, () => { reloadLibrary(item.service); if (isShow()) loadShow(); }), { icon: 'folder' }));
         if (acts.Remove) keep.push(button('Remove', acts.Remove, { icon: 'trash' }));
       }
       const under = keep.length ? h('div', { class: 'buttons keep' }, keep) : null;
@@ -153,7 +155,7 @@ export function openDetails(item, opts) {
     };
 
     /** Why there is no Play button, when that isn't obvious. */
-    const noPlay = () => (!item.inLibrary || jfFor(item) || item.missing && item.service === 'RADARR' ? ''
+    const noPlay = () => (!item.inLibrary || jfFor(item) || item.missing && item.service === 'RADARR' || downloads.percent[item.key] != null ? ''
       : !data.jf ? 'Sign in to Jellyfin in Settings to play here.' : data.matches ? "Jellyfin doesn't have this yet." : '');
 
     /** Which button of which row, so a button that comes or goes in one row doesn't move the remote in another. */
@@ -331,7 +333,7 @@ function episodeCard(e, onPick, onNothing, onItsWay) {
   const upcoming = e.sonarr && e.sonarr.air > now;
   const missing = !jf && !(e.sonarr && e.sonarr.hasFile) && !upcoming;
   const line = leftText(jf) || (jf ? (jf.played ? 'Watched' : jf.runTimeTicks ? minutesText(jf.runTimeTicks) : 'On disk')
-    : onItsWay ? onItsWay : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
+    : onItsWay ? onItsWay : missing && downloads.episodes[e.sonarr.id] != null ? 'Downloading ' + downloads.episodes[e.sonarr.id] + '%' : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
   const box = h('div', { class: 'epthumb f', tabindex: '-1' });
   const number = () => h('div', { class: 'eplabel', text: e.number == null ? '' : String(e.number) });
   if (jf && jf.hasPrimary) {
@@ -341,7 +343,7 @@ function episodeCard(e, onPick, onNothing, onItsWay) {
     box.appendChild(img);
   } else box.appendChild(number());
   box.appendChild(tickMark());
-  box.addEventListener('click', () => { if (onPick()) return; if (jf) playJellyfin(jf, jf.canResume); else onNothing(e, missing ? 'Missing' : e.sonarr.hasFile ? "On disk. Jellyfin doesn't have it yet." : 'Not out yet'); });
+  box.addEventListener('click', () => { if (onPick()) return; if (jf) playJellyfin(jf, jf.canResume); else onNothing(e, missing ? (downloads.episodes[e.sonarr.id] != null ? 'Downloading ' + downloads.episodes[e.sonarr.id] + '%' : 'Missing') : e.sonarr.hasFile ? "On disk. Jellyfin doesn't have it yet." : 'Not out yet'); });
   return h('div', { class: 'epcard' }, box, h('div', { class: 'epname', text: (e.number == null ? '' : e.number + '. ') + e.title }),
     h('div', { class: 'eplab' + (missing ? ' hot' : ''), text: line }), jf && jf.canResume && jf.progress ? bar(jf.progress) : null);
 }
@@ -368,14 +370,17 @@ function metaLine(item) {
 function statusWords(item) {
   if (!item.inLibrary) return ['Not in your library', false];
   const off = item.monitored ? null : 'Unmonitored';
+  const pct = downloads.percent[item.key], coming = pct == null ? null : 'Downloading ' + pct + '%';
   if (item.service === 'RADARR') {
+    if (item.missing && coming) return [[coming, off].filter(Boolean).join(' · '), true];
     const low = lowQuality(item);
     if (low) return [['This copy is a ' + low, fileText(item), off].filter(Boolean).join(' · '), true];
     return [[item.missing ? (item.notReleased ? 'Not released' : 'Missing') : 'On disk', item.missing ? nextRelease(item.raw) : fileText(item), off].filter(Boolean).join(' · '), !item.missing];
   }
   const st = item.raw.statistics || {};
   const word = item.raw.status ? item.raw.status.charAt(0).toUpperCase() + item.raw.status.slice(1) : null;
-  return [[word, st.episodeCount ? (st.episodeFileCount || 0) + ' of ' + st.episodeCount + ' on disk' : null, off].filter(Boolean).join(' · '), st.episodeFileCount > 0];
+  const have = st.episodeFileCount || 0;
+  return [[word, st.episodeCount && (have || !coming) ? have + ' of ' + st.episodeCount + ' on disk' : null, have ? null : coming, off].filter(Boolean).join(' · '), have > 0 || !!coming];
 }
 
 /** "Bluray-1080p · 5.6 GB" */

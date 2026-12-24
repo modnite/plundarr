@@ -85,7 +85,7 @@ internal fun TvPlayerControls(
                     if (tight) TvSetting("Together", if (c.sync.inGroup) "On" else "Off", Glyph.People, at(Menu.TOGETHER), true) { onMenu(Menu.TOGETHER) }
                     else TvSetting("Watch together", "On".takeIf { c.sync.inGroup }, Glyph.People, at(Menu.TOGETHER), false) { onMenu(Menu.TOGETHER) }
                 }
-                if (c.hasNext) TvSetting("Next", "episode", Glyph.NextTrack, up, true) { c.nextEpisode(); onInteract() }
+                if (c.hasNext) TvSetting("Next", null, Glyph.NextTrack, up, true) { c.nextEpisode(); onInteract() }
             }
         }
     }

@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import dev.arrhub.tv.tvPicture
@@ -257,7 +256,7 @@ private fun AppearanceSection() {
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            Modifier.size(40.dp).border(2.dp, if (on) cs.onSurface else Color.Transparent, CircleShape),
+                            Modifier.size(40.dp),
                             contentAlignment = Alignment.Center,
                         ) {
                             Box(Modifier.size(30.dp).tvPicture(15.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {

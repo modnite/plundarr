@@ -466,7 +466,7 @@ object Offline {
         val uid = client.config.userId ?: throw JellyfinException("Sign in to Jellyfin with a username to download.")
         val need = (choice.sizeBytes ?: 0L) + 500L * 1024 * 1024
         if (freeBytes() < need) {
-            throw JellyfinException("Not enough space: needs ${sizeText(choice.sizeBytes ?: 0)}, ${sizeText(freeBytes())} free.")
+            throw JellyfinException("Not enough space. This needs ${sizeText(need)} free, with 500 MB left over for the phone. It has ${sizeText(freeBytes())}.")
         }
         val profile = withContext(Dispatchers.Default) {
             DeviceProfile.build(if (choice.converted) SMALL_BITRATE else null)

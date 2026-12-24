@@ -265,7 +265,7 @@ fun TvDetails(
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     BigTitle(item.title, 36.sp, 40.5.sp)
                     SlimText(listOfNotNull(metaLine(item, facts).ifBlank { null }, studio).joinToString(" · "), 15.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                    SlimText(listOfNotNull(status?.first, coming?.words, fileFact(item, service)?.first, noPlay.takeIf { coming == null }).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
+                    SlimText(listOfNotNull(status?.first, coming?.words, noPlay.takeIf { coming == null && dev.arrhub.ui.Percents.of[service]?.get(item.id) == null }).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
                     Column(buttonRow.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
                         if (manage != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { watchedButton(40.dp); careButtons() }

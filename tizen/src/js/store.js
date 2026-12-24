@@ -48,6 +48,9 @@ export function normJellyfin(j) {
     subtitleLanguage: j.subtitleLanguage ? String(j.subtitleLanguage) : 'eng',
     // Quietly fetch a subtitle matched to the file when none is on (same field as the phone's).
     downloadSubtitles: j.downloadSubtitles !== false,
+    // How this TV draws subtitles: the letter height in pixels, and white, yellow or boxed.
+    subtitleSize: Number(j.subtitleSize) || 48,
+    subtitleStyle: j.subtitleStyle || 'white',
   };
 }
 

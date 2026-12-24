@@ -72,12 +72,15 @@ class TvSearchState {
     /** Picking several results to add. */
     val picks = dev.arrhub.ui.Picks()
     internal val first = FocusRequester()
+    /** The first result of all, and whether the remote should still go to it: a new search has just been asked for. */
+    internal val top = FocusRequester()
+    internal var landing = false
     private val cache = HashMap<ArrService, Pair<String, List<MediaItem>>>()
     fun cached(s: ArrService, q: String) = cache[s]?.takeIf { it.first == q }?.second
     fun store(s: ArrService, q: String, list: List<MediaItem>) { cache[s] = q to list }
     /** After an add: the next visit asks again, so the title says it is in the library. */
     fun forget(s: ArrService) { cache.remove(s) }
-    fun search(text: String) { term = text; submitted = text.trim(); openedKey = null }
+    fun search(text: String) { term = text; submitted = text.trim(); openedKey = null; landing = submitted.isNotEmpty() }
 }
 
 private fun resultKey(s: ArrService, m: MediaItem) = "$s:${m.id ?: 0}:${m.title}:${m.year ?: 0}"
@@ -146,6 +149,12 @@ fun TvSearch(
             })
         }
         val firstFree = free.firstOrNull()?.let { (c, m) -> resultKey(c.service, m) }
+        val topKey = found.firstNotNullOfOrNull { (c, st, _) -> (st as? Load.Ok)?.value?.sortedBy { !it.inLibrary }?.firstOrNull()?.let { resultKey(c.service, it) } }
+        val answered = found.none { it.second is Load.Loading }
+        // A new search ends on what it found, not up in the tabs where the closed keyboard leaves the remote.
+        LaunchedEffect(submitted, answered) {
+            if (answered && state.landing && topKey != null) { state.landing = false; kotlinx.coroutines.delay(80); runCatching { state.top.requestFocus() } }
+        }
         dev.arrhub.ui.AddManyDialogs(adding, { adding = adding.drop(1) }) { c -> state.forget(c.service); found.firstOrNull { it.first == c }?.third?.invoke() }
         when {
             found.all { it.second is Load.Loading } -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
@@ -160,7 +169,7 @@ fun TvSearch(
                             SlimText("Can't search ${client.service.displayName}: ${st.message}", 13.5.sp, FontWeight.Medium, modifier = Modifier.weight(1f, fill = false), maxLines = 2)
                             TvButton("Try again", reload, height = 36.dp)
                         }
-                        is Load.Ok -> Results(client, st.value, state, restore, firstFree, onOpen)
+                        is Load.Ok -> Results(client, st.value, state, restore, firstFree, topKey, onOpen)
                     }
                 }
                 // Back from a title: the remote lands on the poster that was opened.
@@ -175,7 +184,7 @@ fun TvSearch(
 }
 
 @Composable
-private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchState, restore: FocusRequester, firstFree: String?, onOpen: (ArrClient, MediaItem) -> Unit) {
+private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchState, restore: FocusRequester, firstFree: String?, topKey: String?, onOpen: (ArrClient, MediaItem) -> Unit) {
     val picks = state.picks
     val results = remember(found) { found.sortedBy { !it.inLibrary } }
     val back = state.openedKey
@@ -189,7 +198,8 @@ private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchSt
             val key = resultKey(client.service, m)
             PosterCard(
                 m, onClick = { if (picks.on) { if (!m.inLibrary) picks.toggle(key) } else { state.openedKey = key; onOpen(client, m) } },
-                modifier = (if (key == back) Modifier.focusRequester(restore) else Modifier).then(if (key == firstFree) Modifier.focusRequester(state.first) else Modifier),
+                modifier = (if (key == back) Modifier.focusRequester(restore) else Modifier).then(if (key == firstFree) Modifier.focusRequester(state.first) else Modifier)
+                    .then(if (key == topKey) Modifier.focusRequester(state.top) else Modifier),
                 badge = if (m.inLibrary) null else ({ dev.arrhub.ui.TvPickMark(picks, key) }),
                 status = listOfNotNull(m.year?.takeIf { it > 0 }?.toString(), if (m.inLibrary) "In library" else "Add").joinToString(" · "),
                 highlight = m.inLibrary,

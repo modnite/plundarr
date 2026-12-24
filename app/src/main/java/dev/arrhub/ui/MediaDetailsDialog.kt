@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -42,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -82,6 +82,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
@@ -327,13 +328,14 @@ fun DetailsPage(r: DetailsRequest) {
                     }
                 }
             }
-            // Once scrolled, a band behind the status bar keeps the clock readable over the page.
-            if (scroll.value > 0) Box(
-                Modifier.fillMaxWidth().windowInsetsTopHeight(androidx.compose.foundation.layout.WindowInsets.statusBars)
-                    .background(cs.background.copy(alpha = 0.9f)),
-            )
+            // Back stays in reach: over the picture as a round button, and once the page has moved under it as a bar
+            // with the title, so that it never sits on top of the text.
+            val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(LocalDensity.current)
+            val barAt = if (isShow) 0 else with(LocalDensity.current) { (212.dp - 60.dp).roundToPx() } - inset
+            val bar by remember(barAt) { derivedStateOf { scroll.value > barAt } }
             if (picks.on) BulkBar(picks, Modifier.align(Alignment.BottomCenter))
-            if (!isShow) RoundIconButton(
+            if (bar) Box(Modifier.fillMaxWidth().background(cs.background)) { BackHeader(item.title, r.onDismiss) }
+            else if (!isShow) RoundIconButton(
                 Glyph.Back, "Back", r.onDismiss,
                 Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp), overImage = true,
             )
@@ -372,7 +374,9 @@ internal fun metaLine(item: MediaItem, facts: dev.arrhub.api.MediaFacts): String
 internal fun statusWords(item: MediaItem, service: ArrService, monitored: Boolean, jf: JfItem?): Pair<String, Boolean>? {
     if (!item.inLibrary) return null
     val off = "Unmonitored".takeIf { !monitored }
+    val coming = Percents.of[service]?.get(item.id)?.let { "Downloading $it%" }
     if (service == ArrService.RADARR) {
+        if (item.missing && coming != null) return listOfNotNull(coming, off).joinToString(" · ") to true
         val words = if (!item.missing) listOfNotNull("On disk", jf?.leftText, off)
         else listOfNotNull(if (item.status.startsWith("Not yet")) "Not released" else "Missing", nextRelease(item), off)
         return words.joinToString(" · ") to !item.missing
@@ -380,8 +384,8 @@ internal fun statusWords(item: MediaItem, service: ArrService, monitored: Boolea
     val stats = item.raw.obj("statistics")
     val have = stats?.int("episodeFileCount") ?: 0
     val total = stats?.int("episodeCount") ?: 0
-    val words = listOfNotNull(item.raw.str("status")?.replaceFirstChar { it.uppercase() }, "$have of $total on disk".takeIf { total > 0 }, off)
-    return if (words.isEmpty()) null else words.joinToString(" · ") to (have > 0)
+    val words = listOfNotNull(item.raw.str("status")?.replaceFirstChar { it.uppercase() }, "$have of $total on disk".takeIf { total > 0 && (have > 0 || coming == null) }, coming.takeIf { have == 0 }, off)
+    return if (words.isEmpty()) null else words.joinToString(" · ") to (have > 0 || coming != null)
 }
 
 @Composable
@@ -462,7 +466,7 @@ private fun LinkRow(name: String, color: Color = MaterialTheme.colorScheme.onSur
 }
 
 @Composable
-internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppSheet(onDismiss, "Cast") { _ ->
+internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppSheet(onDismiss, "Actors") { _ ->
     val cs = MaterialTheme.colorScheme
     people.forEachIndexed { i, c ->
         Row(Modifier.fillMaxWidth().tvFocusable().height(64.dp).padding(horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -485,13 +489,15 @@ class EpisodeRow(val number: Int?, val title: String, val sonarr: EpisodeRef?, v
     private val air = sonarr?.airDateUtc?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
     private val upcoming = air != null && air.isAfter(java.time.Instant.now())
     val missing get() = jf == null && sonarr?.hasFile != true && !upcoming
-    val line: String = when {
+    /** How far its download is, in percent, while it is on its way. */
+    val coming: Int? get() = if (missing) sonarr?.id?.let { Percents.episodes[it] } else null
+    val line: String get() = when {
         jf?.canResume == true -> "In progress"
         jf?.played == true -> "Watched"
         jf?.runTimeTicks != null -> dev.arrhub.jellyfin.minutesText(jf.runTimeTicks)
         jf != null || sonarr?.hasFile == true -> "On disk"
         upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air)
-        else -> "Missing"
+        else -> coming?.let { "Downloading $it%" } ?: "Missing"
     }
 }
 
@@ -586,7 +592,7 @@ private fun EpisodeLine(e: EpisodeRow, offline: Boolean, picks: Picks, coming: d
                 Modifier.offset(x = 10.dp).size(44.dp).clip(RoundedCornerShape(ButtonCorner)).clickable { onPlayNow(coming) }.semantics { contentDescription = "Play now ${e.title}" },
                 contentAlignment = Alignment.Center,
             ) { Icon(Glyph.Play, null, Modifier.size(20.dp), tint = cs.onSurface) }
-            else if (e.missing && e.sonarr != null) SearchGlyph(e.title) { onSearch(e.sonarr.id) }
+            else if (e.missing && e.coming == null && e.sonarr != null) SearchGlyph(e.title) { onSearch(e.sonarr.id) }
         }
         androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
     }

@@ -419,6 +419,7 @@ export class ArrClient {
         canImport: !!o.downloadId && ['importPending', 'importBlocked', 'failedPending', 'completed', 'warning'].indexOf(phase) >= 0,
         key: this.service + ':' + (o.id != null ? o.id : (o.downloadId || o.title)),
         title, detail,
+        episodeId: o.episodeId || null,
         itemId: o.movieId || o.seriesId || (o.movie && o.movie.id) || (o.series && o.series.id) || null,
         poster: image(o.movie || o.series || {}, 'poster', 185),
         release: o.title || '',

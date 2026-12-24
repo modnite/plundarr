@@ -134,7 +134,7 @@ fun rememberDownloadLines(client: JellyfinClient, jf: JfItem): List<DownloadLine
                             Offline.start(ctx, client, jf, c)
                             "Downloading " + (jf.episodeLabel?.let { "$it " } ?: "") + jf.name
                         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { e.message ?: "Couldn't start the download." }
-                        android.widget.Toast.makeText(ctx, message, android.widget.Toast.LENGTH_SHORT).show()
+                        dev.arrhub.ui.say(ctx, message)
                     }
                 }),
             )
@@ -180,7 +180,7 @@ fun DownloadsScreen() {
         // Downloading first, then newest first.
         val rows = list.sortedBy { !it.active }
         val chosen = rows.filter { it.info.itemId in picks }
-        val delete = dev.arrhub.ui.BulkAction(dev.arrhub.ui.Glyph.Trash, "Delete") { confirm = chosen }
+        val delete = dev.arrhub.ui.BulkAction(dev.arrhub.ui.Glyph.Trash, "Delete", danger = true) { confirm = chosen }
         androidx.compose.runtime.SideEffect { if (picks.on) { picks.there = rows.map { it.info.itemId }; picks.actions = listOf(delete) } }
         if (picks.on) dev.arrhub.ui.PickHeader(picks, Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp))
         LazyColumn(

@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.QueuePhase
+import dev.arrhub.api.int
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
@@ -48,6 +49,13 @@ data class QueueSummary(
     /** How far each movie or show that is downloading has come, in percent, by its library id. */
     val percent: Map<Int, Int> = emptyMap(),
 )
+
+/** What the badge's poll last saw of [QueueSummary.percent], for a title's own page: it says "Downloading 18%" like its poster does. */
+internal object Percents {
+    val of = androidx.compose.runtime.mutableStateMapOf<dev.arrhub.auth.ArrService, Map<Int, Int>>()
+    /** The same for single episodes, by Sonarr's episode id. */
+    var episodes by mutableStateOf(emptyMap<Int, Int>())
+}
 
 /** "2 import blocked · 1 failed", most common first. */
 internal fun attentionReason(phases: List<QueuePhase>): String =
@@ -115,6 +123,9 @@ fun rememberQueueSummary(client: ArrClient): QueueSummary {
                         percent = q.filter { it.phase == QueuePhase.DOWNLOADING && it.mediaId != null }.groupBy { it.mediaId!! }
                             .mapValues { (_, l) -> l.sumOf { it.size }.let { all -> if (all > 0) ((all - l.sumOf { it.sizeLeft }) * 100 / all).toInt().coerceIn(0, 99) else 0 } },
                     )
+                    Percents.of[client.service] = summary.percent
+                    if (client.service == dev.arrhub.auth.ArrService.SONARR) Percents.episodes = q.filter { it.phase == QueuePhase.DOWNLOADING }
+                        .mapNotNull { e -> e.raw.int("episodeId")?.let { it to (e.progress * 100).toInt() } }.toMap()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
