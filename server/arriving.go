@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,7 @@ type arrivingItem struct {
 	Speed    int64            `json:"speed"`
 	Seeds    int              `json:"seeds"`
 	State    string           `json:"state"` // ready, soon, slow or waiting
+	Left     int64            `json:"left"`  // seconds until it is complete, 0 when unknown
 	Item     string           `json:"item,omitempty"`
 
 	tmdb, tvdb int
@@ -118,8 +120,8 @@ func (s *Server) torrentClient() *qbit {
 	return s.qbit
 }
 
-// arrivingList is every video in Radarr's and Sonarr's queue that qBittorrent is downloading.
-func (s *Server) arrivingList(ctx context.Context) ([]*arrivingItem, error) {
+// arrivingList is every video in Radarr's and Sonarr's queue that qBittorrent is downloading, or only those of one title.
+func (s *Server) arrivingList(ctx context.Context, engine string, media int) ([]*arrivingItem, error) {
 	q := s.torrentClient()
 	if q == nil {
 		return nil, nil
@@ -133,7 +135,7 @@ func (s *Server) arrivingList(ctx context.Context) ([]*arrivingItem, error) {
 	})
 	for _, id := range []string{"radarr", "sonarr"} {
 		e := s.engine(id)
-		if e == nil || e.Addr() == "" {
+		if e == nil || e.Addr() == "" || engine != "" && engine != id {
 			continue
 		}
 		var page struct{ Records []arrivingRecord }
@@ -145,6 +147,9 @@ func (s *Server) arrivingList(ctx context.Context) ([]*arrivingItem, error) {
 		for _, r := range page.Records {
 			h := strings.ToLower(r.DownloadID)
 			if r.Protocol != "torrent" || h == "" || r.Movie == nil && r.Series == nil {
+				continue
+			}
+			if media != 0 && !(r.Movie != nil && r.Movie.ID == media || r.Series != nil && r.Series.ID == media) {
 				continue
 			}
 			if by[h] == nil {
@@ -171,6 +176,9 @@ func (s *Server) arrivingList(ctx context.Context) ([]*arrivingItem, error) {
 				it.torrent, it.Hash, it.Speed, it.Seeds = t, t.Hash, t.Speed, t.Seeds
 				a := started[it.Hash+"/"+strconv.Itoa(it.File)]
 				it.Item = a.Item
+				if t.Speed > 0 {
+					it.Left = (it.Size - int64(it.Progress*float64(it.Size))) / t.Speed
+				}
 				it.State = "waiting"
 				if t.Speed > 0 || t.Progress == 1 {
 					it.State = "soon"
@@ -271,10 +279,19 @@ func (s *Server) growing(ctx context.Context, q *qbit, hash string, file int) (*
 	return g, nil
 }
 
-// known lets signed-in browsers and devices with a key in.
+// known lets signed-in browsers and devices with a key in, and apps that are linked straight to Radarr or Sonarr: whoever
+// has their key can already do everything there.
 func (s *Server) known(h http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if _, ok := s.store.DeviceFor(keyFrom(r)); !ok && s.session(r) == nil {
+		key := keyFrom(r)
+		_, ok := s.store.DeviceFor(key)
+		for _, id := range []string{"radarr", "sonarr"} {
+			if e := s.engine(id); !ok && e != nil && e.Addr() != "" {
+				own := e.APIKey()
+				ok = own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(key)) == 1
+			}
+		}
+		if !ok && s.session(r) == nil {
 			fail(w, http.StatusUnauthorized, "Sign in to Plundarr, or use a device key.")
 			return
 		}
@@ -289,7 +306,8 @@ func (s *Server) arrivingNow(w http.ResponseWriter, r *http.Request) {
 			log.Print("error: can't make a Jellyfin key: ", err)
 		}
 	}
-	list, err := s.arrivingList(r.Context())
+	media, _ := strconv.Atoi(r.URL.Query().Get("id"))
+	list, err := s.arrivingList(r.Context(), r.URL.Query().Get("engine"), media)
 	if err != nil {
 		failErr(w, err)
 		return
@@ -334,7 +352,7 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	list, err := s.arrivingList(ctx)
+	list, err := s.arrivingList(ctx, "", 0)
 	if err != nil {
 		failErr(w, err)
 		return

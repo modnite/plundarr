@@ -5,6 +5,7 @@ import { h, clear, button, setLabel, panel, prow, pickPanel, bar, toast, clock, 
 import { playJellyfin } from './player.js';
 import { lowQuality, formatBytes, nothingToSearch } from './arr.js';
 import { addTitle, releasesPanel, chooseEpisode, filesPanel } from './manage.js';
+import { arriving, arrivingWords, whyNot, playArriving } from './arriving.js';
 import { Picks, tickMark, fillBar, askPanel, askMonitor, askWatched, markWatched, plural, titleActs } from './bulk.js';
 
 /** Opens a page over everything else. Back (or close()) removes it and puts focus back. */
@@ -32,7 +33,7 @@ export function openDetails(item, opts) {
   page('details', (el, closePage) => {
     const body = h('div', { class: 'dbody' });
     el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '110' } }, body));
-    let cast = [], show = null, season = null, nextEp = null, searching = false, drawnFor = '', lastButton = null, showError = null;
+    let cast = [], show = null, season = null, nextEp = null, searching = false, drawnFor = '', lastButton = null, showError = null, coming = [], starting = false, timer = 0;
     const picks = new Picks();
     const isShow = () => item.service === 'SONARR' && item.inLibrary && !!item.id;
     const stateOf = (jf) => (jf ? [jf.id, jf.positionTicks, jf.played].join(':') : '') + '|' + !!data.jf + '|' + [item.id, item.monitored, item.missing, item.raw.qualityProfileId, item.raw.path, item.raw.movieFile && item.raw.movieFile.id].join(':');
@@ -72,7 +73,9 @@ export function openDetails(item, opts) {
     /** The rest of what you can do with a title in the library. */
     /** An episode there is nothing to play of. */
     const episodePanel = (e, why) => panel((e.number == null ? '' : e.number + '. ') + e.title, (box, p) => {
-      box.appendChild(h('p', { class: 'pnote', text: why }));
+      const a = e.sonarr && coming.filter((x) => x.episode && x.episode.id === e.sonarr.id)[0];
+      box.appendChild(h('p', { class: 'pnote', text: a ? arrivingWords(a) + (a.state === 'ready' ? '' : '. ' + whyNot(a)) : why }));
+      if (a && a.state === 'ready') box.appendChild(prow('Play now', () => { p.close(); playComing(a); }, { icon: 'play' }));
       box.appendChild(prow('Search', () => { p.close(); client.searchEpisodes([e.sonarr.id]).then(() => toast('Searching for ' + e.title), (x) => toast(x.message)); }, { icon: 'search' }));
       box.appendChild(prow('Choose a release', () => { p.close(); releasesPanel(client, { episodeId: e.sonarr.id }, item.title + ', ' + seasonName(e.sonarr.season) + ', ' + e.number + '. ' + e.title); }, { icon: 'download', last: true }));
     });
@@ -95,12 +98,31 @@ export function openDetails(item, opts) {
      * Everything you can do with the title, in sight. A movie has two rows: watching it, then looking after it
      * (with how far you are between them). A show has it all in one, above its episodes.
      */
+    /** The download to offer: the movie, or of a show the first episode on its way. */
+    const comingUp = () => (jfFor(item) && !isShow() || isShow() && nextEp ? null : coming.slice().sort((a, b) => (a.episode ? a.episode.season * 1e4 + a.episode.episode : 0) - (b.episode ? b.episode.season * 1e4 + b.episode.episode : 0))[0] || null);
+    const playComing = (a) => { if (starting) return; starting = true; draw(); playArriving(client, a).then(() => { starting = false; if (document.body.contains(el)) draw(); }); };
+    const codeOf = (a) => (a.episode ? ' S' + ('0' + a.episode.season).slice(-2) + 'E' + ('0' + a.episode.episode).slice(-2) : '');
+    const watchComing = () => {
+      clearTimeout(timer);
+      if (!document.body.contains(el)) return;
+      const again = (ms) => { timer = setTimeout(watchComing, ms); };
+      if (!client || !item.inLibrary || (item.service === 'RADARR' && !item.missing)) { again(10000); return; }
+      arriving(client, item).then((l) => {
+        const sig = (x) => JSON.stringify(x.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), Math.ceil(a.left / 60)])), changed = sig(l) !== sig(coming);
+        coming = l;
+        if (changed && !picks.on && document.body.contains(el)) draw();
+        again(l.length ? 3000 : 10000);
+      }, () => again(10000));
+    };
     const buttons = () => {
-      const jf = jfFor(item), low = item.service === 'RADARR' && item.inLibrary && lowQuality(item);
+      const jf = jfFor(item), a = comingUp(), low = item.service === 'RADARR' && item.inLibrary && lowQuality(item);
       const watch = [], care = [], size = { cls: isShow() ? '' : 'big' };
       const main = (label, go, name) => { const b = button(label, go, Object.assign({ icon: name, kind: 'primary' }, size)); b.dataset.autofocus = ''; watch.push(b); };
       const over = (go) => watch.push(button('Start over', go, Object.assign({ icon: 'restart' }, size)));
-      if (jf && jf.isPlayable) {
+      if (a) {
+        if (a.state === 'ready' && !starting) main('Play now' + codeOf(a), () => playComing(a), 'play');
+        else watch.push(h('div', { class: 'btn off' + (isShow() ? '' : ' big') }, h('span', { class: 'label', text: starting ? 'Starting' : whyNot(a) })));
+      } else if (jf && jf.isPlayable) {
         main(jf.canResume ? 'Resume from ' + clock(jf.positionTicks) : jf.played ? 'Play again' : 'Play', () => playJellyfin(jf, jf.canResume), 'play');
         if (jf.canResume) over(() => playJellyfin(jf, false));
       } else if (jf && jf.isSeries) {
@@ -110,7 +132,7 @@ export function openDetails(item, opts) {
       else if (item.inLibrary && client) main('Search', search, 'search');
       if (item.inLibrary && client) {
         care.push(button(item.monitored ? 'Monitored' : 'Monitor', () => setMonitored(), { icon: item.monitored ? 'check' : 'bookmark' }));
-        if (jf) care.push(button('Search', search, { icon: 'search' }));
+        if (jf || a) care.push(button('Search', search, { icon: 'search' }));
         if (low || (item.service === 'RADARR' && !item.missing)) care.push(button(upgradesRunning[item.key] ? 'Searching' : 'Upgrade', upgrade, { icon: 'upgrade' }));
       }
       if (cast.length) care.push(button('Actors', castPanel, { icon: 'people' }));
@@ -127,7 +149,7 @@ export function openDetails(item, opts) {
       }
       const under = keep.length ? h('div', { class: 'buttons keep' }, keep) : null;
       if (isShow()) return [h('div', { class: 'buttons' }, watch, care), under];
-      return [watch.length ? h('div', { class: 'buttons' }, watch) : null, jf && jf.canResume && jf.progress ? bar(jf.progress, 'dprog') : null, care.length ? h('div', { class: 'buttons' }, care) : null, under];
+      return [watch.length ? h('div', { class: 'buttons' }, watch) : null, a ? bar(a.progress, 'dprog') : jf && jf.canResume && jf.progress ? bar(jf.progress, 'dprog') : null, care.length ? h('div', { class: 'buttons' }, care) : null, under];
     };
 
     /** Why there is no Play button, when that isn't obvious. */
@@ -143,16 +165,19 @@ export function openDetails(item, opts) {
       drawnFor = stateOf(jf);
       const mine = el.contains(document.activeElement);
       const at = mine ? buttonAt(document.activeElement) : null;
+      // Below a grey button the remote waits for it. Any other button is found again by its name, as the main one comes and goes.
+      const waits = mine && !!body.querySelector('.buttons .off') && body.querySelector('.buttons .f') === document.activeElement;
+      const name = at && !document.activeElement.classList.contains('primary') ? document.activeElement.textContent : null;
       const onSelect = mine && !!document.activeElement.closest('.epbar .btn'), onSeason = mine && !!document.activeElement.closest('.season');
       const card = mine ? Array.prototype.indexOf.call(body.querySelectorAll('.epthumb'), document.activeElement) : -1;
-      const s = statusWords(item);
+      const a = comingUp(), s = a ? [arrivingWords(a) + ' · ' + formatBytes(a.size), true] : statusWords(item);
       clear(body);
       const title = h('h1', { class: 'title', text: item.title });
       const meta = h('div', { class: 'meta', text: metaLine(item) });
       if (isShow()) {
         body.appendChild(h('div', { class: 'stop' }, detailPoster(item), h('div', { class: 'dfacts' }, title, meta,
-          h('div', { class: 'sline', text: [s && s[0], noPlay()].filter(Boolean).join(' · ') }), buttons())));
-        body.appendChild(episodes(show, season, nextEp, (n) => { season = n; picks.stop(); draw('season'); }, picks, episodeActs, episodePanel, showError && (() => { showError = null; show = null; draw(); loadShow(); }), showError));
+          h('div', { class: 'sline', text: [s && s[0], a ? '' : noPlay()].filter(Boolean).join(' · ') }), buttons())));
+        body.appendChild(episodes(show, season, nextEp, (n) => { season = n; picks.stop(); draw('season'); }, picks, episodeActs, episodePanel, showError && (() => { showError = null; show = null; draw(); loadShow(); }), showError, (e) => { const c = !e.jf && e.sonarr && coming.filter((x) => x.episode && x.episode.id === e.sonarr.id)[0]; return c ? arrivingWords(c) : ''; }));
         // Read in full with OK.
         const about = h('div', { class: 'about f', tabindex: '-1' }, h('p', { class: 'overview clamp3', text: item.overview || 'No summary available.' }));
         about.addEventListener('click', () => panel(item.title, (box, p) => { box.appendChild(h('p', { class: 'ptext', text: item.overview || 'No summary available.' })); box.appendChild(prow('Close', p.close, { last: true })); }));
@@ -168,8 +193,8 @@ export function openDetails(item, opts) {
       const under = !mine && lastButton && topScope() !== el && sameButton(lastButton);
       if (under) { const was = body.querySelector('[data-autofocus]'); if (was) delete was.dataset.autofocus; under.dataset.autofocus = ''; }
       if (mine || (el.parentNode && document.activeElement === document.body && topScope() === el)) {
-        const b = body.querySelectorAll('.buttons .f');
-        focus((onSelect || toEpisode === 'select') && body.querySelector('.epbar .btn') || (onSeason || toEpisode === 'season') && body.querySelector('.season.on') || body.querySelectorAll('.epthumb')[card] || sameButton(at) || b[0] || preferred(el));
+        const b = body.querySelectorAll('.buttons .f'), named = name && Array.prototype.filter.call(b, (x) => x.textContent === name)[0];
+        focus(waits && body.querySelector('.buttons .primary') || (onSelect || toEpisode === 'select') && body.querySelector('.epbar .btn') || (onSeason || toEpisode === 'season') && body.querySelector('.season.on') || body.querySelectorAll('.epthumb')[card] || named || sameButton(at) || b[0] || preferred(el));
       }
     };
 
@@ -204,7 +229,8 @@ export function openDetails(item, opts) {
       if (isShow()) loadShow(); else draw();
     };
     onData(onChange);
-    el._onClose = () => offData(onChange);
+    el._onClose = () => { offData(onChange); clearTimeout(timer); };
+    setTimeout(watchComing, 0);
     // Back while picking episodes: first up to the buttons, then out of picking, then out of the page.
     const leave = el._back;
     el._back = () => {
@@ -252,7 +278,7 @@ function startSeason(show, next) {
 }
 
 /** The seasons as words with how much of the open one is on disk, then its episodes; the row opens at the one you are on. Select picks several. */
-function episodes(show, season, next, onSeason, picks, acts, onNothing, again, error) {
+function episodes(show, season, next, onSeason, picks, acts, onNothing, again, error, onItsWay) {
   const wrap = h('div', { class: 'episodes' });
   if (!show || season == null) {
     wrap.appendChild(h('h3', { text: again ? "Couldn't load episodes: " + error : show ? 'No episodes listed yet.' : 'Loading episodes' }));
@@ -291,7 +317,7 @@ function episodes(show, season, next, onSeason, picks, acts, onNothing, again, e
       all: () => { picks.set(rows.map(keyOf)); mark(); }, none: () => { picks.set([]); mark(); },
     });
   };
-  rows.forEach((e) => list.appendChild(episodeCard(e, () => { if (!picks.on) return false; picks.toggle(keyOf(e)); mark(); return true; }, onNothing)));
+  rows.forEach((e) => list.appendChild(episodeCard(e, () => { if (!picks.on) return false; picks.toggle(keyOf(e)); mark(); return true; }, onNothing, onItsWay(e))));
   mark();
   wrap.appendChild(list);
   const at = next ? rows.findIndex((e) => e.jf && e.jf.id === next.id) : -1;
@@ -300,12 +326,12 @@ function episodes(show, season, next, onSeason, picks, acts, onNothing, again, e
   return wrap;
 }
 
-function episodeCard(e, onPick, onNothing) {
+function episodeCard(e, onPick, onNothing, onItsWay) {
   const jf = e.jf, now = Date.now();
   const upcoming = e.sonarr && e.sonarr.air > now;
   const missing = !jf && !(e.sonarr && e.sonarr.hasFile) && !upcoming;
   const line = leftText(jf) || (jf ? (jf.played ? 'Watched' : jf.runTimeTicks ? minutesText(jf.runTimeTicks) : 'On disk')
-    : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
+    : onItsWay ? onItsWay : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
   const box = h('div', { class: 'epthumb f', tabindex: '-1' });
   const number = () => h('div', { class: 'eplabel', text: e.number == null ? '' : String(e.number) });
   if (jf && jf.hasPrimary) {

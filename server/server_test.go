@@ -84,6 +84,19 @@ func do(t *testing.T, method, url, body string, h map[string]string) (*http.Resp
 	return res, string(raw)
 }
 
+// An app linked straight to Radarr has only Radarr's key: enough to watch what arrives, not for anything else here.
+func TestArrivingTakesRadarrsOwnKey(t *testing.T) {
+	front, _, _ := setup(t)
+	for key, want := range map[string]int{realKey: 200, "": 401, realKey + "x": 401, realKey[1:]: 401} {
+		if res, _ := do(t, "GET", front.URL+"/plundarr/v1/arriving?engine=radarr&id=1", "", map[string]string{"X-Api-Key": key}); res.StatusCode != want {
+			t.Fatal(len(key), res.StatusCode, "wanted", want)
+		}
+	}
+	if res, _ := do(t, "GET", front.URL+"/plundarr/v1/devices", "", map[string]string{"X-Api-Key": realKey}); res.StatusCode != 401 {
+		t.Fatal("Radarr's key opened more than it should", res.StatusCode)
+	}
+}
+
 func TestDeviceKeyIsSwappedForTheRealOne(t *testing.T) {
 	front, store, seen := setup(t)
 	d, key, _ := store.AddDevice("phone", "boss")

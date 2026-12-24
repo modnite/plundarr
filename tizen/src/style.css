@@ -46,6 +46,7 @@ h1, h2, h3, p { margin: 0; font-weight: 500; }
 .btn .icon { width: 32px; height: 32px; margin-right: 16px; }
 .btn.small { height: 72px; padding: 0 28px; font-size: 28px; }
 .btn.big { height: 96px; padding: 0 48px; font-size: 34px; }
+.btn.off { background: #262626; color: #8a8a8a; font-weight: 600; }
 .btn.chip { height: 72px; padding: 0 28px; font-size: 28px; }
 .btn.chip.on:not(:focus), .btn.wide.on:not(:focus) { background: #444; font-weight: 700; }
 .btn.wide { display: flex; width: 100%; justify-content: center; margin-top: 24px; overflow: hidden; }
