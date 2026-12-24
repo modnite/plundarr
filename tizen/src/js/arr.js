@@ -204,8 +204,12 @@ export class ArrClient {
 
   /** What the indexers offer for { movieId }, { episodeId } or { seriesId, seasonNumber }: the best first, turned down ones last. */
   async releases(what) {
-    return ((await this.call('GET', 'release', what, null, 180000)) || []).map((r) => ({
-      guid: r.guid, indexerId: r.indexerId, title: r.title || '', rejected: r.rejected === true, why: rejections(r), weight: r.releaseWeight == null ? 1e9 : r.releaseWeight,
+    return this.toReleases((await this.call('GET', 'release', what, null, 180000)) || []);
+  }
+
+  toReleases(list) {
+    return list.map((r) => ({
+      quick: r.quick === true, guid: r.guid, indexerId: r.indexerId, title: r.title || '', rejected: r.rejected === true, why: rejections(r), weight: r.releaseWeight == null ? 1e9 : r.releaseWeight,
       line: [r.quality && r.quality.quality && r.quality.quality.name, r.size ? formatBytes(r.size) : null, ageText(r.ageHours == null ? (r.age || 0) * 24 : r.ageHours)].filter(Boolean).join(' · '),
       from: [r.protocol === 'torrent' ? 'Torrent' + (r.seeders == null ? '' : ', ' + r.seeders + ' seeding') : 'Usenet', String(r.indexer || '').replace(/\s*\(Prowlarr\)$/, '')].filter(Boolean).join(' · '),
     })).sort((a, b) => a.rejected - b.rejected || a.weight - b.weight);

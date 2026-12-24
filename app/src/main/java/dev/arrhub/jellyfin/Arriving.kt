@@ -56,7 +56,7 @@ data class ArrivingEpisode(val id: Int, val season: Int, val episode: Int)
 private data class ArrivingList(val items: List<Arriving> = emptyList())
 
 /** Finds Plundarr Server from a Radarr or Sonarr link. */
-private object PlundarrServer {
+internal object PlundarrServer {
     private val known = ConcurrentHashMap<String, Pair<Long, String?>>()
 
     /** Its address: where the server is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. */

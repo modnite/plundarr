@@ -4,6 +4,7 @@ import { focus, preferred } from './nav.js';
 import { h, clear, button, spinner, panel, prow, pickPanel, field, toast } from './ui.js';
 import { formatBytes } from './arr.js';
 import { askPanel, plural } from './bulk.js';
+import { findReleases, takeRelease } from './arriving.js';
 
 const serverName = (c) => (c.service === 'RADARR' ? 'Radarr' : 'Sonarr');
 const heading = (text) => h('h3', { class: 'panelhead', text });
@@ -130,23 +131,24 @@ export function collectionPanel(c, missing) {
 
 /** What the indexers have for [what] (see ArrClient.releases). OK downloads one. */
 export function releasesPanel(client, what, name) {
-  let list = null, error = null, shown = 30;
+  let list = null, error = null, shown = 30, longer = false;
   const got = {};
   const ctx = panel('Choose a release', (body, p) => {
     body.appendChild(h('p', { class: 'pnote', text: name }));
     if (error) { body.appendChild(h('p', { class: 'pnote', text: error })); body.appendChild(prow('Try again', () => { error = null; ask(p); p.draw(true); }, { last: true })); return; }
-    if (!list) { body.appendChild(h('p', { class: 'pnote', text: 'Asking every indexer. This can take a minute.' })); body.appendChild(spinner()); body.appendChild(prow('Close', p.close, { last: true })); return; }
+    if (!list) { body.appendChild(h('p', { class: 'pnote', text: longer ? 'Asking every indexer. This can take a minute.' : 'Asking every indexer.' })); body.appendChild(spinner()); body.appendChild(prow('Close', p.close, { last: true })); return; }
     if (!list.length) { body.appendChild(h('p', { class: 'pnote', text: 'No indexer has a copy right now.' })); body.appendChild(prow('Close', p.close, { last: true })); return; }
     list.slice(0, shown).forEach((r) => {
-      const take = () => client.grab(r, what).then(() => { got[r.guid] = true; toast('Downloading. It shows in Activity.'); if (p.layer.parentNode) p.draw(); }, (e) => toast("Couldn't download it: " + e.message));
+      const take = () => takeRelease(client, r, what).then(() => { got[r.guid] = true; toast('Downloading. It shows in Activity.'); if (p.layer.parentNode) p.draw(); }, (e) => toast("Couldn't download it: " + e.message));
       const row = prow(r.title.replace(/([._])/g, '$1\u200b'), () => { if (got[r.guid]) return; if (r.rejected) askPanel('Download it anyway?', r.why.join('\n') || serverName(client) + ' turned this one down.', 'Download', take); else take(); }, { sub: r.line + '\n' + r.from + (r.rejected ? '\nTurned down: ' + (r.why[0] || 'no reason given') : ''), tick: !!got[r.guid] });
       row.classList.add('rel');
       body.appendChild(row);
     });
     if (list.length > shown) body.appendChild(prow('Show more', () => { shown += 30; p.draw(); }, { value: String(list.length - shown), last: true }));
+    else if (list.some((r) => r.quick)) body.appendChild(prow('Search longer', () => { longer = true; list = null; ask(p); p.draw(true); }, { last: true }));
   });
   function ask(p) {
-    client.releases(what).then((l) => { list = l; }, (e) => { error = "Couldn't ask the indexers: " + e.message; }).then(() => { if (p.layer.parentNode) p.draw(true); });
+    findReleases(client, what, longer).then((l) => { list = l; }, (e) => { error = "Couldn't ask the indexers: " + e.message; }).then(() => { if (p.layer.parentNode) p.draw(true); });
   }
   ask(ctx);
 }

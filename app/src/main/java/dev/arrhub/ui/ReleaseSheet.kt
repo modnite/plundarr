@@ -29,9 +29,9 @@ import dev.arrhub.api.MediaItem
 import dev.arrhub.api.Release
 import dev.arrhub.api.ReleaseTarget
 import dev.arrhub.api.formatBytesPublic
-import dev.arrhub.api.grab
-import dev.arrhub.api.releases
 import dev.arrhub.jellyfin.AppScope
+import dev.arrhub.jellyfin.findReleases
+import dev.arrhub.jellyfin.take
 import dev.arrhub.tv.LocalIsTv
 import kotlinx.coroutines.launch
 
@@ -42,7 +42,8 @@ private const val PAGE = 30
 @Composable
 fun ReleaseSheet(client: ArrClient, what: ReleaseTarget, name: String, onDismiss: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val loader = rememberLoader(client, what) { client.releases(what) }
+    var longer by remember(client, what) { mutableStateOf(false) }
+    val loader = rememberLoader(client, what, longer) { client.findReleases(what, longer) }
     val say = rememberSay()
     val taken = remember { mutableStateMapOf<String, Unit>() }
     var most by remember { mutableStateOf(PAGE) }
@@ -51,7 +52,7 @@ fun ReleaseSheet(client: ArrClient, what: ReleaseTarget, name: String, onDismiss
         if (r.guid in taken) return
         taken[r.guid] = Unit
         AppScope.launch {
-            try { client.grab(r, what); LibraryRefresh.request(client.service); say("Downloading. It shows in Activity.") }
+            try { client.take(r, what); LibraryRefresh.request(client.service); say("Downloading. It shows in Activity.") }
             catch (e: Exception) { taken.remove(r.guid); say("Couldn't download it: ${e.message ?: "unknown error"}") }
         }
     }
@@ -60,13 +61,14 @@ fun ReleaseSheet(client: ArrClient, what: ReleaseTarget, name: String, onDismiss
         when (val s = loader.state) {
             Load.Loading -> {
                 ProgressBar(Modifier.fillMaxWidth().padding(vertical = 14.dp))
-                Note("Asking every indexer. This can take a minute.")
+                Note(if (longer) "Asking every indexer. This can take a minute." else "Asking every indexer.")
             }
             is Load.Failed -> { Note("The search didn't work: ${s.message}"); SlimRow("Search again", loader.reload, height = 52.dp, divider = false) }
             is Load.Ok -> {
                 if (s.value.isEmpty()) { Note("None of your indexers has it right now."); SlimRow("Search again", loader.reload, height = 52.dp, divider = false) }
                 s.value.take(most).forEach { r -> ReleaseRow(r, r.guid in taken) { if (r.rejected) ask = r else take(r) } }
                 if (s.value.size > most) SlimRow("Show more", { most += PAGE }, value = "${s.value.size - most} left", height = 52.dp, divider = false)
+                else if (s.value.any { it.quick }) SlimRow("Search longer", { longer = true }, height = 52.dp, divider = false)
             }
         }
     }
