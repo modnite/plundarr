@@ -134,7 +134,7 @@ fun SearchScreen(clients: List<ArrClient>) {
                 submitted.isBlank() -> EmptyBox("Search by name for movies and shows to add.", Glyph.Search)
                 found.all { it.state is Load.Loading } -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 found.all { (it.state as? Load.Ok)?.value?.isEmpty() == true } -> EmptyBox("No results for \"$submitted\".", Glyph.Search)
-                else -> LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
+                else -> LazyColumn(Modifier.padding(top = 10.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
                     found.forEachIndexed { i, f ->
                         if ((f.state as? Load.Ok)?.value?.isEmpty() == true) return@forEachIndexed
                         item(key = "h" + f.client.service.name) { SlimHeading(f.client.service.label(), top = if (i == 0) 18.dp else 22.dp) }

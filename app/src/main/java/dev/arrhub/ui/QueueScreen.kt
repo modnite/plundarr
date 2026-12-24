@@ -305,8 +305,8 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                             if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
                             else
                             LazyColumn(
-                                Modifier.fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
-                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
+                                Modifier.padding(top = 10.dp).fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
                                 groups.forEachIndexed { gi, (heading, rows) ->
