@@ -83,6 +83,7 @@ import dev.arrhub.api.QueueEntry
 import dev.arrhub.api.QueuePhase
 import dev.arrhub.api.RemoveOptions
 import dev.arrhub.api.formatBytes
+import dev.arrhub.tv.tvPicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -255,11 +256,11 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             // One filter button on the left, Refresh and Select at the end of the same row.
             // A TV has Refresh and Select beside the page title, and the groups say the rest.
             if (!tv && selecting) PickHeader(picks, Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp))
-            else if (!tv) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 10.dp, top = 14.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
+            else if (!tv) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
                 DropPill(filter.label, "Show: ${filter.label}", { filterOpen = true }, fontSize = 14.sp)
                 Spacer(Modifier.weight(1f))
                 PlainIconButton(Glyph.Refresh, "Refresh now", ::refreshNow)
-                if (list.orEmpty().isNotEmpty()) SelectButton({ picks.start() })
+                if (list.orEmpty().isNotEmpty()) { Spacer(Modifier.width(6.dp)); SelectButton({ picks.start() }) }
             }
             // Only for a server that can't be reached: the live updates say nothing otherwise.
             if (list != null) clients.forEach { cl ->
@@ -494,16 +495,29 @@ val LocalTvFirstRow = androidx.compose.runtime.staticCompositionLocalOf<TvFirstR
 private fun TvQueue(
     groups: List<Pair<String, List<QueueRow>>>, picks: Picks,
     onOpen: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit,
-) = LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 36.dp)) {
+) {
+    // Only scrolls when a row is out of sight, with room for its heading. A TV's own way moves the list on every press.
+    val room = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+    val spec = remember(room) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = when {
+                offset < room -> offset - room
+                offset + size > containerSize - room / 2 -> offset + size - containerSize + room / 2
+                else -> 0f
+            }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
+    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 36.dp)) {
     groups.forEachIndexed { i, (heading, rows) ->
-        item(key = "h:$heading") { dev.arrhub.tv.ui.TvLabel("Queue: ${heading.removePrefix("In ").lowercase().replace("queue", "waiting")}", Modifier.padding(start = 4.dp, top = if (i == 0) 0.dp else 12.dp, bottom = 4.dp)) }
+        item(key = "h:$heading") { dev.arrhub.tv.ui.TvLabel(heading.removePrefix("In ").replace("queue", "waiting").replaceFirstChar { it.uppercase() }, Modifier.padding(start = 13.dp, top = if (i == 0) 0.dp else 12.dp, bottom = 4.dp)) }
         items(rows, key = { it.key }) { row ->
             val e = row.entry
             val cs = MaterialTheme.colorScheme
             val first = LocalTvFirstRow.current?.takeIf { i == 0 && row === rows.first() }
             if (first != null) androidx.compose.runtime.DisposableEffect(first) { first.there = true; onDispose { first.there = false } }
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(10.5.dp) { onOpen(row) }.padding(horizontal = 4.dp, vertical = 4.5.dp),
+                Modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(12.dp) { onOpen(row) }.padding(horizontal = 13.dp, vertical = 7.5.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.5.dp),
             ) {
                 if (picks.on) TvTick(row.key in picks)
@@ -516,6 +530,8 @@ private fun TvQueue(
                 if (e.canManualImport && !picks.on) InvertedButton("Manual import", { onImport(row) }, height = 45.dp, corner = 10.5.dp, fontSize = 13.5.sp, pad = 16.5.dp)
             }
         }
+    }
+    }
     }
 }
 
@@ -566,7 +582,7 @@ private fun QueueCard(
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (selecting) SelectBadge(picked, onPicture = false)
-            Box(Modifier.size(width = 44.dp, height = 66.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
+            Box(Modifier.size(width = 44.dp, height = 66.dp).tvPicture(6.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
                 e.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {

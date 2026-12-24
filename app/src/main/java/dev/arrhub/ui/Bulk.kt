@@ -108,7 +108,7 @@ fun PickHeader(picks: Picks, modifier: Modifier = Modifier, hint: String = "Tap 
 ) {
     Box(Modifier.offset(x = -outdent)) { PlainIconButton(Glyph.Close, "Stop selecting", { picks.stop() }) }
     SlimText(if (picks.count == 0) hint else "${picks.count} selected", if (picks.count == 0) 16.sp else 20.sp, FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 4.dp).offset(x = -outdent))
-    Box(Modifier.offset(x = outdent)) { HeaderText(if (picks.all) "None" else "All", { if (picks.all) picks.pickNone() else picks.pickAll() }) }
+    ActionButton(if (picks.all) "None" else "All", null, { if (picks.all) picks.pickNone() else picks.pickAll() }, Modifier.padding(end = 10.dp - outdent.coerceAtMost(10.dp)))
 }
 
 /** The phone's bar along the bottom while picking: every action with its icon and its name. */

@@ -306,15 +306,15 @@ internal fun TvToolRow(start: @Composable () -> Unit, end: @Composable () -> Uni
 /** Activity on TV: the queue of every server on the left, the calendar on the right. */
 @Composable
 private fun TvActivity(clients: List<ArrClient>, refresh: Int, picks: dev.arrhub.ui.Picks, first: dev.arrhub.ui.TvFirstRow) {
-    // The rows reach 9dp past the text on both sides, for the focus ring. tvFocusRing: the buttons inside get it too.
+    // The rows reach past the text on both sides, for the highlight. tvFocusRing: the buttons inside get it too.
     @OptIn(ExperimentalComposeUiApi::class)
     Row(
-        Modifier.fillMaxSize().padding(start = TvDims.edge - 9.dp, end = TvDims.edge - 9.dp, top = 5.dp).tvFocusRing()
+        Modifier.fillMaxSize().padding(start = TvDims.edge - 18.dp, end = TvDims.edge - 9.dp, top = 10.dp).tvFocusRing()
             .focusProperties { enter = { if (it == androidx.compose.ui.focus.FocusDirection.Down && first.there) first.focus else androidx.compose.ui.focus.FocusRequester.Default } }
             .focusGroup(),
     ) {
-        Box(Modifier.width(423.dp).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(dev.arrhub.ui.LocalTvFirstRow provides first) { QueueScreen(clients, refresh, picks) } }
-        Spacer(Modifier.width(36.dp))
+        Box(Modifier.width(441.dp).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(dev.arrhub.ui.LocalTvFirstRow provides first) { QueueScreen(clients, refresh, picks) } }
+        Spacer(Modifier.width(27.dp))
         Box(Modifier.weight(1f).fillMaxHeight()) { CalendarScreen(clients, refresh) }
     }
 }

@@ -310,13 +310,14 @@ private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: 
         // The words carry 12dp of their own on both sides, for the highlight.
         if (picks.on) dev.arrhub.ui.TvBulkRow(picks, Modifier.padding(start = TvDims.edge))
         else Row(Modifier.fillMaxWidth().padding(start = TvDims.edge - 12.dp, end = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
             LazyRow(
                 Modifier.weight(1f, fill = false), state = rememberLazyListState(initialFirstVisibleItemIndex = (numbers.indexOf(season) - 2).coerceAtLeast(0)),
             ) {
                 items(numbers.size, key = { numbers[it] }) { i -> TvTab(seasonName(numbers[i]), numbers[i] == season, { onSeason(numbers[i]) }) }
             }
             SlimText(rows.onDiskText(), 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(start = 12.dp))
-            Spacer(Modifier.weight(1f))
+            }
             dev.arrhub.ui.TvSelectButton(picks) { firstCard.requestFocus() }
         }
         androidx.compose.runtime.key(season, next?.id) {
