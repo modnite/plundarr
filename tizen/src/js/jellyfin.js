@@ -104,6 +104,9 @@ export class Jellyfin {
   get(path, params) { return call(this.cfg, 'GET', path, params); }
   post(path, body, params) { return call(this.cfg, 'POST', path, params, body); }
 
+  /** Marks a movie, an episode or a whole show as watched, or not. */
+  async setPlayed(id, played) { return call(this.cfg, played ? 'POST' : 'DELETE', 'UserPlayedItems/' + id, { userId: await this.userId() }); }
+
   imageUrl(id, height) {
     return baseUrl(this.cfg) + '/Items/' + id + '/Images/Primary' + query({ fillHeight: height || 360, quality: 90 });
   }

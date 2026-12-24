@@ -239,7 +239,7 @@ export class ArrClient {
   /** Every episode Sonarr knows of a show. */
   async episodes(item) {
     return ((await this.call('GET', 'episode', { seriesId: item.id })) || []).map((e) => ({
-      season: e.seasonNumber, number: e.episodeNumber, title: e.title || 'TBA', hasFile: e.hasFile === true, air: Date.parse(e.airDateUtc || '') || 0,
+      id: e.id, fileId: e.hasFile === true ? e.episodeFileId || null : null, monitored: e.monitored === true, season: e.seasonNumber, number: e.episodeNumber, title: e.title || 'TBA', hasFile: e.hasFile === true, air: Date.parse(e.airDateUtc || '') || 0,
     }));
   }
 
@@ -255,6 +255,48 @@ export class ArrClient {
     const path = (this.service === 'RADARR' ? 'movie/' : 'series/') + item.id;
     const raw = Object.assign({}, item.raw, { monitored });
     return toItem(this.service, await this.call('PUT', path, null, raw));
+  }
+
+  // ---- several at once
+
+  /** Changes the same settings ({ monitored, qualityProfileId }) on several titles with one call. */
+  edit(items, change) {
+    const ids = items.map((it) => it.id);
+    return this.service === 'RADARR' ? this.call('PUT', 'movie/editor', null, Object.assign({ movieIds: ids }, change))
+      : this.call('PUT', 'series/editor', null, Object.assign({ seriesIds: ids }, change));
+  }
+
+  /** Radarr takes a list; Sonarr searches one show per command. Resolves to how many couldn't be started. */
+  async searchMany(items) {
+    if (this.service === 'RADARR') { await this.call('POST', 'command', null, { name: 'MoviesSearch', movieIds: items.map((it) => it.id) }); return 0; }
+    let failed = 0;
+    for (let i = 0; i < items.length; i++) { try { await this.searchNow(items[i]); } catch (e) { failed++; } }
+    if (failed === items.length) throw new Error("Sonarr couldn't start the search.");
+    return failed;
+  }
+
+  remove(item, deleteFiles) { return this.call('DELETE', (this.service === 'RADARR' ? 'movie/' : 'series/') + item.id, { deleteFiles: !!deleteFiles }); }
+
+  searchEpisodes(ids) { return this.call('POST', 'command', null, { name: 'EpisodeSearch', episodeIds: ids }); }
+  monitorEpisodes(ids, monitored) { return this.call('PUT', 'episode/monitor', null, { episodeIds: ids, monitored }); }
+  deleteEpisodeFiles(ids) { return this.call('DELETE', 'episodefile/bulk', null, { episodeFileIds: ids }); }
+
+  /** Takes downloads out of the queue. block: never pick those releases again, and search for others. */
+  dropFromQueue(entries, o) {
+    return this.call('DELETE', 'queue/bulk', { removeFromClient: !!o.client, blocklist: !!o.block, skipRedownload: !o.block }, { ids: entries.map((e) => e.id) });
+  }
+
+  grabNow(entries) { return this.call('POST', 'queue/grab/bulk', null, { ids: entries.map((e) => e.id) }); }
+
+  /** Imports what the server can match by itself in a finished download; fails when nothing matches. */
+  async importDownload(e) {
+    const film = this.service === 'RADARR';
+    const list = (await this.call('GET', 'manualimport', { downloadId: e.downloadId, filterExistingFiles: true }, null, 120000)) || [];
+    const files = list.filter((f) => f.quality && (film ? f.movie || e.itemId : f.series && f.episodes && f.episodes.length)).map((f) => Object.assign({
+      path: f.path, folderName: f.folderName, releaseGroup: f.releaseGroup, quality: f.quality, languages: f.languages, indexerFlags: f.indexerFlags || 0, downloadId: e.downloadId,
+    }, film ? { movieId: f.movie ? f.movie.id : e.itemId } : { seriesId: f.series.id, episodeIds: f.episodes.map((x) => x.id), releaseType: f.releaseType }));
+    if (!files.length) throw new Error('No match');
+    return this.call('POST', 'command', null, { name: 'ManualImport', files, importMode: 'auto' });
   }
 
   async queue() {
@@ -281,6 +323,8 @@ export class ArrClient {
       const done = phase === 'importPending' || phase === 'importBlocked' || phase === 'importing' || phase === 'imported' || phase === 'completed';
       return {
         service: this.service,
+        id: o.id, downloadId: o.downloadId || null,
+        canImport: !!o.downloadId && ['importPending', 'importBlocked', 'completed', 'warning'].indexOf(phase) >= 0,
         key: this.service + ':' + (o.id != null ? o.id : (o.downloadId || o.title)),
         title, detail,
         itemId: o.movieId || o.seriesId || (o.movie && o.movie.id) || (o.series && o.series.id) || null,

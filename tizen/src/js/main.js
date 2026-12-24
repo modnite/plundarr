@@ -8,6 +8,7 @@ import { lowQuality, sizedImageUrl, formatBytes } from './arr.js';
 import { openDetails, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
+import { Picks, tickMark, fillBar, titleActs, queueActs } from './bulk.js';
 
 // The pages: the two libraries (the page title switches between them), then what the top row's pills open.
 const SECTIONS = [
@@ -85,6 +86,8 @@ function buildTop() {
   // Which titles the library shows; it opens a panel.
   const view = h('div', { class: 'viewbtn f', tabindex: '-1' }, h('span', { class: 'label' }), icon('down'));
   view.addEventListener('click', () => { const v = shell.views[section]; if (v && v._openView) v._openView(); });
+  // Starts picking several titles or downloads. It stays in sight, with its name on it.
+  const pick = button('Select', () => { const v = shell.views[section]; if (v && v._select) v._select(); }, { cls: 'small pick' });
   const again = h('div', { class: 'again f', tabindex: '-1' }, icon('refresh'));
   again.addEventListener('click', () => { const v = shell.views.activity; if (v && v._again) v._again(); });
   const stamp = h('span', { class: 'qstamp' });
@@ -95,8 +98,9 @@ function buildTop() {
   act.addEventListener('click', () => show('activity', false));
   const gear = h('div', { class: 'gear f', tabindex: '-1' }, icon('sliders'));
   gear.addEventListener('click', () => show('settings', false));
-  [titles, heading, view, again, stamp, h('div', { class: 'grow' }), voice, act, gear].forEach((x) => shell.top.appendChild(x));
-  shell.titles = titles; shell.heading = heading; shell.act = act; shell.view = view; shell.again = again; shell.stamp = stamp;
+  shell.selbar = h('div', { class: 'selbar' });
+  [shell.selbar, titles, heading, view, again, pick, stamp, h('div', { class: 'grow' }), voice, act, gear].forEach((x) => shell.top.appendChild(x));
+  shell.titles = titles; shell.heading = heading; shell.act = act; shell.view = view; shell.again = again; shell.pick = pick; shell.stamp = stamp;
   syncTop();
   drawBadge();
 }
@@ -108,6 +112,7 @@ function syncTop() {
   shell.view.style.display = lib ? '' : 'none';
   shell.again.style.display = shell.stamp.style.display = section === 'activity' ? '' : 'none';
   syncView();
+  syncBar();
   shell.heading.textContent = (SECTIONS.filter((s) => s.id === section)[0] || {}).label || '';
   Array.prototype.forEach.call(shell.titles.children, (w) => w.classList.toggle('on', w.dataset.id === section));
 }
@@ -117,6 +122,34 @@ function syncView() {
   if (shell) setLabel(shell.view, v && v._viewLabel ? v._viewLabel() : 'All');
 }
 
+/** While picking, the whole top row makes way for what can be done with the picked ones. */
+function syncBar() {
+  const v = shell && shell.views[section];
+  if (!shell) return;
+  const picking = !!(v && v._picks && v._picks.on);
+  shell.top.classList.toggle('selecting', picking);
+  const can = !!(v && v._canSelect && v._canSelect()), wasOn = document.activeElement === shell.pick;
+  shell.pick.style.display = can ? '' : 'none';
+  if (!can && wasOn) focus(preferred(shell.top));
+  if (picking) v._fillBar(shell.selbar); else clear(shell.selbar);
+}
+
+/** Leaves picking and puts the remote back on the Select button, or on [el] when it is still there. */
+function stopPicking(v) {
+  const inBar = shell.selbar.contains(document.activeElement);
+  v._picks.stop();
+  v._redraw();
+  syncBar();
+  if (inBar || !document.activeElement || document.activeElement === document.body) focus(shell.pick.style.display === 'none' ? preferred(shell.top) : shell.pick);
+}
+
+/** Back while picking: first up to the buttons, then out. */
+function backFromPicking(v) {
+  if (!v._picks || !v._picks.on) return false;
+  if (shell.selbar.contains(document.activeElement)) stopPicking(v); else focus(preferred(shell.selbar));
+  return true;
+}
+
 function enterContent() {
   const v = shell.views[section];
   const target = (v && v._last && document.body.contains(v._last) && v._last) || (v && (v.querySelector('.f[data-autofocus], .rcard.f, .poster.f, .qrow.f, .srow.f') || preferred(v)));
@@ -124,6 +157,8 @@ function enterContent() {
 }
 
 function show(id, takeFocus) {
+  const was = shell.views[section];
+  if (was && was._picks && was._picks.on) stopPicking(was);
   section = id;
   syncTop();
   Object.keys(shell.views).forEach((k) => { shell.views[k].style.display = k === id ? '' : 'none'; });
@@ -167,7 +202,7 @@ function filtersFor(service, list) {
     : f.id === 'collections' ? service === 'RADARR' : true));
 }
 
-function shelvesFor(service, list, filter, unwatched) {
+function shelvesFor(service, list, filter, unwatched, picking) {
   const out = [];
   let title, grid, lead = null;
   // Something missing that Jellyfin doesn't know hasn't been watched either.
@@ -178,13 +213,13 @@ function shelvesFor(service, list, filter, unwatched) {
   else if (filter === 'collections') { title = 'Collections'; grid = collectionEntries(list); }
   else if (unwatched) { title = 'Unwatched'; grid = az(list); }
   else {
-    if (data.matches) {
+    if (data.matches && !picking) {
       const resume = list.filter((it) => data.matches.inProgress(jfFor(it)))
         .sort((a, b) => data.matches.lastWatched(jfFor(b)) - data.matches.lastWatched(jfFor(a)));
       if (resume.length) out.push({ title: 'Continue watching', items: resume.slice(0, 30), key: 'resume' });
     }
     const recent = list.slice().sort((a, b) => ((b.raw.added || '') > (a.raw.added || '') ? 1 : (b.raw.added || '') < (a.raw.added || '') ? -1 : 0)).slice(0, 30);
-    if (recent.length) out.push({ title: 'Recently added', items: recent, key: 'recent' });
+    if (recent.length && !picking) out.push({ title: 'Recently added', items: recent, key: 'recent' });
     title = 'All ' + (service === 'RADARR' ? 'movies' : 'shows');
     grid = az(list);
   }
@@ -270,7 +305,7 @@ function libFrame(v) {
 }
 
 /** Puts [shelves] into the frame's rows. Returns the poster now showing [had] (from shelf [hadShelf]), if any. */
-function fillShelves(f, shelves, onOpen, had, hadShelf) {
+function fillShelves(f, shelves, onOpen, had, hadShelf, picks) {
   let refocus = null;
   shelves.forEach((sh) => {
     const row = h('div', { class: 'row' + (sh.grid ? ' gridrow' : '') });
@@ -281,6 +316,7 @@ function fillShelves(f, shelves, onOpen, had, hadShelf) {
         c = poster(withProgress(it), () => onOpen(it), f.onPosterFocus, { lazy: true, status: posterStatus(it) });
         box = c.firstChild;
         box._item = it;
+        if (picks) { box.appendChild(tickMark()); box.classList.toggle('picked', picks.has(it.key)); }
         c.lastChild._item = it;
         (statusLines[it.key] = (statusLines[it.key] || []).filter((l) => document.body.contains(l))).push(c.lastChild);
       }
@@ -298,6 +334,7 @@ function renderLibrary(service) {
   return (v) => {
     let lastVersion = -1;
     let filter = 'all', unwatched = false;
+    const picks = v._picks = new Picks();
     const f = libFrame(v);
     const rows = f.rows, scroller = f.scroller;
     // Above the rows, so it stays in sight while they scroll under the remote.
@@ -325,7 +362,8 @@ function renderLibrary(service) {
       if (!filtersFor(service, list).some((x) => x.id === filter)) filter = 'all';
       if (!data.jf) unwatched = false;
       syncView();
-      const refocus = fillShelves(f, shelvesFor(service, list, filter, unwatched), (it) => (it.group ? openCollection(it.group) : openDetails(it)), had, hadShelf);
+      const refocus = fillShelves(f, shelvesFor(service, list, filter, unwatched, picks.on), (it) => (picks.on ? flip(it) : it.group ? openCollection(it.group) : openDetails(it)), had, hadShelf, picks.on ? picks : null);
+      syncBar();
       // Until a key is pressed the remote belongs on the first card, also when Continue watching arrives later.
       if (refocus && lastKeyAt) { focus(refocus); return; }
       // On first open the posters arrive after the app has started: land on the first one.
@@ -336,6 +374,22 @@ function renderLibrary(service) {
       }
     };
     v._refresh = draw;
+    // ---- picking several titles
+    const all = () => (service === 'RADARR' ? data.movies : data.shows) || [];
+    const shown = () => { const out = []; shelvesFor(service, all(), filter, unwatched, true).forEach((sh) => sh.items.forEach((it) => out.push(it))); return out; };
+    const mark = () => { Array.prototype.forEach.call(rows.querySelectorAll('.poster.f'), (b) => b.classList.toggle('picked', picks.has(b._item.key))); syncBar(); };
+    const flip = (it) => { picks.toggle(it.key); mark(); };
+    v._redraw = () => { lastVersion = -1; draw(); };
+    v._canSelect = () => all().length > 0 && filter !== 'collections';
+    v._select = () => { picks.on = true; v._redraw(); const p = rows.querySelector('.poster.f'); if (p) focus(p); };
+    v._back = () => backFromPicking(v);
+    v._fillBar = (box) => {
+      const items = all().filter((it) => picks.has(it.key)), list = shown();
+      fillBar(box, items.length, titleActs(items, service, () => stopPicking(v)), {
+        hint: 'Press OK on each one you want', done: () => stopPicking(v), allOn: items.length > 0 && items.length === list.length,
+        all: () => { picks.set(list.map((it) => it.key)); mark(); }, none: () => { picks.set([]); mark(); },
+      });
+    };
     v._viewLabel = () => {
       const name = FILTERS.filter((x) => x.id === filter)[0].label;
       return !unwatched || filter === 'collections' ? name : filter === 'all' ? 'Unwatched' : name + ' +1';
@@ -585,18 +639,20 @@ function queueLine(e) {
 }
 
 /** Everything about one download, to read. */
-function queuePanel(e) {
+function queuePanel(e, reload) {
   panel(e.title, (body, p) => {
     [['Release', e.release], ['Status', e.status], ['Message', e.messages.join('\n')], ['Quality', e.quality], ['Size', e.size ? formatBytes(e.size) : ''], ['Client', e.client], ['Indexer', e.indexer]]
       .forEach(([name, text]) => { if (text) body.appendChild(h('div', { class: 'pfact' }, h('div', { class: 'fname', text: name }), h('div', { class: 'fval', text }))); });
-    body.appendChild(prow('Close', p.close, { last: true }));
+    queueActs([e], reload).filter(Boolean).forEach(([label, f]) => body.appendChild(prow(label, () => { p.close(); f(); }, { go: true })));
+    body.appendChild(prow('Close', p.close, { last: true, autofocus: true }));
   });
 }
 
 function renderQueue(v) {
   const list = h('div', { class: 'list' });
   v.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
-  const rows = {}, heads = {};
+  const rows = {}, heads = {}, picks = new Picks();
+  let entriesNow = [];
   let timer = 0, busy = false, firstLoad = true;
 
   const rowFor = (e) => {
@@ -606,8 +662,8 @@ function renderQueue(v) {
       r.thin = h('div', { class: 'thin' }, r.bar);
       const pic = h('span', { class: 'qpic' });
       if (e.poster) pic.style.backgroundImage = 'url("' + e.poster + '")';
-      r.el = h('div', { class: 'qrow f', tabindex: '-1' }, pic, h('span', { class: 'qtext' }, r.title, r.detail, r.thin));
-      r.el.addEventListener('click', () => queuePanel(r.e));
+      r.el = h('div', { class: 'qrow f', tabindex: '-1' }, tickMark(), pic, h('span', { class: 'qtext' }, r.title, r.detail, r.thin));
+      r.el.addEventListener('click', () => { if (picks.on) { picks.toggle(r.e.key); mark(); } else queuePanel(r.e, () => load(true)); });
       rows[e.key] = r;
     }
     r.e = e;
@@ -619,6 +675,26 @@ function renderQueue(v) {
     return r.el;
   };
   const headFor = (id, text) => { const x = heads[id] = heads[id] || h('h3', { class: 'qhead' }); x.textContent = text; return x; };
+
+  // ---- picking several downloads
+  const mark = () => {
+    list.classList.toggle('picking', picks.on);
+    Object.keys(rows).forEach((k) => rows[k].el.classList.toggle('picked', picks.has(k)));
+    syncBar();
+  };
+  v._picker = {
+    picks,
+    can: () => entriesNow.length > 0,
+    redraw: mark,
+    select: () => { picks.on = true; mark(); const f = list.querySelector('.qrow.f'); if (f) focus(f); },
+    fill: (box, stop) => {
+      const items = entriesNow.filter((e) => picks.has(e.key));
+      fillBar(box, items.length, queueActs(items, () => { stop(); load(true); }), {
+        hint: 'Press OK on each one you want', done: stop, allOn: items.length > 0 && items.length === entriesNow.length,
+        all: () => { picks.set(entriesNow.map((e) => e.key)); mark(); }, none: () => { picks.set([]); mark(); },
+      });
+    },
+  };
 
   const render = (entries) => {
     const had = document.activeElement;
@@ -638,6 +714,8 @@ function renderQueue(v) {
     group('live', 'Queue: downloading', good.filter((e) => !e.attention && e.phase === 'downloading'));
     group('rest', 'Queue: waiting', good.filter((e) => !e.attention && e.phase !== 'downloading'));
     Object.keys(rows).forEach((k) => { if (!keep[k]) delete rows[k]; });
+    entriesNow = good;
+    if (picks.on) picks.set(good.filter((e) => picks.has(e.key)).map((e) => e.key));
     if (!els.length) els.push(headFor('none', 'Queue'), h('div', { class: 'empty', text: 'Nothing downloading right now.' }));
     // Put rows in order without rebuilding them, so bars slide instead of jumping and focus stays put.
     els.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
@@ -646,6 +724,7 @@ function renderQueue(v) {
       const f = list.querySelectorAll('.f');
       if (list.contains(had)) focus(had); else if (f.length) focus(f[Math.min(focusedIdx, f.length - 1)]); else focus(shell.again);
     }
+    mark();
   };
 
   const load = (nudge) => {
@@ -731,6 +810,10 @@ function renderActivity(v) {
   renderQueue(left); renderCalendar(right);
   v._refresh = () => { left._refresh(); right._refresh(); };
   v._again = () => { left._again(); right._refresh(); };
+  const q = left._picker;
+  v._picks = q.picks; v._canSelect = q.can; v._select = q.select; v._redraw = q.redraw;
+  v._fillBar = (box) => q.fill(box, () => stopPicking(v));
+  v._back = () => backFromPicking(v);
 }
 
 // ---------- Settings ----------
