@@ -138,6 +138,8 @@ export async function playbackInfo(item, o = {}) {
   };
   if (o.audio != null) body.AudioStreamIndex = o.audio;
   if (o.sub != null) body.SubtitleStreamIndex = o.sub;
+  // Jellyfin ignores both unless the request also names the file they belong to.
+  if (o.audio != null || o.sub != null) body.MediaSourceId = o.source || item.id;
   const ask = (b) => jf.post(`Items/${item.id}/PlaybackInfo`, b, { userId: uid });
   let res = await ask(body), src = res && res.MediaSources && res.MediaSources[0];
   if (!src) throw new Error('Jellyfin couldn’t find a playable file for this.');
@@ -158,7 +160,7 @@ export async function playbackInfo(item, o = {}) {
   }
   const pic = subs.find((s) => s.Index === sub), burn = !!pic && !pic.IsTextSubtitleStream, subChange = sub != null && sub !== def && (burn || src.TranscodingUrl || (o.sub == null && sub === -1));
   if (change || subChange) {
-    const b = { ...body };
+    const b = { ...body, MediaSourceId: src.Id };
     if (want != null) b.AudioStreamIndex = want;
     if (sub != null) b.SubtitleStreamIndex = sub;
     if (change || burn) { b.EnableDirectPlay = false; b.EnableDirectStream = false; }

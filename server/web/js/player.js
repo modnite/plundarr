@@ -55,7 +55,9 @@ async function load(at, o = {}) {
   const me = P, item = P.item, turn = (P.turn = (P.turn || 0) + 1);
   P.waiting = true; P.error = ''; P.startAt = at; P.started = false;
   if (P.off && o.sub == null) o.off = true;
+  if (P.info && P.info.item === item.id) o = { ...o, source: P.info.source };
   const p = await playbackInfo(item, o);
+  p.item = item.id;
   if (P !== me || P.turn !== turn) return;
   unload();
   P.info = p; P.asked = o; P.seekTo = at;

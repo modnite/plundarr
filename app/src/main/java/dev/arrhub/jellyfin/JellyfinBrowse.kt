@@ -177,6 +177,8 @@ suspend fun JellyfinClient.playbackInfo(
     withToken: Boolean = false,
     /** Overrides the quality setting (downloads of a smaller copy). */
     maxBitrateOverride: Int? = null,
+    /** The version of the file [audioIndex] and [subtitleIndex] belong to, when it is known. */
+    mediaSourceId: String? = null,
 ): JfPlayback {
     val maxBitrate = maxBitrateOverride ?: config.maxBitrate ?: 120_000_000
     val body = buildJsonObject {
@@ -191,6 +193,8 @@ suspend fun JellyfinClient.playbackInfo(
         put("AllowAudioStreamCopy", !forceTranscode)
         audioIndex?.let { put("AudioStreamIndex", it) }
         subtitleIndex?.let { put("SubtitleStreamIndex", it) }
+        // Jellyfin ignores both indexes unless the request also names the file they belong to.
+        if (audioIndex != null || subtitleIndex != null) put("MediaSourceId", mediaSourceId ?: itemId)
         put("DeviceProfile", profile)
     }
     val res = post("Items/$itemId/PlaybackInfo", body, mapOf("userId" to userId)) as? JsonObject

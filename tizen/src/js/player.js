@@ -174,7 +174,7 @@ export function playJellyfin(item, resume) {
         const remembered = seriesTracks.get(cur.seriesId);
         if (remembered) opts = Object.assign({ series: remembered }, opts);
       }
-      return jf.playbackInfo(cur.id, Object.assign({ startTicks }, opts)).then((p) => {
+      return jf.playbackInfo(cur.id, Object.assign({ startTicks, mediaSourceId: segmentsFor === cur.id && info ? info.mediaSourceId : null }, opts)).then((p) => {
         info = p;
         offset = p.transcodeOffsetTicks;
         paintHead();

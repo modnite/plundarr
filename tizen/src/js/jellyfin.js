@@ -243,6 +243,8 @@ export class Jellyfin {
     };
     if (opts.audioIndex != null) body.AudioStreamIndex = opts.audioIndex;
     if (opts.subtitleIndex != null) body.SubtitleStreamIndex = opts.subtitleIndex;
+    // Jellyfin ignores both unless the request also names the file they belong to.
+    if (opts.audioIndex != null || opts.subtitleIndex != null) body.MediaSourceId = opts.mediaSourceId || itemId;
     let res = await this.post('Items/' + itemId + '/PlaybackInfo', body, { userId: uid });
     let src = res && res.MediaSources && res.MediaSources[0];
     if (!src) throw new Error("Jellyfin couldn't find a playable file for this.");
@@ -287,7 +289,7 @@ export class Jellyfin {
     const subChange = subWant != null && subWant !== (src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1)
       && (burn || src.TranscodingUrl || opts.subtitleIndex == null && subWant === -1);
     if ((audioChange && !opts.forceTranscode) || subChange) {
-      const again = Object.assign({}, body);
+      const again = Object.assign({}, body, { MediaSourceId: src.Id });
       if (want != null) again.AudioStreamIndex = want;
       if (subWant != null) again.SubtitleStreamIndex = subWant;
       if ((audioChange && !opts.forceTranscode) || burn) { again.EnableDirectPlay = false; again.EnableDirectStream = false; }
