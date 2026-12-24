@@ -38,7 +38,7 @@ suspend fun RadarrClient.upgrade(item: MediaItem): UpgradeResult {
         val q = r.obj("quality")?.obj("quality")
         q != null && q.lowQualityName() == null && q.str("name") != "Unknown" &&
             r.bool("downloadAllowed") != false &&
-            r["rejections"]?.arr().orEmpty().all { (it as? JsonPrimitive)?.content.orEmpty().contains("does not allow upgrades", true) }
+            r.rejectionTexts().all { it.contains("does not allow upgrades", true) }
     }.minByOrNull { it.int("releaseWeight") ?: Int.MAX_VALUE } ?: return UpgradeResult.NoneFound
     val guid = best.str("guid") ?: return UpgradeResult.NoneFound
     val indexerId = best.int("indexerId") ?: return UpgradeResult.NoneFound

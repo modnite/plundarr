@@ -57,7 +57,6 @@ import dev.arrhub.api.obj
 import dev.arrhub.api.facts
 import dev.arrhub.api.str
 import dev.arrhub.api.lowQuality
-import dev.arrhub.api.upgradeAll
 import androidx.compose.material.icons.filled.Upgrade
 import dev.arrhub.auth.ArrService
 import dev.arrhub.api.sizedImageUrl
@@ -94,7 +93,9 @@ class LibraryPlace {
     var collection by mutableStateOf<Int?>(null)
     var inside = LibraryPlace.Inner()
     /** Radarr's collections, kept so a page rebuilt on return (from a title's details) has them at once. */
-    var collections: Map<Int, MovieCollection> = emptyMap()
+    var collections by mutableStateOf<Map<Int, MovieCollection>>(emptyMap())
+    /** Counted up to ask Radarr about its collections again. */
+    var askAgain by mutableStateOf(0)
     /** What the Show panel is set to. */
     var filter by mutableStateOf(TvFilter.ALL)
     var unwatched by mutableStateOf(false)
@@ -166,6 +167,16 @@ fun TvViewButton(place: LibraryPlace, items: List<MediaItem>, movies: Boolean, j
     }
 }
 
+/** An open collection's button: follow it, or add the movies that are missing. */
+@Composable
+fun TvManageButton(place: LibraryPlace, radarr: RadarrClient) {
+    val c = place.collection?.let { place.collections[it] } ?: return
+    var open by remember { mutableStateOf(false) }
+    val say = dev.arrhub.ui.rememberSay()
+    TvButton("Manage", { open = true }, icon = Glyph.Settings)
+    if (open) dev.arrhub.ui.CollectionDialog(radarr, c, onDismiss = { open = false }, onChanged = { open = false; say(it); place.askAgain++; dev.arrhub.ui.LibraryRefresh.request(ArrService.RADARR) })
+}
+
 /**
  * TV library for one server: "Continue watching" and "Recently added" rows when they
  * have something, then every title in a six-column grid with its title and status under each poster.
@@ -198,7 +209,7 @@ fun TvLibrary(
     )
     LoadContent(loader) { all ->
         if (all.isEmpty()) { EmptyBox("Nothing in your ${service.displayName} library yet. Use Search to add some.", androidx.compose.material.icons.Icons.Filled.VideoLibrary); return@LoadContent }
-        val colInfo by androidx.compose.runtime.produceState(place.collections, radarr, all) {
+        val colInfo by androidx.compose.runtime.produceState(place.collections, radarr, all, place.askAgain) {
             if (radarr != null) { value = radarr.collectionsFor(all); place.collections = value }
         }
         val col = place.collection
@@ -418,19 +429,11 @@ private fun TvCountBadge(n: Int) {
 /** Upgrades every cam/telesync movie in the row; the result shows as a toast. */
 @Composable
 private fun UpgradeAllButton(radarr: RadarrClient, items: List<MediaItem>) {
-    var progress by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val progress = dev.arrhub.ui.Upgrades.all
+    val say = dev.arrhub.ui.rememberSay()
     androidx.compose.foundation.layout.Box(Modifier.padding(vertical = 5.dp)) {
         TvButton(progress?.let { "Upgrading $it" } ?: "Upgrade all", {
-            if (progress == null) {
-                progress = "1 of ${items.size}"
-                scope.launch {
-                    val msg = radarr.upgradeAll(items) { n, total -> progress = "$n of $total" }
-                    progress = null
-                    android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
-                }
-            }
+            dev.arrhub.ui.Upgrades.startAll(radarr, items, say)
         }, icon = Glyph.Upgrade)
     }
 }

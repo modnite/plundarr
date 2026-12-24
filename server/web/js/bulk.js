@@ -38,7 +38,7 @@ export async function markWatched(ids, v) {
   await Promise.all([stale('jellyfin/Shows'), loadMatches()]);
   return failed;
 }
-async function watchedMany(items, v) {
+export async function watchedMany(items, v) {
   const l = items.filter(jfFor), failed = await markWatched(l.map((x) => jfFor(x).id), v), off = items.length - l.length;
   toast(`Marked ${names(l)} as ${v ? 'watched' : 'not watched'}` + (off ? `. ${off} not in Jellyfin.` : '') + (failed ? `. ${failed} couldn’t be changed.` : ''));
 }
@@ -80,7 +80,7 @@ export async function addMany(items, then) {
   if (none) { toast(`${serverName(none[0])} has no folder for ${none[0]}s yet.`, can('admin') ? ['Folders', () => { location.hash = '#/settings/folders'; }] : null); return; }
   let last = {}; try { last = JSON.parse(localStorage.getItem('plundarr.add') || '{}'); } catch (e) { /* first time */ }
   const want = l.map(([k], i) => { const was = last[k] || {}, [p, r] = lists[i]; return { profile: p.some((x) => x.id === was.profile) ? was.profile : (p.find((x) => /HD-1080p/.test(x.name)) || p[0]).id, root: r.some((x) => x.path === was.root) ? was.root : r[0].path }; });
-  let now = true, at = 0;
+  let now = !l.some(([k]) => last[k] && last[k].now === false), at = 0;
   const add = async () => {
     let n = 0; const bad = [];
     for (const [i, [k, part]] of l.entries()) for (const it of part) {
@@ -92,6 +92,7 @@ export async function addMany(items, then) {
         n++;
       } catch (e) { bad.push(it.title); }
     }
+    try { l.forEach(([k], i) => { last[k] = { ...last[k], ...want[i], now }; }); localStorage.setItem('plundarr.add', JSON.stringify(last)); } catch (e) { /* private window */ }
     await Promise.all(l.map(([k]) => loadLibrary(k))); stale('radarr/collection');
     close();
     toast((n ? 'Added ' + plural(n, 'title') + (now ? ', and started searching' : '') + '. ' : '') + (bad.length ? 'Couldn’t add ' + bad.join(', ') + '.' : ''));

@@ -53,10 +53,9 @@ import androidx.compose.ui.unit.sp
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.RadarrClient
-import dev.arrhub.api.describe
+import dev.arrhub.api.nothingToSearch
 import dev.arrhub.api.facts
 import dev.arrhub.api.lowQuality
-import dev.arrhub.api.upgrade
 import dev.arrhub.auth.ArrService
 import dev.arrhub.jellyfin.JellyfinMatches
 import dev.arrhub.jellyfin.JfItem
@@ -89,7 +88,7 @@ import dev.arrhub.ui.subText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class TvSheet { CAST }
+private enum class TvSheet { CAST, MORE, RELEASES, FILES, EPISODE }
 
 /**
  * Full-screen details for a movie or show. The remote starts on the main button (Play or Resume when Jellyfin
@@ -101,6 +100,8 @@ fun TvDetails(
     onAdded: () -> Unit = {}, onSetupJellyfin: () -> Unit = {},
     /** True when Jellyfin is set up and signed in on this device (so a missing match means it can't be reached). */
     jellyfinSignedIn: Boolean = false,
+    /** The title was taken out of the library. */
+    onRemoved: () -> Unit = {},
 ) {
     val facts = remember(item) { item.facts() }
     val cs = MaterialTheme.colorScheme
@@ -116,43 +117,43 @@ fun TvDetails(
     val monitoring = dev.arrhub.ui.rememberMonitoring(client, item, "Monitoring on.", "Monitoring off.")
     val monitored = monitoring.on
     var searching by remember(item.id) { mutableStateOf(false) }
-    var upgrading by remember(item.id) { mutableStateOf(false) }
+    val upgrading = dev.arrhub.ui.Upgrades.running(item)
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val cast = rememberLoader(client, item.raw) { client.cast(item) }
+    // What a search or an upgrade came to: at the foot of the page while it is open, as a message once it is closed.
+    val toast = dev.arrhub.ui.rememberSay()
+    val here = remember { booleanArrayOf(true) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { here[0] = false } }
+    val tell: (String) -> Unit = { if (here[0]) scope.launch { snackbar.showSnackbar(it) } else toast(it) }
+    val cast = rememberLoader(client, item.id ?: item.title) { client.cast(item) }
     val people = (cast.state as? Load.Ok)?.value.orEmpty()
 
     // What Play plays: the movie itself, or the show's half-watched or next episode.
-    val nextUp = rememberLoader(jf?.id, matches) { if (isShow && jf != null) matches?.episodeFor(jf) else null }
+    val nextUp = rememberLoader(jf?.id, matches) { if (isShow && jf != null) matches?.episodeToPlay(jf) else null }
     val playable: JfItem? = if (isShow) (nextUp.state as? Load.Ok<JfItem?>)?.value else jf
-    val show = if (isShow) rememberShowEpisodes(client, item.id!!, matches, jf) else null
+    val show = if (isShow) rememberShowEpisodes(client, item.id!!, matches, jf, dev.arrhub.ui.fileCount(item, service)) else null
     var pickedSeason by androidx.compose.runtime.saveable.rememberSaveable(item.id) { mutableStateOf<Int?>(null) }
     val season = show?.let { s -> pickedSeason?.takeIf { it in s.seasons } ?: s.start(playable?.season) }
 
     val search: () -> Unit = {
-        if (!searching) {
+        if (item.nothingToSearch(service)) tell(dev.arrhub.ui.NOTHING_MONITORED)
+        else if (!searching) {
             searching = true
-            scope.launch {
+            dev.arrhub.jellyfin.AppScope.launch {
                 val msg = try {
                     if (client.searchNow(item) != null) "Search started. It shows in Activity if a release is found." else "Couldn't start a search."
                 } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
                 searching = false
-                snackbar.showSnackbar(msg)
+                tell(msg)
             }
         }
     }
-    val setMonitored: () -> Unit = { monitoring.set(!monitoring.on) { msg -> scope.launch { snackbar.showSnackbar(msg) } } }
-    val upgrade: () -> Unit = {
-        if (!upgrading && radarr != null) {
-            upgrading = true
-            scope.launch {
-                val msg = try { radarr.upgrade(item).describe(item.title) }
-                catch (e: Exception) { "Couldn't search for an upgrade: ${e.message ?: "unknown error"}" }
-                upgrading = false
-                snackbar.showSnackbar(msg)
-            }
-        }
-    }
+    val setMonitored: () -> Unit = { monitoring.set(!monitoring.on, tell) }
+    val upgrade: () -> Unit = { if (radarr != null) dev.arrhub.ui.Upgrades.start(radarr, item, tell) }
+    // Quality, Watched and Remove: the same questions as after Select in the library.
+    val manage = if (item.inLibrary && item.id != null) dev.arrhub.ui.titleActions(client, listOf(item), matches, removed = onRemoved) else null
+    var episode by remember(item.id) { mutableStateOf<EpisodeRow?>(null) }
+    var choosing by remember(item.id) { mutableStateOf<EpisodeRow?>(null) }
 
     val first = remember { FocusRequester() }
     var buttonsFocused by remember { mutableStateOf(false) }
@@ -160,9 +161,11 @@ fun TvDetails(
     val inEpisodes = remember { booleanArrayOf(false) }
     // The one line that says where this title stands; the dot takes the accent when there is something to watch.
     val status: Pair<String, Boolean>? = if (low != null) "This copy is a $low." to true else statusWords(item, service, monitored, null)
+    val problem = dev.arrhub.jellyfin.jellyfinProblem(matches)
     /** Why there is no Play button, when that isn't obvious. */
     val noPlay = when {
         !item.inLibrary || playable != null || (radarr != null && item.missing) -> null
+        matches == null && problem != null -> problem
         matches == null -> if (jellyfinSignedIn) "Can't reach Jellyfin. Check its address in Settings." else "Sign in to Jellyfin to play here."
         jf == null -> "Jellyfin doesn't have this yet."
         jf.played && nextUp.state is Load.Ok -> "All watched"
@@ -194,6 +197,8 @@ fun TvDetails(
     }
     /** Search is already the main button when there is nothing to play. */
     val searchIsMain = playable == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
+    /** A show's row is full with Resume and Start over, a movie's with Search and Upgrade: then the actors are under More. */
+    val actorsInRow = people.isNotEmpty() && !isShow && (manage == null || searchIsMain || radarr == null || item.missing)
     /** Everything else you can do with this title, all on the page. */
     val sideButtons: @Composable () -> Unit = {
         if (item.inLibrary && item.id != null) {
@@ -201,7 +206,8 @@ fun TvDetails(
             if (!searchIsMain) TvButton(if (searching) "Searching" else "Search", search, icon = Glyph.Search)
             if (radarr != null && !item.missing) TvButton(if (upgrading) "Searching" else "Upgrade", upgrade, icon = Glyph.Upgrade)
         }
-        if (people.isNotEmpty()) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People)
+        if (actorsInRow) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People)
+        if (manage != null) TvButton("More", { sheet = TvSheet.MORE }, icon = Glyph.More)
     }
     val buttonRow = Modifier.onFocusChanged { buttonsFocused = it.hasFocus }.onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched[0] = false; false }
 
@@ -240,7 +246,7 @@ fun TvDetails(
                     Row(buttonRow.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
                 }
             }
-            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 22.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }) { pickedSeason = it }
+            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 22.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }, { episode = it; sheet = TvSheet.EPISODE }) { pickedSeason = it }
             Text(
                 item.overview?.ifBlank { null } ?: "No summary available.",
                 Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 16.dp).widthIn(max = 620.dp),
@@ -261,7 +267,34 @@ fun TvDetails(
         }
     }
 
-    if (sheet == TvSheet.CAST) CastSheet(people) { sheet = null }
+    val close = { sheet = null }
+    when (sheet) {
+        TvSheet.CAST -> CastSheet(people, close)
+        TvSheet.MORE -> if (manage != null) AppSheet(close, "More") { s ->
+            val files = dev.arrhub.ui.fileCount(item, service)
+            manage.watched?.let { ask -> SlimRow("Watched", { s.close(ask) }, glyph = Glyph.Eye, value = dev.arrhub.ui.watchedText(jf)) }
+            if (!actorsInRow && people.isNotEmpty()) SlimRow("Actors", { s.close { sheet = TvSheet.CAST } }, glyph = Glyph.People)
+            SlimRow("Quality", { s.close(manage.quality) }, glyph = Glyph.Film)
+            SlimRow("Choose a release", { s.close { sheet = TvSheet.RELEASES } }, glyph = Glyph.Search)
+            if (files > 0) SlimRow("Files", { s.close { sheet = TvSheet.FILES } }, glyph = Glyph.Folder, value = "$files")
+            SlimRow("Remove from the library", { s.close(manage.remove) }, glyph = Glyph.Trash, glyphColor = cs.error)
+        }
+        TvSheet.RELEASES -> dev.arrhub.ui.ReleaseChooser(client, item, show, season, close)
+        TvSheet.FILES -> dev.arrhub.ui.MediaFilesDialog(client, item, close)
+        // An episode there is nothing to play of: look for it instead.
+        TvSheet.EPISODE -> episode?.let { e -> AppSheet(close, listOfNotNull(e.number?.toString(), e.title).joinToString(". ")) { s ->
+            SlimText(e.line, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(horizontal = 14.dp).padding(bottom = 8.dp))
+            val id = e.sonarr?.id
+            if (id != null) {
+                SlimRow("Search", { s.close { dev.arrhub.jellyfin.AppScope.launch {
+                    tell(try { client.searchEpisode(id); "Searching for ${e.title}" } catch (x: Exception) { "Couldn't start a search: ${x.message ?: "unknown error"}" })
+                } } }, glyph = Glyph.Search)
+                SlimRow("Choose a release", { s.close { choosing = e } }, glyph = Glyph.Download)
+            }
+        } }
+        null -> {}
+    }
+    choosing?.let { e -> dev.arrhub.ui.ReleaseSheet(client, dev.arrhub.api.ReleaseTarget.Episode(e.sonarr!!.id), "${item.title}, ${e.sonarr.label}") { choosing = null } }
     if (adding) AddTitleDialog(client, item, onDismiss = { adding = false }) { msg ->
         adding = false; added = true; onAdded(); scope.launch { snackbar.showSnackbar(msg) }
     }
@@ -281,14 +314,17 @@ private fun TvDotLine(text: String, good: Boolean) = Row(verticalAlignment = Ali
 
 /** The seasons as words, how much of the current one is on disk, and its episodes; the row opens at the one you are on. */
 @Composable
-private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, onSeason: (Int) -> Unit) {
+private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, onNothingToPlay: (EpisodeRow) -> Unit, onSeason: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     if (season == null) {
-        SlimText(
-            when { show.loading -> "Loading episodes"; show.error != null -> "Couldn't load episodes: ${show.error}"; else -> "No episodes listed yet." },
-            13.5.sp, FontWeight.SemiBold, if (show.error != null && !show.loading) cs.error else cs.onSurfaceVariant, modifier.padding(horizontal = TvDims.edge), maxLines = 3,
-        )
+        Column(modifier.padding(horizontal = TvDims.edge), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SlimText(
+                when { show.loading -> "Loading episodes"; show.error != null -> "Couldn't load episodes: ${show.error}"; else -> "No episodes listed yet." },
+                13.5.sp, FontWeight.SemiBold, if (show.error != null && !show.loading) cs.error else cs.onSurfaceVariant, maxLines = 3,
+            )
+            if (show.error != null && !show.loading) TvButton("Try again", show.reload, height = 36.dp)
+        }
         return
     }
     val rows = show.seasons.getValue(season)
@@ -321,7 +357,7 @@ private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: 
                 itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { i, e ->
                     val first by remember(list) { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex } }
                     EpisodeCard(e, matches, picks, if (i == first) Modifier.focusRequester(firstCard) else Modifier) {
-                        if (picks.on) picks.toggle(e.pickKey) else e.jf?.let { playJellyfin(ctx, it, resume = true) }
+                        if (picks.on) picks.toggle(e.pickKey) else if (e.jf != null) playJellyfin(ctx, e.jf, resume = true) else if (e.sonarr != null) onNothingToPlay(e)
                     }
                 }
             }

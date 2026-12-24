@@ -270,6 +270,12 @@ export const playingNow = () => S.sessions.find((x) => x.NowPlayingItem && !(x.P
 
 // ---- what can be done with a title
 export function search(item) {
+  // Sonarr accepts a search for a show with nothing monitored, and then quietly does nothing.
+  const st = item.raw.statistics, seasons = item.raw.seasons || [];
+  if (item.kind === 'show' && st && seasons.length && !seasons.some((s) => s.monitored) && (st.episodeCount || 0) <= (st.episodeFileCount || 0)) {
+    toast('Nothing in this show is monitored, so there is nothing to search for.');
+    return Promise.resolve();
+  }
   return arrOf(item.kind).post('command', item.kind === 'movie' ? { name: 'MoviesSearch', movieIds: [item.id] } : { name: 'SeriesSearch', seriesId: item.id })
     .then(() => { toast((item.kind === 'movie' ? 'Searching for ' : 'Searching for missing episodes of ') + item.title); setTimeout(loadQueue, 6000); });
 }

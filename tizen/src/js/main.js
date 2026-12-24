@@ -8,6 +8,7 @@ import { lowQuality, sizedImageUrl, formatBytes } from './arr.js';
 import { openDetails, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
+import { addMany, collectionPanel } from './manage.js';
 import { Picks, tickMark, fillBar, titleActs, queueActs } from './bulk.js';
 
 // The pages, each a word in the menu across the top.
@@ -145,7 +146,7 @@ function stopPicking(v) {
   v._picks.stop();
   v._redraw();
   syncBar();
-  if (inBar || !document.activeElement || document.activeElement === document.body) focus(shell.pick.style.display === 'none' ? preferred(shell.top) : shell.pick);
+  if (inBar || !document.activeElement || document.activeElement === document.body) focus(v._pickButton || (shell.pick.style.display === 'none' ? preferred(shell.top) : shell.pick));
 }
 
 /** Back while picking: first up to the buttons, then out. */
@@ -462,7 +463,25 @@ function standIn(id, movies) {
 function openCollection(id) {
   page('lib colpage', (el) => {
     const heading = h('h1', { class: 'pagetitle' });
-    el.appendChild(heading);
+    // Beside the name: following it or adding what is missing, and picking several.
+    const picks = new Picks();
+    let missingNow = [];
+    const manage = button('Manage', () => { const c = (data.collections || {})[id]; if (c) collectionPanel(c, missingNow); }, { icon: 'sliders' });
+    const select = button('Select', () => { picks.on = true; draw(); const p = f.rows.querySelector('.poster.f'); if (p) focus(p); }, { icon: 'check' });
+    const selbar = h('div', { class: 'selbar' });
+    const head = h('div', { class: 'colhead' }, heading, manage, select, selbar);
+    el.appendChild(head);
+    const stop = () => { const inBar = selbar.contains(document.activeElement); picks.stop(); draw(); if (inBar || !el.contains(document.activeElement)) focus(select); };
+    const mark = () => {
+      const members = membersOf(id), items = members.filter((it) => picks.has(it.key));
+      head.classList.toggle('selecting', picks.on);
+      Array.prototype.forEach.call(f.rows.querySelectorAll('.poster.f'), (b) => b.classList.toggle('picked', picks.has(b._item.key)));
+      if (!picks.on) { clear(selbar); return; }
+      fillBar(selbar, items.length, titleActs(items, 'RADARR', stop), {
+        hint: 'Press OK to pick', done: stop, allOn: items.length > 0 && items.length === members.length,
+        all: () => { picks.set(members.map((it) => it.key)); mark(); }, none: () => { picks.set([]); mark(); },
+      });
+    };
     const f = libFrame(el);
     let dirty = false;
     const draw = () => {
@@ -479,12 +498,15 @@ function openCollection(id) {
       const owned = {};
       (data.movies || []).forEach((m) => { if (m.raw.tmdbId) owned[m.raw.tmdbId] = true; });
       const missing = c ? c.movies.filter((m) => !owned[m.raw.tmdbId]).sort(byYear) : [];
+      missingNow = missing;
+      manage.style.display = c ? '' : 'none';
       const shelves = [];
       for (let i = 0; i < members.length; i += PER_ROW) {
         shelves.push({ title: i === 0 ? 'In your library · ' + members.length : null, items: members.slice(i, i + PER_ROW), key: 'all' + i, grid: true });
       }
-      if (missing.length) shelves.push({ title: 'Not in your library · ' + missing.length, items: missing, key: 'missing' });
-      const refocus = fillShelves(f, shelves, openFromCollection, had, hadShelf);
+      if (missing.length && !picks.on) shelves.push({ title: 'Not in your library · ' + missing.length, items: missing, key: 'missing' });
+      const refocus = fillShelves(f, shelves, (it) => { if (picks.on) { picks.toggle(it.key); mark(); } else openFromCollection(it); }, had, hadShelf, picks.on ? picks : null);
+      mark();
       if (refocus) focus(refocus);
       else if (had) { const p = f.rows.querySelector('.poster.f'); if (p) focus(p); }
     };
@@ -494,7 +516,10 @@ function openCollection(id) {
     el.addEventListener('focusin', () => { if (dirty) { dirty = false; draw(); } });
     onData(onChange);
     el._onClose = () => offData(onChange);
+    const leave = el._back;
+    el._back = () => { if (!picks.on) leave(); else if (selbar.contains(document.activeElement)) stop(); else focus(preferred(selbar)); };
     draw();
+    const first = f.rows.querySelector('.poster.f'); if (first) first.dataset.autofocus = '';
   });
 }
 
@@ -517,7 +542,30 @@ function renderSearch(v) {
     onDone: (text) => run(text),
   });
   input.dataset.autofocus = '';
-  v.appendChild(h('div', { class: 'searchhead' }, input));
+  // Picking several results to add at once.
+  const picks = v._picks = new Picks();
+  let free = [];
+  const pick = button('Select', () => { picks.on = true; v._redraw(); const p = results.querySelector('.poster.free'); if (p) focus(p); }, { icon: 'check' });
+  const mark = () => { Array.prototype.forEach.call(results.querySelectorAll('.poster.f'), (b) => b.classList.toggle('picked', picks.has(b._item.key))); syncBar(); };
+  v._redraw = () => { results.classList.toggle('picking', picks.on); pick.style.display = free.length > 1 && !picks.on ? '' : 'none'; mark(); };
+  v._pickButton = pick;
+  v._back = () => backFromPicking(v);
+  v._fillBar = (box) => {
+    const items = free.filter((it) => picks.has(it.key));
+    fillBar(box, items.length, [['Add', () => {
+      const parts = Object.keys(data.clients).map((k) => [data.clients[k], items.filter((it) => it.service === k)]).filter((x) => x[1].length);
+      stopPicking(v);
+      // Movies first, then shows: each server has its own qualities and folders.
+      const next = () => { const p = parts.shift(); if (p) setTimeout(() => addMany(p[0], p[1], () => { if (parts.length) setTimeout(next, 0); else run(lastText); }), 0); };
+      next();
+    }]], {
+      hint: 'Press OK to pick', done: () => stopPicking(v), allOn: items.length > 0 && items.length === free.length,
+      all: () => { picks.set(free.map((it) => it.key)); mark(); }, none: () => { picks.set([]); mark(); },
+    });
+  };
+  let lastText = '';
+  v.appendChild(h('div', { class: 'searchhead' }, input, pick));
+  pick.style.display = 'none';
   v.appendChild(h('div', { class: 'rows scrollrows', dataset: { snapTop: '0' } }, results));
   results.appendChild(h('div', { class: 'empty soft', text: 'Press OK on the box above to type. Results come from your Radarr and Sonarr.' }));
 
@@ -525,6 +573,8 @@ function renderSearch(v) {
     text = text.trim();
     if (!text) return;
     const my = ++seq;
+    lastText = text; free = [];
+    if (picks.on) stopPicking(v); else v._redraw();
     clear(results).appendChild(spinner());
     const local = allTitles();
     const jobs = Object.keys(data.clients).map((k) => data.clients[k].lookup(text).then((list) => ({ k, list }), (e) => ({ k, list: [], error: e.message })));
@@ -543,13 +593,16 @@ function renderSearch(v) {
         any = true;
         const row = h('div', { class: 'row', dataset: { group: 'row' } });
         items.forEach((it) => {
-          const c = poster(withProgress(it), () => openDetails(it, { onAdded: () => run(text) }), null, { status: posterStatus(it) });
+          const c = poster(withProgress(it), () => { if (!picks.on) openDetails(it, { onAdded: () => run(text) }); else if (!it.inLibrary) { picks.toggle(it.key); mark(); } }, null, { status: posterStatus(it) });
+          c.firstChild._item = it;
+          if (!it.inLibrary) { free.push(it); c.firstChild.classList.add('free'); c.firstChild.appendChild(tickMark()); }
           // Titles you already have get a clear pill on the poster (it grows with the poster in focus).
           if (it.inLibrary) c.firstChild.appendChild(h('div', { class: 'inlib', text: 'In library' }));
           row.appendChild(c);
         });
         results.appendChild(h('div', { class: 'shelf', dataset: { row: p.k } }, h('h3', { text: p.k === 'RADARR' ? 'Movies' : 'Shows' }), row));
       });
+      v._redraw();
       if (!any) results.appendChild(h('div', { class: 'empty', text: 'Nothing found for "' + text + '".' }));
     });
   };
@@ -782,28 +835,32 @@ function renderCalendar(v) {
   v.appendChild(h('div', { class: 'chead' }, title, arrow('back', -1), arrow('right', 1)));
   v.appendChild(h('div', { class: 'scroller', dataset: { marginY: '120' } }, list));
   const load = () => {
-    const my = ++seq;
+    const my = ++seq, bad = [];
     const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + weeks * 7);
     const end = new Date(start.getTime() + 15 * DAY);
     const day = (d) => d.toLocaleDateString([], { month: 'short', day: 'numeric' });
     title.textContent = weeks ? day(start) + ' – ' + day(new Date(end.getTime() - DAY)) : 'Coming up';
     if (!list.children.length) list.appendChild(spinner());
-    Promise.all(Object.keys(data.clients).map((k) => data.clients[k].calendar(start, end).catch(() => []))).then((parts) => {
+    Promise.all(Object.keys(data.clients).map((k) => data.clients[k].calendar(start, end).catch((e) => { bad.push((k === 'RADARR' ? 'Movies: ' : 'Shows: ') + e.message); return []; }))).then((parts) => {
       if (my !== seq) return;
       const all = [].concat.apply([], parts).sort((a, b) => a.date - b.date);
       const at = Array.prototype.indexOf.call(list.querySelectorAll('.f'), document.activeElement);
       clear(list);
-      if (!all.length) list.appendChild(h('div', { class: 'empty', text: 'Nothing scheduled in these two weeks.' }));
+      bad.forEach((t) => list.appendChild(h('div', { class: 'empty', text: t })));
+      if (!all.length && !bad.length) list.appendChild(h('div', { class: 'empty', text: 'Nothing scheduled in these two weeks.' }));
       const today = new Date().toDateString();
       all.forEach((e) => {
         // Release dates have no time and come as midnight UTC, so they are read in UTC.
         const zone = e.timed ? {} : { timeZone: 'UTC' };
         const time = e.timed ? (e.date.toDateString() === today ? 'Today ' : '') + e.date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '';
-        list.appendChild(h('div', { class: 'crow f', tabindex: '-1' },
+        const row = h('div', { class: 'crow f', tabindex: '-1' },
           h('span', { class: 'cday' }, h('div', { text: e.date.toLocaleDateString([], Object.assign({ weekday: 'short' }, zone)) }),
             h('b', { text: e.date.toLocaleDateString([], Object.assign({ day: 'numeric' }, zone)).replace(/\D/g, '') })),
           h('span', { class: 'ctext' }, h('div', { class: 'qtitle', text: e.title }),
-            h('div', { class: 'qdetail', text: [e.service === 'RADARR' ? 'Movie' : null, e.detail, e.hasFile ? 'Downloaded' : time].filter(Boolean).join(' · ') }))));
+            h('div', { class: 'qdetail', text: [e.service === 'RADARR' ? 'Movie' : null, e.detail, e.hasFile ? 'Downloaded' : time].filter(Boolean).join(' · ') })));
+        // OK opens the title.
+        row.addEventListener('click', () => { if (e.titleId) data.clients[e.service].title(e.titleId).then((it) => openDetails(it), (x) => toast("Couldn't open it: " + x.message)); });
+        list.appendChild(row);
       });
       const f = list.querySelectorAll('.f');
       if (at >= 0) focus(f[Math.min(at, f.length - 1)] || shell.again);

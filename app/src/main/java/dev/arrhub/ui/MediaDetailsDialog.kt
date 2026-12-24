@@ -86,8 +86,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.launch
 import dev.arrhub.api.lowQuality
-import dev.arrhub.api.upgrade
-import dev.arrhub.api.describe
+import dev.arrhub.api.nothingToSearch
 
 /** What a screen asked to show full-screen. */
 class DetailsRequest(
@@ -133,6 +132,24 @@ fun MediaDetailsDialog(
     }
 }
 
+/** The page of a title in the library, opened from somewhere else (search, the calendar), with its files and removing it. */
+@Composable
+fun LibraryTitlePage(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, onRemoved: () -> Unit = {}) {
+    // Its newest copy, so the page follows what happens while it is open.
+    val fresh = rememberLoader(client, item.id) { item.id?.let { client.title(it) } ?: item }
+    RefreshOnQueueChange(client.service, fresh)
+    val now = (fresh.state as? Load.Ok)?.value ?: item
+    var files by remember(item.id) { mutableStateOf(false) }
+    var removing by remember(item.id) { mutableStateOf(false) }
+    val say = rememberSay()
+    MediaDetailsDialog(client, now, onDismiss, onFiles = { files = true }, onDelete = { removing = true })
+    if (files) MediaFilesDialog(client, now, onDismiss = { files = false; fresh.refresh() })
+    if (removing) DeleteMediaDialog(client, listOf(now), onDismiss = { removing = false }, onDeleted = { ok, _ ->
+        removing = false
+        if (ok > 0) { say("Removed ${now.title}"); onRemoved(); onDismiss() } else say("Couldn't remove ${now.title}")
+    })
+}
+
 /** Draws the page asked for through [LocalDetailsHost], if any. Put it last in the root so it covers everything. */
 @Composable
 fun DetailsHostOverlay(host: DetailsHost) {
@@ -140,7 +157,7 @@ fun DetailsHostOverlay(host: DetailsHost) {
     key(r.token, r.item.id ?: r.item.title) { DetailsPage(r) }
 }
 
-private enum class DetailsSheet { DOWNLOAD, PLAYERS, CAST }
+private enum class DetailsSheet { DOWNLOAD, PLAYERS, CAST, RELEASES }
 
 @Composable
 fun DetailsPage(r: DetailsRequest) {
@@ -158,10 +175,15 @@ fun DetailsPage(r: DetailsRequest) {
     val monitored = monitoring.on
     var note by remember(item.id) { mutableStateOf<String?>(null) }
     var searching by remember(item.id) { mutableStateOf(false) }
-    var upgrading by remember(item.id) { mutableStateOf(false) }
+    val upgrading = Upgrades.running(item)
     var sheet by remember(item.id) { mutableStateOf<DetailsSheet?>(null) }
     var downloading by remember(item.id) { mutableStateOf<JfItem?>(null) }
     val scope = rememberCoroutineScope()
+    // What a search or an upgrade came to: on the page while it is open, as a message once it is closed.
+    val toast = rememberSay()
+    val here = remember { booleanArrayOf(true) }
+    DisposableEffect(Unit) { onDispose { here[0] = false } }
+    val tell: (String) -> Unit = { if (here[0]) note = it else toast(it) }
     val scroll = rememberScrollState()
     // Picking several episodes; the bar along the bottom says what can be done with them.
     val picks = remember(item.id) { Picks() }
@@ -169,31 +191,34 @@ fun DetailsPage(r: DetailsRequest) {
     val offline = dev.arrhub.jellyfin.rememberOfflineUser() != null
     val radarr = client as? dev.arrhub.api.RadarrClient
     val low = item.lowQuality?.takeIf { radarr != null && item.inLibrary }
-    val cast = rememberLoader(client, item.raw) { client.cast(item) }
+    val cast = rememberLoader(client, item.id ?: item.title) { client.cast(item) }
     val people = (cast.state as? Load.Ok<List<CastMember>>)?.value.orEmpty()
 
     // What Play plays: the movie itself, or the show's half-watched or next episode.
-    val nextUp = rememberLoader(jf?.id, matches) { if (isShow && jf != null) matches.episodeFor(jf) else null }
+    val nextUp = rememberLoader(jf?.id, matches) { if (isShow && jf != null) matches.episodeToPlay(jf) else null }
     val playable: JfItem? = if (isShow) (nextUp.state as? Load.Ok<JfItem?>)?.value else jf
 
-    val setMonitored: () -> Unit = { monitoring.set(!monitoring.on) { note = it } }
+    val setMonitored: () -> Unit = { monitoring.set(!monitoring.on, tell) }
     val search: () -> Unit = {
-        searching = true
-        scope.launch {
-            note = try {
-                if (client.searchNow(item) != null) "Search started. It shows in Activity if a release is found." else "Couldn't start a search."
-            } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
-            searching = false
+        if (item.nothingToSearch(service)) note = NOTHING_MONITORED
+        else {
+            searching = true
+            dev.arrhub.jellyfin.AppScope.launch {
+                tell(try {
+                    if (client.searchNow(item) != null) "Search started. It shows in Activity if a release is found." else "Couldn't start a search."
+                } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" })
+                searching = false
+            }
         }
     }
-    val upgrade: () -> Unit = {
-        upgrading = true
-        scope.launch {
-            note = try { radarr!!.upgrade(item).describe(item.title) }
-            catch (e: Exception) { "Couldn't search for an upgrade: ${e.message ?: "unknown error"}" }
-            upgrading = false
-        }
-    }
+    val upgrade: () -> Unit = { if (radarr != null) Upgrades.start(radarr, item, tell) }
+
+    val show = if (isShow && item.id != null) rememberShowEpisodes(client, item.id, matches, jf, fileCount(item, service)) else null
+    var pickedSeason by androidx.compose.runtime.saveable.rememberSaveable(item.id) { mutableStateOf<Int?>(null) }
+    val season = show?.let { s -> pickedSeason?.takeIf { it in s.seasons } ?: s.start(playable?.season) }
+    // Quality, Watched: the same questions as after Select in the library.
+    val manage = if (item.inLibrary && item.id != null && r.action == null) titleActions(client, listOf(item), matches) else null
+    val profiles = rememberLoader(client, manage != null) { if (manage != null) client.qualityProfiles() else emptyList() }
 
     Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
         Box(Modifier.fillMaxSize()) {
@@ -268,8 +293,8 @@ fun DetailsPage(r: DetailsRequest) {
                     note?.let { SlimText(it, 13.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 4) }
                 }
 
-                if (isShow && item.id != null) Episodes(
-                    client, item.id, matches, jf, playable?.season, offline, page(14), picks,
+                if (show != null) Episodes(
+                    client, show, season, { pickedSeason = it }, matches, offline, page(14), picks,
                     onDownload = { downloading = it; sheet = DetailsSheet.DOWNLOAD },
                 )
 
@@ -279,6 +304,12 @@ fun DetailsPage(r: DetailsRequest) {
                         (fileFact(item, service) ?: ("None" to null).takeIf { r.onFiles != null })?.let { (main, detail) -> FactRow(if (service == ArrService.RADARR) "File" else "Files", main, detail, r.onFiles) }
                         if (people.isNotEmpty()) FactRow("Cast", castLine(people), null) { sheet = DetailsSheet.CAST }
                         facts.studioOrNetwork?.takeIf { it.isNotBlank() }?.let { FactRow(if (service == ArrService.RADARR) "Studio" else "Network", it, null, null) }
+                        if (manage != null) {
+                            val id = item.raw.int("qualityProfileId")
+                            FactRow("Quality profile", (profiles.state as? Load.Ok)?.value?.firstOrNull { it.id == id }?.name ?: "Change", null, manage.quality)
+                            manage.watched?.let { ask -> FactRow("Watched", watchedText(jf), null, ask) }
+                            LinkRow("Choose a release") { sheet = DetailsSheet.RELEASES }
+                        }
                         if (playable != null) LinkRow("Play on another device") { sheet = DetailsSheet.PLAYERS }
                         r.onDelete?.let { LinkRow("Remove from the library", cs.error, it) }
                     }
@@ -301,8 +332,18 @@ fun DetailsPage(r: DetailsRequest) {
         DetailsSheet.DOWNLOAD -> downloading?.let { d -> matches?.let { m -> dev.arrhub.jellyfin.DownloadSheet(m.client, d) { sheet = null } } }
         DetailsSheet.PLAYERS -> playable?.let { p -> matches?.let { m -> dev.arrhub.jellyfin.PlayersSheet(m.client, p) { sheet = null } } }
         DetailsSheet.CAST -> CastSheet(people) { sheet = null }
+        DetailsSheet.RELEASES -> ReleaseChooser(client, item, show, season) { sheet = null }
         null -> {}
     }
+}
+
+internal const val NOTHING_MONITORED = "Nothing in this show is monitored, so there is nothing to search for. Use Select to search for episodes."
+
+/** "Yes", "No", or how much of a show is left. */
+internal fun watchedText(jf: JfItem?): String = when {
+    jf == null || !jf.isSeries -> if (jf?.played == true) "Yes" else "No"
+    (jf.unplayed ?: 0) == 0 -> "All"
+    else -> "${jf.unplayed} left"
 }
 
 /** "2024 · 2h 08m · PG-13 · Drama · ★ 7.4"; for a show, the seasons in place of the running time. */
@@ -454,8 +495,11 @@ class ShowEpisodes(val seasons: Map<Int, List<EpisodeRow>>, val loading: Boolean
 }
 
 @Composable
-fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.jellyfin.JellyfinMatches?, jf: JfItem?): ShowEpisodes {
+fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.jellyfin.JellyfinMatches?, jf: JfItem?, files: Int): ShowEpisodes {
     val sonarr = rememberLoader(client, seriesId) { client.episodes(seriesId) }
+    // Files that arrived or were deleted while the page is open: the episodes follow.
+    val had = remember(seriesId) { intArrayOf(files) }
+    androidx.compose.runtime.LaunchedEffect(files) { if (had[0] != files) { had[0] = files; sonarr.refresh() } }
     val jellyfin = rememberLoader(jf?.id, matches) { if (jf != null && matches != null) matches.client.episodes(matches.userId, jf.id, null) else emptyList() }
     val known = (sonarr.state as? Load.Ok<List<EpisodeRef>>)?.value.orEmpty()
     val playable = (jellyfin.state as? Load.Ok<List<JfItem>>)?.value.orEmpty()
@@ -473,19 +517,19 @@ fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.j
 /** The seasons, how many of the open one's episodes are on disk, and the episodes. */
 @Composable
 private fun Episodes(
-    client: ArrClient, seriesId: Int, matches: dev.arrhub.jellyfin.JellyfinMatches?, jf: JfItem?, nextSeason: Int?,
+    client: ArrClient, show: ShowEpisodes, season: Int?, onSeason: (Int) -> Unit, matches: dev.arrhub.jellyfin.JellyfinMatches?,
     offline: Boolean, modifier: Modifier, picks: Picks, onDownload: (JfItem) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
-    val show = rememberShowEpisodes(client, seriesId, matches, jf)
-    var picked by androidx.compose.runtime.saveable.rememberSaveable(seriesId) { mutableStateOf<Int?>(null) }
-    val season = picked?.takeIf { it in show.seasons } ?: show.start(nextSeason)
     if (season == null) {
         Column(modifier) {
             when {
                 show.loading -> ProgressBar(Modifier.fillMaxWidth())
-                show.error != null -> SlimText("Couldn't load episodes: ${show.error}", 13.sp, color = cs.error, maxLines = 4)
+                show.error != null -> {
+                    SlimText("Couldn't load episodes: ${show.error}", 13.sp, color = cs.error, maxLines = 4)
+                    SideButton("Try again", show.reload, Modifier.padding(top = 12.dp).width(220.dp))
+                }
                 else -> SlimText("No episodes listed yet.", 14.sp, color = cs.onSurfaceVariant)
             }
         }
@@ -497,12 +541,13 @@ private fun Episodes(
     Column(modifier) {
         if (picks.on) PickHeader(picks, outdent = 10.dp)
         else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { picked = numbers[it] }, Modifier.weight(1f))
+            TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { onSeason(numbers[it]) }, Modifier.weight(1f))
             SelectButton({ picks.start() })
         }
         SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 6.dp))
+        // Each line keeps its own state (a search's tick), also when another season takes its place.
         rows.forEach { e ->
-            EpisodeLine(e, offline, picks, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { client.searchEpisode(it) })
+            key(e.pickKey) { EpisodeLine(e, offline, picks, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { client.searchEpisode(it) }) }
         }
     }
 }
@@ -534,11 +579,10 @@ private fun EpisodeLine(e: EpisodeRow, offline: Boolean, picks: Picks, onPlay: (
 /** Looks for one missing episode; a tick once the search has started. */
 @Composable
 private fun SearchGlyph(title: String, onSearch: suspend () -> Unit) {
-    val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf(0) } // 1 asking, 2 started, 3 failed
     Box(
         Modifier.offset(x = 10.dp).size(44.dp).clip(RoundedCornerShape(ButtonCorner))
-            .clickable(enabled = state != 1 && state != 2) { state = 1; scope.launch { state = if (runCatching { onSearch() }.isSuccess) 2 else 3 } }
+            .clickable(enabled = state != 1 && state != 2) { state = 1; dev.arrhub.jellyfin.AppScope.launch { state = if (runCatching { onSearch() }.isSuccess) 2 else 3 } }
             .semantics { contentDescription = when (state) { 2 -> "Searching for $title"; 3 -> "Couldn't search for $title. Try again"; else -> "Search for $title" } },
         contentAlignment = Alignment.Center,
     ) {

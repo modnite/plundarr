@@ -149,9 +149,12 @@ class ProwlarrClient(val config: ServerConfig) {
         }.sortedWith(compareBy({ !it.enabled }, { it.name.lowercase() }))
     }
 
-    /** Turns an indexer on or off. Prowlarr wants the whole indexer back, so send what it gave us. */
+    /**
+     * Turns an indexer on or off. Prowlarr wants the whole indexer back, so send what it gave us. Without forceSave
+     * it tests one that is turned on, and refuses when the site doesn't answer just then: the switch flipped back.
+     */
     suspend fun setEnabled(indexer: ProwlarrIndexer, on: Boolean) {
-        ArrHttp.put(config, "indexer/${indexer.id}", indexer.raw.with("enable" to JsonPrimitive(on)))
+        ArrHttp.put(config, "indexer/${indexer.id}", indexer.raw.with("enable" to JsonPrimitive(on)), mapOf("forceSave" to "true"))
     }
 
     /** Everything the edit page needs for one indexer: its fields (as on the add page) plus the lists to pick from. */
@@ -241,9 +244,19 @@ class ProwlarrClient(val config: ServerConfig) {
         )
     }.sortedBy { it.name.lowercase() }
 
-    /** Tests then adds an indexer from a template with the user's field values. */
-    suspend fun addIndexer(template: IndexerTemplate, name: String, values: Map<String, kotlinx.serialization.json.JsonElement>) {
-        val profileId = runCatching { ArrHttp.get(config, "appprofile").objects().firstNotNullOfOrNull { it.int("id") } }.getOrNull() ?: 1
+    /** The sync profiles and tags a new indexer can have, as id to name. */
+    suspend fun addChoices(): Pair<List<Pair<Int, String>>, List<Pair<Int, String>>> {
+        val profiles = runCatching { ArrHttp.get(config, "appprofile").objects().mapNotNull { p -> p.int("id")?.let { it to (p.str("name") ?: "Profile $it") } } }.getOrDefault(emptyList())
+        val tags = runCatching { ArrHttp.get(config, "tag").objects().mapNotNull { t -> t.int("id")?.let { it to (t.str("label") ?: "Tag $it") } } }.getOrDefault(emptyList())
+        return profiles to tags
+    }
+
+    /** Tests then adds an indexer from a template with the user's field values. [force] adds it without the test. */
+    suspend fun addIndexer(
+        template: IndexerTemplate, name: String, values: Map<String, kotlinx.serialization.json.JsonElement>,
+        profile: Int? = null, priority: Int = 25, tagIds: List<Int> = emptyList(), force: Boolean = false,
+    ) {
+        val profileId = profile ?: addChoices().first.firstOrNull()?.first ?: 1
         val fields = template.raw["fields"]?.objects().orEmpty().map { f ->
             val key = f.str("name")
             if (key != null && key in values) f.with("value" to values.getValue(key)) else f
@@ -252,12 +265,13 @@ class ProwlarrClient(val config: ServerConfig) {
             "name" to JsonPrimitive(name.ifBlank { template.name }),
             "enable" to JsonPrimitive(true),
             "appProfileId" to JsonPrimitive(profileId),
-            "priority" to JsonPrimitive(template.raw.int("priority") ?: 25),
+            "priority" to JsonPrimitive(priority.coerceIn(1, 50)),
+            "tags" to JsonArray(tagIds.map { JsonPrimitive(it) }),
             "fields" to JsonArray(fields),
         )
         try {
-            ArrHttp.post(config, "indexer/test", body)
-            ArrHttp.post(config, "indexer", body)
+            if (!force) ArrHttp.post(config, "indexer/test", body)
+            ArrHttp.post(config, "indexer", body, if (force) mapOf("forceSave" to "true") else emptyMap())
         } catch (e: ArrApiException) {
             throw ArrApiException(e.code, validationMessage(e) ?: e.message.orEmpty(), e.body)
         }

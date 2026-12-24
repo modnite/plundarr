@@ -265,6 +265,11 @@ export function settingsPage(state, onChanged) {
       'Turned on when a video has them. When off, lines spoken in another language are still subtitled.'), { value: j.autoSubtitles ? sub.name : 'Off' });
     row('Download missing subtitles', () => setJf({ downloadSubtitles: !j.downloadSubtitles }), { on: j.downloadSubtitles });
     row('Auto skip', () => setJf({ autoSkip: !j.autoSkip }), { on: j.autoSkip });
+    const secs = (label, key, all) => { const now = store.jellyfin[key]; row(label, () => pickPanel(label, (all.indexOf(now) < 0 ? all.concat(now) : all).sort((a, b) => a - b).map((n) => [n, n + ' seconds']), now, (v) => setJf({ [key]: v })), { value: now + ' seconds' }); };
+    secs('Skip back', 'skipBackSec', [5, 10, 15, 20, 30]);
+    secs('Skip forward', 'skipForwardSec', [10, 15, 30, 45, 60, 90]);
+    // An API key belongs to nobody: say whose watched list and resume points to use.
+    if (j.auth === 'API_KEY') row('Watch as', () => new Jellyfin(j).get('Users').then((l) => pickPanel('Watch as', (l || []).map((u) => [u.Id, u.Name]), store.jellyfin.userId, (v) => setJf({ userId: v, userName: (l.find((u) => u.Id === v) || {}).Name || null })), (e) => toast(e.message)), { value: j.userName || 'The first administrator' });
     row('Play on this TV', () => setJf({ playbackEnabled: !j.playbackEnabled }), { on: j.playbackEnabled });
   };
   const note = (text) => { pane.appendChild(h('p', { text })); };

@@ -55,6 +55,10 @@ class JellyfinMatches internal constructor(
         return client.nextUpFor(userId, series.id)
     }
 
+    /** What Play on a show's page plays: [episodeFor], or once everything is watched, the first episode again. */
+    suspend fun episodeToPlay(series: JfItem): JfItem? = episodeFor(series)
+        ?: client.episodes(userId, series.id, null).let { all -> all.firstOrNull { (it.season ?: 0) > 0 } ?: all.firstOrNull() }
+
     /** The Jellyfin movie or series for this library item, or null if Jellyfin doesn't have it (yet). */
     fun forItem(service: ArrService, item: MediaItem): JfItem? {
         val raw = item.raw
@@ -351,6 +355,10 @@ internal fun isLocalAddress(host: String): Boolean {
 fun jellyfinProblem(matches: JellyfinMatches?): String? {
     val config by AppGraph.jellyfinStore.config.collectAsState(initial = null)
     val problem by MatchCache.problem.collectAsState()
+    // An API key belongs to nobody, so someone has to be picked. A moment's grace: a server with one user picks itself.
+    val nobody = config?.let { it.isReady && it.playbackEnabled && it.userId == null } == true
+    val ask by androidx.compose.runtime.produceState(false, nobody) { value = false; if (nobody) { kotlinx.coroutines.delay(4_000); value = true } }
+    if (nobody && ask) return "To play here, choose who is watching: Settings, Servers, Jellyfin, Watch as."
     return problem?.takeIf { matches == null && it.first == config }?.second
 }
 

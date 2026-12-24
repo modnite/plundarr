@@ -63,7 +63,6 @@ import dev.arrhub.api.collectionEntries
 import dev.arrhub.api.groupId
 import dev.arrhub.api.obj
 import dev.arrhub.api.lowQuality
-import dev.arrhub.api.upgradeAll
 import androidx.compose.ui.draw.alpha
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 
@@ -134,9 +133,9 @@ fun LibraryScreen(
     val selecting = picks.on
     var deleting by remember(client) { mutableStateOf<List<MediaItem>?>(null) }
     var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
-    var notice by remember(client) { mutableStateOf<String?>(null) }
+    val say = rememberSay()
     // "Upgrade all" progress, e.g. "2 of 5"; null when not running.
-    var upgrading by remember(client) { mutableStateOf<String?>(null) }
+    val upgrading = Upgrades.all
     val all = (loader.state as? Load.Ok<List<MediaItem>>)?.value.orEmpty()
     val lowItems = remember(all) { if (radarr != null) all.filter { it.lowQuality != null } else emptyList() }
     // Collection names, posters and the movies not in the library yet, from Radarr's collection list.
@@ -186,10 +185,6 @@ fun LibraryScreen(
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
                 }
             }
-            notice?.let {
-                Text(it, style = androidx.compose.material3.MaterialTheme.typography.labelMedium, color = androidx.compose.material3.MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = edge, vertical = 2.dp).padding(top = 8.dp))
-            }
         }
     }
     /** Above the cam and telesync list: how many there are, and one button that looks for proper copies. */
@@ -203,13 +198,7 @@ fun LibraryScreen(
                 )
                 InvertedButton(
                     upgrading?.let { "Upgrading $it" } ?: "Upgrade all", enabled = upgrading == null, height = 40.dp, corner = ButtonCorner,
-                    onClick = {
-                        upgrading = "1 of ${lowItems.size}"
-                        playScope.launch {
-                            notice = radarr.upgradeAll(lowItems) { n, total -> upgrading = "$n of $total" }
-                            upgrading = null
-                        }
-                    },
+                    onClick = { Upgrades.startAll(radarr, lowItems, say) },
                 )
             }
         }
@@ -424,11 +413,13 @@ fun LibraryScreen(
         if (radarr != null) CollectionDialog(
             radarr, c,
             onDismiss = { managing = null },
-            onChanged = { msg -> managing = null; notice = msg; loader.reload() },
+            onChanged = { msg -> managing = null; say(msg); loader.reload() },
         )
     }
 
-    open?.let { item ->
+    open?.let { asked ->
+        // The library's newest copy, so the page follows what happens while it is open.
+        val item = remember(all, asked) { all.firstOrNull { it.id == asked.id } } ?: asked
         MediaDetailsDialog(
             client = client, item = item, onDismiss = { open = null },
             onFiles = { filesFor = item },
@@ -441,7 +432,7 @@ fun LibraryScreen(
             client, list, onDismiss = { deleting = null },
             onDeleted = { ok, failed ->
                 deleting = null; open = null
-                notice = "Removed $ok" + (if (failed > 0) ", $failed couldn't be removed" else "") + "."
+                say("Removed " + (if (ok == 1 && list.size == 1) list[0].title else "$ok") + if (failed > 0) ", $failed couldn't be removed" else "")
                 loader.reload()
             },
         )

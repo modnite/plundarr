@@ -93,6 +93,21 @@ function toItem(service, raw) {
   };
 }
 
+/** Why a release was turned down. Older servers send words, newer ones { reason }. */
+function rejections(r) { return (r.rejections || []).map((x) => String((x && x.reason) || x)); }
+
+/** "3 days" from a release's age. */
+function ageText(hours) {
+  const n = (v, one) => Math.round(v) + ' ' + one + (Math.round(v) === 1 ? '' : 's');
+  return hours < 1 ? 'New' : hours < 48 ? n(hours, 'hour') : hours < 336 ? n(hours / 24, 'day') : hours < 1440 ? n(hours / 168, 'week') : hours < 17520 ? n(hours / 730, 'month') : n(hours / 8760, 'year');
+}
+
+/** True when searching for this show would find nothing to do: Sonarr accepts it and then quietly does nothing. */
+export function nothingToSearch(item) {
+  const st = item.raw.statistics, seasons = item.raw.seasons || [];
+  return item.service === 'SONARR' && !!st && seasons.length > 0 && !seasons.some((s) => s.monitored) && (st.episodeCount || 0) <= (st.episodeFileCount || 0);
+}
+
 export class ArrClient {
   constructor(config) {
     this.config = config;
@@ -122,7 +137,7 @@ export class ArrClient {
     const ok = releases.filter((r) => {
       const qq = r.quality && r.quality.quality;
       return qq && !lowName(qq) && qq.name !== 'Unknown' && r.downloadAllowed !== false &&
-        (r.rejections || []).every((x) => String(x).toLowerCase().indexOf('does not allow upgrades') >= 0);
+        rejections(r).every((x) => x.toLowerCase().indexOf('does not allow upgrades') >= 0);
     }).sort((a, b) => (a.releaseWeight == null ? 1e9 : a.releaseWeight) - (b.releaseWeight == null ? 1e9 : b.releaseWeight));
     const best = ok[0];
     if (!best) return { result: 'none' };
@@ -157,6 +172,7 @@ export class ArrClient {
   async collections() {
     const list = await this.call('GET', 'collection');
     return (list || []).map((c) => ({
+      id: c.id, raw: c, monitored: c.monitored === true,
       tmdbId: c.tmdbId,
       title: c.title || 'Collection',
       overview: c.overview || '',
@@ -164,6 +180,63 @@ export class ArrClient {
       fanart: image(c, 'fanart', 1280),
       movies: (c.movies || []).map((m) => toItem('RADARR', m)),
     }));
+  }
+
+  /** Following a collection: Radarr adds its new movies by itself, with these choices. */
+  followCollection(c, on, opts) {
+    return this.call('PUT', 'collection/' + c.id, null, Object.assign({}, c.raw, { monitored: on }, opts ? { qualityProfileId: opts.qualityProfileId, rootFolderPath: opts.rootFolderPath, searchOnAdd: opts.searchNow } : {}));
+  }
+
+  /** The collection of a movie that was just added, once Radarr has fetched its other movies. */
+  async collectionSoon(tmdbId) {
+    let asked = false, found = null;
+    for (let i = 0; i < 12; i++) {
+      found = (await this.collections().catch(() => [])).find((c) => c.tmdbId === tmdbId) || found;
+      if (found && found.movies.length > 1) return found;
+      if (found && !asked) { asked = true; await this.call('POST', 'command', null, { name: 'RefreshCollections', collectionIds: [found.id] }).catch(() => null); }
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    return found;
+  }
+
+  /** One title of the library, by its id. */
+  async title(id) { return toItem(this.service, await this.call('GET', (this.service === 'RADARR' ? 'movie/' : 'series/') + id)); }
+
+  /** What the indexers offer for { movieId }, { episodeId } or { seriesId, seasonNumber }: the best first, turned down ones last. */
+  async releases(what) {
+    return ((await this.call('GET', 'release', what, null, 180000)) || []).map((r) => ({
+      guid: r.guid, indexerId: r.indexerId, title: r.title || '', rejected: r.rejected === true, why: rejections(r), weight: r.releaseWeight == null ? 1e9 : r.releaseWeight,
+      line: [r.quality && r.quality.quality && r.quality.quality.name, r.size ? formatBytes(r.size) : null, ageText(r.ageHours == null ? (r.age || 0) * 24 : r.ageHours)].filter(Boolean).join(' · '),
+      from: [r.protocol === 'torrent' ? 'Torrent' + (r.seeders == null ? '' : ', ' + r.seeders + ' seeding') : 'Usenet', String(r.indexer || '').replace(/\s*\(Prowlarr\)$/, '')].filter(Boolean).join(' · '),
+    })).sort((a, b) => a.rejected - b.rejected || a.weight - b.weight);
+  }
+
+  /** Sends one release to the download client, also one that was turned down. */
+  grab(r, what) {
+    const body = { guid: r.guid, indexerId: r.indexerId };
+    if (r.rejected && what.movieId) body.movieId = what.movieId;
+    if (r.rejected && what.episodeId) body.episodeId = what.episodeId;
+    if (r.rejected && what.seriesId) Object.assign(body, { seriesId: what.seriesId, seasonNumber: what.seasonNumber });
+    return this.call('POST', 'release', null, body);
+  }
+
+  /** The files of a title: [{ id, name, sub, size, season }]. */
+  async files(item) {
+    const film = this.service === 'RADARR';
+    const [list, eps] = await Promise.all([this.call('GET', film ? 'moviefile' : 'episodefile', film ? { movieId: item.id } : { seriesId: item.id }), film ? [] : this.episodes(item)]);
+    return (list || []).map((f) => {
+      const of = eps.filter((e) => e.fileId === f.id);
+      return {
+        id: f.id, size: f.size || 0, season: film ? null : f.seasonNumber,
+        name: of.length ? 'S' + pad(of[0].season) + of.map((e) => 'E' + pad(e.number)).join('') + ' · ' + of[0].title : String(f.relativePath || f.path || 'File').replace(/^.*[\\/]/, ''),
+        sub: [f.quality && f.quality.quality && f.quality.quality.name, f.size ? formatBytes(f.size) : null].filter(Boolean).join(' · '), order: of.length ? of[0].season * 1000 + of[0].number : 0,
+      };
+    }).sort((a, b) => a.order - b.order);
+  }
+
+  deleteFiles(ids) {
+    if (this.service === 'SONARR') return this.deleteEpisodeFiles(ids);
+    return ids.reduce((p, id) => p.then(() => this.call('DELETE', 'moviefile/' + id)), Promise.resolve());
   }
 
   /** A movie that isn't in the library yet, as Radarr's lookup gives it (ready to add). */
@@ -198,7 +271,7 @@ export class ArrClient {
       return toItem('RADARR', await this.call('POST', 'movie', null, body));
     }
     body.seasonFolder = true;
-    body.addOptions = { monitor: 'all', searchForMissingEpisodes: opts.searchNow, searchForCutoffUnmetEpisodes: false };
+    body.addOptions = { monitor: opts.monitor || 'all', searchForMissingEpisodes: opts.searchNow, searchForCutoffUnmetEpisodes: false };
     // Sonarr v3 needs a language profile; v4 dropped them (that call 404s there).
     try {
       const lp = await this.call('GET', 'languageprofile');
@@ -259,7 +332,7 @@ export class ArrClient {
 
   // ---- several at once
 
-  /** Changes the same settings ({ monitored, qualityProfileId }) on several titles with one call. */
+  /** Changes the same settings ({ monitored, qualityProfileId, rootFolderPath with moveFiles }) on several titles with one call. */
   edit(items, change) {
     const ids = items.map((it) => it.id);
     return this.service === 'RADARR' ? this.call('PUT', 'movie/editor', null, Object.assign({ movieIds: ids }, change))
@@ -275,7 +348,11 @@ export class ArrClient {
     return failed;
   }
 
-  remove(item, deleteFiles) { return this.call('DELETE', (this.service === 'RADARR' ? 'movie/' : 'series/') + item.id, { deleteFiles: !!deleteFiles }); }
+  /** exclude: import lists don't add it again. */
+  remove(item, deleteFiles, exclude) {
+    const film = this.service === 'RADARR';
+    return this.call('DELETE', (film ? 'movie/' : 'series/') + item.id, { deleteFiles: !!deleteFiles, [film ? 'addImportExclusion' : 'addImportListExclusion']: !!exclude });
+  }
 
   searchEpisodes(ids) { return this.call('POST', 'command', null, { name: 'EpisodeSearch', episodeIds: ids }); }
   monitorEpisodes(ids, monitored) { return this.call('PUT', 'episode/monitor', null, { episodeIds: ids, monitored }); }
@@ -283,10 +360,20 @@ export class ArrClient {
 
   /** Takes downloads out of the queue. block: never pick those releases again, and search for others. */
   dropFromQueue(entries, o) {
-    return this.call('DELETE', 'queue/bulk', { removeFromClient: !!o.client, blocklist: !!o.block, skipRedownload: !o.block }, { ids: entries.map((e) => e.id) });
+    return this.call('DELETE', 'queue/bulk', { removeFromClient: !!o.client, blocklist: !!o.block, skipRedownload: !o.block || !!o.quiet }, { ids: entries.map((e) => e.id) });
   }
 
   grabNow(entries) { return this.call('POST', 'queue/grab/bulk', null, { ids: entries.map((e) => e.id) }); }
+
+  /** The files of a finished download, with what the server makes of them. */
+  importFiles(e) { return this.call('GET', 'manualimport', { downloadId: e.downloadId, filterExistingFiles: true }, null, 120000).then((l) => l || []); }
+
+  /** Imports files as told: files is [[file from importFiles, { movieId } or { seriesId, episodeIds }]]. */
+  importAs(e, files) {
+    return this.call('POST', 'command', null, { name: 'ManualImport', importMode: 'auto', files: files.map(([f, to]) => Object.assign({
+      path: f.path, folderName: f.folderName, releaseGroup: f.releaseGroup, quality: f.quality, languages: f.languages, indexerFlags: f.indexerFlags || 0, downloadId: e.downloadId,
+    }, to, to.seriesId && f.releaseType ? { releaseType: f.releaseType } : {})) });
+  }
 
   /** Imports what the server can match by itself in a finished download; fails when nothing matches. */
   async importDownload(e) {
@@ -301,11 +388,15 @@ export class ArrClient {
 
   async queue() {
     // The timestamp keeps the TV's web engine from answering with a cached copy.
-    const params = { page: 1, pageSize: 200, includeUnknownMovieItems: false, _: Date.now() };
+    const params = { page: 1, pageSize: 200, includeUnknownMovieItems: true, includeUnknownSeriesItems: true, _: Date.now() };
     if (this.service === 'RADARR') params.includeMovie = true;
     else { params.includeSeries = true; params.includeEpisode = true; }
-    const res = await this.call('GET', 'queue', params);
-    const records = (res && res.records) || res || [];
+    let records = [];
+    for (; params.page <= 10; params.page++) {
+      const res = await this.call('GET', 'queue', params), part = (res && res.records) || res || [];
+      records = records.concat(part);
+      if (!part.length || !res.totalRecords || records.length >= res.totalRecords) break;
+    }
     return records.map((o) => {
       let title, detail;
       if (this.service === 'RADARR') {
@@ -324,7 +415,7 @@ export class ArrClient {
       return {
         service: this.service,
         id: o.id, downloadId: o.downloadId || null,
-        canImport: !!o.downloadId && ['importPending', 'importBlocked', 'completed', 'warning'].indexOf(phase) >= 0,
+        canImport: !!o.downloadId && ['importPending', 'importBlocked', 'failedPending', 'completed', 'warning'].indexOf(phase) >= 0,
         key: this.service + ':' + (o.id != null ? o.id : (o.downloadId || o.title)),
         title, detail,
         itemId: o.movieId || o.seriesId || (o.movie && o.movie.id) || (o.series && o.series.id) || null,
@@ -354,7 +445,7 @@ export class ArrClient {
           if (!m[p[0]]) return;
           const d = new Date(m[p[0]]);
           if (d < start || d > end) return;
-          out.push({ date: d, timed: false, title: m.title || 'Untitled', detail: p[1], hasFile: m.hasFile === true, service: 'RADARR' });
+          out.push({ date: d, timed: false, title: m.title || 'Untitled', detail: p[1], hasFile: m.hasFile === true, service: 'RADARR', titleId: m.id });
         });
       });
       return out;
@@ -367,6 +458,7 @@ export class ArrClient {
       detail: 'S' + pad(e.seasonNumber) + 'E' + pad(e.episodeNumber) + ' · ' + (e.title || 'TBA'),
       hasFile: e.hasFile === true,
       service: 'SONARR',
+      titleId: e.seriesId || (e.series && e.series.id),
     }));
   }
 }

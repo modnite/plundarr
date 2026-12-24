@@ -53,8 +53,8 @@ object ArrHttp {
     suspend fun getUrl(config: ServerConfig, url: HttpUrl): JsonElement =
         call(config, Request.Builder().url(url).get())
 
-    suspend fun post(config: ServerConfig, path: String, body: JsonElement): JsonElement =
-        call(config, Request.Builder().url(url(config, path)).post(body.toString().toRequestBody(JSON_TYPE)))
+    suspend fun post(config: ServerConfig, path: String, body: JsonElement, query: Map<String, String> = emptyMap()): JsonElement =
+        call(config, Request.Builder().url(url(config, path, query)).post(body.toString().toRequestBody(JSON_TYPE)))
 
     suspend fun put(config: ServerConfig, path: String, body: JsonElement, query: Map<String, String> = emptyMap()): JsonElement =
         call(config, Request.Builder().url(url(config, path, query)).put(body.toString().toRequestBody(JSON_TYPE)))

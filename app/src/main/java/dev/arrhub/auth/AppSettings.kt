@@ -4,6 +4,7 @@ import android.content.Context
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 
@@ -15,7 +16,7 @@ import kotlinx.serialization.json.longOrNull
 object AppSettings {
     /** Prefs file to the keys (or key prefixes ending in '*') that are backed up. */
     private val FILES = mapOf(
-        "plundarr_appearance" to listOf("mode", "accent"),
+        "plundarr_appearance" to listOf("mode", "accent", "customHue", "customShade"),
         "library_layout" to listOf("view", "size_*"),
         "notifications" to listOf("master", "on_*"),
         // Without this a copied server at a home name would be refused by the new device.
@@ -36,6 +37,7 @@ object AppSettings {
                         is Boolean -> k to JsonPrimitive(v)
                         is Int -> k to JsonPrimitive(v)
                         is Long -> k to JsonPrimitive(v)
+                        is Float -> k to JsonPrimitive(v)
                         else -> null
                     }
                 }.toMap()
@@ -50,6 +52,8 @@ object AppSettings {
                 if (!wanted(file, k)) return@forEach
                 val p = v as? JsonPrimitive ?: return@forEach
                 when {
+                    // The colour of "Your choice": always fractions, also when they arrive as "200".
+                    k == "customHue" || k == "customShade" -> p.floatOrNull?.let { edit.putFloat(k, it) }
                     p.isString -> edit.putString(k, p.content)
                     p.booleanOrNull != null -> edit.putBoolean(k, p.booleanOrNull!!)
                     p.intOrNull != null -> edit.putInt(k, p.intOrNull!!)

@@ -202,7 +202,7 @@ internal fun rememberSay(): (String) -> Unit {
 
 /** "Search for 24 movies?" and the like: one question, one thing to do. */
 @Composable
-private fun Ask(title: String, text: String, yes: String, danger: Boolean = false, onDismiss: () -> Unit, onYes: () -> Unit) = AlertDialog(
+internal fun Ask(title: String, text: String, yes: String, danger: Boolean = false, onDismiss: () -> Unit, onYes: () -> Unit) = AlertDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = { Text(text) },
@@ -215,7 +215,16 @@ private enum class BulkAsk { SEARCH, MONITOR, WATCHED, QUALITY, REMOVE, DOWNLOAD
 /** What can be done with the picked titles of one library: fills in [picks] and shows the questions that go with it. */
 @Composable
 fun TitleBulk(client: ArrClient, all: List<MediaItem>, shown: List<MediaItem>, picks: Picks, matches: JellyfinMatches?) {
-    val items = all.filter { it.id in picks }
+    val acts = titleActions(client, all.filter { it.id in picks }, matches, done = { picks.stop() })
+    SideEffect { if (picks.on) { picks.there = shown.mapNotNull { it.id }; picks.actions = acts.list } }
+}
+
+/** What can be done with some titles: [list] for a row of buttons, the others for a title's own page. */
+class TitleActions(val list: List<BulkAction>, val quality: () -> Unit, val watched: (() -> Unit)?, val remove: () -> Unit)
+
+/** The actions for [items], with the questions that go with them. [done] runs once one has started, [removed] once they are gone. */
+@Composable
+fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMatches?, done: () -> Unit = {}, removed: () -> Unit = {}): TitleActions {
     val scope = dev.arrhub.jellyfin.AppScope
     val opening = rememberCoroutineScope()
     val say = rememberSay()
@@ -228,7 +237,7 @@ fun TitleBulk(client: ArrClient, all: List<MediaItem>, shown: List<MediaItem>, p
 
     fun edit(text: String, op: suspend () -> Unit) {
         scope.attempt(say) { op(); LibraryRefresh.request(client.service); say(text) }
-        picks.stop()
+        done()
     }
     fun search() {
         val list = items
@@ -236,32 +245,32 @@ fun TitleBulk(client: ArrClient, all: List<MediaItem>, shown: List<MediaItem>, p
             val failed = client.searchTitles(list)
             say(if (failed == 0) "Searching for $word" else if (failed == list.size) "Couldn't start the search." else "Searching. $failed couldn't be started.")
         }
-        picks.stop()
+        done()
     }
     fun upgrade(radarr: RadarrClient) {
         val list = items
         say("Looking for better copies. This can take a few minutes.")
         scope.attempt(say) { say(radarr.upgradeAll(list)) }
-        picks.stop()
+        done()
     }
     val low = client is RadarrClient && items.isNotEmpty() && items.all { it.lowQuality != null }
+    val quality: () -> Unit = { opening.attempt(say) { choices = client.qualityProfiles() to client.rootFolders(); ask = BulkAsk.QUALITY } }
+    val watched: (() -> Unit)? = if (seen.isNotEmpty()) ({ ask = BulkAsk.WATCHED }) else null
     val actions = listOfNotNull(
         if (low) BulkAction(Glyph.Upgrade, "Upgrade") { upgrade(client as RadarrClient) }
         else BulkAction(Glyph.Search, "Search") { if (items.size > 10) ask = BulkAsk.SEARCH else search() },
         BulkAction(Glyph.Bookmark, "Monitor") { ask = BulkAsk.MONITOR },
-        BulkAction(Glyph.Film, "Quality") { opening.attempt(say) { choices = client.qualityProfiles() to client.rootFolders(); ask = BulkAsk.QUALITY } },
-        if (matches != null) BulkAction(Glyph.Eye, "Watched", seen.isNotEmpty()) { ask = BulkAsk.WATCHED } else null,
+        BulkAction(Glyph.Film, "Quality", run = quality),
+        if (matches != null) BulkAction(Glyph.Eye, "Watched", watched != null) { watched?.invoke() } else null,
         BulkAction(Glyph.Trash, "Remove", danger = true) { ask = BulkAsk.REMOVE },
     )
-    SideEffect { if (picks.on) { picks.there = shown.mapNotNull { it.id }; picks.actions = actions } }
-
     val close = { ask = null }
     when (ask) {
         BulkAsk.SEARCH -> Ask("Search for $word?", "Every indexer is asked about each one. Some indexers only allow so many searches a day.", "Search", onDismiss = close) { search() }
         BulkAsk.MONITOR -> PickSheet("Monitoring", listOf("Monitor", "Stop monitoring"), -1, close) { i ->
             edit((if (i == 0) "Monitoring " else "Stopped monitoring ") + word) { client.editTitles(items, monitored = i == 0) }
         }
-        BulkAsk.WATCHED -> PickSheet("Mark as", listOf("Watched", "Not watched"), -1, close) { i -> markWatched(matches, seen.map { it.id }, i == 0, if (seen.size == items.size) word else plural(seen.size, if (movies) "movie" else "show"), say); picks.stop() }
+        BulkAsk.WATCHED -> PickSheet("Mark as", listOf("Watched", "Not watched"), -1, close) { i -> markWatched(matches, seen.map { it.id }, i == 0, if (seen.size == items.size) word else plural(seen.size, if (movies) "movie" else "show"), say); done() }
         BulkAsk.QUALITY -> choices?.let { (profiles, folders) ->
             val same = items.map { it.raw.int("qualityProfileId") }.distinct().singleOrNull()
             AppSheet(close, "Quality") { sheet ->
@@ -273,20 +282,22 @@ fun TitleBulk(client: ArrClient, all: List<MediaItem>, shown: List<MediaItem>, p
                     )
                 }
                 if (folders.size > 1) {
-                    SlimHeading("Move to another folder")
+                    SlimHeading("Move to another folder", Modifier.padding(start = if (dev.arrhub.tv.LocalIsTv.current) 14.dp else 0.dp))
                     folders.forEachIndexed { i, f -> SlimRow(f.path, { sheet.close { moveTo = f } }, height = 52.dp, divider = i < folders.lastIndex, glyph = null) }
                 }
             }
         }
         BulkAsk.REMOVE -> DeleteMediaDialog(client, items, onDismiss = close) { ok, failed ->
-            ask = null; picks.stop(); LibraryRefresh.request(client.service)
-            say("Removed $ok" + if (failed > 0) ", $failed couldn't be removed" else "")
+            ask = null; done(); LibraryRefresh.request(client.service)
+            if (failed == 0) removed()
+            say("Removed " + (if (ok == 1 && items.size == 1) items[0].title else "$ok") + if (failed > 0) ", $failed couldn't be removed" else "")
         }
         else -> {}
     }
     moveTo?.let { f ->
         Ask("Move $word?", "The files are moved to ${f.path} too. Big libraries take a while.", "Move", onDismiss = { moveTo = null }) { edit("Moving $word") { client.editTitles(items, rootFolder = f.path) } }
     }
+    return TitleActions(actions, quality, watched, { ask = BulkAsk.REMOVE })
 }
 
 /** Marks Jellyfin entries as watched or not, then reads them again so the screens agree. */

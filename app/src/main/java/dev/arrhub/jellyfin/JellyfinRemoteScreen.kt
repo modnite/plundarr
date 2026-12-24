@@ -257,11 +257,15 @@ private fun PlayerControls(
                     Text(formatTicks(run), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
                 }
             }
+            // As far as the Skip buttons setting says, like the player.
+            val back = client.config.skipBackSec
+            val forward = client.config.skipForwardSec
+            val canSkip = s.canSeek && s.supportsMediaControl
             // The mockup's transport row: small skip ends, ±seconds, and the big white play/pause.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 dev.arrhub.ui.RoundButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
-                dev.arrhub.ui.RoundButton("Back 10 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) - 10_000 * TICKS_PER_MS) } }) {
-                    Text("−10", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
+                dev.arrhub.ui.RoundButton("Back $back seconds", { send { playstate(s.id, "Seek", (s.positionAt(System.currentTimeMillis()) - back * 1_000L * TICKS_PER_MS).coerceAtLeast(0)) } }, enabled = canSkip) {
+                    Text("−$back", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
                 Box(
                     Modifier.size(76.dp).clip(CircleShape).background(cs.onSurface)
@@ -270,8 +274,8 @@ private fun PlayerControls(
                 ) {
                     Icon(if (s.isPaused) dev.arrhub.ui.Glyph.Play else dev.arrhub.ui.Glyph.Pause, if (s.isPaused) "Play" else "Pause", Modifier.size(30.dp), tint = cs.surface)
                 }
-                dev.arrhub.ui.RoundButton("Forward 30 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + 30_000 * TICKS_PER_MS) } }) {
-                    Text("+30", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
+                dev.arrhub.ui.RoundButton("Forward $forward seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + forward * 1_000L * TICKS_PER_MS) } }, enabled = canSkip) {
+                    Text("+$forward", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
                 dev.arrhub.ui.RoundButton("Next", { send { playstate(s.id, "NextTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
             }
