@@ -172,7 +172,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                                 "${list.size} indexer${if (list.size == 1) "" else "s"}" + if (failing > 0) " · $failing failing" else "",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f),
                             )
-                            RoundOutlineButton("Refresh", { reloadAll() }, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(18.dp)) }
+                            RoundButton("Refresh", { reloadAll() }, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(18.dp)) }
                         }
                     }
                     item { SlimRow("Change server", onServer, sub = "Address, port and API key", chevron = true) }

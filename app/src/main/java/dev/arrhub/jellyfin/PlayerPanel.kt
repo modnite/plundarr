@@ -463,7 +463,8 @@ private fun SmallButton(label: String, modifier: Modifier = Modifier.width(52.dp
 private fun Header(text: String, action: String? = null, tall: Boolean = false, onAction: () -> Unit = {}) {
     val cs = MaterialTheme.colorScheme
     Row(
-        (if (tall || action != null) Modifier.height(44.dp) else Modifier.padding(top = 18.dp, bottom = 10.dp)).fillMaxWidth(),
+        (if (tall || action != null) Modifier.height(44.dp) else Modifier.padding(top = 18.dp, bottom = 10.dp)).fillMaxWidth()
+            .padding(start = if (dev.arrhub.tv.LocalIsTv.current) 14.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SlimText(text, 14.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.weight(1f))

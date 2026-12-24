@@ -116,15 +116,14 @@ fun EmptyBox(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.widthIn(max = 420.dp),
         )
-        if (action != null) OutlineSlim(action.first, action.second, corner = 14.dp, fontSize = 14.sp, pad = 18.dp)
+        if (action != null) OutlineSlim(action.first, action.second, corner = 12.dp, fontSize = 14.sp, pad = 18.dp)
     }
 }
 
 @Composable
 private fun StateIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, tint: androidx.compose.ui.graphics.Color) {
     Box(
-        // A hairline ring, no fill: the same family as the bar's round buttons.
-        Modifier.size(56.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, androidx.compose.foundation.shape.CircleShape),
+        Modifier.size(56.dp).background(MaterialTheme.colorScheme.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)),
         contentAlignment = Alignment.Center,
     ) { androidx.compose.material3.Icon(icon, null, Modifier.size(26.dp), tint = tint) }
 }

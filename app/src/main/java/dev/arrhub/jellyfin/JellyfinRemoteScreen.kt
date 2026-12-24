@@ -212,7 +212,7 @@ private fun PlayerControls(
     ) {
         // Which player this controls; "Other players" goes back to the list.
         Row(
-            Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, cs.outlineVariant, RoundedCornerShape(14.dp))
+            Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant)
                 .clickable(onClick = onOtherPlayers).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -259,8 +259,8 @@ private fun PlayerControls(
             }
             // The mockup's transport row: small skip ends, ±seconds, and the big white play/pause.
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                dev.arrhub.ui.RoundOutlineButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
-                dev.arrhub.ui.RoundOutlineButton("Back 10 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) - 10_000 * TICKS_PER_MS) } }) {
+                dev.arrhub.ui.RoundButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
+                dev.arrhub.ui.RoundButton("Back 10 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) - 10_000 * TICKS_PER_MS) } }) {
                     Text("−10", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
                 Box(
@@ -270,10 +270,10 @@ private fun PlayerControls(
                 ) {
                     Icon(if (s.isPaused) dev.arrhub.ui.Glyph.Play else dev.arrhub.ui.Glyph.Pause, if (s.isPaused) "Play" else "Pause", Modifier.size(30.dp), tint = cs.surface)
                 }
-                dev.arrhub.ui.RoundOutlineButton("Forward 30 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + 30_000 * TICKS_PER_MS) } }) {
+                dev.arrhub.ui.RoundButton("Forward 30 seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + 30_000 * TICKS_PER_MS) } }) {
                     Text("+30", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
-                dev.arrhub.ui.RoundOutlineButton("Next", { send { playstate(s.id, "NextTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
+                dev.arrhub.ui.RoundButton("Next", { send { playstate(s.id, "NextTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
             }
         } else {
             Text("Nothing is playing on ${s.deviceName}.", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
@@ -351,7 +351,7 @@ private fun DPad(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit
         IconButton(onClick = { c("MoveUp") }) { Icon(dev.arrhub.ui.Glyph.ChevronUp, "Up", Modifier.size(36.dp)) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { c("MoveLeft") }) { Icon(dev.arrhub.ui.Glyph.Back, "Left", Modifier.size(36.dp)) }
-            dev.arrhub.ui.RoundOutlineButton("OK", { c("Select") }, size = 72.dp) { ButtonLabel("OK") }
+            dev.arrhub.ui.RoundButton("OK", { c("Select") }, size = 72.dp) { ButtonLabel("OK") }
             IconButton(onClick = { c("MoveRight") }) { Icon(dev.arrhub.ui.Glyph.ChevronRight, "Right", Modifier.size(36.dp)) }
         }
         IconButton(onClick = { c("MoveDown") }) { Icon(dev.arrhub.ui.Glyph.ChevronDown, "Down", Modifier.size(36.dp)) }

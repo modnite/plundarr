@@ -231,7 +231,7 @@ private fun SwitchTrack(checked: Boolean, enabled: Boolean, modifier: Modifier =
     val x by animateDpAsState((if (checked) 21.dp else 3.dp) * k, label = "knob")
     val fade = if (enabled) 1f else 0.4f
     val pill = androidx.compose.foundation.shape.RoundedCornerShape(13.dp)
-    val off = if (cs.background.luminance() > 0.5f) Color(0xFF8A8D99) else Color(0xFF5A5C68)
+    val off = if (cs.background.luminance() > 0.5f) Color(0xFF8E8E8E) else Color(0xFF565656)
     Box(modifier, contentAlignment = Alignment.Center) {
         Box(Modifier.size(44.dp * k, 26.dp * k).background((if (checked) accent else off).copy(alpha = fade), pill)) {
             Box(

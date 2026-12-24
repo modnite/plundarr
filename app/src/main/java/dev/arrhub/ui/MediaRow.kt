@@ -82,8 +82,7 @@ fun MediaRow(
                     jf.played -> "Watched"
                     else -> "Ready to watch"
                 }
-                // Jellyfin purple is a little light for small text on the light theme: a deeper shade there.
-                Text(state, style = MaterialTheme.typography.labelMedium, color = if (LocalIsDark.current) dev.arrhub.jellyfin.JellyfinAccent else androidx.compose.ui.graphics.Color(0xFF7E3F96))
+                Text(state, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
             }
             val line = if (downloading != null) "Downloading $downloading%" else if (compact) listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), posterStatus(item)).joinToString(" · ")
                 // The list has room for the size too; a show's status already carries it.

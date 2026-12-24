@@ -112,8 +112,8 @@ fun TextButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    shape: Shape = appButtonShape(),
-    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    shape: Shape = androidx.compose.foundation.shape.RoundedCornerShape(ButtonCorner),
+    colors: ButtonColors = greyColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
@@ -122,10 +122,10 @@ fun TextButton(
     danger: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) = when (LocalDialogSlot.current) {
-    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, shape, if (!danger) mainColors() else if (dev.arrhub.tv.LocalIsTv.current) greyColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
-    DialogSlot.DISMISS -> OutlinedButton(onClick, modifier, enabled, shape, interactionSource = interactionSource, content = content)
+    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, appButtonShape(), if (!danger) mainColors() else if (dev.arrhub.tv.LocalIsTv.current) greyColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
+    DialogSlot.DISMISS -> OutlinedButton(onClick, modifier, enabled, appButtonShape(), interactionSource = interactionSource, content = content)
     DialogSlot.NONE -> androidx.compose.material3.TextButton(
-        onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, colors = colors,
+        onClick = onClick, modifier = modifier.defaultMinSize(minHeight = 40.dp), enabled = enabled, shape = shape, colors = colors,
         elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content,
     )
 }

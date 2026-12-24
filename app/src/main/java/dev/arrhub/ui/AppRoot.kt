@@ -2,10 +2,13 @@ package dev.arrhub.ui
 
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -130,6 +133,7 @@ fun AppRoot(store: CredentialStore) {
     }
 }
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 private fun Home(
     configs: Map<ArrService, dev.arrhub.auth.ServerConfig>,
@@ -173,33 +177,28 @@ private fun Home(
     val activityTab = tab.takeIf { it in activityTabs } ?: Tab.QUEUE
     val clientList = remember(clients) { clients.values.toList() }
     val queueCount = queueBadges.sumOf { it.second.downloading + it.second.attention }
-    val activityIcon: @Composable () -> Unit = { Icon(ActivityIcon, null) }
-    val activityBadge: @Composable () -> Unit = { QueueBadges(queueBadges) }
     val activityLabel = "Activity" + if (queueCount > 0) ", $queueCount in queue" else ""
-    // Voice search from the bar's mic: open Search and add and listen there.
-    val startVoice = { dev.arrhub.tv.PendingSearch.request.value = dev.arrhub.tv.SearchRequest.Listen; searching = true }
+    // Back from Search, Activity or Settings goes to the library first, then leaves the app.
+    BackHandler(enabled = searching || tab != Tab.LIBRARY) { searching = false; onTab(Tab.LIBRARY) }
+    fun go(t: Tab) { searching = false; onTab(t) }
+    // The bar makes way for the keyboard.
+    val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
 
-    if (searching) {
-        BackHandler { searching = false }
-        androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-            ScreenHeader("Search and add", { searching = false })
-            Box(Modifier.weight(1f)) { tabStates.SaveableStateProvider("search") { SearchScreen(clientList) } }
-        }
-        return
-    }
-    // Back from Activity or Settings goes to the library first, then leaves the app.
-    BackHandler(enabled = tab != Tab.LIBRARY) { onTab(Tab.LIBRARY) }
-
-    when (tab) {
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f).fillMaxSize().then(if (typing) Modifier else Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars))) {
+    if (searching) androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Search and add", null)
+        Box(Modifier.weight(1f)) { tabStates.SaveableStateProvider("search") { SearchScreen(clientList) } }
+    } else when (tab) {
         Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { tabStates.SaveableStateProvider("settings") { settings() } }
         Tab.QUEUE, Tab.CALENDAR, Tab.DOWNLOADS -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-            ScreenHeader("Activity", { onTab(Tab.LIBRARY) }) {
+            ScreenHeader("Activity", null) {
                 if (onOpenRemote != null) PlainIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote)
             }
-            SegmentedSwitch(
+            TextTabs(
                 activityTabs.map { if (it == Tab.QUEUE && queueCount > 0) "Queue $queueCount" else it.title },
                 activityTabs.indexOf(activityTab), { onTab(activityTabs[it]) },
-                Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp).readableWidth(560.dp), fontSize = 14.sp,
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp),
             )
             Box(Modifier.weight(1f).fillMaxSize().readableWidth(960.dp)) {
                 tabStates.SaveableStateProvider(activityTab.name) {
@@ -211,28 +210,27 @@ private fun Home(
                 }
             }
         }
-        Tab.LIBRARY -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxSize()) {
-                // Keeps each server's saved state (filter, scroll position) while you visit other screens.
-                tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) {
-                    LibraryScreen(
-                        client, library,
-                        titleBar = { view ->
-                            LibraryHeader(title = { TitleSwitch(available, selected, { selected = it }, gap = 10.dp) }, actions = { view() })
-                        },
-                        onOpenRemote = onOpenRemote,
-                        onOpenDownloads = if (offline) ({ onTab(Tab.DOWNLOADS) }) else null,
-                        downloading = (if (selected == ArrService.RADARR) radarrSummary else sonarrSummary)?.percent.orEmpty(),
-                    )
-                }
-            }
-            PhoneBottomBar(
-                field = { m -> BarSearchField("", {}, m, onOpen = { searching = true }, onMic = startVoice) },
-                activityIcon = activityIcon, activityDescription = activityLabel, activityBadge = activityBadge,
-                onActivity = { onTab(Tab.QUEUE) },
-                onSettings = { onTab(Tab.SETTINGS) },
+        // Keeps each server's saved state (filter, scroll position) while you visit other screens.
+        Tab.LIBRARY -> tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) {
+            LibraryScreen(
+                client, library,
+                titleBar = { tools -> LibraryHeader({ TitleSwitch(available, selected, { selected = it }) }, tools) },
+                onOpenRemote = onOpenRemote,
+                onOpenDownloads = if (offline) ({ onTab(Tab.DOWNLOADS) }) else null,
+                downloading = (if (selected == ArrService.RADARR) radarrSummary else sonarrSummary)?.percent.orEmpty(),
             )
         }
+    }
+    }
+    if (!typing) PhoneBottomBar(
+        listOf(
+            BarItem("Library", Glyph.Film) { go(Tab.LIBRARY) },
+            BarItem("Search", Glyph.Search, "Search and add") { searching = true },
+            BarItem("Activity", ActivityIcon, activityLabel, { QueueBadges(queueBadges) }) { go(Tab.QUEUE) },
+            BarItem("Settings", Glyph.Settings) { go(Tab.SETTINGS) },
+        ),
+        selected = if (searching) 1 else when (tab) { Tab.LIBRARY -> 0; Tab.SETTINGS -> 3; else -> 2 },
+    )
     }
 }
 

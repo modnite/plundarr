@@ -107,7 +107,7 @@ fun ViewSheet(
 ) = AppSheet(onDismiss) { sheet ->
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         SlimText("View", 20.sp, androidx.compose.ui.text.font.FontWeight.Bold, modifier = Modifier.weight(1f))
-        OutlineSlim("Refresh", { sheet.close(onRefresh) }, height = 40.dp, corner = 20.dp, fontSize = 14.sp, pad = 14.dp, icon = Glyph.Refresh)
+        OutlineSlim("Refresh", { sheet.close(onRefresh) }, height = 40.dp, corner = ButtonCorner, fontSize = 14.sp, pad = 14.dp, icon = Glyph.Refresh)
     }
     SlimHeading("Show", top = 12.dp)
     androidx.compose.foundation.layout.FlowRow(
@@ -158,7 +158,6 @@ fun MediaTile(
         Box(
             Modifier.fillMaxWidth().aspectRatio(2f / 3f)
                 .let { if (url == null) it.background(cs.surfaceVariant, PosterShape) else it }
-                .let { if (selected == true) it.border(3.dp, cs.primary, PosterShape) else it }
                 .let { if (tv) it else it.indication(taps, press) },
             contentAlignment = Alignment.Center,
         ) {
@@ -178,6 +177,7 @@ fun MediaTile(
             } else {
                 Text(item.title, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium, maxLines = 4)
             }
+            if (selected == true) Box(Modifier.matchParentSize().background(Color.White.copy(alpha = 0.28f), PosterShape))
             if (selected != null) SelectBadge(selected, Modifier.align(Alignment.TopStart).padding(6.dp))
             // Corner dot: green when on disk, red when missing, grey when unmonitored.
             val dot = when {
@@ -187,16 +187,16 @@ fun MediaTile(
             }
             if (jf != null) {
                 // Jellyfin-style: watched tick / unwatched count / progress bar, and a play button.
-                dev.arrhub.jellyfin.JellyfinPosterBadge(jf, Modifier.matchParentSize(), progressInset = 12.dp)
+                dev.arrhub.jellyfin.JellyfinPosterBadge(jf, Modifier.matchParentSize(), progressInset = 12.dp, dot = size == ItemSize.SMALL)
                 if (onPlay != null && size != ItemSize.SMALL) {
-                    // A plain round button: much less to compose per new row than Material's FilledIconButton.
-                    val d = if (size == ItemSize.LARGE) 40.dp else 32.dp
+                    // A plain button: much less to compose per new row than Material's FilledIconButton.
+                    val d = if (size == ItemSize.LARGE) 38.dp else 32.dp
                     Box(
                         Modifier.align(Alignment.BottomStart).padding(6.dp).size(d)
-                            .clip(CircleShape).background(Color.White)
+                            .clip(RoundedCornerShape(10.dp)).background(Color.Black.copy(alpha = 0.62f))
                             .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Play", onClick = onPlay),
                         contentAlignment = Alignment.Center,
-                    ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(d * 0.6f), tint = Color(0xFF0B0B10)) }
+                    ) { Icon(dev.arrhub.ui.Glyph.Play, "Play", Modifier.size(d * 0.5f), tint = Color.White) }
                 }
             } else if (count != null) {
                 CountBadge(count, Modifier.align(Alignment.TopEnd).padding(6.dp))
@@ -228,14 +228,15 @@ fun MediaTile(
 }
 
 
-/** Round tick shown on posters in selection mode. */
+/** The tick box shown on posters, and beside rows, while picking several. */
 @Composable
-fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
+fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier, onPicture: Boolean = true) {
     val cs = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(7.dp)
     Box(
-        modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape)
-            .background(if (selected) cs.primary else Color.Black.copy(alpha = 0.45f))
-            .border(2.dp, if (selected) cs.primary else Color.White.copy(alpha = 0.85f), androidx.compose.foundation.shape.CircleShape),
+        modifier.size(25.dp).clip(shape)
+            .background(if (selected) cs.primary else if (onPicture) Color.Black.copy(alpha = 0.45f) else Color.Transparent)
+            .border(2.dp, if (selected) cs.primary else if (onPicture) Color.White else cs.onSurfaceVariant, shape),
         contentAlignment = Alignment.Center,
     ) {
         if (selected) androidx.compose.material3.Icon(dev.arrhub.ui.Glyph.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
@@ -247,7 +248,7 @@ fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier) {
 fun CountBadge(count: Int, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     Box(
-        modifier.background(cs.primary, CircleShape).padding(horizontal = 7.dp, vertical = 2.dp),
+        modifier.background(cs.primary, RoundedCornerShape(7.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
         contentAlignment = Alignment.Center,
     ) { Text("$count", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary, maxLines = 1) }
 }
