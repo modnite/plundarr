@@ -48,6 +48,7 @@ func main() {
 	defer stop()
 	go srv.backupLoop(ctx)
 	go srv.arrivingLoop(ctx)
+	go srv.newsLoop(ctx)
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := srv.engine(id); e != nil {
 			go srv.importLoop(ctx, e)

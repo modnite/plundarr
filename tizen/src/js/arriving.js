@@ -1,4 +1,4 @@
-// Torrents that can be watched before they have finished downloading. Plundarr Server does the work.
+// Downloads that can be watched before they are complete. Plundarr Server does the work.
 import { json, request } from './http.js';
 import { baseUrl } from './store.js';
 import { toast } from './ui.js';

@@ -64,10 +64,19 @@ The servers' own web pages, backups, log files and host settings can't be reache
 
 ## Playing a download before it finishes
 
-Works for torrents, with qBittorrent. Plundarr asks for the start of the file first, waits for each part to arrive, checks it, and hands the film to Jellyfin as if it were complete, so every app can play, convert or cast it. When Radarr or Sonarr has imported the real file, the stand-in disappears and your place in the film stays.
+Plundarr hands a film to Jellyfin while it is still on its way, as if it were complete, so every app can play, convert or cast it. The download itself goes on as usual. When Radarr or Sonarr has imported the real file, the stand-in disappears and your place in the film stays.
 
-- Radarr, Sonarr, qBittorrent, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
-- Skipping far ahead waits until the download gets there.
+**Torrents, with qBittorrent.** Plundarr asks for the start of the file first, waits for each part to arrive and checks it. Skipping far ahead waits until the download gets there.
+
+**Usenet, with SABnzbd.** Plundarr reads the film straight from your Usenet provider while SABnzbd downloads it, so it starts within seconds and you can skip anywhere at once. Give Plundarr SABnzbd's settings folder at `/engines/sabnzbd`, read-only. It takes the provider's address and login from there, so there is nothing to sign in to, and it notices when you change them.
+
+- Leave connections free for it: SABnzbd's and Plundarr's (`PLUNDARR_USENET_CONNECTIONS`) together have to stay under what your provider allows. SABnzbd is often just as fast with 20.
+- Compressed releases, mostly old ones, can't play before they are unpacked. The button says to wait for the download.
+- Password-protected releases work when the password came with the release.
+
+For both:
+
+- Radarr, Sonarr, the download client, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
 - An app that is linked straight to Radarr or Sonarr finds Plundarr by itself when it runs on the same machine, on port 7575. Otherwise add the device to Plundarr.
 - Apps ask `GET /plundarr/v1/arriving` what can be played (`?engine=radarr&id=5` for one title), and start it with `POST /plundarr/v1/arriving/play`.
 
@@ -83,6 +92,8 @@ Works for torrents, with qBittorrent. Plundarr asks for the start of the file fi
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
 | `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
+| `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
+| `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |
 | `PLUNDARR_ARRIVING` | `/data/arriving` | Where the stand-ins for unfinished downloads go. Jellyfin has to see it at the same path |
 | `PLUNDARR_SELF_URL` | `http://plundarr:7575` | Plundarr's address as Jellyfin sees it |
 | `PLUNDARR_JELLYFIN_BACKUPS` | found by itself | Jellyfin's backup folder |

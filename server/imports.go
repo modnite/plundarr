@@ -106,7 +106,7 @@ func (s *Server) nudge(ctx context.Context, e *Engine, last time.Time) time.Time
 	return time.Now()
 }
 
-// quickLibrary has Jellyfin pick up new files after 2 seconds. Its own setting is 60, counted again from every new file,
+// quickLibrary has Jellyfin pick up new files after a second or two. Its own setting is 60, counted again from every new file,
 // so a season stayed hidden until its last episode was in. A longer wait that someone chose is left alone.
 func (s *Server) quickLibrary(ctx context.Context, x *Session) error {
 	var c obj
@@ -114,10 +114,11 @@ func (s *Server) quickLibrary(ctx context.Context, x *Session) error {
 		return err
 	}
 	changed := false
-	for name, usual := range map[string]int{"LibraryMonitorDelay": 60, "LibraryUpdateDuration": 30} {
-		if number(c[name]) == usual {
-			c[name], changed = 2, true
-		}
+	if n := number(c["LibraryMonitorDelay"]); n == 60 || n == 2 { // 2 is what Plundarr used to set
+		c["LibraryMonitorDelay"], changed = 1, true
+	}
+	if number(c["LibraryUpdateDuration"]) == 30 {
+		c["LibraryUpdateDuration"], changed = 2, true
 	}
 	if !changed {
 		return nil

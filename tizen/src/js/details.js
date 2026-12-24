@@ -113,7 +113,7 @@ export function openDetails(item, opts) {
         seenPct = pct;
         coming = l;
         if (changed && !picks.on && document.body.contains(el)) draw();
-        again(l.length ? 3000 : 10000);
+        again(2500);
       }, () => again(10000));
     };
     const buttons = () => {

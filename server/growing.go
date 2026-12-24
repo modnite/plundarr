@@ -212,6 +212,22 @@ func byteRange(v string, size int64) (from, to int64, partial, ok bool) {
 	return from, to, true, from < size
 }
 
+func videoKind(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".mp4", ".m4v":
+		return "video/mp4"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".webm":
+		return "video/webm"
+	case ".avi":
+		return "video/x-msvideo"
+	case ".ts":
+		return "video/mp2t"
+	}
+	return "application/octet-stream"
+}
+
 func (g *growing) serve(w http.ResponseWriter, r *http.Request) {
 	if err := g.look(r.Context()); err != nil {
 		failErr(w, err)
@@ -227,11 +243,7 @@ func (g *growing) serve(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusRequestedRangeNotSatisfiable, "There is no such part.")
 		return
 	}
-	kind := map[string]string{".mp4": "video/mp4", ".m4v": "video/mp4", ".mkv": "video/x-matroska", ".webm": "video/webm", ".avi": "video/x-msvideo", ".ts": "video/mp2t"}[strings.ToLower(path.Ext(g.file.Name))]
-	if kind == "" {
-		kind = "application/octet-stream"
-	}
-	h.Set("Content-Type", kind)
+	h.Set("Content-Type", videoKind(g.file.Name))
 	h.Set("Content-Length", strconv.FormatInt(to-from+1, 10))
 	var f *os.File
 	if r.Method != http.MethodHead {

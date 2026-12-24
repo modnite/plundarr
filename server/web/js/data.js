@@ -151,10 +151,10 @@ export async function loadQueue(fresh) {
   S.queueLoaded = true;
   loadArriving();
 }
-/** Torrents that can be watched before they are complete, as Plundarr Server sees them. */
+/** Downloads that can be watched before they are complete, as Plundarr Server sees them. */
 let arrivingNow = '';
-async function loadArriving() {
-  if (!S.queue.some((q) => q.protocol === 'torrent' && q.phase === 'downloading') && !S.arriving.length) return;
+async function loadArriving(open) {
+  if (!open && !S.queue.some((q) => q.phase === 'downloading') && !S.arriving.length) return;
   const l = (await own.get('arriving').catch(() => null) || {}).items || [], sig = JSON.stringify(l.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), a.item]));
   S.arriving = l;
   if (sig !== arrivingNow) { arrivingNow = sig; S.ver.queue++; draw(); }
@@ -349,7 +349,7 @@ export function start() {
   const every = (ms, fn) => setInterval(() => { if (!document.hidden && S.me && !S.me.setup) fn(); }, ms);
   every(15000, () => { if (location.hash !== '#/activity') loadQueue(); loadSessions(); });
   // A title page counts along with its download, because the Play now button waits for it.
-  every(3000, () => { if (/^#\/(movie|show)\//.test(location.hash) && S.queue.some((q) => q.protocol === 'torrent' && q.phase === 'downloading')) loadArriving(); });
+  every(2500, () => { if (/^#\/(movie|show)\//.test(location.hash)) loadArriving(true); });
   every(180000, () => { loadLibrary(); loadMatches(); });
   let hidden = 0;
   document.addEventListener('visibilitychange', () => { if (document.hidden) hidden = Date.now(); else if (Date.now() - hidden > 60000 && S.me && !S.me.setup) refresh(); });
