@@ -74,16 +74,14 @@ private enum class LibFilter(val label: String) { ALL("All"), MISSING("Missing")
 fun LibraryScreen(
     client: ArrClient,
     shared: Loader<List<MediaItem>>? = null,
-    /** The page title, given the View button to put beside it. */
-    titleBar: @Composable (view: @Composable () -> Unit) -> Unit = {},
+    /** The page title, given the buttons for the row under it (null while there are none). */
+    titleBar: @Composable (tools: (@Composable androidx.compose.foundation.layout.RowScope.() -> Unit)?) -> Unit = {},
     /** Opens the Jellyfin remote, offered while another player is on. Null: Jellyfin isn't set up. */
     onOpenRemote: (() -> Unit)? = null,
     /** Opens the downloads, offered when the server can't be reached. Null: no downloads on this device. */
     onOpenDownloads: (() -> Unit)? = null,
     /** Percent done by library id, for titles downloading right now. */
     downloading: Map<Int, Int> = emptyMap(),
-    /** True while several titles are being picked: the bar along the bottom makes way for what can be done. */
-    onSelecting: (Boolean) -> Unit = {},
 ) {
     val own = if (shared == null) rememberLoader(client) { client.library() } else null
     val loader = shared ?: own!!
@@ -134,8 +132,6 @@ fun LibraryScreen(
     // Picking several titles: the Select button beside View, or holding a poster.
     val picks = remember(client) { Picks() }
     val selecting = picks.on
-    androidx.compose.runtime.LaunchedEffect(selecting) { onSelecting(selecting) }
-    androidx.compose.runtime.DisposableEffect(client) { onDispose { onSelecting(false) } }
     var deleting by remember(client) { mutableStateOf<List<MediaItem>?>(null) }
     var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
     var notice by remember(client) { mutableStateOf<String?>(null) }
@@ -186,7 +182,7 @@ fun LibraryScreen(
                     IconButton(onClick = { openCol = null }) { Icon(dev.arrhub.ui.Glyph.Back, "Back") }
                     Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    HeaderText("Select", { picks.start() })
+                    SelectButton({ picks.start() })
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
                 }
             }
@@ -206,7 +202,7 @@ fun LibraryScreen(
                     color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f),
                 )
                 InvertedButton(
-                    upgrading?.let { "Upgrading $it" } ?: "Upgrade all", enabled = upgrading == null, height = 40.dp, corner = 20.dp,
+                    upgrading?.let { "Upgrading $it" } ?: "Upgrade all", enabled = upgrading == null, height = 40.dp, corner = ButtonCorner,
                     onClick = {
                         upgrading = "1 of ${lowItems.size}"
                         playScope.launch {
@@ -242,7 +238,7 @@ fun LibraryScreen(
     // What the View button says: the filter, "+1" when Unwatched only or a name narrows it further.
     val viewLabel = run {
         val more = listOf(unwatchedOnly && matches != null && !inCollections, query.isNotBlank()).count { it }
-        val base = if (inCollections) "Collections" else filter.label
+        val base = if (inCollections) "Collections" else if (filter == LibFilter.ALL) (if (radarr != null) "All movies" else "All shows") else filter.label
         when {
             more == 0 -> base
             !inCollections && filter == LibFilter.ALL && more == 1 -> if (query.isNotBlank()) "“${query.trim().take(10)}”" else "Unwatched"
@@ -252,12 +248,11 @@ fun LibraryScreen(
 
     Column {
         if (selecting) PickHeader(picks, Modifier.statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 12.dp))
-        else titleBar {
-            if (openCol == null && loader.state !is Load.Failed) {
-                if (!inCollections && all.isNotEmpty()) { SelectButton({ picks.start() }); Spacer(Modifier.width(8.dp)) }
-                DropPill(viewLabel, "View: $viewLabel", { viewOpen = true })
-            }
-        }
+        else titleBar(if (openCol != null || loader.state is Load.Failed) null else ({
+            DropPill(viewLabel, "View: $viewLabel", { viewOpen = true })
+            Spacer(Modifier.weight(1f))
+            if (!inCollections && all.isNotEmpty()) SelectButton({ picks.start() })
+        }))
         val failed = loader.state as? Load.Failed
         if (failed != null) {
             val name = client.service.displayName
@@ -461,8 +456,8 @@ private fun NoMatches() = Text(
 )
 
 /**
- * "Continue watching": one flat card per title in progress (picture, title, progress line and a round accent
- * play button). One card fills the width; several scroll sideways. Tap the card for details, the button to resume.
+ * "Continue watching": one flat card per title in progress (picture, title, progress line and a play
+ * button). One card fills the width; several scroll sideways. Tap the card for details, the button to resume.
  */
 @Composable
 private fun ContinueWatching(
@@ -502,8 +497,8 @@ private fun ContinueWatching(
         contentPadding = PaddingValues(horizontal = edge),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
     ) {
-        if (playing != null) item(key = "playing") { playingCard(playing, Modifier.width(300.dp)) }
-        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item -> resumeCard(item, Modifier.width(300.dp)) }
+        if (playing != null) item(key = "playing") { playingCard(playing, Modifier.width(326.dp)) }
+        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item -> resumeCard(item, Modifier.width(326.dp)) }
     }
 }
 
@@ -515,26 +510,26 @@ private fun StripCard(
 ) {
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
     val accent = LocalAccent.current
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
     Row(
-        modifier.height(64.dp).clip(shape).background(cs.surfaceContainer).clickable(onClick = onOpen),
+        modifier.height(75.dp).clip(shape).background(cs.surfaceContainer).clickable(onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(96.dp).height(64.dp).background(cs.surfaceContainerHigh)) {
+        Box(Modifier.width(112.dp).height(75.dp).background(cs.surfaceContainerHigh)) {
             if (picture != null) coil3.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp)) {
-            Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, maxLines = 1,
+            Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             SlimBar(progress)
         }
         Box(
-            Modifier.padding(end = 12.dp).size(36.dp).clip(androidx.compose.foundation.shape.CircleShape).background(accent)
+            Modifier.padding(end = 14.dp).size(42.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(accent)
                 .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = action, onClick = onAction),
             contentAlignment = Alignment.Center,
-        ) { Icon(glyph, action, Modifier.size(glyphSize), tint = androidx.compose.ui.graphics.Color(0xFF0B0B10)) }
+        ) { Icon(glyph, action, Modifier.size(glyphSize), tint = onColorFor(accent)) }
     }
 }
 

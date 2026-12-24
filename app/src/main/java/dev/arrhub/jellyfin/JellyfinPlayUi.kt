@@ -42,9 +42,6 @@ import dev.arrhub.ui.Load
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-/** Jellyfin's purple, used for the play state so it reads as "from Jellyfin". */
-val JellyfinAccent = Color(0xFFAA5CC3)
-
 /** Accent for the player's coloured parts: the accent picked in Appearance (the player theme's primary). */
 val playerAccent: Color
     @Composable @ReadOnlyComposable get() = MaterialTheme.colorScheme.primary
@@ -62,23 +59,26 @@ fun JellyfinPosterBadge(
     jf: JfItem, modifier: Modifier = Modifier,
     /** Keeps the progress bar inside the straight part of the bottom edge, for posters whose corners are not clipped. */
     progressInset: androidx.compose.ui.unit.Dp = 0.dp,
+    /** Small posters have no words under them: a dot says it is there to play. */
+    dot: Boolean = false,
 ) {
+    val accent = dev.arrhub.ui.LocalAccent.current
+    val ink = dev.arrhub.ui.onColorFor(accent)
     Box(modifier) {
         when {
             jf.played -> Box(
-                Modifier.align(Alignment.TopEnd).padding(4.dp).size(20.dp).clip(CircleShape).background(JellyfinAccent),
+                Modifier.align(Alignment.TopEnd).padding(4.dp).size(22.dp).clip(RoundedCornerShape(7.dp)).background(accent),
                 contentAlignment = Alignment.Center,
-            ) { Icon(dev.arrhub.ui.Glyph.Check, "Watched", Modifier.size(14.dp), tint = Color.White) }
+            ) { Icon(dev.arrhub.ui.Glyph.Check, "Watched", Modifier.size(14.dp), tint = ink) }
             jf.isSeries && (jf.unplayed ?: 0) > 0 -> Box(
-                Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(10.dp)).background(JellyfinAccent)
-                    .padding(horizontal = 6.dp, vertical = 1.dp),
-            ) { Text("${jf.unplayed}", color = Color.White, style = MaterialTheme.typography.labelSmall) }
-            // Not watched yet: a purple dot (in place of the green "on disk" dot) marks it as ready to play.
-            else -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(CircleShape).background(JellyfinAccent))
+                Modifier.align(Alignment.TopEnd).padding(4.dp).clip(RoundedCornerShape(7.dp)).background(accent)
+                    .padding(horizontal = 7.dp, vertical = 2.dp),
+            ) { Text("${jf.unplayed}", color = ink, style = MaterialTheme.typography.labelMedium.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)) }
+            dot -> Box(Modifier.align(Alignment.TopEnd).padding(6.dp).size(10.dp).clip(CircleShape).background(accent))
         }
         jf.progress?.let { p ->
             Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = progressInset).fillMaxWidth().height(4.dp).background(Color.Black.copy(alpha = 0.5f))) {
-                Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(JellyfinAccent))
+                Box(Modifier.fillMaxHeight().fillMaxWidth(p).background(accent))
             }
         }
     }

@@ -126,7 +126,7 @@ private val PlayerButton = Color(0xFF2A2A2A)
 /** What the Subtitles button says: "English", "English SDH", "Off". */
 internal fun subtitlesNow(c: PlayerController): String {
     val s = c.playback?.subtitleStreams?.firstOrNull { it.index == c.subtitleIndex }?.takeIf { c.subtitleIndex >= 0 } ?: return "Off"
-    return listOfNotNull(SubtitleLanguages.nameOf(s.language) ?: s.name ?: s.title ?: "On", "SDH".takeIf { s.isHearingImpaired }).joinToString(" ")
+    return listOfNotNull(SubtitleLanguages.nameOf(s.language) ?: s.name ?: s.title ?: "On", "SDH".takeIf { s.isHearingImpaired || listOfNotNull(s.name, s.title).any { it.contains("SDH", true) } }).joinToString(" ")
 }
 
 /** What the Audio button says: "English 5.1". Null while it isn't known. */

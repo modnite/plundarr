@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -63,9 +64,8 @@ import androidx.compose.ui.unit.sp
 import dev.arrhub.auth.ArrService
 
 /*
- * Phone chrome of the minimalist redesign (2026-12): the Movies / Shows title switch, the bottom bar
- * (Search or add, Activity, Settings), plain headers, segmented switches and settings rows. Flat colours,
- * hairlines instead of shadows.
+ * The phone's frame: the Movies / Shows title switch, the bottom bar (Library, Search, Activity, Settings),
+ * plain headers, tabs and settings rows. Flat colours, hairlines instead of shadows.
  */
 
 /**
@@ -78,11 +78,11 @@ fun TitleSwitch(
     selected: ArrService,
     onSelect: (ArrService) -> Unit,
     modifier: Modifier = Modifier,
-    size: TextUnit = 32.sp,
+    size: TextUnit = 27.sp,
     gap: Dp = 18.dp,
 ) {
     val cs = MaterialTheme.colorScheme
-    val style = MaterialTheme.typography.headlineLarge.copy(fontSize = size, lineHeight = size * 1.15f, fontWeight = FontWeight.Bold, letterSpacing = (-0.02f * size.value).sp)
+    val style = MaterialTheme.typography.headlineLarge.copy(fontSize = size, lineHeight = size * 1.15f, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.02f * size.value).sp)
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(gap), verticalAlignment = Alignment.CenterVertically) {
         val words = if (available.size > 1) available else listOf(selected)
         words.forEach { s ->
@@ -106,61 +106,62 @@ fun PlainIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
     ) { Icon(icon, null, Modifier.size(24.dp), tint = if (tint == Color.Unspecified) LocalContentColor.current else tint) }
 }
 
-/** Round outline button (hairline border, no fill), e.g. Activity and Settings in the bottom bar. */
+/** A round grey button with no outline, for the remote's playback buttons. */
 @Composable
-fun RoundOutlineButton(description: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp, content: @Composable () -> Unit) {
+fun RoundButton(description: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp, content: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(
-        modifier.size(size).clip(CircleShape).border(1.dp, cs.outlineVariant, CircleShape)
+        modifier.size(size).clip(CircleShape).background(cs.surfaceVariant)
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { CompositionLocalProvider(LocalContentColor provides cs.onSurface) { content() } }
 }
 
-/** The library's header: the title switch on the left, small actions (Jellyfin remote, Downloads) on the right. */
+/** The library's header: Movies and Shows as the title, and a row of buttons under it (what is shown, Select). */
 @Composable
-fun LibraryHeader(title: @Composable () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
-    Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 16.dp, top = 12.dp).heightIn(min = 44.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f)) { title() }
-        Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+fun LibraryHeader(title: @Composable () -> Unit, tools: (@Composable RowScope.() -> Unit)? = null) {
+    Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 36.dp), contentAlignment = Alignment.CenterStart) { title() }
+        if (tools != null) Row(
+            Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp), content = tools,
+        )
     }
 }
 
-/** Header of a pushed screen: a plain back arrow and a 24 sp title. */
+/** Header of a screen: its title, with a back arrow in front unless the bottom bar leads here. */
 @Composable
-fun ScreenHeader(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+fun ScreenHeader(title: String, onBack: (() -> Unit)?, actions: @Composable RowScope.() -> Unit = {}) {
     Row(
-        Modifier.fillMaxWidth().statusBarsPadding().padding(start = 12.dp, end = 12.dp, top = 12.dp).heightIn(min = 44.dp),
+        Modifier.fillMaxWidth().statusBarsPadding().padding(start = if (onBack == null) 20.dp else 12.dp, end = 12.dp, top = 12.dp).heightIn(min = 44.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        PlainIconButton(dev.arrhub.ui.Glyph.Back, "Back", onBack)
+        if (onBack != null) PlainIconButton(dev.arrhub.ui.Glyph.Back, "Back", onBack)
         Text(
-            title, style = MaterialTheme.typography.headlineSmall,
+            title, style = if (onBack == null) MaterialTheme.typography.headlineSmall.copy(fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.54).sp) else MaterialTheme.typography.headlineSmall,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )
         Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }
 }
 
-/** Two to four options in one soft track; the chosen one is drawn inverted (light on dark, dark on light). */
+/** Two to four options side by side; the chosen one is white, or a lighter grey on a TV, where white means the remote. */
 @Composable
 fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, fontSize: TextUnit = 15.sp) {
     val cs = MaterialTheme.colorScheme
-    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainer).padding(4.dp)) {
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer).padding(4.dp)) {
         options.forEachIndexed { i, label ->
             val on = i == selected
             Box(
-                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(10.dp))
-                    .then(if (on) Modifier.background(cs.onSurface) else Modifier)
+                Modifier.weight(1f).height(40.dp).clip(RoundedCornerShape(9.dp))
+                    .then(if (on) Modifier.background(if (tv) cs.surfaceContainerHighest else cs.onSurface) else Modifier)
                     .clickable(role = Role.Tab) { onSelect(i) },
                 contentAlignment = Alignment.Center,
             ) {
                 ButtonLabel(
-                    label, color = if (on) cs.surface else cs.onSurfaceVariant,
+                    label, color = if (!on) cs.onSurfaceVariant else if (tv) cs.onSurface else cs.surface,
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold),
                 )
             }
@@ -168,7 +169,30 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
     }
 }
 
-/** The search field of the bottom bar: accent border, soft fill, search icon, and the mic for voice search. */
+/** Words to switch between, the open one underlined: the seasons of a show, the parts of Activity. Scrolls sideways when they don't fit. */
+@Composable
+fun TextTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (selected - 1).coerceAtLeast(0))
+    androidx.compose.foundation.lazy.LazyRow(modifier, state, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        items(options.size) { i ->
+            val on = i == selected
+            Box(
+                Modifier.height(44.dp).softTap(Modifier.clickable(role = Role.Tab) { onSelect(i) }, outset = 8.dp)
+                    .drawBehind {
+                        if (on) drawRoundRect(
+                            cs.onSurface, Offset(0f, size.height - 6.dp.toPx()), androidx.compose.ui.geometry.Size(size.width, 3.dp.toPx()),
+                            androidx.compose.ui.geometry.CornerRadius(1.5.dp.toPx()),
+                        )
+                    }
+                    .semantics { this.selected = on },
+                contentAlignment = Alignment.Center,
+            ) { SlimText(options[i], 15.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) cs.onSurface else cs.onSurfaceVariant) }
+        }
+    }
+}
+
+/** The search field of Search and add: a grey box with the search icon, and the mic for voice search. */
 @Composable
 fun BarSearchField(
     value: String,
@@ -177,32 +201,22 @@ fun BarSearchField(
     placeholder: String = "Search or add",
     onSearch: (() -> Unit)? = null,
     onMic: (() -> Unit)? = null,
-    /** Library: the field only opens Search and add (no keyboard here). */
-    onOpen: (() -> Unit)? = null,
     focusRequester: FocusRequester? = null,
 ) {
     val cs = MaterialTheme.colorScheme
-    val accent = LocalAccent.current
-    val ink = cs.primary
-    val shape = RoundedCornerShape(28.dp)
-    val frame = Modifier.height(56.dp).clip(shape).background(cs.surfaceContainer).border(2.dp, accent, shape)
+    val ink = cs.onSurface
+    val frame = Modifier.height(52.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant)
     val row: @Composable (@Composable () -> Unit) -> Unit = { text ->
         Row(Modifier.fillMaxWidth().fillMaxHeight().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(dev.arrhub.ui.Glyph.Search, null, Modifier.size(22.dp), tint = ink)
             Spacer(Modifier.width(8.dp))
             Box(Modifier.weight(1f)) { text() }
-            if (value.isNotEmpty() && onOpen == null) PlainIconButton(dev.arrhub.ui.Glyph.Close, "Clear", { onValueChange("") }, tint = cs.onSurfaceVariant)
+            if (value.isNotEmpty()) PlainIconButton(dev.arrhub.ui.Glyph.Close, "Clear", { onValueChange("") }, tint = cs.onSurfaceVariant)
             else if (onMic != null) PlainIconButton(dev.arrhub.ui.Glyph.Mic, "Voice search", onMic, tint = ink)
             else Spacer(Modifier.width(12.dp))
         }
     }
     val textStyle = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = cs.onSurface)
-    if (onOpen != null) {
-        Box(modifier.then(frame).clickable(role = Role.Button, onClickLabel = "Search and add", onClick = onOpen)) {
-            row { FittingPlaceholder(placeholder, textStyle) }
-        }
-        return
-    }
     BasicTextField(
         value = value, onValueChange = onValueChange, singleLine = true, textStyle = textStyle,
         cursorBrush = SolidColor(ink),
@@ -230,34 +244,33 @@ private fun FittingPlaceholder(text: String, style: androidx.compose.ui.text.Tex
     )
 }
 
-/**
- * The phone's one bar: the search field, then the round Activity button with the queue badge, then Settings.
- * A hairline above it; it sits on the page colour.
- */
+/** One place in the phone's bottom bar. [badge] sits on the icon's corner. */
+class BarItem(val label: String, val icon: ImageVector, val description: String = label, val badge: @Composable () -> Unit = {}, val onClick: () -> Unit)
+
+/** The phone's bottom bar: Library, Search, Activity and Settings, each with its name. A hairline above it. */
 @Composable
-fun PhoneBottomBar(
-    field: @Composable (Modifier) -> Unit,
-    activityIcon: @Composable () -> Unit,
-    onActivity: () -> Unit,
-    onSettings: () -> Unit,
-    activityDescription: String = "Queue and calendar",
-    /** Drawn over the Activity button's top-right edge (the queue counts). */
-    activityBadge: @Composable () -> Unit = {},
-) {
+fun PhoneBottomBar(items: List<BarItem>, selected: Int) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().background(cs.background)
             .drawBehind { drawLine(cs.outlineVariant, Offset(0f, 0f), Offset(size.width, 0f), 1.dp.toPx()) }
-            .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+            .navigationBarsPadding().padding(horizontal = 8.dp),
     ) {
-        field(Modifier.weight(1f))
-        Box {
-            RoundOutlineButton(activityDescription, onActivity) { activityIcon() }
-            Box(Modifier.align(Alignment.TopEnd).offset(x = 2.dp, y = (-2).dp)) { activityBadge() }
+        items.forEachIndexed { i, item ->
+            val on = i == selected
+            val ink = if (on) cs.onSurface else cs.onSurfaceVariant
+            Column(
+                Modifier.weight(1f).height(64.dp).softTap(Modifier.clickable(role = Role.Tab, onClick = item.onClick), outset = (-6).dp)
+                    .semantics(mergeDescendants = true) { contentDescription = item.description; this.selected = on },
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+            ) {
+                Box {
+                    Icon(item.icon, null, Modifier.size(22.dp), tint = ink)
+                    Box(Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-8).dp)) { item.badge() }
+                }
+                SlimText(item.label, 12.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, ink)
+            }
         }
-        RoundOutlineButton("Settings", onSettings) { Icon(dev.arrhub.ui.Glyph.Settings, null, Modifier.size(24.dp)) }
     }
 }
 
@@ -314,11 +327,9 @@ fun SettingsRow(
     }
 }
 
-/** A word in the accent at the end of a header: "Send test". */
+/** A button at the end of a header: "Send test". */
 @Composable
-fun AccentTextButton(label: String, onClick: () -> Unit) = Box(
-    Modifier.height(44.dp).clip(CircleShape).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp), contentAlignment = Alignment.Center,
-) { SlimText(label, 14.sp, FontWeight.SemiBold, MaterialTheme.colorScheme.primary) }
+fun HeaderButton(label: String, onClick: () -> Unit) = ActionButton(label, onClick = onClick)
 
 /** A small count bubble in the accent (the Queue badge, "Queue 3"). */
 @Composable

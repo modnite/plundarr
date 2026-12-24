@@ -75,10 +75,10 @@ fun AlertDialog(
         androidx.compose.material3.AlertDialog(
             // A dialog is its own window, outside the page's tvFocusRing, so it rings its own buttons.
             onDismissRequest = onDismissRequest, confirmButton = confirmButton,
-            // The colours of the side panels: the page's own, set off by a hairline.
-            modifier = modifier.then(Modifier.tvFocusRing()).border(1.dp, MaterialTheme.colorScheme.outlineVariant, shape),
-            dismissButton = dismissButton, icon = icon, title = title, text = text, shape = shape,
-            containerColor = if (containerColor == AlertDialogDefaults.containerColor) MaterialTheme.colorScheme.background else containerColor, iconContentColor = iconContentColor, titleContentColor = titleContentColor,
+            // The colours of the side panels.
+            modifier = modifier.then(Modifier.tvFocusRing()),
+            dismissButton = dismissButton, icon = icon, title = title, text = text, shape = RoundedCornerShape(16.dp),
+            containerColor = if (containerColor == AlertDialogDefaults.containerColor) MaterialTheme.colorScheme.surfaceContainer else containerColor, iconContentColor = iconContentColor, titleContentColor = titleContentColor,
             textContentColor = textContentColor, tonalElevation = tonalElevation, properties = properties,
         )
         }

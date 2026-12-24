@@ -111,9 +111,14 @@ fun PickHeader(picks: Picks, modifier: Modifier = Modifier, hint: String = "Tap 
     ActionButton(if (picks.all) "None" else "All", null, { if (picks.all) picks.pickNone() else picks.pickAll() }, Modifier.padding(end = 10.dp - outdent.coerceAtMost(10.dp)))
 }
 
+/** How many [BulkBar]s are up: the phone's menu along the bottom makes way for one. */
+val LocalBulkBars = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
+
 /** The phone's bar along the bottom while picking: every action with its icon and its name. */
 @Composable
 fun BulkBar(picks: Picks, modifier: Modifier = Modifier) {
+    val bars = LocalBulkBars.current
+    androidx.compose.runtime.DisposableEffect(bars) { bars?.let { it.intValue++ }; onDispose { bars?.let { it.intValue-- } } }
     val cs = MaterialTheme.colorScheme
     Column(modifier.fillMaxWidth().background(cs.background)) {
         HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
