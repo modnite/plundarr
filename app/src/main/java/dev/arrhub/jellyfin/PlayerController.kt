@@ -464,12 +464,26 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
      * burning subtitles in means waiting for the server to start converting.
      */
     private suspend fun fetchPlan(itemId: String, forceTranscode: Boolean, audio: Int?, subtitle: Int?): JfPlayback {
+        val p = askPlan(itemId, forceTranscode, audio, subtitle)
+        val picture = subtitle != null && p.subtitleStreams.any { it.index == subtitle && !it.isText }
+        if (!picture || p.playMethod == "Transcode") return p
+        // A picture subtitle only shows when Jellyfin burns it in. Playing the file as is would leave it
+        // picked in the menu with nothing on screen.
+        Log.i(TAG, "picture subtitle $subtitle came back as ${p.playMethod}; asking Jellyfin to burn it in")
+        return askPlan(itemId, true, audio, subtitle)
+    }
+
+    /** The file each title plays from, which Jellyfin needs to know before it honours a track choice. */
+    private val sourceIds = HashMap<String, String>()
+
+    private suspend fun askPlan(itemId: String, forceTranscode: Boolean, audio: Int?, subtitle: Int?): JfPlayback {
         val c = client ?: throw JellyfinException("Jellyfin isn't set up.")
         val uid = userId ?: throw JellyfinException("No Jellyfin user chosen.")
         val profile = withContext(Dispatchers.Default) {
             if (casting) DeviceProfile.buildCast(c.config.maxBitrate, castHevc) else DeviceProfile.build(c.config.maxBitrate)
         }
-        val p = c.playbackInfo(uid, itemId, profile, forceTranscode, audio, subtitle, withToken = casting)
+        val p = c.playbackInfo(uid, itemId, profile, forceTranscode, audio, subtitle, withToken = casting, mediaSourceId = sourceIds[itemId])
+        sourceIds[itemId] = p.mediaSourceId
         val onlySubtitles = p.transcodeReasons.isNotEmpty() && p.transcodeReasons.all { it.startsWith("Subtitle", ignoreCase = true) }
         if (subtitle == null && !forceTranscode && !casting && onlySubtitles) {
             // Jellyfin's default track is often the viewer's own earlier pick (it remembers it per film), so it
@@ -480,11 +494,11 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             val wanted = def != null && (subLanguage.matches(def.language) || spokenLanguage(p).matches(def.language))
             if (twin != null) {
                 Log.i(TAG, "default picture subtitle ${def?.index} would force a transcode; using text track ${twin.index}")
-                val direct = c.playbackInfo(uid, itemId, profile, false, audio, twin.index, withToken = false)
+                val direct = c.playbackInfo(uid, itemId, profile, false, audio, twin.index, withToken = false, mediaSourceId = p.mediaSourceId)
                 if (direct.playMethod != "Transcode") return direct
             } else if (!wanted) {
                 Log.i(TAG, "default subtitle ${def?.index} (${def?.language}) would force a transcode; retrying with subtitles off")
-                val direct = c.playbackInfo(uid, itemId, profile, false, audio, -1, withToken = false)
+                val direct = c.playbackInfo(uid, itemId, profile, false, audio, -1, withToken = false, mediaSourceId = p.mediaSourceId)
                 if (direct.playMethod != "Transcode") {
                     toast = "Picture subtitles are off so the video starts faster. Turn them on in Subtitles."
                     return direct
