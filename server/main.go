@@ -47,6 +47,11 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.backupLoop(ctx)
+	for _, id := range []string{"radarr", "sonarr"} {
+		if e := srv.engine(id); e != nil {
+			go srv.importLoop(ctx, e)
+		}
+	}
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)

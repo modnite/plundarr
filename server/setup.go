@@ -535,6 +535,9 @@ func (s *Server) tellJellyfin(ctx context.Context, e *Engine, x *Session) error 
 	if jf == nil || jf.Addr() == "" {
 		return nil
 	}
+	if err := s.quickLibrary(ctx, x); err != nil {
+		log.Print("error: can't shorten Jellyfin's wait for new files: ", err)
+	}
 	var have, kinds []obj
 	if err := s.arr(ctx, e, "GET", "notification", nil, &have); err != nil {
 		return err

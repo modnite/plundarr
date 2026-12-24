@@ -76,6 +76,10 @@ The servers' own web pages, backups, log files and host settings can't be reache
 | `PLUNDARR_CA` | `ca.crt` in the config folder | Your own certificate authority, handed to phones |
 | `PLUNDARR_CAST_URL` | | Plain address for Chromecasts and Samsung TVs |
 
+## How fast downloads show up
+
+While something is about to finish, Plundarr asks Radarr and Sonarr to look at their download clients every 5 seconds instead of once a minute. This works with any client. Setting Jellyfin up through Plundarr, or repairing the links on the Servers page, also shortens Jellyfin's wait for new files from 60 seconds to 2, unless you chose another value.
+
 ## Working on it
 
 The server is Go with only the standard library, and the page is plain JavaScript modules in `web/`, with no build step. `go test ./...` runs the tests. Set `PLUNDARR_WEB=web` to serve the page from disk while you edit it.
