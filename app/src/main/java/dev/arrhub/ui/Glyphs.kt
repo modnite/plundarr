@@ -105,6 +105,7 @@ object Glyph {
     val SkipAhead by lazy { stroked("skip-ahead", "M5 5.5v13l8-6.5zM13 5.5v13l8-6.5z") }
     val NextTrack by lazy { stroked("next-track", "M6 5.5v13l9.5-6.5z", "M18.5 5.5v13") }
     val Speed by lazy { stroked("speed", "M5.2 17.5a8.2 8.2 0 1 1 13.6 0", "m12 13.5 3.8-4.2", circle(12f, 13.5f, 1.2f)) }
+    val Clock by lazy { stroked("clock", circle(12f, 12f, 8.5f), "M12 7.5V12l3 2") }
     val Sun by lazy { stroked("sun", circle(12f, 12f, 3.8f), "M12 3.5v2M12 18.5v2M3.5 12h2M18.5 12h2M6 6l1.4 1.4M16.6 16.6 18 18M18 6l-1.4 1.4M7.4 16.6 6 18") }
     val Pip by lazy {
         ImageVector.Builder("pip", 24.dp, 24.dp, 24f, 24f).apply {

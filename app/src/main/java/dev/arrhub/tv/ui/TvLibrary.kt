@@ -64,6 +64,7 @@ import dev.arrhub.api.sizedImageUrl
 import dev.arrhub.jellyfin.JfItem
 import dev.arrhub.jellyfin.leftText
 import dev.arrhub.ui.AppSheet
+import dev.arrhub.tv.tvPicture
 import dev.arrhub.ui.Glyph
 import dev.arrhub.ui.SlimBar
 import dev.arrhub.ui.SlimRow
@@ -94,13 +95,13 @@ class LibraryPlace {
     var inside = LibraryPlace.Inner()
     /** Radarr's collections, kept so a page rebuilt on return (from a title's details) has them at once. */
     var collections: Map<Int, MovieCollection> = emptyMap()
-    /** What the View panel is set to. */
+    /** What the Show panel is set to. */
     var filter by mutableStateOf(TvFilter.ALL)
     var unwatched by mutableStateOf(false)
     class Inner { val list = LazyListState(); var focusedKey: String? = null }
 }
 
-/** What the View panel offers; the same names as the phone's. */
+/** What the Show panel offers; the same names as the phone's. */
 enum class TvFilter(val label: String) { ALL("All"), MISSING("Missing"), HAVE("On disk"), LOW("Cam/TS"), COLLECTIONS("Collections") }
 
 /** The list scrolls itself to whole rows (see TvLibrary), so it skips the default nudge scrolling. */
@@ -117,43 +118,49 @@ private const val GRID_COLUMNS = 6
 private val GridGapX = 18.dp
 private val GridGapY = 18.dp
 
-/** What the View button says: the filter, "+1" when Unwatched only narrows it further. */
-private fun LibraryPlace.viewLabel(jellyfin: Boolean) = when {
-    !unwatched || !jellyfin || filter == TvFilter.COLLECTIONS -> filter.label
-    filter == TvFilter.ALL -> "Unwatched"
-    else -> "${filter.label} +1"
+/** What the button over the library says: what is on the page right now. */
+private fun LibraryPlace.viewLabel(movies: Boolean, jellyfin: Boolean): String {
+    val what = if (filter == TvFilter.ALL) (if (movies) "All movies" else "All shows") else filter.label
+    return when {
+        !unwatched || !jellyfin || filter == TvFilter.COLLECTIONS -> what
+        filter == TvFilter.ALL -> if (movies) "Unwatched movies" else "Unwatched shows"
+        else -> "$what, unwatched"
+    }
 }
 
-/** The View button beside the page title, and the panel it opens: which titles to show, and Unwatched only. */
+/** The button that says what the library shows, and the panel it opens: which titles, and Unwatched only. */
 @Composable
 fun TvViewButton(place: LibraryPlace, items: List<MediaItem>, movies: Boolean, jellyfin: Boolean) {
-    if (place.collection != null) return
     val cs = MaterialTheme.colorScheme
     var open by remember { mutableStateOf(false) }
-    val label = place.viewLabel(jellyfin)
-    FocusBox({ open = true }, shape = androidx.compose.foundation.shape.CircleShape) {
+    val label = place.viewLabel(movies, jellyfin)
+    FocusBox({ open = true }) {
         Row(
-            Modifier.height(36.dp).background(cs.surfaceContainer).padding(start = 16.5.dp, end = 12.dp)
-                .semantics { contentDescription = "View: $label" },
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Modifier.background(cs.surfaceVariant).height(40.dp).padding(start = 16.dp, end = 12.dp)
+                .semantics { contentDescription = "Showing: $label" },
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            SlimText(label, 13.5.sp, FontWeight.SemiBold)
-            Icon(Glyph.ChevronDown, null, Modifier.size(15.dp))
+            SlimText(label, 15.sp, FontWeight.SemiBold)
+            Icon(Glyph.ChevronDown, null, Modifier.size(16.dp))
         }
     }
-    if (open) AppSheet({ open = false }, "View") { sheet ->
+    if (open) AppSheet({ open = false }, "Show") { sheet ->
         val low = remember(items) { if (movies) items.count { it.lowQuality != null } else 0 }
         TvFilter.entries.filter {
             when (it) { TvFilter.LOW -> low > 0 || place.filter == it; TvFilter.COLLECTIONS -> movies; else -> true }
         }.forEach { f ->
             val on = place.filter == f
             SlimRow(
-                f.label, { sheet.close { place.filter = f } }, if (on) Modifier.focusRequester(sheet.start) else Modifier, height = 60.dp,
-                value = if (f == TvFilter.LOW && !on) "$low" else null, divider = f != TvFilter.COLLECTIONS || jellyfin,
-                trailing = if (on) ({ Icon(Glyph.Check, "Selected", Modifier.size(18.dp), tint = cs.primary) }) else null,
+                if (f == TvFilter.ALL) (if (movies) "All movies" else "All shows") else f.label,
+                { sheet.close { place.filter = f } }, if (on) Modifier.focusRequester(sheet.start) else Modifier,
+                value = if (f == TvFilter.LOW && !on) "$low" else null,
+                trailing = if (on) ({ Icon(Glyph.Check, "Selected", Modifier.size(19.dp), tint = cs.onSurface) }) else null,
             )
         }
-        if (jellyfin) SlimSwitchRow("Unwatched only", place.unwatched, { place.unwatched = it; if (it && place.filter == TvFilter.COLLECTIONS) place.filter = TvFilter.ALL }, height = 60.dp, divider = false)
+        if (jellyfin) {
+            androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), thickness = 1.dp, color = cs.outlineVariant)
+            SlimSwitchRow("Unwatched only", place.unwatched, { place.unwatched = it; if (it && place.filter == TvFilter.COLLECTIONS) place.filter = TvFilter.ALL }, divider = false)
+        }
     }
 }
 
@@ -281,8 +288,8 @@ private fun ShelfPage(
             CompositionLocalProvider(LocalBringIntoViewSpec provides NoAutoScroll) {
             LazyColumn(
                 state = list,
-                // Room above the top row for the focused poster's ring, so it isn't cut off where the list starts.
-                contentPadding = PaddingValues(top = 11.dp, bottom = 300.dp),
+                // Room above the top row for the white card of a focused poster, so it isn't cut off where the list starts.
+                contentPadding = PaddingValues(top = 16.dp, bottom = 300.dp),
                 verticalArrangement = Arrangement.spacedBy(GridGapY),
                 modifier = Modifier.fillMaxSize().onFocusChanged { still[2] = it.hasFocus }
                     .onPreviewKeyEvent { still[0] = false; false },
@@ -298,15 +305,15 @@ private fun ShelfPage(
                                 Spacer(Modifier.width(18.dp)); lead()
                             }
                             // The grid, as plain rows so it scrolls cheaply.
-                            Row(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = if (shelf.key == "all0") 9.dp else 0.dp), horizontalArrangement = Arrangement.spacedBy(GridGapX)) {
+                            Row(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = if (shelf.key == "all0") 9.dp else 0.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(GridGapX)) {
                                 shelf.items.forEach { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, service, matches, downloading, onOpen) }
                             }
                         } else {
                             RowTitle(shelf.title)
                             CompositionLocalProvider(LocalBringIntoViewSpec provides rowSpec) {
                                 LazyRow(
-                                    // A LazyRow clips to its own bounds: this room keeps the focus ring whole.
-                                    contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 9.dp, bottom = if (shelf.key == "resume") 6.dp else 2.dp),
+                                    // A LazyRow clips to its own bounds: this room keeps the white card whole.
+                                    contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 9.dp, bottom = if (shelf.key == "resume") 0.dp else 9.dp),
                                     horizontalArrangement = Arrangement.spacedBy(GridGapX),
                                 ) {
                                     items(shelf.items, key = { keyOf(it) }) { m -> Card(m, shelf, first, fallback, place, restore, tileW, tileH, service, matches, downloading, onOpen) }
@@ -366,16 +373,16 @@ private fun ResumeCard(m: MediaItem, now: JfItem?, matches: JellyfinMatches?, mo
     val picture = remember(m, now?.id) {
         if (now?.episodeLabel != null && now.hasPrimary) matches?.client?.imageUrl(now.id, 200) else m.facts().fanartUrl?.let { sizedImageUrl(it, 342) } ?: m.posterUrl
     }
-    FocusBox(onClick, modifier, shape = RoundedCornerShape(10.5.dp), onFocused = onFocused) {
-        Row(Modifier.size(276.dp, 63.dp).background(cs.surfaceContainer), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+    FocusBox(onClick, modifier, shape = RoundedCornerShape(11.dp), onFocused = onFocused) {
+        Row(Modifier.size(274.dp, 72.dp).background(cs.surfaceContainer), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             coil3.compose.AsyncImage(
                 picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                modifier = Modifier.size(96.dp, 63.dp).background(cs.surfaceVariant),
+                modifier = Modifier.size(108.dp, 72.dp).tvPicture().background(cs.surfaceVariant),
             )
             Column(Modifier.weight(1f).padding(start = 12.dp, end = 13.5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                SlimText(listOfNotNull(m.title, now?.episodeLabel).joinToString(" "), 13.5.sp, FontWeight.SemiBold)
-                SlimText(now?.leftText ?: "Next episode", 11.25.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                now?.takeIf { it.canResume }?.progress?.let { SlimBar(it, height = 3.dp) }
+                SlimText(listOfNotNull(m.title, now?.episodeLabel).joinToString(" "), 14.5.sp, FontWeight.SemiBold)
+                SlimText(now?.leftText ?: "Next episode", 12.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                now?.takeIf { it.canResume }?.progress?.let { SlimBar(it) }
             }
         }
     }
@@ -387,7 +394,7 @@ private fun TvCountBadge(n: Int) {
     val cs = MaterialTheme.colorScheme
     androidx.compose.foundation.layout.Box(Modifier.fillMaxWidth().padding(6.dp), contentAlignment = androidx.compose.ui.Alignment.TopEnd) {
         androidx.compose.foundation.layout.Box(
-            Modifier.background(cs.primary, androidx.compose.foundation.shape.CircleShape).padding(horizontal = 8.dp, vertical = 2.dp),
+            Modifier.background(cs.primary, RoundedCornerShape(6.dp)).padding(horizontal = 8.dp, vertical = 2.dp),
         ) { Text("$n", style = MaterialTheme.typography.labelMedium, color = cs.onPrimary, maxLines = 1) }
     }
 }
@@ -409,7 +416,7 @@ private fun UpgradeAllButton(radarr: RadarrClient, items: List<MediaItem>) {
                     android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
                 }
             }
-        }, icon = Glyph.Upgrade, height = 36.dp)
+        }, icon = Glyph.Upgrade)
     }
 }
 

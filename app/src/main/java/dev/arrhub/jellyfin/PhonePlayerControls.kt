@@ -2,6 +2,7 @@ package dev.arrhub.jellyfin
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,11 +33,10 @@ import java.util.Date
 
 /**
  * Touch-first player controls for phones:
- * - on top: back and the title, then cast and the ⋯ button that opens Options;
+ * - on top: back and the title with when it ends, then cast, picture in picture and download;
  * - in the middle, where thumbs reach: back, play/pause, forward;
- * - at the bottom: position, seek bar and time left on one line, then "Audio & subtitles", "Next" and the clock.
- * Everything set once and left alone (speed, auto skip, brightness, download, picture in picture, watch
- * together) is in Options, and what is on shows in the line under the title.
+ * - at the bottom: position, seek bar and time left on one line, then a button for each thing you can change,
+ *   with what it is set to under its name.
  */
 @Composable
 internal fun PhonePlayerControls(
@@ -44,34 +44,37 @@ internal fun PhonePlayerControls(
     onDrag: (Float) -> Unit, onDragEnd: () -> Unit, onBack: () -> Unit,
     onMenu: (Menu) -> Unit, onInteract: () -> Unit,
     playFocus: FocusRequester, onFocusState: (Boolean) -> Unit,
+    extras: PhoneExtras?, onPip: (() -> Unit)?,
 ) {
     Column(
-        Modifier.fillMaxSize().onFocusChanged { onFocusState(it.hasFocus) }
-            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(28.dp, 16.dp, 28.dp, 16.dp))),
+        // Darker at the top and bottom, so the words read on any picture without boxes behind them.
+        Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0xB3000000), 0.28f to Color(0x33000000), 0.5f to Color(0x33000000), 1f to Color(0xE6000000)))
+            .then(Modifier.fillMaxSize().onFocusChanged { onFocusState(it.hasFocus) }
+            .windowInsetsPadding(WindowInsets.safeDrawing.union(WindowInsets(28.dp, 16.dp, 28.dp, 12.dp)))),
         verticalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             RoundGlyph(Glyph.Back, "Back", onClick = onBack)
-            Box(Modifier.weight(1f)) {
-                Column(
-                    Modifier.clip(RoundedCornerShape(10.dp)).background(Backing).padding(horizontal = 12.dp, vertical = 5.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    SlimText(c.title(), 15.sp, FontWeight.SemiBold, OnPicture)
-                    playingLine(c)?.let { SlimText(it, 12.sp, FontWeight.Medium, Color(0xFFC9CBD6)) }
-                }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SlimText(c.title(), 17.sp, FontWeight.Bold, OnPicture)
+                val left = (duration - position).coerceAtLeast(0)
+                SlimText(listOfNotNull(playingLine(c), endsLine(left, c.speed)).joinToString(" \u00b7 "), 12.5.sp, FontWeight.SemiBold, OnPicture)
             }
             if (c.castAvailable) RoundGlyph(Glyph.Cast, if (c.casting) "Casting" else "Cast to", tint = if (c.casting) playerAccent else OnPicture) { onMenu(Menu.CAST) }
-            RoundGlyph(Glyph.MoreHorizontal, "Options") { onMenu(Menu.OPTIONS) }
+            if (onPip != null) RoundGlyph(Glyph.Pip, "Picture in picture", onClick = onPip)
+            // Save it to the phone while watching. Once it is there, playback carries on from the copy on the phone.
+            if (c.item != null && c.jellyfin != null && !c.casting) RoundGlyph(if (c.local) Glyph.Check else Glyph.Download, if (c.local) "Playing the copy saved on this phone" else "Download") {
+                if (c.local) c.toast = "Playing the copy saved on this phone" else onMenu(Menu.DOWNLOAD)
+            }
         }
 
         Row(Modifier.align(Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(40.dp)) {
             SkipButton("\u2212${c.skipBackMs / 1000}", "Back ${c.skipBackMs / 1000} seconds") { c.skipBack(); onInteract() }
             Box(
-                Modifier.size(72.dp).focusRequester(playFocus).focusRing().clip(CircleShape).background(OnPicture).clickable { c.togglePlay(); onInteract() },
+                Modifier.size(68.dp).focusRequester(playFocus).focusRing().clip(CircleShape).background(OnPicture).clickable { c.togglePlay(); onInteract() },
                 contentAlignment = Alignment.Center,
             ) {
-                if (c.loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(64.dp), color = Color(0xFF0B0B10), strokeWidth = 3.dp)
+                if (c.loading) androidx.compose.material3.CircularProgressIndicator(Modifier.size(60.dp), color = Color(0xFF0B0B10), strokeWidth = 3.dp)
                 Icon(if (c.isPlaying) Glyph.Pause else Glyph.Play, if (c.isPlaying) "Pause" else "Play", Modifier.size(30.dp), tint = Color(0xFF0B0B10))
             }
             SkipButton("+${c.skipForwardMs / 1000}", "Forward ${c.skipForwardMs / 1000} seconds") { c.skipForward(); onInteract() }
@@ -80,9 +83,9 @@ internal fun PhonePlayerControls(
         val fraction = dragging ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
         val shown = (fraction * duration).toLong()
         val remaining = (duration - shown).coerceAtLeast(0)
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Backing).padding(horizontal = 14.dp),
+                Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 SlimText(clockMs(shown), 13.sp, FontWeight.SemiBold, if (dragging != null) playerAccent else OnPicture)
@@ -103,12 +106,21 @@ internal fun PhonePlayerControls(
                 )
                 SlimText("\u2212${clockMs(remaining)}", 13.sp, FontWeight.SemiBold, OnPicture)
             }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlyphPill("Audio & subtitles", Glyph.Subs) { onMenu(Menu.TRACKS) }
-                if (c.hasNext && c.prompt !is SkipPrompt.UpNext) GlyphPill("Next", Glyph.NextTrack) { c.nextEpisode(); onInteract() }
-                Spacer(Modifier.weight(1f))
-                Box(Modifier.clip(RoundedCornerShape(10.dp)).background(Backing).padding(horizontal = 12.dp, vertical = 8.dp)) {
-                    SlimText(clockLine(remaining, c.speed), 13.sp, FontWeight.SemiBold, OnPicture)
+            // What you can change, with what it is set to. All on one line in landscape; upright they scroll sideways.
+            val episode = c.item?.isEpisode == true
+            val items = buildList<@Composable (Modifier) -> Unit> {
+                add { Setting("Subtitles", subtitlesNow(c), Glyph.Subs, it) { onMenu(Menu.SUBTITLES) } }
+                add { Setting("Audio", audioNow(c), Glyph.Volume, it) { onMenu(Menu.AUDIO) } }
+                add { Setting("Speed", speedLabel(c.speed), Glyph.Speed, it) { onMenu(Menu.SPEED) } }
+                if (episode) add { Setting("Auto skip", if (c.autoSkip) "On" else "Off", Glyph.SkipAhead, it) { c.toggleAutoSkip(); onInteract() } }
+                if (extras != null) add { Setting("Brightness", if (extras.fullBrightness) "Full" else "Auto", Glyph.Sun, it) { extras.onToggleBrightness(); onInteract() } }
+                if (!c.local) add { Setting("Watch together", "On".takeIf { c.sync.inGroup }, Glyph.People, it) { onMenu(Menu.TOGETHER) } }
+                if (c.hasNext && c.prompt !is SkipPrompt.UpNext) add { Setting("Next episode", null, Glyph.NextTrack, it) { c.nextEpisode(); onInteract() } }
+            }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val fits = maxWidth / items.size >= 88.dp
+                Row(if (fits) Modifier.fillMaxWidth() else Modifier.horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    items.forEach { it(if (fits) Modifier.weight(1f) else Modifier.widthIn(min = 84.dp)) }
                 }
             }
         }
@@ -129,19 +141,28 @@ internal fun clockLine(remainingMs: Long, speed: Float): String {
     return time.format(Date(now)) + " · Ends at " + time.format(Date(System.currentTimeMillis() + (remainingMs / speed.coerceAtLeast(0.1f)).toLong()))
 }
 
+/** "Ends at 10:36 PM", at the speed it is playing. */
+@Composable
+private fun endsLine(remainingMs: Long, speed: Float): String {
+    val time = remember { DateFormat.getTimeInstance(DateFormat.SHORT) }
+    return "Ends at " + time.format(Date(System.currentTimeMillis() + (remainingMs / speed.coerceAtLeast(0.1f)).toLong()))
+}
+
 /** The dark backing every control sits on, so it reads on bright and dark pictures alike. */
 internal val Backing = Color(0x990B0B10)
 internal val OnPicture = Color(0xFFF4F4F6)
 
-/** A pill with a glyph, for the bottom row. */
+/** One thing you can change: an icon, its name and what it is set to. */
 @Composable
-private fun GlyphPill(label: String, icon: ImageVector, onClick: () -> Unit) {
-    Row(
-        Modifier.height(44.dp).focusRing(CircleShape).clip(CircleShape).background(Backing).clickable(onClick = onClick).padding(start = 14.dp, end = 16.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+private fun Setting(label: String, value: String?, icon: ImageVector, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        modifier.heightIn(min = 64.dp).focusRing(shape).clip(shape).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 5.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = OnPicture)
-        SlimText(label, 14.sp, FontWeight.SemiBold, OnPicture)
+        SlimText(label, 13.sp, FontWeight.SemiBold, OnPicture)
+        if (value != null) SlimText(value, 12.sp, FontWeight.SemiBold, Color(0xFFD6D6D6))
     }
 }
 
@@ -149,9 +170,9 @@ private fun GlyphPill(label: String, icon: ImageVector, onClick: () -> Unit) {
 @Composable
 private fun SkipButton(text: String, label: String, onClick: () -> Unit) {
     Box(
-        Modifier.size(56.dp).focusRing().clip(CircleShape).background(Backing).clickable(onClickLabel = label, onClick = onClick),
+        Modifier.size(50.dp).focusRing().clip(CircleShape).background(Backing).clickable(onClickLabel = label, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { SlimText(text, 16.sp, FontWeight.Bold, OnPicture) }
+    ) { SlimText(text, 15.sp, FontWeight.Bold, OnPicture) }
 }
 
 @Composable

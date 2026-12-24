@@ -34,7 +34,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
+import dev.arrhub.tv.tvPicture
 import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -66,61 +70,62 @@ object TvDims {
     val posterH = 193.5.dp
     val rowGap = 18.dp
     val edge = 48.dp
+    /** How far the white card of a highlighted poster reaches past it. */
+    val card = 8.dp
 }
 
 /**
- * Something the remote can land on: gets the app's focus ring while focused (the
- * text colour, like every other focusable item on TV, so it shows on any poster or accent fill).
+ * Something the remote can land on: turns flat white with dark text while focused, pictures inside keeping
+ * their colours (see drawHighlighted). [outset] lets the white reach past the content, for a poster with its title.
  * Built on plain clickable so it works with the D-pad centre button and Enter.
  */
 @Composable
 fun FocusBox(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    shape: Shape = RoundedCornerShape(12.dp),
-    focusedScale: Float = 1f,
+    shape: Shape = RoundedCornerShape(dev.arrhub.tv.TvCorner),
     onFocused: (() -> Unit)? = null,
     clipContent: Boolean = true,
+    outset: Dp = 0.dp,
+    enabled: Boolean = true,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
     // Focus state from the focus system itself, not the interaction flow: a focus gained before the
     // flow collector starts (e.g. requested right as the screen opens) would otherwise never show.
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) focusedScale else 1f, label = "tvscale")
     LaunchedEffect(focused) { if (focused) onFocused?.invoke() }
-    // This draws its own ring, so tvFocusRing() on a surrounding page must not add another.
+    // This highlights itself, so tvFocusRing() on a surrounding page must not do it again.
     val rings = dev.arrhub.tv.LocalTvRingCount.current
     androidx.compose.runtime.DisposableEffect(focused) {
         val counted = focused // a copy: `focused` itself is state and has already changed by onDispose
         if (counted) rings.count.intValue++
         onDispose { if (counted) rings.count.intValue-- }
     }
+    val fill = dev.arrhub.tv.tvHighlight(MaterialTheme.colorScheme)
+    val self = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
     Box(
         modifier
-            .then(if (focusedScale == 1f) Modifier else Modifier.graphicsLayer { scaleX = scale; scaleY = scale })
-            // Ring drawn just outside, with a small gap, so it shows on white pills and bright posters alike.
-            .then(if (focused) {
-                val ring = MaterialTheme.colorScheme.onSurface
-                Modifier.drawBehind {
-                    val gap = 3.dp.toPx(); val w = 2.25.dp.toPx()
-                    val o = gap + w / 2
-                    val outline = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + o * 2, size.height + o * 2), layoutDirection, this)
-                    translate(-o, -o) { drawOutline(outline, ring, style = androidx.compose.ui.graphics.drawscope.Stroke(w)) }
-                }
-            } else Modifier)
+            .onPlaced { self[0] = it }
+            .drawWithContent {
+                if (!focused) { drawContent(); return@drawWithContent }
+                val o = outset.toPx()
+                val outline = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + o * 2, size.height + o * 2), layoutDirection, this)
+                val item = androidx.compose.ui.graphics.Path().apply { addPath(when (outline) { is androidx.compose.ui.graphics.Outline.Rectangle -> androidx.compose.ui.graphics.Path().apply { addRect(outline.rect) }; is androidx.compose.ui.graphics.Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(outline.roundRect) }; is androidx.compose.ui.graphics.Outline.Generic -> outline.path }); translate(androidx.compose.ui.geometry.Offset(-o, -o)) }
+                with(dev.arrhub.tv.Highlight) { draw(item, fill, rings, self[0]) }
+            }
             // Rounded corners through the layer's outline instead of a canvas clip: the GPU handles that
             // far more cheaply on slow TVs, where every poster on screen was clipped on every frame.
             .then(if (!clipContent) Modifier else Modifier.graphicsLayer { this.shape = shape; clip = true })
+            .then(if (enabled) Modifier else Modifier.graphicsLayer { alpha = 0.4f })
             .onFocusChanged { focused = it.isFocused }
-            .clickable(source, indication = null, onClick = onClick),
+            .clickable(source, indication = null, enabled = enabled, onClick = onClick),
     ) { content(focused) }
 }
 
 /**
- * Pill button for TV: a hairline outline (or filled with [color], e.g. Jellyfin's purple Play, or the
- * accent for the one [primary] action of a screen), the same at rest and in focus; focus adds the app's
- * ring, never a fill, so the colours keep meaning the same thing wherever the remote is.
+ * Button for TV: a flat dark rectangle with a white label; white with a dark label when the remote is on it.
+ * Every button looks the same at rest, the page's main one ([primary]) too, so white always means "the remote is here".
  */
 @Composable
 fun TvButton(
@@ -128,33 +133,26 @@ fun TvButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
+    /** A colour for the label, e.g. red for something that deletes. */
     color: Color? = null,
-    /** The screen's main action (Play/Resume): filled with the accent. */
+    /** The page's main action (Play/Resume): bold label. */
     primary: Boolean = false,
-    height: Dp = 45.dp,
+    height: Dp = 40.dp,
+    enabled: Boolean = true,
 ) {
     val cs = MaterialTheme.colorScheme
-    FocusBox(onClick, modifier, shape = CircleShape) { _ ->
-        val bg = when {
-            primary -> cs.primary
-            color != null -> color
-            else -> Color.Transparent
-        }
-        val fg = when {
-            primary || color != null -> if (bg.luminance() > 0.45f) Color(0xFF0B0B10) else Color.White
-            else -> cs.onSurface
-        }
+    val fg = color ?: cs.onSurface
+    FocusBox(onClick, modifier, enabled = enabled) { _ ->
         CompositionLocalProvider(LocalContentColor provides fg) {
             Row(
-                (if (bg == Color.Transparent) Modifier.border(1.dp, cs.outlineVariant, CircleShape) else Modifier.background(bg))
-                    .height(height).padding(horizontal = if (height < 45.dp) 16.5.dp else 21.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                Modifier.background(cs.surfaceVariant).height(height).padding(horizontal = if (height > 44.dp) 22.dp else 16.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                if (icon != null) { Icon(icon, null, Modifier.size(if (primary) 15.dp else 16.5.dp)); Spacer(Modifier.width(7.5.dp)) }
+                if (icon != null) Icon(icon, null, Modifier.size(17.dp))
                 ButtonLabel(
                     label, color = fg,
                     style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = if (height < 45.dp) 13.5.sp else 14.25.sp,
+                        fontSize = if (height > 44.dp) 16.5.sp else 15.sp,
                         fontWeight = if (primary) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold,
                     ),
                 )
@@ -163,11 +161,35 @@ fun TvButton(
     }
 }
 
+/** One of several pages or seasons: plain text, the current one bright with a line under it. */
+@Composable
+fun TvTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, size: androidx.compose.ui.unit.TextUnit = 16.sp, pad: Dp = 12.dp, after: (@Composable () -> Unit)? = null) {
+    val cs = MaterialTheme.colorScheme
+    val fg = if (selected) cs.onSurface else cs.onSurfaceVariant
+    val line = dev.arrhub.ui.LocalAccent.current
+    FocusBox(onClick, modifier, clipContent = false) { focused ->
+        Row(
+            Modifier.drawBehind { if (selected && !focused) drawRect(line, androidx.compose.ui.geometry.Offset(0f, this.size.height - 3.dp.toPx()), androidx.compose.ui.geometry.Size(this.size.width, 3.dp.toPx())) }
+                .height(if (size.value > 17f) 42.dp else 40.dp).padding(horizontal = pad)
+                .semantics { this.selected = selected },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = fg)
+            // Highlighted, every tab is full strength.
+            ButtonLabel(
+                label, color = if (focused) cs.onSurface else fg,
+                style = MaterialTheme.typography.titleSmall.copy(fontSize = size, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold),
+            )
+            after?.invoke()
+        }
+    }
+}
+
 /** Small grey heading over a part of a TV page ("Queue", "Calendar", "Add"). */
 @Composable
 fun TvLabel(text: String, modifier: Modifier = Modifier) = Text(
     text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
-    style = MaterialTheme.typography.titleSmall.copy(fontSize = 13.5.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
+    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
     color = MaterialTheme.colorScheme.onSurfaceVariant,
 )
 
@@ -194,17 +216,18 @@ fun PosterCard(
     // are painted into the poster once when it loads (BakedPoster), so each frame draws one opaque image per
     // poster; clipping every poster to rounded corners cost the Chromecast's GPU about 2 ms a frame.
     val cs = MaterialTheme.colorScheme
-    Column(modifier.width(width)) {
-        FocusBox(onClick, Modifier.width(width).height(height), shape = RoundedCornerShape(9.dp), onFocused = onFocused, clipContent = false) {
+    // Picture and words are one thing to the remote: highlighted, they sit on a white card.
+    FocusBox(onClick, modifier.width(width), shape = RoundedCornerShape(14.dp), onFocused = onFocused, clipContent = false, outset = TvDims.card) { Column {
+        Box(Modifier.width(width).height(height)) {
             BakedImage(item.posterUrl, width, height, 9.dp, item.title)
             badge?.let { Box(Modifier.fillMaxSize()) { it() } }
         }
-        Spacer(Modifier.height(9.dp))
-        dev.arrhub.ui.SlimText(item.title, 13.5.sp, androidx.compose.ui.text.font.FontWeight.SemiBold)
+        Spacer(Modifier.height(8.dp))
+        dev.arrhub.ui.SlimText(item.title, 14.5.sp, androidx.compose.ui.text.font.FontWeight.SemiBold)
         if (!status.isNullOrEmpty()) dev.arrhub.ui.SlimText(
-            status, 11.25.sp, androidx.compose.ui.text.font.FontWeight.Medium, if (highlight) cs.primary else cs.onSurfaceVariant, Modifier.padding(top = 3.dp),
+            status, 12.5.sp, androidx.compose.ui.text.font.FontWeight.Medium, if (highlight) cs.primary else cs.onSurfaceVariant, Modifier.padding(top = 2.dp),
         )
-    }
+    } }
 }
 
 /**
@@ -218,7 +241,7 @@ fun BakedImage(url: String?, width: Dp, height: Dp, corner: Dp, label: String = 
     val density = androidx.compose.ui.platform.LocalDensity.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
     if (url == null) {
-        Box(Modifier.size(width, height).background(fill, RoundedCornerShape(corner)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(width, height).tvPicture(corner).background(fill, RoundedCornerShape(corner)), contentAlignment = Alignment.Center) {
             dev.arrhub.ui.SlimText(label, if (big) 22.sp else 12.sp, androidx.compose.ui.text.font.FontWeight.SemiBold, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(8.dp), maxLines = 4)
         }
         return
@@ -230,7 +253,7 @@ fun BakedImage(url: String?, width: Dp, height: Dp, corner: Dp, label: String = 
             .build()
     }
     val placeholder = remember(fill, density, corner) { RoundRectPainter(fill, with(density) { corner.toPx() }) }
-    AsyncImage(request, null, contentScale = ContentScale.FillBounds, placeholder = placeholder, error = placeholder, modifier = Modifier.size(width, height))
+    AsyncImage(request, null, contentScale = ContentScale.FillBounds, placeholder = placeholder, error = placeholder, modifier = Modifier.size(width, height).tvPicture(corner))
 }
 
 /** Section heading above a row. */

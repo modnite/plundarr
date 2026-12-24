@@ -122,7 +122,7 @@ fun AppHeader(modifier: Modifier = Modifier, leading: @Composable () -> Unit, ac
 fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) =
     ScreenHeader(title, onBack) { actions() }
 
-/** Pill-shaped search field with a leading search icon and a clear button. */
+/** Search field with a leading search icon and a clear button. */
 @Composable
 fun PillSearchField(
     value: String,
@@ -135,9 +135,9 @@ fun PillSearchField(
 ) {
     val cs = MaterialTheme.colorScheme
     val interaction = remember { MutableInteractionSource() }
-    // On a TV the remote's focus must be visible; phones keep the plain look.
+    // On a TV the field turns white under the remote like everything else; phones keep the plain look.
     val focused by interaction.collectIsFocusedAsState()
-    val focusRing = dev.arrhub.tv.LocalIsTv.current && focused
+    val tv = dev.arrhub.tv.LocalIsTv.current
     BasicTextField(
         interactionSource = interaction,
         value = value, onValueChange = onValueChange, singleLine = true,
@@ -145,12 +145,12 @@ fun PillSearchField(
         cursorBrush = SolidColor(cs.primary),
         keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Done)),
         keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
-        modifier = modifier.fillMaxWidth().height(52.dp).tvTextInput(interaction),
+        modifier = modifier.fillMaxWidth().height(if (tv) 40.dp else 52.dp).tvTextInput(interaction),
         decorationBox = { inner ->
             Row(
-                Modifier.fillMaxWidth().fillMaxHeight().clip(CircleShape).background(cs.surfaceContainer)
-                    .then(if (focusRing) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
-                    .padding(start = 18.dp, end = 6.dp),
+                Modifier.fillMaxSize().then(if (tv) Modifier.tvOwnRing().tvFlat({ focused }) else Modifier)
+                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(if (tv) 10.dp else 12.dp)).background(if (tv) cs.surfaceVariant else cs.surfaceContainer)
+                    .padding(start = 16.dp, end = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Icon(dev.arrhub.ui.Glyph.Search, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
@@ -215,9 +215,7 @@ fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit)
 }
 
 /**
- * Material Switch with a clear focus ring on TV. On TV the switch itself is not focusable: a wrapper
- * takes focus and toggles it, and draws a pill-shaped ring that follows the switch (the app-wide ring
- * would otherwise draw a circle around it).
+ * A switch. On a TV a wrapper takes focus, toggles it and is highlighted like everything else.
  *
  * Drawn like the mockup: on is an accent track with a dark knob; off is a grey track with a light knob.
  */
@@ -265,14 +263,13 @@ fun AppSwitch(
     }
     val src = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
-    val pill = androidx.compose.foundation.shape.RoundedCornerShape(50)
-    val ring = if (focused) androidx.compose.material3.MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Transparent
+    val pill = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     androidx.compose.foundation.layout.Box(
         modifier
             .padding(end = 6.dp)
-            // Draws its own pill ring, so the page ring stays off it.
+            // Highlights itself, so the page doesn't do it again.
             .tvOwnRing()
-            .border(3.dp, ring, pill)
+            .tvFlat({ focused })
             .clip(pill)
             .toggleable(
                 value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch,
@@ -314,8 +311,7 @@ fun Modifier.tvFocusable(): Modifier = composed {
 
 /**
  * The redesign's text field (mockup XSetup): the label above in 14 semibold muted, then a 52dp box with
- * the soft fill, a hairline and 14dp corners (accent hairline while typing, red on error), then any help
- * or error text under it. Same slots as Material's OutlinedTextField so screens swap one for the other.
+ * a soft fill that gets lighter while typing (red outline on error), then any help or error text under it. Same slots as Material's OutlinedTextField so screens swap one for the other.
  */
 @Composable
 fun AppField(
@@ -338,11 +334,10 @@ fun AppField(
     val cs = MaterialTheme.colorScheme
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
     val edge = when {
         isError -> cs.error
-        focused && !readOnly -> LocalAccent.current
-        else -> cs.outlineVariant
+        else -> androidx.compose.ui.graphics.Color.Transparent
     }
     val text = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
     androidx.compose.foundation.layout.Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -357,8 +352,8 @@ fun AppField(
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).clip(shape).background(cs.surfaceContainer)
-                        .border(if (focused && !readOnly) 1.5.dp else 1.dp, edge, shape)
+                    Modifier.fillMaxWidth().height(52.dp).clip(shape).background(if (focused && !readOnly) cs.surfaceContainerHighest else cs.surfaceVariant)
+                        .border(1.dp, edge, shape)
                         .padding(start = 16.dp, end = if (trailingIcon != null) 4.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {

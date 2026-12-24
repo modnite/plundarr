@@ -52,13 +52,14 @@ import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.ProgressBar
 import dev.arrhub.ui.TextButtonPadding
+import dev.arrhub.ui.tvFlat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.coroutineScope
 
-/** What the side panel shows: its two panels, or a page behind one of their rows ([parent] is where Back goes). */
+/** What the side panel shows: one per button on the controls, or a page behind one of its rows ([parent] is where Back goes). */
 internal enum class Menu(val parent: Menu? = null) {
-    NONE, TRACKS, ONLINE(TRACKS), TIMING(TRACKS), OPTIONS, DOWNLOAD(OPTIONS), TOGETHER(OPTIONS), CAST
+    NONE, SUBTITLES, ONLINE(SUBTITLES), TIMING(SUBTITLES), AUDIO, SPEED, TOGETHER, DOWNLOAD, CAST
 }
 
 
@@ -126,7 +127,7 @@ fun PlayerScreen(
     LaunchedEffect(Unit) { runCatching { rootFocus.requestFocus() } }
     // With a remote, showing the controls puts focus on play/pause; hiding them hands keys back to the player.
     // Closing a panel goes back to the button that opened it.
-    val menuFocus = remember { mapOf(Menu.TRACKS to FocusRequester(), Menu.OPTIONS to FocusRequester()) }
+    val menuFocus = remember { listOf(Menu.SUBTITLES, Menu.AUDIO, Menu.SPEED, Menu.TOGETHER).associateWith { FocusRequester() } }
     var opener by remember { mutableStateOf(Menu.NONE) }
     LaunchedEffect(controlsVisible, keyMode, menu) {
         if (menu != Menu.NONE) { if (menu in menuFocus) opener = menu; return@LaunchedEffect }
@@ -271,7 +272,7 @@ fun PlayerScreen(
         AndroidView(
             modifier = Modifier.fillMaxSize()
                 .padding(end = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp)
-                .padding(bottom = if (controlsUp && !inPip) (if (isTv) 196.dp else 112.dp) else if (seekFlash > 0 && !inPip) 48.dp else 8.dp),
+                .padding(bottom = if (controlsUp && !inPip) (if (isTv) 196.dp else 132.dp) else if (seekFlash > 0 && !inPip) 48.dp else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
                 v.setCues(c.cues)
@@ -305,6 +306,7 @@ fun PlayerScreen(
                     onDrag = { dragging = it; interaction++ },
                     onDragEnd = { dragging?.let { f -> c.seekTo((f * duration).toLong()) }; dragging = null },
                     onBack = onBack, onMenu = { menu = it; interaction++ },
+                    extras = phone, onPip = onPip.takeIf { pipSupported },
                     onInteract = { interaction++ },
                     playFocus = playFocus, onFocusState = { controlsFocused = it },
                 )
@@ -346,7 +348,7 @@ fun PlayerScreen(
                     Text("2×", color = Color.White, style = MaterialTheme.typography.titleMedium)
                 }
             }
-            if (menu != Menu.NONE) PlayerPanel(c, menu, isTv, phone, onPip.takeIf { pipSupported && !isTv }) { menu = it; interaction++ }
+            if (menu != Menu.NONE) PlayerPanel(c, menu, isTv) { menu = it; interaction++ }
             c.toast?.let {
                 Text(
                     it, color = Color.White,
@@ -414,8 +416,5 @@ internal fun PlainSlider(
 @Composable
 internal fun Modifier.focusRing(shape: androidx.compose.ui.graphics.Shape = CircleShape): Modifier {
     var focused by remember { mutableStateOf(false) }
-    return this
-        .onFocusChanged { focused = it.isFocused || it.hasFocus }
-        // TV: 3dp like the rest of the app's focus ring, so it reads from the sofa.
-        .border(width = if (dev.arrhub.tv.LocalIsTv.current) 3.dp else 2.dp, color = if (focused) Color.White else Color.Transparent, shape = shape)
+    return onFocusChanged { focused = it.isFocused }.tvFlat({ focused }, if (shape == CircleShape) 100.dp else 12.dp)
 }

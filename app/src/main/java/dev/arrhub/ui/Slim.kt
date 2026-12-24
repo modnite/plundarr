@@ -52,10 +52,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -94,6 +96,9 @@ class SheetScope internal constructor(val close: (then: () -> Unit) -> Unit) {
     val start = androidx.compose.ui.focus.FocusRequester()
 }
 
+/** True inside a TV side panel, whose rows need no lines between them. */
+private val LocalInPanel = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 /**
  * The TV's version of a sheet: a panel along the right edge over the dimmed page (440 px of the 1280 px
  * mockup). Back closes it. The remote starts on the current choice, or on the first row.
@@ -120,12 +125,11 @@ private fun TvSidePanel(onDismiss: () -> Unit, title: String?, trailing: (@Compo
             }
         }
         Row(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), horizontalArrangement = Arrangement.End) {
-            Row(Modifier.width(330.dp).fillMaxHeight().background(cs.background)) {
-                Box(Modifier.width(1.dp).fillMaxHeight().background(cs.outlineVariant))
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface) {
+            Row(Modifier.width(344.dp).fillMaxHeight().background(cs.surfaceContainer)) {
+                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface, LocalInPanel provides true) {
                     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 30.dp, bottom = 27.dp).focusRequester(group).focusGroup()) {
-                        if (title != null) Row(Modifier.fillMaxWidth().padding(start = 9.dp, end = 9.dp, bottom = 6.dp).heightIn(min = 33.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SlimText(title, 21.sp, FontWeight.Bold, modifier = Modifier.weight(1f))
+                        if (title != null) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp).heightIn(min = 33.dp), verticalAlignment = Alignment.CenterVertically) {
+                            SlimText(title, 23.sp, FontWeight.Bold, modifier = Modifier.weight(1f))
                             trailing?.invoke()
                         }
                         content(sheet)
@@ -136,23 +140,30 @@ private fun TvSidePanel(onDismiss: () -> Unit, title: String?, trailing: (@Compo
     }
 }
 
-/** A TV row's tap and focus: the white ring just outside it with 12 px corners, never a fill. */
+/** A TV row's tap and focus: flat white with dark text, pictures keeping their colours, no border. */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-internal fun Modifier.tvRowTap(corner: Dp = 9.dp, onLongClick: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
+internal fun Modifier.tvRowTap(corner: Dp = dev.arrhub.tv.TvCorner, onLongClick: (() -> Unit)? = null, onFocused: (() -> Unit)? = null, onClick: () -> Unit): Modifier {
     val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
     var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
-    val ring = MaterialTheme.colorScheme.onSurface
+    androidx.compose.runtime.LaunchedEffect(focused) { if (focused) onFocused?.invoke() }
     return this.tvOwnRing().onFocusChanged { focused = it.isFocused }
-        .drawWithContent {
-            drawContent()
-            if (focused) {
-                val w = 2.5.dp.toPx(); val o = w / 2
-                drawRoundRect(ring, Offset(-o, -o), Size(size.width + w, size.height + w), CornerRadius(corner.toPx() + o), Stroke(w))
-            }
-        }
+        .tvFlat({ focused }, corner)
         .then(if (onLongClick != null) Modifier.holdOk({ focused }, onLongClick, onClick) else Modifier)
         .combinedClickable(source, indication = null, role = Role.Button, onLongClick = onLongClick, onClick = onClick)
+}
+
+/** Draws what follows highlighted while [on]: for controls that keep track of their own focus. */
+@Composable
+internal fun Modifier.tvFlat(on: () -> Boolean, corner: Dp = dev.arrhub.tv.TvCorner): Modifier {
+    val fill = dev.arrhub.tv.tvHighlight(MaterialTheme.colorScheme)
+    val rings = dev.arrhub.tv.LocalTvRingCount.current
+    val self = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
+    return this.onPlaced { self[0] = it }.drawWithContent {
+        if (!on()) { drawContent(); return@drawWithContent }
+        val item = dev.arrhub.tv.flatShape(androidx.compose.ui.geometry.Rect(Offset.Zero, size), corner.toPx())
+        with(dev.arrhub.tv.Highlight) { draw(item, fill, rings, self[0]) }
+    }
 }
 
 /** Compose only knows a long press by touch: this tells a held OK button from a short press. */
@@ -255,23 +266,23 @@ fun SlimRow(
 ) {
     val cs = MaterialTheme.colorScheme
     if (LocalIsTv.current) {
-        // The TV mockup's row: a plain grey glyph, 19 px text, hairline under it, the ring around it all.
+        // The TV mockup's row: a plain glyph and larger text; a line under it on pages, none in the side panel.
         Column(modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth().heightIn(min = (if (height >= 64.dp) 50.dp else 44.dp))
-                    .let { if (onClick != null && enabled) it.tvRowTap(onClick = onClick) else it }.padding(horizontal = 9.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    .let { if (onClick != null && enabled) it.tvRowTap(onClick = onClick) else it }.padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 if (glyph != null) Icon(glyph, null, Modifier.size(18.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurfaceVariant else glyphColor)
                 Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SlimText(title, 14.5.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant)
-                    if (sub != null) SlimText(sub, 12.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, maxLines = 2)
+                    SlimText(title, 16.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant)
+                    if (sub != null) SlimText(sub, 13.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, maxLines = 2)
                 }
-                if (value != null) SlimText(value, 13.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.widthIn(max = 190.dp))
+                if (value != null) SlimText(value, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.widthIn(max = 190.dp))
                 if (trailing != null) trailing()
                 if (chevron) Icon(Glyph.ChevronRight, null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
             }
-            if (divider) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+            if (divider && !LocalInPanel.current) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
         }
         return
     }
@@ -325,53 +336,82 @@ fun PickSheet(title: String, options: List<String>, selected: Int, onDismiss: ()
         }
     }
 
-/** The soft pill with a down arrow: "All ⌄", "On disk +1 ⌄". */
+/** The button that opens a list, with a down arrow: "All movies". */
 @Composable
-fun DropPill(label: String, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, fontSize: TextUnit = 13.sp) {
-    val big = fontSize.value >= 14f
+fun DropPill(label: String, description: String, onClick: () -> Unit, modifier: Modifier = Modifier, fontSize: TextUnit = 14.sp) {
     Row(
-        modifier.height(40.dp).clip(CircleShape).background(MaterialTheme.colorScheme.surfaceContainer)
+        modifier.height(40.dp).clip(RoundedCornerShape(ButtonCorner)).background(MaterialTheme.colorScheme.surfaceVariant)
             .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description }
-            .padding(start = if (big) 16.dp else 12.dp, end = if (big) 12.dp else 8.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(if (big) 6.dp else 4.dp),
+            .padding(start = 14.dp, end = 10.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         SlimText(label, fontSize, FontWeight.SemiBold)
         Icon(Glyph.ChevronDown, null, Modifier.size(16.dp))
     }
 }
 
-/** A 40 dp choice chip: inverted when chosen, a hairline outline otherwise. */
+/** The corner of the small buttons (the big ones on a title's page have 12). */
+val ButtonCorner = 10.dp
+
+/**
+ * A plain button with an optional icon: a filled rectangle, no outline. The one to use for anything you can press on a
+ * page or in a row of actions, on the phone and the TV. [danger] makes the words red, for something that deletes.
+ */
+@Composable
+fun ActionButton(
+    label: String, icon: ImageVector? = null, onClick: () -> Unit, modifier: Modifier = Modifier,
+    primary: Boolean = false, enabled: Boolean = true, danger: Boolean = false,
+) {
+    val cs = MaterialTheme.colorScheme
+    if (LocalIsTv.current) {
+        dev.arrhub.tv.ui.TvButton(label, onClick, modifier, icon = icon, color = if (danger) cs.error else null, primary = primary, enabled = enabled)
+        return
+    }
+    OutlineSlim(
+        label, onClick, modifier, enabled, height = 40.dp, corner = ButtonCorner, fontSize = 14.sp, pad = 14.dp, icon = icon,
+        fill = if (primary) LocalAccent.current else cs.surfaceVariant, ink = if (danger) cs.error else if (primary) onColorFor(LocalAccent.current) else cs.onSurface,
+    )
+}
+
+/** One of a few choices: filled white when chosen; on a TV, where white means the remote, a lighter grey and a tick. */
 @Composable
 fun SlimChip(label: String, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
+    val tv = LocalIsTv.current
     Surface(
-        onClick = onClick, shape = CircleShape, color = if (selected) cs.onSurface else Color.Transparent,
-        contentColor = if (selected) cs.surface else cs.onSurface, border = if (selected) null else BorderStroke(1.dp, cs.outlineVariant),
+        onClick = onClick, shape = RoundedCornerShape(ButtonCorner), color = if (!selected) cs.surfaceVariant else if (tv) cs.surfaceContainerHighest else cs.onSurface,
+        contentColor = if (selected && !tv) cs.surface else cs.onSurface,
         modifier = Modifier.height(40.dp).semantics { this.selected = selected },
     ) {
-        Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (selected && tv) Icon(Glyph.Check, null, Modifier.size(16.dp))
             SlimText(label, 14.sp, if (selected) FontWeight.Bold else FontWeight.Medium)
         }
     }
 }
 
-/** The inverted button (light on dark, dark on light): "Upgrade all", "Upgrade", "Manual import". */
+/** The light button (light on dark, dark on light): "Upgrade all", "Manual import". Grey like the others on a TV. */
 @Composable
-fun InvertedButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, height: Dp = 44.dp, corner: Dp = 14.dp, fontSize: TextUnit = 14.sp, pad: Dp = 16.dp) {
+fun InvertedButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, height: Dp = 44.dp, corner: Dp = 12.dp, fontSize: TextUnit = 14.sp, pad: Dp = 16.dp) {
     val cs = MaterialTheme.colorScheme
+    val tv = LocalIsTv.current
+    val alpha = if (enabled) 1f else 0.4f
     Surface(
-        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(corner), modifier = modifier.height(height),
-        color = cs.onSurface.copy(alpha = if (enabled) 1f else 0.4f), contentColor = cs.surface,
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(if (tv) ButtonCorner else corner), modifier = modifier.height(height),
+        color = if (tv) cs.surfaceVariant.copy(alpha = alpha) else cs.onSurface.copy(alpha = alpha), contentColor = if (tv) cs.onSurface.copy(alpha = alpha) else cs.surface,
     ) { Box(Modifier.padding(horizontal = pad), contentAlignment = Alignment.Center) { ButtonLabel(label, style = slimLabel(fontSize, FontWeight.Bold)) } }
 }
 
-/** The outline partner of [InvertedButton]. */
+/** The grey partner of [InvertedButton]: filled, no outline. */
 @Composable
-fun OutlineSlim(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, height: Dp = 44.dp, corner: Dp = 14.dp, fontSize: TextUnit = 13.sp, pad: Dp = 12.dp, icon: ImageVector? = null) {
-    val cs = MaterialTheme.colorScheme
+fun OutlineSlim(
+    label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, height: Dp = 44.dp, corner: Dp = 12.dp, fontSize: TextUnit = 14.sp, pad: Dp = 14.dp, icon: ImageVector? = null,
+    fill: Color = MaterialTheme.colorScheme.surfaceVariant, ink: Color = MaterialTheme.colorScheme.onSurface,
+) {
+    val alpha = if (enabled) 1f else 0.4f
     Surface(
-        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(corner), modifier = modifier.height(height), color = Color.Transparent,
-        contentColor = cs.onSurface.copy(alpha = if (enabled) 1f else 0.4f), border = BorderStroke(1.dp, cs.outlineVariant),
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(if (LocalIsTv.current) ButtonCorner else corner), modifier = modifier.height(height),
+        color = fill.copy(alpha = fill.alpha * alpha), contentColor = ink.copy(alpha = alpha),
     ) {
         Row(Modifier.padding(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Icon(icon, null, Modifier.size(if (height >= 52.dp) 20.dp else 18.dp))
@@ -380,13 +420,15 @@ fun OutlineSlim(label: String, onClick: () -> Unit, modifier: Modifier = Modifie
     }
 }
 
-/** The page's main button: accent, 52 high, 16 dp corners. */
+/** The page's main button: the accent (white unless you picked a colour), 52 high. Grey on a TV, where white is the remote. */
 @Composable
 fun MainButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, iconSize: Dp = 18.dp, enabled: Boolean = true) {
-    val accent = LocalAccent.current
+    val tv = LocalIsTv.current
+    val fill = if (tv) MaterialTheme.colorScheme.surfaceVariant else LocalAccent.current
+    val ink = if (tv) MaterialTheme.colorScheme.onSurface else onColorFor(fill)
     Surface(
-        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(16.dp), modifier = modifier.height(52.dp),
-        color = if (enabled) accent else accent.copy(alpha = 0.4f), contentColor = onColorFor(accent),
+        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(if (tv) ButtonCorner else 12.dp), modifier = modifier.height(52.dp),
+        color = if (enabled) fill else fill.copy(alpha = 0.4f), contentColor = ink,
     ) {
         Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) Icon(icon, null, Modifier.size(iconSize))
@@ -395,10 +437,10 @@ fun MainButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
     }
 }
 
-/** An outline button beside the main one: 52 high, 16 dp corners. */
+/** The grey button beside the main one, as high as it. */
 @Composable
 fun SideButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true) =
-    OutlineSlim(label, onClick, modifier, enabled, height = 52.dp, corner = 16.dp, fontSize = 15.sp, pad = 14.dp, icon = icon)
+    OutlineSlim(label, onClick, modifier, enabled, height = 52.dp, fontSize = 15.sp, icon = icon)
 
 @Composable
 private fun slimLabel(size: TextUnit, weight: FontWeight) = MaterialTheme.typography.labelLarge.copy(fontSize = size, fontWeight = weight)
@@ -432,7 +474,7 @@ fun SlimFilterField(value: String, onValueChange: (String) -> Unit, placeholder:
 @Composable
 fun SlimBar(progress: Float, modifier: Modifier = Modifier, height: Dp = 4.dp) {
     val shape = RoundedCornerShape(2.dp)
-    Box(modifier.fillMaxWidth().height(height).background(MaterialTheme.colorScheme.outlineVariant, shape)) {
+    Box(modifier.fillMaxWidth().height(height).background(if (MaterialTheme.colorScheme.background.luminance() < 0.5f) Color(0xFF444444) else MaterialTheme.colorScheme.outlineVariant, shape)) {
         Box(Modifier.fillMaxWidth(progress.coerceIn(0f, 1f)).height(height).background(LocalAccent.current, shape))
     }
 }

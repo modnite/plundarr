@@ -18,17 +18,24 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /*
- * The app's buttons (minimalist redesign, 2026-12). Every screen imports these instead of Material's:
- * one filled accent button per screen ([Button]); everything else is an outline button with a hairline
- * border and full-strength text ([OutlinedButton]; [FilledTonalButton] draws the same). Chrome is flat:
- * no shadows. Phones use rounded rectangles (14 dp corners); TVs keep pills so the white focus ring
- * follows the button's round ends (see ButtonLabel / tvRingShape).
+ * The app's buttons. Every screen imports these instead of Material's: flat rectangles that look like
+ * something you press. [Button] is the screen's main action and takes the accent; everything else is plain grey
+ * ([OutlinedButton]; [FilledTonalButton] draws the same). No outlines, no shadows, no pills. On a TV all of them
+ * are grey, because white there means "the remote is on this".
  */
 
-/** The button corner: 14 dp rectangles on phones, pills on TV. */
+@Composable
+private fun mainColors(): ButtonColors = if (dev.arrhub.tv.LocalIsTv.current) greyColors() else ButtonDefaults.buttonColors()
+
+@Composable
+private fun greyColors(content: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onSurface): ButtonColors = MaterialTheme.colorScheme.let { cs ->
+    ButtonDefaults.buttonColors(cs.surfaceVariant, content, cs.surfaceVariant.copy(alpha = 0.4f), content.copy(alpha = 0.4f))
+}
+
+/** The button corner: rounded rectangles, never pills. */
 @Composable
 @ReadOnlyComposable
-fun appButtonShape(): Shape = if (dev.arrhub.tv.LocalIsTv.current) RoundedCornerShape(50) else RoundedCornerShape(14.dp)
+fun appButtonShape(): Shape = if (dev.arrhub.tv.LocalIsTv.current) RoundedCornerShape(dev.arrhub.tv.TvCorner) else RoundedCornerShape(12.dp)
 
 /** Phone buttons are a comfortable 44 dp tall at least (full width in a sheet's action slot); TV keeps Material's size. */
 @Composable
@@ -45,14 +52,14 @@ private fun Modifier.appButtonSize(): Modifier = when {
 @ReadOnlyComposable
 fun appHairline(): BorderStroke = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant)
 
-/** Filled accent button: the one primary action of a screen. */
+/** The main action of a screen, in the accent. */
 @Composable
 fun Button(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = appButtonShape(),
-    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    colors: ButtonColors = mainColors(),
     elevation: ButtonElevation? = null,
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
@@ -63,16 +70,16 @@ fun Button(
     elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content,
 )
 
-/** Outline button: hairline border, no fill, full-strength label. */
+/** Every other button: grey fill, full-strength label. */
 @Composable
 fun OutlinedButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = appButtonShape(),
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    colors: ButtonColors = greyColors(),
     elevation: ButtonElevation? = null,
-    border: BorderStroke? = appHairline(),
+    border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
@@ -81,16 +88,16 @@ fun OutlinedButton(
     elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content,
 )
 
-/** Secondary actions: drawn as an outline button (the redesign has one filled button per screen). */
+/** The same as [OutlinedButton]. */
 @Composable
 fun FilledTonalButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     shape: Shape = appButtonShape(),
-    colors: ButtonColors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
+    colors: ButtonColors = greyColors(),
     elevation: ButtonElevation? = null,
-    border: BorderStroke? = appHairline(),
+    border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     interactionSource: MutableInteractionSource? = null,
     content: @Composable RowScope.() -> Unit,
@@ -115,7 +122,7 @@ fun TextButton(
     danger: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) = when (LocalDialogSlot.current) {
-    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, shape, if (danger) ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError) else ButtonDefaults.buttonColors(), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
+    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, shape, if (!danger) mainColors() else if (dev.arrhub.tv.LocalIsTv.current) greyColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
     DialogSlot.DISMISS -> OutlinedButton(onClick, modifier, enabled, shape, interactionSource = interactionSource, content = content)
     DialogSlot.NONE -> androidx.compose.material3.TextButton(
         onClick = onClick, modifier = modifier, enabled = enabled, shape = shape, colors = colors,

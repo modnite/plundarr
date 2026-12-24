@@ -84,11 +84,13 @@ fun TvSettings(store: CredentialStore, jellyfin: JellyfinConfig?, place: TvSetti
     androidx.activity.compose.BackHandler(enabled = place.stack.isNotEmpty()) { place.stack = place.stack.dropLast(1) }
 
     // tvFocusRing: Material buttons and fields on the pages get the TV focus ring too.
-    Row(Modifier.fillMaxSize().padding(start = 36.dp, end = TvDims.edge - 4.dp).tvFocusRing()) {
+    Row(Modifier.fillMaxSize().padding(start = 34.dp, end = TvDims.edge - 4.dp).tvFocusRing()
+        // Down from the menu always lands on the list, never on the page beside it.
+        .focusProperties { enter = { if (it == androidx.compose.ui.focus.FocusDirection.Down) selectedRow else FocusRequester.Default } }.focusGroup()) {
         Column(
             Modifier.width(294.dp).fillMaxHeight().focusProperties { enter = { selectedRow } }.focusGroup()
-                .verticalScroll(rememberScrollState()).padding(top = 11.dp, bottom = 27.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+                .verticalScroll(rememberScrollState()).padding(top = 22.dp, bottom = 27.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             LIST.forEach { (page, label) ->
                 val on = place.root == page
@@ -99,13 +101,15 @@ fun TvSettings(store: CredentialStore, jellyfin: JellyfinConfig?, place: TvSetti
                     SettingsPage.UPDATES -> if (updates.available) "New version" else updates.installed
                     else -> null
                 }
-                ListRow(label, value, on, if (on) Modifier.focusRequester(selectedRow) else Modifier, accent = page == SettingsPage.UPDATES && updates.available) { place.show(page) }
+                ListRow(label, value, on, if (on) Modifier.focusRequester(selectedRow) else Modifier, accent = page == SettingsPage.UPDATES && updates.available,
+                    // The page follows the remote down the list; OK steps into it.
+                    onFocused = { if (place.root != page) { kotlinx.coroutines.delay(140); place.show(page) } }) { place.show(page); runCatching { pane.requestFocus() } }
             }
             ListRow("Log out", null, false) { confirmLogout = true }
         }
-        Spacer(Modifier.width(47.dp))
+        Spacer(Modifier.width(40.dp))
         val page = place.stack.lastOrNull() ?: place.root
-        Box(Modifier.weight(1f).fillMaxHeight().padding(top = 7.dp).consumeWindowInsets(WindowInsets.statusBars).onFocusChanged { paneFocused = it.hasFocus }.focusRequester(pane).focusGroup()) {
+        Box(Modifier.weight(1f).fillMaxHeight().padding(top = 18.dp).consumeWindowInsets(WindowInsets.statusBars).onFocusChanged { paneFocused = it.hasFocus }.focusRequester(pane).focusGroup()) {
             androidx.compose.runtime.key(page, place.stack.size) {
                 CompositionLocalProvider(dev.arrhub.tv.LocalPaneRefocus provides { swaps++ }) {
                     SettingsPageView(
@@ -134,16 +138,18 @@ fun TvSettings(store: CredentialStore, jellyfin: JellyfinConfig?, place: TvSetti
 }
 
 @Composable
-private fun ListRow(label: String, value: String?, selected: Boolean, modifier: Modifier = Modifier, accent: Boolean = false, onClick: () -> Unit) {
+private fun ListRow(label: String, value: String?, selected: Boolean, modifier: Modifier = Modifier, accent: Boolean = false, onFocused: (suspend () -> Unit)? = null, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(10.5.dp)
+    val shape = RoundedCornerShape(dev.arrhub.tv.TvCorner)
+    var focused by remember { mutableStateOf(false) }
+    LaunchedEffect(focused) { if (focused) onFocused?.invoke() }
     Row(
-        modifier.fillMaxWidth().height(49.5.dp).tvRowTap(10.5.dp, onClick = onClick)
-            .then(if (selected) Modifier.background(cs.surfaceContainer, shape) else Modifier).padding(horizontal = 12.dp),
+        modifier.fillMaxWidth().height(48.dp).onFocusChanged { focused = it.isFocused }.tvRowTap(onClick = onClick)
+            .then(if (selected) Modifier.background(cs.surfaceContainer, shape) else Modifier).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        SlimText(label, 15.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
-        if (value != null) SlimText(value, 12.75.sp, FontWeight.Medium, if (accent) LocalAccent.current else cs.onSurfaceVariant)
+        SlimText(label, 17.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
+        if (value != null) SlimText(value, 13.5.sp, FontWeight.Medium, if (accent) LocalAccent.current else cs.onSurfaceVariant)
     }
 }
 
