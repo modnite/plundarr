@@ -62,6 +62,14 @@ Apps made for Radarr, Sonarr, Prowlarr or Jellyfin can use Plundarr's address wi
 
 The servers' own web pages, backups, log files and host settings can't be reached through Plundarr, because they can reveal the real keys. A device key still gives full control of the library, so treat it like a password.
 
+## Playing a download before it finishes
+
+Works for torrents, with qBittorrent. Plundarr asks for the start of the file first, waits for each part to arrive, checks it, and hands the film to Jellyfin as if it were complete, so every app can play, convert or cast it. When Radarr or Sonarr has imported the real file, the stand-in disappears and your place in the film stays.
+
+- Radarr, Sonarr, qBittorrent, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
+- Skipping far ahead waits until the download gets there.
+- Apps ask `GET /plundarr/v1/arriving` what can be played, and start it with `POST /plundarr/v1/arriving/play`.
+
 ## Settings for the container
 
 | Variable | Default | What it is |
@@ -72,6 +80,10 @@ The servers' own web pages, backups, log files and host settings can't be reache
 | `PLUNDARR_ENGINES` | `/engines` | The other servers' config folders |
 | `PLUNDARR_RADARR_URL`, `_SONARR_URL`, `_PROWLARR_URL`, `_JELLYFIN_URL` | | Addresses. Can also be set in Plundarr |
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
+| `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
+| `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
+| `PLUNDARR_ARRIVING` | `/data/arriving` | Where the stand-ins for unfinished downloads go. Jellyfin has to see it at the same path |
+| `PLUNDARR_SELF_URL` | `http://plundarr:7575` | Plundarr's address as Jellyfin sees it |
 | `PLUNDARR_JELLYFIN_BACKUPS` | found by itself | Jellyfin's backup folder |
 | `PLUNDARR_CA` | `ca.crt` in the config folder | Your own certificate authority, handed to phones |
 | `PLUNDARR_CAST_URL` | | Plain address for Chromecasts and Samsung TVs |

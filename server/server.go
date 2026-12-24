@@ -38,6 +38,8 @@ type Server struct {
 	codes   map[string]*deviceCode
 	backing bool
 	backErr string
+	qbit    *qbit
+	grow    map[string]*growing
 }
 
 // claim is the browser doing the first-time setup.
@@ -102,6 +104,12 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("GET /plundarr/v1/updates", s.admin(s.updates))
 	h("POST /plundarr/v1/connect", s.admin(s.connectAll))
 	h("POST /plundarr/v1/open-backup", s.admin(s.openPhoneBackup))
+
+	h("GET /plundarr/v1/arriving", s.known(s.arrivingNow))
+	h("POST /plundarr/v1/arriving/play", s.known(s.playArriving))
+	h("GET /plundarr/v1/arriving/stream/{token}/{name}", s.streamArriving)
+	h("GET /plundarr/v1/arriving/settings", s.admin(s.arrivingSettings))
+	h("PUT /plundarr/v1/arriving/settings", s.admin(s.saveArriving))
 
 	h("GET /plundarr/v1/backups", s.admin(s.backups))
 	h("POST /plundarr/v1/backups", s.admin(s.backupNow))
