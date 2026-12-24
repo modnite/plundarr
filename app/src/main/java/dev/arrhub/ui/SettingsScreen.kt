@@ -22,6 +22,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import dev.arrhub.tv.tvPicture
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
@@ -83,7 +85,7 @@ fun SettingsScreen(store: CredentialStore, configs: Map<ArrService, ServerConfig
     }
     val all by store.allConfigs.collectAsState(initial = configs)
     Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Settings", onBack)
+        ScreenHeader("Settings", null)
         SettingsBody(scroll) {
             val signedOut = rememberSignedOut(jellyfin)
             SlimRow(
@@ -246,10 +248,10 @@ private fun AppearanceSection() {
                 val on = a.accent == ac || (custom && a.accent == Accent.DYNAMIC)
                 val fill = if (custom) androidx.compose.ui.graphics.Brush.sweepGradient(RAINBOW)
                 else androidx.compose.ui.graphics.SolidColor(ac.seed)
-                // The clickable part is a 44dp circle, so the TV focus ring is round like the swatch.
+                // On a TV the tile behind the swatch turns white under the remote; the colour itself stays as it is.
                 Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        Modifier.size(44.dp).clip(CircleShape)
+                        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
                             .clickable { if (custom) picking = true else ThemePrefs.set(a.copy(accent = ac)) }
                             .semantics { contentDescription = ac.label; selected = on },
                         contentAlignment = Alignment.Center,
@@ -258,10 +260,11 @@ private fun AppearanceSection() {
                             Modifier.size(40.dp).border(2.dp, if (on) cs.onSurface else Color.Transparent, CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
-                            Box(Modifier.size(30.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(30.dp).tvPicture(15.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
                                 // Once a colour of your own is in use, the rainbow rim holds it in the middle.
                                 if (custom && a.accent == Accent.CUSTOM) Box(Modifier.size(20.dp).clip(CircleShape).background(a.seed))
                                 else if (custom && a.accent == Accent.DYNAMIC) Box(Modifier.size(20.dp).clip(CircleShape).background(LocalAccent.current))
+                                else if (on) Icon(Glyph.Check, null, Modifier.size(18.dp), tint = onColorFor(ac.seed))
                             }
                         }
                     }
@@ -345,7 +348,7 @@ private fun hex(c: Color): String = "#%06X".format(c.toArgb() and 0xFFFFFF)
 
 /**
  * A pill-shaped colour bar with a round handle. Drag or tap to pick; on TV it takes focus and Left/Right
- * move the handle by [step] (with a white ring while focused).
+ * move the handle by [step] (on a white block while focused).
  */
 @Composable
 private fun ColourBar(
@@ -385,14 +388,10 @@ private fun ColourBar(
                 val h = size.height
                 val barH = 28.dp.toPx()
                 val top = (h - barH) / 2
+                // Under the remote: a flat white block behind the bar.
+                if (focused) drawRoundRect(ring, topLeft = androidx.compose.ui.geometry.Offset(-6.dp.toPx(), 0f), size = androidx.compose.ui.geometry.Size(size.width + 12.dp.toPx(), h), cornerRadius = androidx.compose.ui.geometry.CornerRadius(10.dp.toPx()))
                 drawRoundRect(brush, topLeft = androidx.compose.ui.geometry.Offset(0f, top), size = androidx.compose.ui.geometry.Size(size.width, barH), cornerRadius = androidx.compose.ui.geometry.CornerRadius(barH / 2))
-                if (focused) drawRoundRect(
-                    ring, topLeft = androidx.compose.ui.geometry.Offset(-4.dp.toPx(), top - 4.dp.toPx()),
-                    size = androidx.compose.ui.geometry.Size(size.width + 8.dp.toPx(), barH + 8.dp.toPx()),
-                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(barH / 2 + 4.dp.toPx()),
-                    style = androidx.compose.ui.graphics.drawscope.Stroke(3.dp.toPx()),
-                )
-                val r = 17.dp.toPx()
+                                val r = 17.dp.toPx()
                 val x = (value.coerceIn(0f, 1f) * (size.width - 2 * r)) + r
                 drawCircle(Color.White, r, androidx.compose.ui.geometry.Offset(x, h / 2))
                 drawCircle(thumb, r - 4.dp.toPx(), androidx.compose.ui.geometry.Offset(x, h / 2))
@@ -407,7 +406,7 @@ private fun AboutText(modifier: Modifier = Modifier) {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
     }
     // Focusable on TV so the remote can scroll down to it (nothing else below it takes focus).
-    Column(modifier.fillMaxWidth().tvFocusable(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier.fillMaxWidth().tvFocusable().padding(if (dev.arrhub.tv.LocalIsTv.current) 14.dp else 0.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
             "Plundarr is a client for your own self-hosted Radarr, Sonarr and Jellyfin. " +
                 "It has no servers or media of its own, and talks only to the servers you add.",

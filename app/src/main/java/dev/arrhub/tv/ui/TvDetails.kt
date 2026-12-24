@@ -88,7 +88,7 @@ import dev.arrhub.ui.subText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class TvSheet { MORE, CAST, SEASON }
+private enum class TvSheet { CAST }
 
 /**
  * Full-screen details for a movie or show. The remote starts on the main button (Play or Resume when Jellyfin
@@ -176,82 +176,84 @@ fun TvDetails(
         else -> null
     }
 
-    val buttons: @Composable () -> Unit = {
-        Row(Modifier.onFocusChanged { buttonsFocused = it.hasFocus }.onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched[0] = false; false }, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            val main = Modifier.focusRequester(first)
-            when {
-                !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, main, icon = Glyph.Plus, primary = true)
-                !item.inLibrary -> TvButton("Added", {}, main, icon = Glyph.Check)
-                playable != null -> TvButton(
-                    when {
-                        isShow -> (if (playable.canResume) "Resume " else "Play ") + (playable.episodeLabel ?: "next")
-                        playable.canResume -> "Resume ${clock(playable.positionTicks)}"
-                        else -> if (playable.played) "Play again" else "Play"
-                    },
-                    { playJellyfin(ctx, playable, resume = isShow || playable.canResume) }, main, icon = Glyph.Play, primary = true,
-                )
-                isShow && jf != null && nextUp.state is Load.Loading -> TvButton("Loading", {}, main)
-                // Jellyfin isn't connected on this device: offer the setup.
-                matches == null && !(radarr != null && item.missing) -> TvButton(if (jellyfinSignedIn) "Jellyfin settings" else "Sign in to Jellyfin", onSetupJellyfin, main)
-                else -> TvButton(if (searching) "Searching" else "Search", search, main, icon = Glyph.Search, primary = true)
-            }
-            if (item.inLibrary && item.id != null) {
-                if (low != null) TvButton(if (upgrading) "Searching" else "Upgrade", upgrade)
-                if (isShow && season != null && show != null) TvButton(seasonName(season), { sheet = TvSheet.SEASON }, icon = Glyph.ChevronDown)
-                if (radarr != null && item.missing) TvButton(if (monitored) "Monitored" else "Monitor", setMonitored, icon = if (monitored) Glyph.Check else Glyph.Bookmark)
-                else TvButton("More", { sheet = TvSheet.MORE }, icon = Glyph.MoreHorizontal)
-            }
+    val studio = facts.studioOrNetwork?.takeIf { it.isNotBlank() }
+    val big = if (isShow) 40.dp else 48.dp
+    /** Play (or what stands in for it) and Start over. */
+    val mainButtons: @Composable () -> Unit = {
+        val main = Modifier.focusRequester(first)
+        when {
+            !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, main, icon = Glyph.Plus, primary = true, height = big)
+            !item.inLibrary -> TvButton("Added", {}, main, icon = Glyph.Check, height = big)
+            playable != null -> TvButton(
+                when {
+                    isShow -> (if (playable.canResume) "Resume " else "Play ") + (playable.episodeLabel ?: "next")
+                    playable.canResume -> "Resume from ${clock(playable.positionTicks)}"
+                    else -> if (playable.played) "Play again" else "Play"
+                },
+                { playJellyfin(ctx, playable, resume = isShow || playable.canResume) }, main, icon = Glyph.Play, primary = true, height = big,
+            )
+            isShow && jf != null && nextUp.state is Load.Loading -> TvButton("Loading", {}, main, height = big)
+            // Jellyfin isn't connected on this device: offer the setup.
+            matches == null && !(radarr != null && item.missing) -> TvButton(if (jellyfinSignedIn) "Jellyfin settings" else "Sign in to Jellyfin", onSetupJellyfin, main, height = big)
+            else -> TvButton(if (searching) "Searching" else "Search", search, main, icon = Glyph.Search, primary = true, height = big)
         }
+        if (playable != null && playable.canResume) TvButton("Start over", { playJellyfin(ctx, playable, resume = false) }, icon = Glyph.Restart, height = big)
     }
-    val factsRow: @Composable () -> Unit = {
-        Facts(
-            listOfNotNull(
-                fileFact(item, service)?.let { Triple(if (radarr != null) "File" else "Files", it.first, null) },
-                if (people.isNotEmpty()) Triple("Cast", castLine(people)) { sheet = TvSheet.CAST } else null,
-                facts.studioOrNetwork?.takeIf { it.isNotBlank() }?.let { Triple(if (radarr != null) "Studio" else "Network", it, null) },
-            ),
-        )
+    /** Search is already the main button when there is nothing to play. */
+    val searchIsMain = playable == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
+    /** Everything else you can do with this title, all on the page. */
+    val sideButtons: @Composable () -> Unit = {
+        if (item.inLibrary && item.id != null) {
+            TvButton(if (monitored) "Monitored" else "Monitor", setMonitored, icon = if (monitored) Glyph.Check else Glyph.Bookmark)
+            if (!searchIsMain) TvButton(if (searching) "Searching" else "Search", search, icon = Glyph.Search)
+            if (radarr != null && !item.missing) TvButton(if (upgrading) "Searching" else "Upgrade", upgrade, icon = Glyph.Upgrade)
+        }
+        if (people.isNotEmpty()) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People)
     }
+    val buttonRow = Modifier.onFocusChanged { buttonsFocused = it.hasFocus }.onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched[0] = false; false }
 
     Box(Modifier.fillMaxSize()) {
         if (!isShow) Row(Modifier.fillMaxSize().padding(horizontal = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
             BakedImage(item.posterUrl, 255.dp, 382.5.dp, 12.dp, item.title)
-            Spacer(Modifier.width(54.dp))
+            Spacer(Modifier.width(46.dp))
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.5.dp)) {
-                BigTitle(item.title, 42.sp, 48.sp)
-                SlimText(metaLine(item, facts), 15.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                status?.let { (words, good) -> TvDotLine(words, good) }
+                BigTitle(item.title, 40.sp, 46.sp)
+                SlimText(metaLine(item, facts), 16.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    status?.let { (words, good) -> TvDotLine(listOfNotNull(words, fileFact(item, service)?.first).joinToString(" · "), good) }
+                    studio?.let { SlimText(it, 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.weight(1f, fill = false)) }
+                }
                 Text(
                     item.overview?.ifBlank { null } ?: "No summary available.",
-                    Modifier.padding(top = 7.5.dp, bottom = 10.5.dp).widthIn(max = 465.dp),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.5.sp), color = cs.subText,
+                    Modifier.padding(top = 4.dp, bottom = 8.dp).widthIn(max = 520.dp),
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.5.sp), color = cs.subText,
                     maxLines = 4, overflow = TextOverflow.Ellipsis,
                 )
-                buttons()
-                playable?.progress?.takeIf { playable.canResume }?.let { SlimBar(it, Modifier.padding(top = 1.5.dp).width(157.5.dp), 3.dp) }
-                noPlay?.let { SlimText(it, 12.75.sp, FontWeight.Medium, cs.onSurfaceVariant) }
-                // Under the bar or the note the line has room already; straight under the buttons it needs its own.
-                Box(Modifier.padding(top = if (playable?.canResume == true || noPlay != null) 0.dp else 12.dp)) { factsRow() }
+                Column(buttonRow) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons() }
+                    playable?.progress?.takeIf { playable.canResume }?.let { SlimBar(it, Modifier.padding(top = 11.dp).width(216.dp)) }
+                    noPlay?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 11.dp)) }
+                    Row(Modifier.padding(top = 19.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { sideButtons() }
+                }
             }
-        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 48.dp, bottom = 36.dp)) {
-            Row(Modifier.padding(horizontal = TvDims.edge).heightIn(min = 193.5.dp), verticalAlignment = Alignment.CenterVertically) {
+        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp, bottom = 36.dp)) {
+            Row(Modifier.padding(start = TvDims.edge, end = 20.dp).heightIn(min = 193.5.dp), verticalAlignment = Alignment.CenterVertically) {
                 BakedImage(item.posterUrl, 129.dp, 193.5.dp, 9.dp, item.title)
                 Spacer(Modifier.width(30.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     BigTitle(item.title, 36.sp, 40.5.sp)
-                    SlimText(metaLine(item, facts), 14.25.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                    SlimText(listOfNotNull(status?.first, noPlay).joinToString(" · "), 14.25.sp, FontWeight.SemiBold)
-                    Box(Modifier.padding(top = 10.5.dp)) { buttons() }
+                    SlimText(listOfNotNull(metaLine(item, facts).ifBlank { null }, studio).joinToString(" · "), 15.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                    SlimText(listOfNotNull(status?.first, fileFact(item, service)?.first, noPlay).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
+                    Row(buttonRow.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
                 }
             }
-            if (show != null) Episodes(show, season, playable, matches, Modifier.padding(top = 33.dp))
+            if (show != null) Episodes(show, season, playable, matches, Modifier.padding(top = 22.dp)) { pickedSeason = it }
             Text(
                 item.overview?.ifBlank { null } ?: "No summary available.",
                 Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 16.dp).widthIn(max = 620.dp),
                 style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.5.sp), color = cs.subText,
                 maxLines = 5, overflow = TextOverflow.Ellipsis,
             )
-            Box(Modifier.padding(horizontal = TvDims.edge)) { factsRow() }
         }
         SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 27.dp).widthIn(max = 560.dp))
     }
@@ -265,26 +267,7 @@ fun TvDetails(
         }
     }
 
-    when (sheet) {
-        TvSheet.MORE -> AppSheet({ if (sheet == TvSheet.MORE) sheet = null }, item.title) { s ->
-            val rows = buildList<@Composable (Boolean) -> Unit> {
-                if (playable != null && (playable.canResume || isShow)) add { d ->
-                    SlimRow(if (isShow) "Play ${playable.episodeLabel ?: "it"} from the start" else "Restart", { s.close { playJellyfin(ctx, playable, resume = false) } }, glyph = Glyph.Restart, height = 60.dp, divider = d)
-                }
-                add { d -> SlimSwitchRow("Monitored", monitored, { setMonitored() }, glyph = Glyph.Bookmark, height = 60.dp, divider = d) }
-                add { d -> SlimRow(if (searching) "Searching" else "Search", { s.close(search) }, glyph = Glyph.Search, height = 60.dp, divider = d, enabled = !searching) }
-                // A cam copy has its own Upgrade button on the page.
-                if (radarr != null && low == null && !item.missing) add { d -> SlimRow(if (upgrading) "Looking for an upgrade" else "Upgrade", { s.close(upgrade) }, glyph = Glyph.Upgrade, height = 60.dp, divider = d, enabled = !upgrading) }
-            }
-            rows.forEachIndexed { i, row -> row(i < rows.lastIndex) }
-        }
-        TvSheet.CAST -> CastSheet(people) { sheet = null }
-        TvSheet.SEASON -> if (show != null) {
-            val numbers = show.seasons.keys.toList()
-            PickSheet("Season", numbers.map(::seasonName), numbers.indexOf(season), { sheet = null }, numbers.map { show.seasons.getValue(it).onDiskText() }) { pickedSeason = numbers[it] }
-        }
-        null -> {}
-    }
+    if (sheet == TvSheet.CAST) CastSheet(people) { sheet = null }
     if (adding) AddTitleDialog(client, item, onDismiss = { adding = false }) { msg ->
         adding = false; added = true; onAdded(); scope.launch { snackbar.showSnackbar(msg) }
     }
@@ -302,33 +285,9 @@ private fun TvDotLine(text: String, good: Boolean) = Row(verticalAlignment = Ali
     SlimText(text, 15.sp, FontWeight.SemiBold)
 }
 
-/** File, Cast and Studio side by side under a hairline. Cast opens the list with photos and roles. */
+/** The seasons as words, how much of the current one is on disk, and its episodes; the row opens at the one you are on. */
 @Composable
-private fun Facts(facts: List<Triple<String, String, (() -> Unit)?>>) {
-    if (facts.isEmpty()) return
-    val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth()) {
-        HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-        Row(Modifier.padding(top = 13.5.dp), horizontalArrangement = Arrangement.spacedBy(42.dp)) {
-            facts.forEach { (name, value, open) ->
-                val words: @Composable () -> Unit = {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.5.dp)) {
-                        SlimText(name, 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                        SlimText(value, 14.25.sp, FontWeight.SemiBold)
-                    }
-                }
-                // The names can be long: they give way first.
-                val box = if (open != null) Modifier.weight(1f, fill = false) else Modifier.widthIn(max = 200.dp)
-                if (open != null) FocusBox(open, box, shape = RoundedCornerShape(6.dp), clipContent = false) { words() }
-                else Box(box) { words() }
-            }
-        }
-    }
-}
-
-/** "Season 2 · 7 of 8 on disk" and its episodes; the row opens at the one you are on. */
-@Composable
-private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier) {
+private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, onSeason: (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     if (season == null) {
@@ -340,12 +299,21 @@ private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: J
     }
     val rows = show.seasons.getValue(season)
     Column(modifier) {
-        TvLabel("${seasonName(season)} · ${rows.onDiskText()}", Modifier.padding(start = TvDims.edge))
+        val numbers = show.seasons.keys.toList()
+        // The words carry 12dp of their own on both sides, for the highlight.
+        Row(Modifier.fillMaxWidth().padding(start = TvDims.edge - 12.dp, end = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
+            LazyRow(
+                Modifier.weight(1f, fill = false), state = rememberLazyListState(initialFirstVisibleItemIndex = (numbers.indexOf(season) - 2).coerceAtLeast(0)),
+            ) {
+                items(numbers.size, key = { numbers[it] }) { i -> TvTab(seasonName(numbers[i]), numbers[i] == season, { onSeason(numbers[i]) }) }
+            }
+            SlimText(rows.onDiskText(), 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(start = 12.dp))
+        }
         androidx.compose.runtime.key(season, next?.id) {
             val at = rows.indexOfFirst { next != null && it.jf?.id == next.id }
             val list = rememberLazyListState(initialFirstVisibleItemIndex = (at - 1).coerceAtLeast(0))
             LazyRow(
-                state = list, contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 11.dp, bottom = 2.dp),
+                state = list, contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 16.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp),
             ) {
                 itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { _, e -> EpisodeCard(e, matches) { e.jf?.let { playJellyfin(ctx, it, resume = true) } } }
@@ -357,16 +325,16 @@ private fun Episodes(show: ShowEpisodes, season: Int?, next: JfItem?, matches: J
 @Composable
 private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val w = 202.5.dp
-    Column(Modifier.width(w)) {
-        FocusBox(onClick, Modifier.width(w).height(114.dp), shape = RoundedCornerShape(9.dp), clipContent = false) {
+    val w = 198.dp
+    FocusBox(onClick, Modifier.width(w), shape = RoundedCornerShape(14.dp), clipContent = false, outset = TvDims.card) { Column {
+        Box(Modifier.width(w).height(111.dp)) {
             val jf = e.jf
-            BakedImage(if (jf != null && jf.hasPrimary) matches?.client?.imageUrl(jf.id, 300) else null, w, 114.dp, 9.dp, e.number?.toString().orEmpty(), big = true)
+            BakedImage(if (jf != null && jf.hasPrimary) matches?.client?.imageUrl(jf.id, 300) else null, w, 111.dp, 9.dp, e.number?.toString().orEmpty(), big = true)
         }
         Spacer(Modifier.height(11.dp))
-        SlimText(listOfNotNull(e.number?.toString(), e.title).joinToString(". "), 13.5.sp, FontWeight.SemiBold)
+        SlimText(listOfNotNull(e.number?.toString(), e.title).joinToString(". "), 14.5.sp, FontWeight.SemiBold)
         Spacer(Modifier.height(3.dp))
-        SlimText(e.jf?.leftText ?: e.line, 11.25.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
-        e.jf?.takeIf { it.canResume }?.progress?.let { SlimBar(it, Modifier.padding(top = 6.dp), 3.dp) }
-    }
+        SlimText(e.jf?.leftText ?: e.line, 12.5.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
+        e.jf?.takeIf { it.canResume }?.progress?.let { SlimBar(it, Modifier.padding(top = 6.dp)) }
+    } }
 }

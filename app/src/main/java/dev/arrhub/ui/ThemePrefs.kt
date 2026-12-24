@@ -10,10 +10,11 @@ enum class ThemeMode(val label: String) { SYSTEM("Auto"), LIGHT("Light"), DARK("
 
 /**
  * Accent choices. CUSTOM is "Your choice": any colour, picked with the hue and shade bars in Settings.
- * DYNAMIC follows the wallpaper on Android 12+ (falls back to Gold before that); it is now a switch inside
+ * DYNAMIC follows the wallpaper on Android 12+ (falls back to White before that); it is now a switch inside
  * the "Your choice" sheet, so the old stored value keeps working.
  */
 enum class Accent(val label: String, val seed: Color) {
+    WHITE("White", Color.White),
     GOLD("Gold", Color(0xFFFFC230)),
     SKY("Sky", Color(0xFF35C5F4)),
     VIOLET("Violet", Color(0xFF9B5CF6)),
@@ -36,15 +37,15 @@ fun customAccent(hue: Float, shade: Float): Color {
 }
 
 data class Appearance(
-    val mode: ThemeMode = ThemeMode.SYSTEM,
-    val accent: Accent = Accent.GOLD,
+    val mode: ThemeMode = ThemeMode.AMOLED,
+    val accent: Accent = Accent.WHITE,
     val customHue: Float = 200f,
     val customShade: Float = 0.5f,
 ) {
     /** The colour the theme is built from (the wallpaper's own colour is looked up by the theme). */
     val seed: Color get() = when (accent) {
         Accent.CUSTOM -> customAccent(customHue, customShade)
-        Accent.DYNAMIC -> Accent.GOLD.seed
+        Accent.DYNAMIC -> Accent.WHITE.seed
         else -> accent.seed
     }
 }
@@ -61,8 +62,8 @@ object ThemePrefs {
         ctx = app
         val p = app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
         state.value = Appearance(
-            mode = runCatching { ThemeMode.valueOf(p.getString("mode", null)!!) }.getOrDefault(ThemeMode.SYSTEM),
-            accent = runCatching { Accent.valueOf(p.getString("accent", null)!!) }.getOrDefault(Accent.GOLD),
+            mode = runCatching { ThemeMode.valueOf(p.getString("mode", null)!!) }.getOrDefault(ThemeMode.AMOLED),
+            accent = runCatching { Accent.valueOf(p.getString("accent", null)!!) }.getOrDefault(Accent.WHITE),
             customHue = p.getFloat("customHue", 200f),
             customShade = p.getFloat("customShade", 0.5f),
         )

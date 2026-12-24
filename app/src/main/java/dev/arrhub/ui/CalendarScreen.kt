@@ -63,7 +63,7 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
     }
 
     if (dev.arrhub.tv.LocalIsTv.current) {
-        TvCalendar(loader, if (start == LocalDate.now()) "Calendar" else "Calendar · ${start.format(rangeFormat)} – ${end.format(rangeFormat)}") { startEpochDay += it }
+        TvCalendar(loader, if (start == LocalDate.now()) "Coming up" else "Coming up · ${start.format(rangeFormat)} – ${end.format(rangeFormat)}") { startEpochDay += it }
         return
     }
     Column {

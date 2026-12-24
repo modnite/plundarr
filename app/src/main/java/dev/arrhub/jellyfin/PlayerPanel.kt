@@ -51,6 +51,7 @@ import androidx.compose.ui.input.key.type
 import dev.arrhub.tv.LocalIsTv
 import dev.arrhub.ui.Glyph
 import dev.arrhub.ui.SlimText
+import dev.arrhub.ui.tvFlat
 import androidx.mediarouter.media.MediaRouter
 import kotlinx.coroutines.launch
 import androidx.compose.ui.node.invalidateDraw
@@ -60,30 +61,29 @@ private val SIZES = listOf(0.75f to "Small", 1f to "Normal", 1.3f to "Large", 1.
 internal val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f)
 
 /** How wide the side panel is; the picture's subtitles and messages keep clear of it. */
-internal fun panelWidth(isTv: Boolean): Dp = if (isTv) 330.dp else 340.dp
+internal fun panelWidth(isTv: Boolean): Dp = if (isTv) 350.dp else 340.dp
 
 /** Sizes that differ between the sofa and the hand (the mockups' TV panel, and the phone's). */
-private val rowHeight: Dp @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 45.dp else 46.dp
-private val optionHeight: Dp @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 51.dp else 50.dp
-private val rowText @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 14.25.sp else 15.sp
-private val tagText @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 11.25.sp else 12.sp
+private val rowHeight: Dp @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 48.dp else 46.dp
+private val optionHeight: Dp @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 50.dp else 50.dp
+private val rowText @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 16.5.sp else 15.sp
+private val tagText @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 13.sp else 12.sp
 private val glyphSize: Dp @Composable @ReadOnlyComposable get() = if (LocalIsTv.current) 18.dp else 20.dp
 
 /**
- * The player's two panels, Audio & subtitles and Options, and the pages behind their rows (find subtitles
- * online, timing and look, download, watch together, cast), on the right of the picture. Tap outside or press
+ * The player's panels, one for each button on the controls (Subtitles, Audio, Speed, Watch together, Cast,
+ * Download), and the pages behind the Subtitles rows, on the right of the picture. Tap outside or press
  * Back to close; a page behind a row goes back to its panel first. On a TV the remote stays inside the panel
  * and focus starts on the current choice.
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 internal fun PlayerPanel(
-    c: PlayerController, menu: Menu, isTv: Boolean, phone: PhoneExtras?, onPip: (() -> Unit)?, onMenu: (Menu) -> Unit,
+    c: PlayerController, menu: Menu, isTv: Boolean, onMenu: (Menu) -> Unit,
 ) {
     val first = remember(menu) { FocusRequester() }
     val cs = MaterialTheme.colorScheme
     val dismiss = { onMenu(Menu.NONE) }
-    var audio by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxSize()) {
         // Tapping the picture closes the panel. A TV dims it, except where the subtitles are what you are looking at.
         Box(
@@ -95,8 +95,7 @@ internal fun PlayerPanel(
             enter = slideInHorizontally { it / 3 } + fadeIn(), exit = slideOutHorizontally { it / 3 } + fadeOut(),
         ) {
             Column(
-                Modifier.fillMaxHeight().width(panelWidth(isTv)).background(cs.background)
-                    .drawBehind { drawRect(cs.outlineVariant, size = androidx.compose.ui.geometry.Size(1.dp.toPx(), size.height)) }
+                Modifier.fillMaxHeight().width(panelWidth(isTv)).background(cs.surfaceContainer)
                     // Swallow taps on the panel's empty space so they don't reach the picture.
                     .pointerInput(Unit) { detectTapGestures { } }
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.End + WindowInsetsSides.Vertical))
@@ -106,16 +105,16 @@ internal fun PlayerPanel(
             ) {
                 // The panel's rows draw their own ring: drop the app-wide TV indication here, which would add a second one.
                 CompositionLocalProvider(androidx.compose.foundation.LocalIndication provides PressOnlyIndication) {
-                    if (menu == Menu.TRACKS) Tabs(listOf("Subtitles", "Audio"), if (audio) 1 else 0) { audio = it == 1 }
-                    else PanelHead(menu.title(c), isTv, onBack = menu.parent?.let { p -> { onMenu(p) } }, onClose = dismiss)
-                    val scroll = remember(menu, audio) { androidx.compose.foundation.ScrollState(0) }
+                    PanelHead(menu.title(c), isTv, onBack = menu.parent?.let { p -> { onMenu(p) } }, onClose = dismiss)
+                    val scroll = remember(menu) { androidx.compose.foundation.ScrollState(0) }
                     Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(scroll).padding(bottom = 12.dp)) {
                         when (menu) {
-                            Menu.TRACKS -> if (audio) AudioRows(c, first) else SubtitleRows(c, first, onMenu)
-                            Menu.ONLINE -> OnlineSection(c, first) { onMenu(Menu.TRACKS) }
+                            Menu.SUBTITLES -> SubtitleRows(c, first, onMenu)
+                            Menu.AUDIO -> AudioRows(c, first)
+                            Menu.ONLINE -> OnlineSection(c, first) { onMenu(Menu.SUBTITLES) }
                             Menu.TIMING -> TimingPanel(c, first)
-                            Menu.OPTIONS -> OptionRows(c, first, phone, onPip, onMenu)
-                            Menu.DOWNLOAD -> DownloadPanel(c, first) { onMenu(Menu.OPTIONS) }
+                            Menu.SPEED -> SpeedRows(c, first)
+                            Menu.DOWNLOAD -> DownloadPanel(c, first, dismiss)
                             Menu.TOGETHER -> TogetherPanel(c, first)
                             Menu.CAST -> CastPanel(first, dismiss)
                             Menu.NONE -> Unit
@@ -130,16 +129,17 @@ internal fun PlayerPanel(
 
 private fun Menu.title(c: PlayerController): String = when (this) {
     Menu.ONLINE -> "${c.subLanguage.name} subtitles online"
-    Menu.TIMING -> "Timing and look"; Menu.OPTIONS -> "Options"; Menu.DOWNLOAD -> "Download"
-    Menu.TOGETHER -> "Watch together"; Menu.CAST -> "Cast to"; Menu.TRACKS, Menu.NONE -> ""
+    Menu.SUBTITLES -> "Subtitles"; Menu.AUDIO -> "Audio"; Menu.SPEED -> "Speed"
+    Menu.TIMING -> "Timing and size"; Menu.DOWNLOAD -> "Download"
+    Menu.TOGETHER -> "Watch together"; Menu.CAST -> "Cast to"; Menu.NONE -> ""
 }
 
 /** The panel's title. Touch gets a back arrow (pages behind a row) and a close button; a remote has Back. */
 @Composable
 private fun PanelHead(title: String, isTv: Boolean, onBack: (() -> Unit)?, onClose: () -> Unit) {
     if (isTv) {
-        Box(Modifier.height(33.dp).padding(start = 9.dp), contentAlignment = Alignment.CenterStart) { SlimText(title, 21.sp, FontWeight.Bold, MaterialTheme.colorScheme.onSurface) }
-        Spacer(Modifier.height(6.dp))
+        Box(Modifier.height(33.dp).padding(start = 14.dp), contentAlignment = Alignment.CenterStart) { SlimText(title, 23.sp, FontWeight.Bold, MaterialTheme.colorScheme.onSurface) }
+        Spacer(Modifier.height(10.dp))
         return
     }
     @Composable fun button(icon: ImageVector, label: String, size: Dp, m: Modifier, onClick: () -> Unit) = Box(
@@ -152,18 +152,9 @@ private fun PanelHead(title: String, isTv: Boolean, onBack: (() -> Unit)?, onClo
     }
 }
 
-/** The Subtitles / Audio switch on top of the panel. */
-@Composable
-private fun Tabs(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
-    val tv = LocalIsTv.current
-    Track(Modifier.padding(horizontal = if (tv) 9.dp else 0.dp).padding(bottom = if (tv) 7.5.dp else 0.dp)) {
-        labels.forEachIndexed { i, l -> TrackButton(l, i == selected, if (tv) 39.dp else 36.dp, if (tv) 13.5.sp else 14.sp, null) { onSelect(i) } }
-    }
-}
-
 @Composable
 private fun Track(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) = Row(
-    modifier.fillMaxWidth().clip(RoundedCornerShape(if (LocalIsTv.current) 10.5.dp else 14.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+    modifier.fillMaxWidth().clip(RoundedCornerShape(if (LocalIsTv.current) 10.dp else 12.dp)).background(MaterialTheme.colorScheme.surfaceVariant)
         .padding(if (LocalIsTv.current) 3.dp else 4.dp),
     content = content,
 )
@@ -171,13 +162,14 @@ private fun Track(modifier: Modifier = Modifier, content: @Composable RowScope.(
 @Composable
 private fun RowScope.TrackButton(label: String, on: Boolean, height: Dp, size: TextUnit, focus: FocusRequester?, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(if (LocalIsTv.current) 7.5.dp else 10.dp)
+    val tv = LocalIsTv.current
+    val shape = RoundedCornerShape(if (tv) 7.5.dp else 10.dp)
     Box(
         Modifier.weight(1f).height(height).then(if (focus != null) Modifier.focusRequester(focus) else Modifier)
-            .panelRing(shape, onFill = on).clip(shape).background(if (on) cs.onSurface else Color.Transparent)
+            .panelRing(shape).clip(shape).background(if (!on) Color.Transparent else if (tv) cs.surfaceContainerHighest else cs.onSurface)
             .clickable(role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { SlimText(label, size, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) cs.background else cs.onSurfaceVariant) }
+    ) { SlimText(label, size, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) (if (tv) cs.onSurface else cs.background) else cs.onSurfaceVariant) }
 }
 
 /** "SRT", "PGS": the format as people know it. */
@@ -187,7 +179,7 @@ private fun JfMediaStream.formatTag(): String? =
 @Composable
 private fun SubtitleRows(c: PlayerController, first: FocusRequester, onMenu: (Menu) -> Unit) {
     val streams = c.playback?.subtitleStreams.orEmpty()
-    PanelRow("Off", c.subtitleIndex < 0, focus = if (c.subtitleIndex < 0) first else null) { c.selectSubtitle(-1) }
+    PanelRow("Off", c.subtitleIndex < 0, now = "", focus = if (c.subtitleIndex < 0) first else null) { c.selectSubtitle(-1) }
     streams.forEach { s ->
         val lang = SubtitleLanguages.nameOf(s.language)
         val own = s.name?.takeIf { n -> lang == null || !(n.equals(lang, true) || n.equals("SDH", true) || n.equals("Forced", true)) }
@@ -197,15 +189,16 @@ private fun SubtitleRows(c: PlayerController, first: FocusRequester, onMenu: (Me
             else listOfNotNull(lang ?: own ?: s.title, own?.takeIf { lang != null }).joinToString(" · "),
             "SDH".takeIf { s.isHearingImpaired && own?.contains("SDH", true) != true }, "forced".takeIf { s.isForced && own?.contains("forced", true) != true },
         ).joinToString(" ")
-        PanelRow(label, c.subtitleIndex == s.index, tag = s.formatTag(), focus = if (c.subtitleIndex == s.index) first else null) { c.selectSubtitle(s.index) }
+        PanelRow(label, c.subtitleIndex == s.index, now = "Showing now", tag = s.formatTag(), focus = if (c.subtitleIndex == s.index) first else null) { c.selectSubtitle(s.index) }
     }
     // A downloaded file that turned out wrong (other cut, out of sync) can be removed from the server.
     val file = streams.firstOrNull { it.index == c.subtitleIndex && it.isExternal }
     val timing = !c.casting
+    Rule()
     // A download plays offline with the subtitles saved beside it.
-    if (!c.local) PanelRow("Find ${c.subLanguage.name} subtitles online", icon = Glyph.Globe, opens = true, divider = timing || file != null) { onMenu(Menu.ONLINE) }
+    if (!c.local) PanelRow("Find more online", icon = Glyph.Globe, opens = true, divider = timing || file != null) { onMenu(Menu.ONLINE) }
     // The TV draws cast subtitles itself, so delay, size and style only apply on this device.
-    if (timing) PanelRow("Timing and look", icon = Glyph.Settings, opens = true, divider = file != null) { onMenu(Menu.TIMING) }
+    if (timing) PanelRow("Timing and size", icon = Glyph.Clock, opens = true, divider = file != null) { onMenu(Menu.TIMING) }
     if (file != null) {
         var confirm by remember(file.index) { mutableStateOf(false) }
         PanelRow(if (confirm) "Press again to delete it" else "Delete this subtitle file", icon = Glyph.Trash, divider = false) {
@@ -225,79 +218,23 @@ private fun AudioRows(c: PlayerController, first: FocusRequester) {
         val at = parts.indexOfFirst { it.equals(lang, true) }
         val label = if (at < 0) parts.firstOrNull() ?: o.label else listOfNotNull(parts[at], parts.take(at).joinToString(" ").ifBlank { null }).joinToString(" · ")
         val tag = parts.drop(maxOf(at, 0) + 1).joinToString(" ").ifBlank { null }
-        PanelRow(label, o.selected, tag = tag, divider = i < options.lastIndex, focus = if (o.selected || (i == 0 && options.none { it.selected })) first else null) { c.selectAudio(o) }
+        PanelRow(label, o.selected, now = "Playing now", tag = tag, divider = i < options.lastIndex, focus = if (o.selected || (i == 0 && options.none { it.selected })) first else null) { c.selectAudio(o) }
     }
 }
 
+/** Every speed in a list, the current one ticked. */
 @Composable
-private fun OptionRows(c: PlayerController, first: FocusRequester, phone: PhoneExtras?, onPip: (() -> Unit)?, onMenu: (Menu) -> Unit) {
-    val rows = buildList<@Composable (Boolean) -> Unit> {
-        add { d -> SpeedRow(c, first, d) }
-        if (c.item?.isEpisode == true) add { d -> OptionSwitch("Auto skip", Glyph.SkipAhead, c.autoSkip, d) { c.toggleAutoSkip() } }
-        if (phone != null) add { d -> OptionSwitch("Full brightness", Glyph.Sun, phone.fullBrightness, d) { phone.onToggleBrightness() } }
-        // Save it to the phone while watching. Once it is there, playback carries on from the copy on the phone.
-        if (phone != null && c.item != null && c.jellyfin != null && !c.casting) add { d ->
-            val entry = rememberOfflineEntry(c.item!!.id)
-            if (c.local) PanelRow("Download", icon = Glyph.Download, value = "Playing it now", height = optionHeight, divider = d) { c.toast = "Playing the copy saved on this phone" }
-            else PanelRow("Download", icon = Glyph.Download, value = entry?.let(::downloadLabel), opens = true, height = optionHeight, divider = d) { onMenu(Menu.DOWNLOAD) }
-        }
-        if (onPip != null) add { d -> PanelRow("Picture in picture", icon = Glyph.Pip, height = optionHeight, divider = d) { onMenu(Menu.NONE); onPip() } }
-        if (!c.local) add { d -> PanelRow("Watch together", icon = Glyph.People, value = "On".takeIf { c.sync.inGroup }, opens = true, height = optionHeight, divider = d) { onMenu(Menu.TOGETHER) } }
+private fun SpeedRows(c: PlayerController, first: FocusRequester) {
+    val at = SPEEDS.indices.minByOrNull { kotlin.math.abs(SPEEDS[it] - c.speed) } ?: 2
+    SPEEDS.forEachIndexed { i, v ->
+        PanelRow(speedLabel(v), i == at, tag = "Normal".takeIf { v == 1f }, divider = i < SPEEDS.lastIndex, focus = first.takeIf { i == at }) { c.setSpeed(v) }
     }
-    rows.forEachIndexed { i, row -> row(i < rows.lastIndex) }
     if (c.sync.inGroup) Note("Speed is yours only. The group stays in sync on play, pause and seek.")
 }
 
-/** Speed: minus and plus for a thumb; on a TV the row itself, with Left and Right. */
+/** A line between the choices and what else you can do. */
 @Composable
-private fun SpeedRow(c: PlayerController, first: FocusRequester, divider: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    fun step(by: Int) {
-        val at = SPEEDS.indices.minByOrNull { kotlin.math.abs(SPEEDS[it] - c.speed) } ?: 2
-        c.setSpeed(SPEEDS[(at + by).coerceIn(0, SPEEDS.lastIndex)])
-    }
-    if (LocalIsTv.current) {
-        PanelRow(
-            "Speed", icon = Glyph.Speed, height = optionHeight, divider = divider, focus = first,
-            modifier = Modifier.onPreviewKeyEvent { e ->
-                val by = when (e.key) { Key.DirectionLeft -> -1; Key.DirectionRight -> 1; else -> return@onPreviewKeyEvent false }
-                if (e.type == KeyEventType.KeyDown) step(by)
-                true
-            },
-            trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                    Icon(Glyph.Back, null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
-                    SlimText(speedLabel(c.speed), 14.25.sp, FontWeight.Bold, cs.onSurface)
-                    Icon(Glyph.ChevronRight, null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
-                }
-            },
-        ) { c.setSpeed(SPEEDS[(SPEEDS.indexOf(c.speed) + 1).mod(SPEEDS.size)]) }
-        return
-    }
-    PanelRow(
-        "Speed", icon = Glyph.Speed, height = optionHeight, divider = divider, onClick = null,
-        trailing = {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                StepButton(Glyph.Minus, "Slower", Modifier.focusRequester(first)) { step(-1) }
-                Box(Modifier.width(48.dp), contentAlignment = Alignment.Center) { SlimText(speedLabel(c.speed), 15.sp, FontWeight.Bold, cs.onSurface) }
-                StepButton(Glyph.Plus, "Faster") { step(1) }
-            }
-        },
-    )
-}
-
-@Composable
-private fun StepButton(icon: ImageVector, label: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier.size(44.dp, 38.dp).focusRing(shape).clip(shape).background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, label, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface) }
-}
-
-@Composable
-private fun OptionSwitch(label: String, icon: ImageVector, on: Boolean, divider: Boolean, onToggle: () -> Unit) =
-    PanelRow(label, icon = icon, height = optionHeight, divider = divider, trailing = { dev.arrhub.ui.SwitchMark(on) }, onClick = onToggle)
+private fun Rule() { if (LocalIsTv.current) Box(Modifier.padding(horizontal = 14.dp, vertical = 10.dp).fillMaxWidth().height(1.dp).background(MaterialTheme.colorScheme.outlineVariant)) }
 
 /** The sizes to download, or Cancel / Remove once it is on the phone. */
 @Composable
@@ -315,7 +252,7 @@ private fun DownloadPanel(c: PlayerController, first: FocusRequester, onDone: ()
 private fun TimingPanel(c: PlayerController, first: FocusRequester) {
     val cs = MaterialTheme.colorScheme
     val tv = LocalIsTv.current
-    Column(Modifier.padding(horizontal = if (tv) 9.dp else 0.dp)) {
+    Column(Modifier.padding(horizontal = if (tv) 14.dp else 0.dp)) {
         Header("Delay", action = "Reset".takeIf { c.subtitleDelayMs != 0L }, tall = true) { c.setSubtitleDelay(0) }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val m = Modifier.weight(1f)
@@ -474,19 +411,19 @@ private fun CastPanel(first: FocusRequester, onDismiss: () -> Unit) {
  */
 @Composable
 private fun PanelRow(
-    label: String, selected: Boolean = false, detail: String? = null, icon: ImageVector? = null,
+    label: String, selected: Boolean = false, now: String = "", detail: String? = null, icon: ImageVector? = null,
     focus: FocusRequester? = null, tag: String? = null, value: String? = null, opens: Boolean = false, divider: Boolean = true,
     height: Dp = rowHeight, modifier: Modifier = Modifier, trailing: (@Composable () -> Unit)? = null, onClick: (() -> Unit)?,
 ) {
     val cs = MaterialTheme.colorScheme
     val tv = LocalIsTv.current
-    val shape = RoundedCornerShape(if (tv) 9.dp else 10.dp)
+    val shape = RoundedCornerShape(10.dp)
     Row(
         modifier.fillMaxWidth().heightIn(min = height)
-            .drawBehind { if (divider) drawLine(cs.outlineVariant, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 1.dp.toPx()) }
+            .drawBehind { if (divider && !tv) drawLine(cs.outlineVariant, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), 1.dp.toPx()) }
             .then(if (focus != null && onClick != null) Modifier.focusRequester(focus) else Modifier)
             .then(if (onClick != null) Modifier.panelRing(shape).clip(shape).clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = if (tv) 9.dp else 0.dp),
+            .padding(horizontal = if (tv) 14.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (icon != null) Icon(icon, null, Modifier.size(glyphSize), tint = cs.onSurfaceVariant)
@@ -499,6 +436,7 @@ private fun PanelRow(
         }
         if (value != null) SlimText(value, tagText * 1.1f, FontWeight.Medium, cs.onSurfaceVariant)
         trailing?.invoke()
+        if (selected && now.isNotEmpty()) SlimText(now, tagText * 1.08f, FontWeight.SemiBold, cs.onSurface)
         if (selected) Icon(Glyph.Check, "Selected", Modifier.size(glyphSize), tint = playerAccent)
         if (opens) Icon(Glyph.ChevronRight, null, Modifier.size(if (tv) 15.dp else 16.dp), tint = cs.onSurfaceVariant)
     }
@@ -507,7 +445,7 @@ private fun PanelRow(
 /** A row of equal-width choices on one soft track; the current one is filled. */
 @Composable
 private fun <T> Segmented(options: List<T>, isSelected: (T) -> Boolean, label: (T) -> String, onPick: (T) -> Unit) = Track {
-    options.forEach { v -> TrackButton(label(v), isSelected(v), if (LocalIsTv.current) 33.dp else 36.dp, if (LocalIsTv.current) 12.sp else 13.sp, null) { onPick(v) } }
+    options.forEach { v -> TrackButton(label(v), isSelected(v), if (LocalIsTv.current) 36.dp else 36.dp, if (LocalIsTv.current) 14.sp else 13.sp, null) { onPick(v) } }
 }
 
 @Composable
@@ -515,9 +453,9 @@ private fun SmallButton(label: String, modifier: Modifier = Modifier.width(52.dp
     val shape = RoundedCornerShape(10.dp)
     Box(
         modifier.height(if (LocalIsTv.current) 36.dp else 40.dp).panelRing(shape).clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceContainer).clickable(onClick = onClick),
+            .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { SlimText(label, if (LocalIsTv.current) 12.sp else 13.sp, FontWeight.SemiBold, MaterialTheme.colorScheme.onSurface) }
+    ) { SlimText(label, if (LocalIsTv.current) 14.sp else 13.sp, FontWeight.SemiBold, MaterialTheme.colorScheme.onSurface) }
 }
 
 /** Section title, with an optional small action on the right (Reset, Refresh). */
@@ -525,7 +463,8 @@ private fun SmallButton(label: String, modifier: Modifier = Modifier.width(52.dp
 private fun Header(text: String, action: String? = null, tall: Boolean = false, onAction: () -> Unit = {}) {
     val cs = MaterialTheme.colorScheme
     Row(
-        (if (tall || action != null) Modifier.height(44.dp) else Modifier.padding(top = 18.dp, bottom = 10.dp)).fillMaxWidth(),
+        (if (tall || action != null) Modifier.height(44.dp) else Modifier.padding(top = 18.dp, bottom = 10.dp)).fillMaxWidth()
+            .padding(start = if (dev.arrhub.tv.LocalIsTv.current) 14.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         SlimText(text, 14.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.weight(1f))
@@ -542,7 +481,7 @@ private fun Header(text: String, action: String? = null, tall: Boolean = false, 
 @Composable
 private fun Note(text: String) = SlimText(
     text, 13.sp, FontWeight.Medium, MaterialTheme.colorScheme.onSurfaceVariant,
-    Modifier.padding(vertical = 10.dp).padding(horizontal = if (LocalIsTv.current) 9.dp else 0.dp), maxLines = 8,
+    Modifier.padding(vertical = 10.dp).padding(horizontal = if (LocalIsTv.current) 14.dp else 0.dp), maxLines = 8,
 )
 
 @Composable
@@ -550,7 +489,7 @@ private fun Busy(text: String, modifier: Modifier = Modifier) {
     val shape = RoundedCornerShape(10.dp)
     // Focusable so the remote has somewhere to sit while it waits.
     Row(
-        modifier.panelRing(shape).focusable().fillMaxWidth().heightIn(min = rowHeight).padding(horizontal = if (LocalIsTv.current) 9.dp else 0.dp),
+        modifier.panelRing(shape).focusable().fillMaxWidth().heightIn(min = rowHeight).padding(horizontal = if (LocalIsTv.current) 14.dp else 0.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         CircularProgressIndicator(Modifier.size(18.dp), color = playerAccent, strokeWidth = 2.dp)
@@ -558,24 +497,12 @@ private fun Busy(text: String, modifier: Modifier = Modifier) {
     }
 }
 
-/** The white ring on the row or button the remote is on, just inside its edge so the panel never clips it. */
+/** The row or button the remote (or a keyboard) is on turns white. */
 @Composable
-private fun Modifier.panelRing(shape: RoundedCornerShape, onFill: Boolean = false): Modifier {
+private fun Modifier.panelRing(shape: RoundedCornerShape): Modifier {
     var focused by remember { mutableStateOf(false) }
-    val accent = playerAccent
-    return onFocusChanged { focused = it.isFocused }.drawWithContent {
-        drawContent()
-        if (focused) {
-            val w = (if (shape.topStart.toPx(size, this) > 0f) 2.25.dp else 2.dp).toPx()
-            val r = shape.topStart.toPx(size, this) - w / 2
-            // On the filled half of a switch a white ring would vanish: the accent there.
-            drawRoundRect(
-                if (onFill) accent else Color.White, androidx.compose.ui.geometry.Offset(w / 2, w / 2),
-                androidx.compose.ui.geometry.Size(size.width - w, size.height - w), androidx.compose.ui.geometry.CornerRadius(r),
-                style = androidx.compose.ui.graphics.drawscope.Stroke(w),
-            )
-        }
-    }
+    val corner = if (shape == RoundedCornerShape(7.5.dp)) 7.5.dp else 10.dp
+    return onFocusChanged { focused = it.isFocused }.tvFlat({ focused }, corner)
 }
 
 private fun compact(n: Int): String = when {

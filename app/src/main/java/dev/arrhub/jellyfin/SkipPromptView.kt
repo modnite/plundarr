@@ -3,7 +3,6 @@ package dev.arrhub.jellyfin
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -66,7 +65,7 @@ internal fun SkipPromptView(
 @Composable
 private fun PromptButton(label: String, filled: Boolean, tv: Boolean, modifier: Modifier = Modifier, small: Boolean = false, onClick: () -> Unit) {
     Box(
-        modifier.height(if (small) 36.dp else if (tv) 52.dp else 44.dp).clip(CircleShape)
+        modifier.height(if (small) 36.dp else if (tv) 52.dp else 44.dp).clip(RoundedCornerShape(if (small) 10.dp else 12.dp))
             .background(if (filled) Color.White else Color.White.copy(alpha = 0.16f))
             .clickable(onClick = onClick).padding(horizontal = if (small) 14.dp else 22.dp),
         contentAlignment = Alignment.Center,

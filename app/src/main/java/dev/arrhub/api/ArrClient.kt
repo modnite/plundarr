@@ -57,6 +57,12 @@ interface ArrClient {
         }
     }
 
+    /** Asks Sonarr to look for one episode now. */
+    suspend fun searchEpisode(id: Int) {
+        val ids = kotlinx.serialization.json.JsonArray(listOf(kotlinx.serialization.json.JsonPrimitive(id)))
+        runCommand(config, "EpisodeSearch", mapOf("episodeIds" to ids))
+    }
+
     /** Turns monitoring on or off for a library movie or series (the server's own object, with one field changed). */
     suspend fun setMonitored(item: MediaItem, monitored: Boolean) {
         val id = item.id ?: return

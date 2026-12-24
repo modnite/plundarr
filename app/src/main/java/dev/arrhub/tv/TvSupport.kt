@@ -1,5 +1,7 @@
 package dev.arrhub.tv
 
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.findRootCoordinates
 import android.app.UiModeManager
 import android.content.Context
 import android.content.pm.PackageManager
@@ -22,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.node.DelegatableNode
 import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.node.invalidateDraw
@@ -63,23 +64,107 @@ val LocalIsTv = staticCompositionLocalOf { false }
 /** Settings pages that swap their own content call this on a TV, so the remote lands on what is now showing. */
 val LocalPaneRefocus = staticCompositionLocalOf<() -> Unit> { {} }
 
-/** How many items are drawing TvFocusIndication's ring right now (0 or 1 in practice). */
+/** What the remote's highlight needs to know: how many items draw it themselves right now, and the pictures and shapes on screen. */
 class TvRingCount {
     val count = androidx.compose.runtime.mutableIntStateOf(0)
     /** Parts that say what shape the control around them has (see [tvRingShape]). Read only while drawing. */
     internal val shapes = mutableSetOf<RingShape>()
+    /** Pictures (see [tvPicture]). Read only while drawing. */
+    internal val pictures = mutableSetOf<PictureNode>()
 }
 val LocalTvRingCount = staticCompositionLocalOf { TvRingCount() }
 
-/** A control's shape for the TV ring: [corner] in dp, or null for a pill with fully round ends. */
+/** The corner of every button, row and field on a TV. */
+val TvCorner = 10.dp
+
+/**
+ * Keeps a picture's own colours while the item it sits in is highlighted: the highlight turns text and icons
+ * around (light on dark becomes dark on light), which would make a negative of a poster. [corner] is the
+ * picture's own rounding. Does nothing on phones.
+ */
+@Composable
+fun Modifier.tvPicture(corner: androidx.compose.ui.unit.Dp = 0.dp): Modifier =
+    if (!LocalIsTv.current) this else this then PictureElement(LocalTvRingCount.current, corner)
+
+private data class PictureElement(val rings: TvRingCount, val corner: androidx.compose.ui.unit.Dp) : androidx.compose.ui.node.ModifierNodeElement<PictureNode>() {
+    override fun create() = PictureNode(rings, corner)
+    override fun update(node: PictureNode) { node.corner = corner }
+}
+
+internal class PictureNode(private val rings: TvRingCount, var corner: androidx.compose.ui.unit.Dp) : Modifier.Node(), androidx.compose.ui.node.LayoutAwareModifierNode {
+    var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
+    override fun onAttach() { rings.pictures += this }
+    override fun onDetach() { rings.pictures -= this; coords = null }
+    override fun onPlaced(coordinates: androidx.compose.ui.layout.LayoutCoordinates) { coords = coordinates }
+}
+
+/** Turns brightness around and keeps the hue: white text becomes black, a dark button white, a red label stays red. */
+private val turned: androidx.compose.ui.graphics.ColorFilter = run {
+    val k = 1.2f // a little over 1, so the greys of buttons and rows end up fully white (or black on the light theme)
+    val r = 0.213f * (1 + k); val g = 0.715f * (1 + k); val b = 0.072f * (1 + k); val o = k * 255f
+    androidx.compose.ui.graphics.ColorFilter.colorMatrix(
+        androidx.compose.ui.graphics.ColorMatrix(floatArrayOf(
+            1 - r, -g, -b, 0f, o,
+            -r, 1 - g, -b, 0f, o,
+            -r, -g, 1 - b, 0f, o,
+            0f, 0f, 0f, 1f, 0f,
+        )),
+    )
+}
+
+/** The highlight's colour: white on dark themes, near black on the light one. */
+fun tvHighlight(cs: androidx.compose.material3.ColorScheme): Color = if (cs.background.luminance() < 0.5f) Color.White else Color(0xFF111114)
+
+/**
+ * The one highlight of the TV app: [item] is filled flat and everything in it is drawn turned around on top,
+ * except pictures. No borders. [self] is where this draws, to find the pictures inside.
+ */
+internal fun ContentDrawScope.drawHighlighted(item: androidx.compose.ui.graphics.Path, fill: Color, rings: TvRingCount, self: androidx.compose.ui.layout.LayoutCoordinates?) {
+    val area = item.getBounds()
+    drawPath(item, fill)
+    val at = self?.takeIf { it.isAttached }
+    val tol = 1.dp.toPx()
+    val root = at?.findRootCoordinates()
+    val pictures = if (at == null) emptyList() else rings.pictures.mapNotNull { p ->
+        // A panel or dialog is a window of its own: the pictures of the page behind it don't count.
+        val c = p.coords?.takeIf { it.isAttached && it.findRootCoordinates() === root } ?: return@mapNotNull null
+        val b = at.localBoundingBoxOf(c, clipBounds = false)
+        if (b.width <= 0f || b.left < area.left - tol || b.top < area.top - tol || b.right > area.right + tol || b.bottom > area.bottom + tol) return@mapNotNull null
+        androidx.compose.ui.graphics.Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(b, CornerRadius(p.corner.toPx()))) }
+    }
+    val canvas = drawContext.canvas
+    canvas.save()
+    canvas.clipPath(item)
+    pictures.forEach { canvas.clipPath(it, androidx.compose.ui.graphics.ClipOp.Difference) }
+    canvas.saveLayer(area, androidx.compose.ui.graphics.Paint().apply { colorFilter = turned })
+    drawContent()
+    canvas.restore()
+    canvas.restore()
+    pictures.forEach {
+        canvas.save()
+        canvas.clipPath(it)
+        drawContent()
+        canvas.restore()
+    }
+}
+
+/** [drawHighlighted] for other files' draw blocks. */
+internal object Highlight {
+    fun ContentDrawScope.draw(item: androidx.compose.ui.graphics.Path, fill: Color, rings: TvRingCount, self: androidx.compose.ui.layout.LayoutCoordinates?) = drawHighlighted(item, fill, rings, self)
+}
+
+internal fun flatShape(area: androidx.compose.ui.geometry.Rect, corner: Float) = androidx.compose.ui.graphics.Path().apply {
+    addRoundRect(androidx.compose.ui.geometry.RoundRect(area, CornerRadius(minOf(corner, area.height / 2))))
+}
+
+/** A control's shape for the TV ring: [corner] in dp, or null for the usual one. */
 internal class RingShape(val corner: androidx.compose.ui.unit.Dp?) {
     var coords: androidx.compose.ui.layout.LayoutCoordinates? = null
 }
 
 /**
- * Tells the TV focus ring the real shape of the control this sits in, so the ring follows it instead of
- * guessing from the size. On a button's label it marks the whole button as a pill (every Material
- * button here is one); on a text field it gives the field's corner radius. Does nothing on phones.
+ * Tells the TV focus ring the real shape of the control this sits in, so the highlight follows it. On a text field it gives
+ * the field's corner radius; null is the usual [TvCorner]. Does nothing on phones.
  */
 fun Modifier.tvRingShape(corner: androidx.compose.ui.unit.Dp?): Modifier = composed {
     if (!LocalIsTv.current) return@composed this
@@ -109,13 +194,13 @@ fun Modifier.tvOwnRing(): Modifier = composed {
 
 /**
  * Material buttons, chips and icon buttons show focus only as a faint ripple tint, which is hard to see
- * from the sofa. Put this on a container: it draws the same white ring around whichever child has
- * focus, unless that child already draws TvFocusIndication's ring itself.
+ * from the sofa. Put this on a container: whichever child has focus is highlighted like everything else
+ * ([drawHighlighted]), unless that child already does it itself.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun Modifier.tvFocusRing(): Modifier = composed {
     if (!LocalIsTv.current) return@composed this
-    val ring = MaterialTheme.colorScheme.onSurface
+    val fill = tvHighlight(MaterialTheme.colorScheme)
     val others = LocalTvRingCount.current
     var self by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
     var target by remember { mutableStateOf<androidx.compose.ui.layout.LayoutCoordinates?>(null) }
@@ -130,29 +215,16 @@ fun Modifier.tvFocusRing(): Modifier = composed {
             if (others.count.intValue > 0 || !s.isAttached || !t.isAttached) return@drawWithContent
             val b = s.localBoundingBoxOf(t, clipBounds = false)
             if (b.width <= 0f || b.height <= 0f) return@drawWithContent
-            val w = 3.dp.toPx()
-            val gap = 2.dp.toPx()
-            // Drawn just outside the item, so it clears rounded corners of any shape.
-            val left = b.left - gap - w / 2; val top = b.top - gap - w / 2
-            val width = b.width + 2 * gap + w; val height = b.height + 2 * gap + w
             // The control's own shape when it told us (button labels, text fields): the biggest marked part
-            // inside the focused item wins. Otherwise a guess from the size.
+            // inside the focused item wins.
             val tol = 1.dp.toPx()
+            val root = s.findRootCoordinates()
             val marked = others.shapes.mapNotNull { m ->
-                val c = m.coords?.takeIf { it.isAttached } ?: return@mapNotNull null
+                val c = m.coords?.takeIf { it.isAttached && it.findRootCoordinates() === root } ?: return@mapNotNull null
                 val mb = s.localBoundingBoxOf(c, clipBounds = false)
                 if (mb.left >= b.left - tol && mb.top >= b.top - tol && mb.right <= b.right + tol && mb.bottom <= b.bottom + tol) m to mb.width * mb.height else null
             }.maxByOrNull { it.second }?.first
-            val r = when {
-                marked != null -> marked.corner?.let { it.toPx() + gap + w / 2 } ?: (height / 2)
-                kotlin.math.abs(b.width - b.height) < 2f || (b.height <= 56.dp.toPx() && b.width <= 420.dp.toPx()) -> height / 2
-                else -> 14.dp.toPx() + gap + w / 2
-            }
-            drawRoundRect(
-                ring, topLeft = androidx.compose.ui.geometry.Offset(left, top),
-                size = androidx.compose.ui.geometry.Size(width, height),
-                cornerRadius = CornerRadius(r, r), style = Stroke(w),
-            )
+            drawHighlighted(flatShape(b, (marked?.corner ?: TvCorner).toPx()), fill, others, s)
         }
 }
 
@@ -163,8 +235,8 @@ fun Context.isTv(): Boolean {
 }
 
 /**
- * On a TV, makes the focused item easy to see from the sofa: anything clickable gets a white
- * ring when the remote's focus is on it (never a fill). Material buttons get the same ring from tvFocusRing().
+ * On a TV, makes the focused item easy to see from the sofa: anything clickable turns flat white with dark
+ * text when the remote is on it, with no border. Material buttons get the same from tvFocusRing().
  * On phones and tablets nothing changes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -176,9 +248,7 @@ fun TvProviders(content: @Composable () -> Unit) {
         content()
         return
     }
-    // The focus ring uses the text colour (white on dark themes), not the accent: it then shows up on
-    // every surface, including accent-filled buttons, selected pills and colour swatches.
-    val ring = MaterialTheme.colorScheme.onSurface
+    val ring = tvHighlight(MaterialTheme.colorScheme)
     val active = remember { TvRingCount() }
     val indication = remember(ring) { TvFocusIndication(ring, active) }
     val ripple = remember(ring) {
@@ -196,17 +266,18 @@ fun TvProviders(content: @Composable () -> Unit) {
     )
 }
 
-/**
- * Ring while focused (no fill, so colours like theme swatches stay true), a light fill while pressed.
- * The ring follows the item's shape: circles and short pills get round ends, wide rows 12dp corners.
- */
+/** Flat highlight while focused, a slight fade while pressed. */
 data class TvFocusIndication(val color: Color, val active: TvRingCount = TvRingCount()) : IndicationNodeFactory {
     override fun create(interactionSource: InteractionSource): DelegatableNode = Node(interactionSource, color, active)
 
-    private class Node(private val source: InteractionSource, private val color: Color, private val active: TvRingCount) : Modifier.Node(), DrawModifierNode {
+    private class Node(private val source: InteractionSource, private val color: Color, private val active: TvRingCount) :
+        Modifier.Node(), DrawModifierNode, androidx.compose.ui.node.LayoutAwareModifierNode {
         private val focuses = mutableSetOf<FocusInteraction.Focus>()
         private val presses = mutableSetOf<PressInteraction.Press>()
         private var counted = false
+        private var self: androidx.compose.ui.layout.LayoutCoordinates? = null
+
+        override fun onPlaced(coordinates: androidx.compose.ui.layout.LayoutCoordinates) { self = coordinates }
 
         override fun onAttach() {
             coroutineScope.launch {
@@ -226,7 +297,7 @@ data class TvFocusIndication(val color: Color, val active: TvRingCount = TvRingC
 
         override fun onDetach() = setCounted(false)
 
-        // Tells tvFocusRing() that this item draws its own ring, so it doesn't add a second one.
+        // Tells tvFocusRing() that this item highlights itself, so it doesn't do it again.
         private fun setCounted(on: Boolean) {
             if (on == counted) return
             counted = on
@@ -234,25 +305,10 @@ data class TvFocusIndication(val color: Color, val active: TvRingCount = TvRingC
         }
 
         override fun ContentDrawScope.draw() {
-            drawContent()
-            val focused = focuses.isNotEmpty()
-            val pressed = presses.isNotEmpty()
-            if (!focused && !pressed) return
-            // Circles (swatches, icon buttons) and short pills (chips, segments) get round ends; wide rows and
-            // cards get gentle 12dp corners so the ring hugs a rectangular row instead of turning it into a pill.
-            val round = kotlin.math.abs(size.width - size.height) < 2f ||
-                (size.height <= 56.dp.toPx() && size.width <= 420.dp.toPx())
-            val r = if (round) size.minDimension / 2 else 12.dp.toPx()
-            val corner = CornerRadius(r, r)
-            if (pressed) drawRoundRect(color.copy(alpha = 0.2f), cornerRadius = corner)
-            if (focused) {
-                val w = 3.dp.toPx()
-                drawRoundRect(
-                    color, topLeft = androidx.compose.ui.geometry.Offset(w / 2, w / 2),
-                    size = androidx.compose.ui.geometry.Size(size.width - w, size.height - w),
-                    cornerRadius = CornerRadius(maxOf(0f, r - w / 2), maxOf(0f, r - w / 2)), style = Stroke(w),
-                )
-            }
+            if (focuses.isEmpty()) { drawContent(); return }
+            val item = flatShape(androidx.compose.ui.geometry.Rect(androidx.compose.ui.geometry.Offset.Zero, size), TvCorner.toPx())
+            drawHighlighted(item, color, active, self)
+            if (presses.isNotEmpty()) drawPath(item, Color.Gray.copy(alpha = 0.3f))
         }
     }
 }

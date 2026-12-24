@@ -85,12 +85,12 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.em
 import dev.arrhub.ui.rememberLoader
 
-/** The pages of the TV app: the two libraries, then what the top row's pill buttons open. */
+/** The pages of the TV app: the menu across the top, in this order. */
 private enum class TvSection(val label: String) {
-    SEARCH("Search"),
     MOVIES("Movies"),
     SHOWS("Shows"),
     ACTIVITY("Activity"),
+    SEARCH("Search"),
     SETTINGS("Settings"),
 }
 
@@ -201,22 +201,15 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     Column(Modifier.fillMaxSize()) {
         TvTopRow(
             sections, section, queue,
-            onSelect = { s -> libraryFocus = false; if (s == TvSection.SETTINGS && section != s) settings.show(SettingsPage.SERVERS); section = s },
-            // "Search or say a title": opens Search and listens (Search falls back to typing without a microphone).
-            onVoice = { PendingSearch.post(SearchRequest.Listen) },
-            beside = {
-                when (section) {
-                    TvSection.MOVIES -> TvViewButton(moviePlace, (movies?.state as? Load.Ok)?.value.orEmpty(), true, matches != null)
-                    TvSection.SHOWS -> TvViewButton(showPlace, (shows?.state as? Load.Ok)?.value.orEmpty(), false, matches != null)
-                    TvSection.ACTIVITY -> FocusBox({ refreshActivity++ }, shape = CircleShape) {
-                        Box(Modifier.size(36.dp).border(1.dp, MaterialTheme.colorScheme.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
-                            Icon(Glyph.Refresh, "Refresh now", Modifier.size(16.5.dp))
-                        }
-                    }
-                    else -> {}
-                }
-            },
+            // Search puts the remote on Speak; every other page keeps it in the menu until Down is pressed.
+            onSelect = { s -> libraryFocus = s == TvSection.SEARCH; if (s == TvSection.SETTINGS && section != s) settings.show(SettingsPage.SERVERS); section = s },
         )
+        when (section) {
+            TvSection.MOVIES -> if (moviePlace.collection == null) TvToolRow({ TvViewButton(moviePlace, (movies?.state as? Load.Ok)?.value.orEmpty(), true, matches != null) })
+            TvSection.SHOWS -> if (showPlace.collection == null) TvToolRow({ TvViewButton(showPlace, (shows?.state as? Load.Ok)?.value.orEmpty(), false, matches != null) })
+            TvSection.ACTIVITY -> TvToolRow({ TvButton("Refresh", { refreshActivity++ }, icon = Glyph.Refresh) })
+            else -> {}
+        }
         // Without Jellyfin's answer the "Continue watching" row can't be there: say so instead of dropping it silently.
         val problem = dev.arrhub.jellyfin.jellyfinProblem(matches)
         if (problem != null && (section == TvSection.MOVIES || section == TvSection.SHOWS)) {
@@ -246,75 +239,52 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     }
 }
 
-/**
- * The row across the top of every TV page: Movies / Shows as the page title (or the page's own title) with
- * [beside] next to it (View, or Refresh), then the search pill, Activity with the queue badge, and Settings.
- * Same sizes as the 1280 x 720 mockup scaled to the TV's 960 x 540 dp.
- */
+/** The menu across the top of every TV page: always the same words, the page you are on underlined, the clock at the end. */
 @Composable
 private fun TvTopRow(
     sections: List<TvSection>,
     section: TvSection,
     queue: List<Pair<Color, dev.arrhub.ui.QueueSummary>>,
     onSelect: (TvSection) -> Unit,
-    onVoice: () -> Unit,
-    beside: @Composable () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val big = MaterialTheme.typography.headlineLarge.copy(
-        fontSize = 30.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em,
-    )
-    val pillText = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    val current = remember { FocusRequester() }
     Row(
-        // The titles carry 6dp of their own on each side, for the focus ring.
-        Modifier.fillMaxWidth().padding(start = TvDims.edge - 6.dp, end = TvDims.edge, top = 23.5.dp, bottom = 6.5.dp).height(52.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        // Each word carries 16dp of its own on both sides, for the highlight.
+        Modifier.fillMaxWidth().padding(start = TvDims.edge - 16.dp, end = TvDims.edge, top = 22.dp)
+            .focusProperties { @OptIn(ExperimentalComposeUiApi::class) run { enter = { current } } }.focusGroup(),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (section == TvSection.MOVIES || section == TvSection.SHOWS) {
-            sections.filter { it == TvSection.MOVIES || it == TvSection.SHOWS }.forEachIndexed { i, s ->
-                if (i > 0) Spacer(Modifier.width(9.dp))
-                FocusBox({ onSelect(s) }, shape = RoundedCornerShape(10.dp)) {
-                    Text(
-                        s.label, Modifier.padding(horizontal = 6.dp), style = big, maxLines = 1, softWrap = false,
-                        color = if (s == section) cs.onSurface else cs.onSurfaceVariant.copy(alpha = 0.75f),
-                    )
-                }
-            }
-        } else {
-            Text(section.label, Modifier.padding(horizontal = 6.dp), style = big, maxLines = 1, softWrap = false)
+        sections.forEach { s ->
+            TvTab(
+                s.label, s == section, { onSelect(s) }, if (s == section) Modifier.focusRequester(current) else Modifier,
+                icon = if (s == TvSection.SEARCH) Glyph.Search else null, size = 19.sp, pad = 16.dp,
+                after = if (s == TvSection.ACTIVITY) ({ QueueBadges(queue) }) else null,
+            )
         }
-        Spacer(Modifier.width(15.dp))
-        beside()
         Spacer(Modifier.weight(1f))
-        FocusBox(onVoice, shape = CircleShape) {
-            Row(
-                Modifier.width(232.5.dp).height(42.dp).background(cs.surfaceContainer)
-                    .border(1.5.dp, dev.arrhub.ui.LocalAccent.current, CircleShape).padding(horizontal = 18.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Glyph.Mic, null, Modifier.size(16.5.dp), tint = cs.primary)
-                Spacer(Modifier.width(9.dp))
-                ButtonLabel("Search or say a title", color = cs.onSurface, style = pillText.copy(fontWeight = FontWeight.Medium))
-            }
-        }
-        Spacer(Modifier.width(21.dp))
-        FocusBox({ onSelect(TvSection.ACTIVITY) }, shape = CircleShape) {
-            Row(
-                Modifier.height(42.dp).border(1.dp, cs.outlineVariant, CircleShape).padding(horizontal = 16.5.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.5.dp),
-            ) {
-                ButtonLabel("Activity", color = cs.onSurface, style = pillText)
-                QueueBadges(queue)
-            }
-        }
-        Spacer(Modifier.width(21.dp))
-        FocusBox({ onSelect(TvSection.SETTINGS) }, shape = CircleShape) {
-            Box(Modifier.size(42.dp).border(1.dp, cs.outlineVariant, CircleShape), contentAlignment = Alignment.Center) {
-                Icon(Glyph.Settings, "Settings", Modifier.size(18.dp), tint = cs.onSurface)
-            }
-        }
+        Text(clockNow(), style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
     }
+}
+
+/** The time as this TV writes it, kept up to date. */
+@Composable
+private fun clockNow(): String {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val now by androidx.compose.runtime.produceState(System.currentTimeMillis()) {
+        while (true) { kotlinx.coroutines.delay(60_000 - System.currentTimeMillis() % 60_000 + 50); value = System.currentTimeMillis() }
+    }
+    return android.text.format.DateFormat.getTimeFormat(ctx).format(java.util.Date(now))
+}
+
+/** The line of buttons under the menu: what the page shows at the left, [end] (Select) at the right. */
+@Composable
+internal fun TvToolRow(start: @Composable () -> Unit, end: @Composable () -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().padding(start = TvDims.edge, end = TvDims.edge, top = 14.dp).focusGroup(),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+) {
+    start()
+    Spacer(Modifier.weight(1f))
+    end()
 }
 
 /** Activity on TV: the queue of every server on the left, the calendar on the right. */

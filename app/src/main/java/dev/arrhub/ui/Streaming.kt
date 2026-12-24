@@ -114,7 +114,7 @@ private fun PillContent(label: String, icon: ImageVector?, height: Dp, weight: F
     }
 }
 
-/** Round icon button: solid dark over pictures (readable on any backdrop), a hairline outline elsewhere. */
+/** Round icon button: solid dark over pictures (readable on any backdrop), grey elsewhere. */
 @Composable
 fun RoundIconButton(
     icon: ImageVector,
@@ -128,9 +128,8 @@ fun RoundIconButton(
     val cs = MaterialTheme.colorScheme
     Surface(
         onClick = onClick, shape = CircleShape,
-        color = if (overImage) Color(0xFF0B0B10) else Color.Transparent,
+        color = if (overImage) Color(0xFF0B0B10) else cs.surfaceVariant,
         contentColor = if (overImage) Color(0xFFF4F4F6) else cs.onSurface,
-        border = if (overImage) null else appHairline(),
         modifier = modifier.size(size),
     ) {
         Box(contentAlignment = Alignment.Center) { content?.invoke() ?: Icon(icon, description, Modifier.size(21.dp)) }
@@ -149,23 +148,19 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier, trailing: String
     }
 }
 
-/** Outline action button for the details page row (Monitored, Search, Files, Remove): label only, 48 dp. */
+/** One of the actions on a title's page: a grey square with an icon and its name underneath, white while [on]. */
 @Composable
-fun ActionTile(
-    @Suppress("UNUSED_PARAMETER") icon: ImageVector,
-    label: String,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    color: Color = MaterialTheme.colorScheme.onSurface,
-    enabled: Boolean = true,
-) {
-    Surface(
-        onClick = onClick, enabled = enabled, shape = appButtonShape(), color = Color.Transparent, contentColor = color,
-        border = appHairline(), modifier = modifier.height(48.dp),
+fun ActionTile(label: String, icon: ImageVector, onClick: () -> Unit, modifier: Modifier = Modifier, on: Boolean = false, enabled: Boolean = true) {
+    val cs = MaterialTheme.colorScheme
+    val alpha = if (enabled) 1f else 0.4f
+    Column(
+        modifier.softTap(Modifier.clickable(enabled = enabled, role = androidx.compose.ui.semantics.Role.Button, onClick = onClick), outset = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp),
     ) {
-        Box(Modifier.fillMaxSize().padding(horizontal = 2.dp), contentAlignment = Alignment.Center) {
-            ButtonLabel(label, color = if (enabled) color else color.copy(alpha = 0.4f), style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold))
+        Box(Modifier.size(58.dp, 48.dp).background(if (on) cs.onSurface else cs.surfaceVariant, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, Modifier.size(21.dp), tint = (if (on) cs.surface else cs.onSurface).copy(alpha = alpha))
         }
+        SlimText(label, 13.sp, FontWeight.SemiBold, cs.onSurface.copy(alpha = alpha))
     }
 }
 
@@ -199,24 +194,9 @@ fun InfoCard(facts: List<Pair<String, String>>, modifier: Modifier = Modifier) {
     }
 }
 
-/** Selectable pill used for filters and season pickers: white when on, translucent when off. */
+/** One of several choices, for filters: filled white when on, grey when off. */
 @Composable
-fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    // Minimalist chips: the chosen one inverted (light on dark), the others a hairline outline with no fill.
-    Surface(
-        onClick = onClick, shape = CircleShape,
-        color = if (selected) cs.onSurface else androidx.compose.ui.graphics.Color.Transparent,
-        contentColor = if (selected) cs.surface else cs.onSurface, modifier = modifier,
-        border = if (selected) null else androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
-    ) {
-        Box(Modifier.heightIn(min = 36.dp).padding(horizontal = 12.dp), contentAlignment = Alignment.Center) {
-            ButtonLabel(label, style = MaterialTheme.typography.labelLarge.copy(
-                fontSize = 13.sp, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.Medium,
-            ))
-        }
-    }
-}
+fun PillChip(label: String, selected: Boolean, onClick: () -> Unit, @Suppress("UNUSED_PARAMETER") modifier: Modifier = Modifier) = SlimChip(label, selected, onClick)
 
 /** Full-bleed backdrop that fades into the page at the bottom. Falls back to a soft gradient with no picture. */
 @Composable

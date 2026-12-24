@@ -68,7 +68,11 @@ val Inter = androidx.compose.ui.text.font.FontFamily(
  * ground. Dark = 7% accent in #0B0B10, Light = 8% accent in #F7F7F9; surfaces, hairlines and chips are
  * mixed the same way. AMOLED keeps a pure black ground. Flat colours only.
  */
-private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme {
+private fun schemeFrom(accent: Color, mode: ThemeMode, dark: Boolean): ColorScheme {
+    // White has no hue to tint with: mixing it in would only make every ground lighter, so plain grey takes its
+    // place there. On the light theme, where white can't be seen, the accent becomes near black.
+    val white = accent == Color.White
+    val seed = if (white && dark) Color(0xFF6E6E6E) else if (white) Color(0xFF85858C) else accent
     return if (dark) {
         val amoled = mode == ThemeMode.AMOLED
         val bg = if (amoled) Color.Black else mix(seed, Color(0xFF0B0B10), 0.07f)
@@ -76,17 +80,17 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
         val chip = if (amoled) mix(seed, Color(0xFF1A1A20), 0.16f) else mix(seed, Color(0xFF22222B), 0.22f)
         val high = if (amoled) mix(seed, Color(0xFF22222A), 0.16f) else mix(seed, Color(0xFF2A2A34), 0.22f)
         val line = if (amoled) mix(seed, Color(0xFF24242C), 0.14f) else mix(seed, Color(0xFF2A2A36), 0.18f)
-        val primary = seed
-        darkColorScheme(
+        val primary = if (white) Color(0xFFF5F5F5) else seed
+        val tinted = darkColorScheme(
             primary = primary, onPrimary = onColorFor(primary),
-            primaryContainer = seed.copy(alpha = 0.24f).compositeOver(soft), onPrimaryContainer = lerp(seed, Color.White, 0.7f),
+            primaryContainer = seed.copy(alpha = 0.24f).compositeOver(soft), onPrimaryContainer = lerp(primary, Color.White, 0.7f),
             secondary = lerp(seed, Color(0xFFB8BAC6), 0.55f), onSecondary = Color(0xFF15161B),
             secondaryContainer = chip, onSecondaryContainer = Color(0xFFF4F4F6),
             tertiary = Color(0xFFB794F6), onTertiary = Color(0xFF1E1233),
             background = bg, onBackground = Color(0xFFF4F4F6),
             surface = bg, onSurface = Color(0xFFF4F4F6),
             surfaceVariant = chip, onSurfaceVariant = Color(0xFFA3A6B4),
-            surfaceTint = seed,
+            surfaceTint = if (white) primary else seed,
             surfaceContainerLowest = if (amoled) Color.Black else lerp(bg, Color.Black, 0.4f),
             surfaceContainerLow = soft, surfaceContainer = soft,
             surfaceContainerHigh = chip, surfaceContainerHighest = high,
@@ -94,6 +98,21 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
             outline = mix(seed, Color(0xFF4A4C58), 0.14f), outlineVariant = line,
             inverseSurface = Color(0xFFF4F4F6), inverseOnSurface = Color(0xFF0B0B10), inversePrimary = lerp(seed, Color.Black, 0.4f),
         )
+        // Black and white: plain greys with no blue in them.
+        if (!white) tinted else {
+            val card = if (amoled) Color(0xFF1C1C1C) else Color(0xFF202020)
+            val button = if (amoled) Color(0xFF262626) else Color(0xFF2C2C2C)
+            val raised = if (amoled) Color(0xFF303030) else Color(0xFF363636)
+            tinted.copy(
+                primaryContainer = Color(0xFF383838), onPrimaryContainer = Color(0xFFF5F5F5),
+                secondary = Color(0xFFA3A3A3), secondaryContainer = button, onSecondaryContainer = Color(0xFFF5F5F5),
+                background = if (amoled) Color.Black else Color(0xFF121212), surface = if (amoled) Color.Black else Color(0xFF121212), surfaceDim = if (amoled) Color.Black else Color(0xFF121212),
+                onBackground = Color(0xFFF5F5F5), onSurface = Color(0xFFF5F5F5), onSurfaceVariant = Color(0xFFA3A3A3),
+                surfaceVariant = button, surfaceContainerLowest = if (amoled) Color.Black else Color(0xFF0C0C0C),
+                surfaceContainerLow = card, surfaceContainer = card, surfaceContainerHigh = button, surfaceContainerHighest = raised, surfaceBright = raised,
+                outline = Color(0xFF4A4A4A), outlineVariant = Color(0xFF303030), inverseSurface = Color(0xFFF5F5F5), inverseOnSurface = Color(0xFF111111),
+            )
+        }
     } else {
         val bg = mix(seed, Color(0xFFF7F7F9), 0.08f)
         val soft = mix(seed, Color(0xFFECECF1), 0.14f)
@@ -101,7 +120,7 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
         val highest = mix(seed, Color(0xFFD8D8E0), 0.14f)
         val line = mix(seed, Color(0xFFD0D0DA), 0.2f)
         // Accent text on a light ground: the accent darkened so it reads (the mockups' "acc").
-        val primary = mix(seed, Color(0xFF14141A), 0.45f)
+        val primary = if (white) Color(0xFF14141A) else mix(seed, Color(0xFF14141A), 0.45f)
         lightColorScheme(
             primary = primary, onPrimary = onColorFor(primary),
             primaryContainer = seed.copy(alpha = 0.24f).compositeOver(Color.White), onPrimaryContainer = lerp(seed, Color.Black, 0.72f),
@@ -111,7 +130,7 @@ private fun schemeFrom(seed: Color, mode: ThemeMode, dark: Boolean): ColorScheme
             background = bg, onBackground = Color(0xFF14141A),
             surface = bg, onSurface = Color(0xFF14141A),
             surfaceVariant = high, onSurfaceVariant = Color(0xFF5A5E6B),
-            surfaceTint = seed,
+            surfaceTint = if (white) primary else seed,
             surfaceContainerLowest = Color.White, surfaceContainerLow = soft,
             surfaceContainer = soft, surfaceContainerHigh = high, surfaceContainerHighest = highest,
             surfaceBright = Color.White, surfaceDim = highest,

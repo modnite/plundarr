@@ -210,7 +210,7 @@ private fun ResultRow(item: MediaItem, already: Boolean, onOpen: () -> Unit, onA
             }
         }
         if (already) SlimText("In library", 13.sp, FontWeight.SemiBold, cs.primary)
-        else OutlineSlim("Add", onAdd, corner = 22.dp, fontSize = 14.sp, pad = 20.dp)
+        else OutlineSlim("Add", onAdd, height = 40.dp, corner = ButtonCorner, fontSize = 14.sp, pad = 18.dp)
     }
 }
 

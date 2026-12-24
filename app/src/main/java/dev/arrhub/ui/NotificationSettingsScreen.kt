@@ -67,7 +67,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
     }
     val sendTest: () -> Unit = { scope.launch { Notifier.postTest(ctx); Notifier.runCheck(ctx) } }
 
-    SettingsFrame("Notifications", onBack, actions = { AccentTextButton("Send test", sendTest) }) {
+    SettingsFrame("Notifications", onBack, actions = { HeaderButton("Send test", sendTest) }) {
         @Suppress("UNUSED_EXPRESSION") tick
         if (!allowed) SlimRow(
             "Notifications are blocked", sub = "Tap to allow them for Plundarr", subColor = MaterialTheme.colorScheme.error,
