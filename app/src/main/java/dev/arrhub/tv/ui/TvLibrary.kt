@@ -387,7 +387,10 @@ private fun Card(
         onFocused = { place.focusedKey = key },
         badge = if (n != null) ({ TvCountBadge(n) }) else ({ dev.arrhub.ui.TvPickMark(picks, m.id) }),
         width = width, height = height,
-        status = if (n != null) null else percent?.let { "Downloading $it%" } ?: posterStatus(m),
+        status = if (n != null) null else percent?.let { "Downloading $it%" } ?: posterStatus(m)?.let {
+            // "2024 · 21/24 episodes" doesn't fit under a poster; the count says more than the year.
+            if (it.endsWith(" episodes")) it.substringAfter(" · ") else it
+        },
         highlight = percent != null,
     )
 }

@@ -1,5 +1,7 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,11 +64,15 @@ fun AlertDialog(
     textContentColor: Color = AlertDialogDefaults.textContentColor,
     tonalElevation: Dp = 0.dp,
     properties: DialogProperties = DialogProperties(),
+    /** On a TV the remote starts on the confirm button once this is true. Leave it false where confirming removes something. */
+    startOnConfirm: Boolean = false,
 ) {
     if (dev.arrhub.tv.LocalIsTv.current) {
         // The page behind keeps its focused item (and its ring count) while the dialog is open, which would
         // hide every ring in here. The dialog counts its own rings.
         val rings = remember { dev.arrhub.tv.TvRingCount() }
+        val confirm = remember { androidx.compose.ui.focus.FocusRequester() }
+        androidx.compose.runtime.LaunchedEffect(startOnConfirm) { if (startOnConfirm) { kotlinx.coroutines.delay(80); runCatching { confirm.requestFocus() } } }
         val ringColour = MaterialTheme.colorScheme.onSurface
         CompositionLocalProvider(
             dev.arrhub.tv.LocalTvRingCount provides rings,
@@ -74,7 +80,8 @@ fun AlertDialog(
         ) {
         androidx.compose.material3.AlertDialog(
             // A dialog is its own window, outside the page's tvFocusRing, so it rings its own buttons.
-            onDismissRequest = onDismissRequest, confirmButton = confirmButton,
+            onDismissRequest = onDismissRequest,
+            confirmButton = { androidx.compose.foundation.layout.Box(Modifier.focusRequester(confirm).focusGroup()) { confirmButton() } },
             // The colours of the side panels.
             modifier = modifier.then(Modifier.tvFocusRing()),
             dismissButton = dismissButton, icon = icon, title = title, text = text, shape = RoundedCornerShape(16.dp),

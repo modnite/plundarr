@@ -177,12 +177,16 @@ fun LibraryScreen(
             if (openCol != null && !selecting) {
                 val c = colInfo[openCol]
                 val name = c?.title ?: all.firstOrNull { it.collectionTmdbId == openCol }?.raw?.obj("collection")?.str("title") ?: "Collection"
-                Row(Modifier.padding(horizontal = edge, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
+                // The name has the whole line, so that it isn't cut short by the buttons.
+                Row(Modifier.padding(start = edge - 12.dp, end = edge, top = 8.dp).height(48.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { openCol = null }) { Icon(dev.arrhub.ui.Glyph.Back, "Back") }
                     Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    SelectButton({ picks.start() })
+                }
+                Row(Modifier.padding(start = edge, end = edge, bottom = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
+                    androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                    SelectButton({ picks.start() })
                 }
             }
         }

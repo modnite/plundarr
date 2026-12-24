@@ -63,7 +63,7 @@ function qualityPanel(client, items, edit, fail) {
     const row = (label, f, o) => body.appendChild(prow(label, () => { p.close(); f(); }, o));
     profiles.forEach((x) => row(x.name, () => { if (x.id !== now) edit({ qualityProfileId: x.id }, 'Changed the quality of ' + word(items)); }, { tick: x.id === now, autofocus: x.id === now }));
     if (folders.length < 2) return;
-    body.appendChild(h('h3', { class: 'phead', text: 'Move to another folder' }));
+    body.appendChild(h('h3', { class: 'panelhead', text: 'Move to another folder' }));
     folders.forEach((x) => row(x.path, () => { if (tidy(x.path) !== here) askPanel('Move ' + word(items) + '?', 'The files move to ' + x.path + '. Big ones take a while.', 'Move', () => edit({ rootFolderPath: x.path, moveFiles: true }, 'Moving ' + word(items) + ' to ' + x.path)); }, { tick: !!here && tidy(x.path) === here }));
   }), fail);
 }
@@ -110,7 +110,7 @@ export function queueActs(list, done) {
   // One download the server can't place: ask what it is.
   const one = list.length === 1 && imp.length === 1;
   return [
-    imp.length ? ['Import' + (list.length > 1 ? ' (' + imp.length + ')' : ''), () => { toast('Importing'); by(imp, (c, l) => each(l, (e) => c.importDownload(e))).then((f) => { const bad = f.reduce((a, x) => a + (x || 0), 0); if (bad && one) { matchPanel(data.clients[imp[0].service], imp[0], done); return; } toast(bad ? bad + " couldn't be matched. Open each one and choose Import." : 'Importing ' + n(imp)); done(); }, fail); }] : null,
+    imp.length ? [list.length > 1 ? 'Import (' + imp.length + ')' : 'Import by hand', () => { toast('Importing'); by(imp, (c, l) => each(l, (e) => c.importDownload(e))).then((f) => { const bad = f.reduce((a, x) => a + (x || 0), 0); if (bad && one) { matchPanel(data.clients[imp[0].service], imp[0], done); return; } toast(bad ? bad + " couldn't be matched. Open each one and choose Import." : 'Importing ' + n(imp)); done(); }, fail); }] : null,
     ['Block and search', () => askPanel('Block ' + n(list) + '?', "Removed from the downloader and not picked again. Another copy is searched for.", 'Block and search', () => drop(true, true, 'Blocked. Searching for another copy.'))],
     wait.length ? ['Grab now' + (list.length > 1 ? ' (' + wait.length + ')' : ''), () => by(wait, (c, l) => c.grabNow(l)).then(() => { toast('Grabbing ' + n(wait)); done(); }, fail)] : null,
     ['Remove', () => { gone = true; never = false; askPanel('Remove ' + n(list) + '?', () => (never ? 'It leaves the queue, and this release is never picked again.' : 'It leaves the queue. It can be picked again later.'), 'Remove', () => drop(never ? 'quiet' : false, gone, 'Removed ' + n(list)), [{ label: 'Delete the download too', get: () => gone, set: (v) => { gone = v; } }, { label: 'Never pick this release again', get: () => never, set: (v) => { never = v; } }]); }],

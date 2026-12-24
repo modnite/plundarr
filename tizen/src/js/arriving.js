@@ -5,6 +5,8 @@ import { toast } from './ui.js';
 import { data } from './data.js';
 import { playJellyfin } from './player.js';
 
+/** How far each title's download is, in percent by the title's key: filled in by the library's own check of the queue. */
+export const onItsWay = { percent: {}, episodes: {} };
 const roots = {};   // by server address: { at, root }, asked again after five minutes
 
 /** Plundarr's address: where Radarr or Sonarr is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. */

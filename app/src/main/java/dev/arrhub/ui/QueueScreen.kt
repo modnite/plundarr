@@ -305,7 +305,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                             if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
                             else
                             LazyColumn(
-                                Modifier.fillMaxSize(),
+                                Modifier.fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
                                 contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
                                 verticalArrangement = Arrangement.spacedBy(16.dp),
                             ) {
@@ -495,6 +495,16 @@ class TvFirstRow {
 }
 
 val LocalTvFirstRow = androidx.compose.runtime.staticCompositionLocalOf<TvFirstRow?> { null }
+
+/** Radarr's and Sonarr's downloads arrive one after the other: a list nobody has scrolled stays at its top when more comes in above. */
+@Composable
+private fun stayAtTop(what: Any): androidx.compose.foundation.lazy.LazyListState {
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    val moved = remember { booleanArrayOf(false) }
+    LaunchedEffect(state) { androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.collect { if (!it) moved[0] = state.canScrollBackward } }
+    LaunchedEffect(what) { if (!moved[0]) state.scrollToItem(0) }
+    return state
+}
 
 /** The queue on a TV: each group under its label. OK opens a row's panel, or ticks the row while selecting. */
 @OptIn(ExperimentalFoundationApi::class)

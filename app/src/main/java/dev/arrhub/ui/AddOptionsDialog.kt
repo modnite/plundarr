@@ -119,6 +119,7 @@ fun AddOptionsDialog(
                 }, contentPadding = TextButtonPadding) { ButtonLabel(if (busy) "Working…" else confirmLabel) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+        startOnConfirm = profile != null && folder != null,
     )
 }
 

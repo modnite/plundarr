@@ -1,6 +1,5 @@
 package dev.arrhub.ui
 
-import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -197,7 +196,7 @@ private fun CoroutineScope.attempt(say: (String) -> Unit, op: suspend () -> Unit
 @Composable
 internal fun rememberSay(): (String) -> Unit {
     val ctx = LocalContext.current.applicationContext
-    return remember(ctx) { { text -> Toast.makeText(ctx, text, Toast.LENGTH_LONG).show() } }
+    return remember(ctx) { { text -> say(ctx, text) } }
 }
 
 /** "Search for 24 movies?" and the like: one question, one thing to do. */
@@ -208,6 +207,7 @@ internal fun Ask(title: String, text: String, yes: String, danger: Boolean = fal
     text = { Text(text) },
     confirmButton = { TextButton(danger = danger, onClick = { onDismiss(); onYes() }, contentPadding = TextButtonPadding) { if (danger) DangerLabel(yes) else ButtonLabel(yes) } },
     dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+    startOnConfirm = !danger,
 )
 
 private enum class BulkAsk { SEARCH, MONITOR, WATCHED, QUALITY, REMOVE, DOWNLOAD }

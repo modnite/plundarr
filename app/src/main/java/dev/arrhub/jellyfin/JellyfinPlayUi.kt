@@ -105,7 +105,7 @@ internal fun playOn(context: android.content.Context, client: JellyfinClient, s:
             client.playOnSession(s.id, jf.id, if (jf.canResume) jf.positionTicks else 0L)
             "Playing on ${s.deviceName}"
         } catch (e: CancellationException) { throw e } catch (e: Exception) { e.message ?: "Couldn't start it there." }
-        android.widget.Toast.makeText(app, message, android.widget.Toast.LENGTH_SHORT).show()
+        dev.arrhub.ui.say(app, message)
     }
 }
 

@@ -1,4 +1,5 @@
 // Plundarr for Samsung TVs: a menu across the top, the library grid, full-screen details and a built-in Jellyfin player.
+import { onItsWay as downloads } from './arriving.js';
 import './compat.js';
 import { store } from './store.js';
 import { data, onData, offData, loadAll, reloadLibrary, reloadMatches, jfFor, allTitles } from './data.js';
@@ -269,7 +270,8 @@ let percent = {};              // item key -> how far its download is
 
 function posterStatus(it) {
   if (percent[it.key] != null) return { text: 'Downloading ' + percent[it.key] + '%', hot: true };
-  return { text: [it.group ? null : it.year, it.status].filter(Boolean).join(' · ') };
+  // With the year in front, "21/24 episodes" doesn't fit under a poster.
+  return { text: [it.group || / episodes$/.test(it.status || '') ? null : it.year, it.status].filter(Boolean).join(' · ') };
 }
 
 function setPercent(service, entries) {
@@ -277,7 +279,11 @@ function setPercent(service, entries) {
   Object.keys(percent).forEach((k) => { if (k.indexOf(service) !== 0) next[k] = percent[k]; });
   entries.forEach((e) => { if (e.phase === 'downloading' && e.itemId) { const k = service + ':' + e.itemId; next[k] = Math.max(next[k] || 0, Math.round(e.progress * 100)); } });
   const touched = Object.keys(Object.assign({}, percent, next)).filter((k) => percent[k] !== next[k]);
-  percent = next;
+  percent = next; downloads.percent = next;
+  if (service === 'SONARR') {
+    downloads.episodes = {};
+    entries.forEach((e) => { if (e.phase === 'downloading' && e.episodeId) downloads.episodes[e.episodeId] = Math.round(e.progress * 100); });
+  }
   touched.forEach((k) => (statusLines[k] || []).forEach((l) => {
     const st = posterStatus(l._item);
     l.textContent = st.text; l.classList.toggle('hot', !!st.hot);
@@ -593,16 +599,17 @@ function renderSearch(v) {
         any = true;
         const row = h('div', { class: 'row', dataset: { group: 'row' } });
         items.forEach((it) => {
-          const c = poster(withProgress(it), () => { if (!picks.on) openDetails(it, { onAdded: () => run(text) }); else if (!it.inLibrary) { picks.toggle(it.key); mark(); } }, null, { status: posterStatus(it) });
+          const c = poster(withProgress(it), () => { if (!picks.on) openDetails(it, { onAdded: () => run(text) }); else if (!it.inLibrary) { picks.toggle(it.key); mark(); } }, null, { status: { text: [it.year, it.inLibrary ? 'In library' : 'Add'].filter(Boolean).join(' · '), hot: it.inLibrary } });
           c.firstChild._item = it;
           if (!it.inLibrary) { free.push(it); c.firstChild.classList.add('free'); c.firstChild.appendChild(tickMark()); }
-          // Titles you already have get a clear pill on the poster (it grows with the poster in focus).
-          if (it.inLibrary) c.firstChild.appendChild(h('div', { class: 'inlib', text: 'In library' }));
           row.appendChild(c);
         });
         results.appendChild(h('div', { class: 'shelf', dataset: { row: p.k } }, h('h3', { text: p.k === 'RADARR' ? 'Movies' : 'Shows' }), row));
       });
       v._redraw();
+      // A new search ends on what it found, unless the remote has gone somewhere else meanwhile.
+      const at = document.activeElement, first = results.querySelector('.f');
+      if (first && (!at || at === document.body || v.contains(at) && !results.contains(at) && at.closest('.field'))) first.focus();
       if (!any) results.appendChild(h('div', { class: 'empty', text: 'Nothing found for "' + text + '".' }));
     });
   };
@@ -725,7 +732,7 @@ function renderQueue(v) {
       r.el.addEventListener('click', () => { if (picks.on) { picks.toggle(r.e.key); mark(); } else queuePanel(r.e, () => load(true)); });
       // A download that needs attention has what to do about it in sight, under it.
       const act = (label, i) => button(label, () => { const a = queueActs([r.e], () => load(true))[i]; if (a) a[1](); }, { cls: 'small' });
-      r.imp = act('Import', 0); r.block = act('Block and search', 1);
+      r.imp = act('Import by hand', 0); r.block = act('Block and search', 1);
       r.acts = h('div', { class: 'qacts', dataset: { group: 'row' } }, r.imp, r.block, act('Remove', 3));
       r.acts._last = e.canImport ? r.imp : r.block;   // Down from the download lands on the first
       rows[e.key] = r;

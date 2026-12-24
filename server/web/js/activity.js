@@ -10,7 +10,7 @@ import { remoteView, remoteOpen, remoteClose } from './remote.js';
 const TABS = { '': 'Queue', calendar: 'Calendar', history: 'History', blocklist: 'Blocklist' };
 const act = (at, right, body) => {
   const n = S.queue.filter((x) => x.phase !== 'imported').length;
-  return topbar(backT('Activity'), { on: 'activity' }) + `<div style="${flex} gap: 12px; padding: 0 48px 18px">${seg(Object.keys(TABS).map((k) => [k, k === '' && n ? 'Queue ' + n : TABS[k], '#/activity' + (k ? '/' + k : '')]), at, null, { x: 'width: 480px' })}${grow}${right}</div>${body}<div style="height: 48px"></div>`;
+  return topbar(backT('Activity'), { on: 'activity' }) + `<div style="${flex} flex-wrap: wrap; gap: 12px; padding: 0 48px 18px">${seg(Object.keys(TABS).map((k) => [k, k === '' && n ? 'Queue ' + n : TABS[k], '#/activity' + (k ? '/' + k : '')]), at, null, { x: 'width: 360px; max-width: 100%' })}${grow}${right}</div>${body}<div style="height: 48px"></div>`;
 };
 const remoteB = () => (linked('jellyfin') ? outl(ic('remote', 20), 'Jellyfin remote', { h: '#/activity/remote', p: 18 }) : '');
 const problems = (errs) => Object.keys(errs).map((s) => `<div style="padding: 0 48px 14px">${status(`${s === 'radarr' ? 'Radarr' : 'Sonarr'} didn’t answer. ${errs[s].message}`, 1)}</div>`).join('');
@@ -49,24 +49,17 @@ function removeFromQueue(list) {
     foot: grow + cancel() + primary('', 'Remove', { f: async () => { await drop(list, o); close(); toast('Removed'); } }),
   }));
 }
-const queueMenu = (q, el) => menu(el, 300, () => rows([
-  pathTo(q) && [q.kind === 'movie' ? 'film' : 'tv', 'Open ' + q.name, () => { location.hash = pathTo(q); }, { go: 1 }],
-  q.phase === 'delayed' && can('admin') && ['download', 'Grab now', () => grabNow([q])],
-  done(q) && can('admin') && ['folder', 'Import by hand', () => manualImport(q), { go: 1 }],
-  can('admin') && ['refresh', 'Block & search', () => blockAndSearch([q])],
-  can('admin') && ['trash', 'Remove', () => removeFromQueue([q]), { go: 1 }],
-]), { align: 'right' });
 function row(q) {
   const picked = st.sel && st.sel.has(q.key), on = st.sel ? picked : st.at === q.key;
   const text = `${thumb(q.poster, q.name, 48)}<span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">${cut(q.title, 16, 600)}${cut(metaOf(q), 14, 500, 'var(--mut)')}${q.phase === 'downloading' ? bar(q.percent, 4) : ''}</span>`;
-  const right = st.sel ? '' : q.phase === 'delayed' && can('admin') ? small('Grab now', { f: () => grabNow([q]) }) : q.phase === 'importBlocked' && done(q) && can('admin') ? small('Import by hand', { on: 1, f: () => manualImport(q) }) : icb('more', 'More for ' + q.title, { f: (e, el) => queueMenu(q, el) });
+  const right = st.sel ? '' : q.phase === 'delayed' && can('admin') ? small('Grab now', { f: () => grabNow([q]) }) : q.phase === 'importBlocked' && done(q) && can('admin') ? small('Import by hand', { on: 1, f: () => manualImport(q) }) : can('admin') ? icb('trash', 'Remove ' + q.title, { g: 20, f: () => removeFromQueue([q]) }) : '';
   return `<div data-key="${q.key}" style="${flex} gap: 18px; padding: 12px 14px; margin: 0 -14px 8px; border-radius: 16px; ${on ? 'background: var(--soft)' : ''}">${B((st.sel ? box(picked) : '') + text, `${flex} gap: 18px; flex-grow: 1; min-width: 0; text-align: left`, { l: q.title, f: () => { if (st.sel) { if (picked) st.sel.delete(q.key); else st.sel.add(q.key); } else st.at = q.key; }, a: st.sel ? ` aria-pressed="${!!picked}"` : on ? ' aria-current="true"' : '' })}${right}</div>`;
 }
 const GROUPS = [['Needs attention', (q) => q.attention], ['Importing', (q) => !q.attention && ['importPending', 'importing', 'completed'].includes(q.phase)], ['Downloading', (q) => ['downloading', 'queued', 'paused', 'unknown'].includes(q.phase)], ['Delayed', (q) => q.phase === 'delayed']];
 const drow = ([a, b]) => `<div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid var(--line)">${t(a, 14, 500, 'var(--mut)')}${t(b, 14, 600, 'var(--fg)', 'white-space: normal; line-height: 20px; overflow-wrap: anywhere')}</div>`;
 function panel(q) {
   const text = why(q);
-  return `<aside style="padding: 22px 24px 20px; border-radius: 20px; border: 1px solid var(--line); align-self: start; position: sticky; top: 20px"><div style="${flex} gap: 12px; margin-bottom: 14px">${thumb(q.poster, q.name, 44)}${two(q.title, q.word)}</div>${text ? `<p style="margin: 0 0 14px; font-size: 14px; line-height: 21px; color: var(--sub); white-space: pre-line; overflow-wrap: anywhere">${t(text, 14, 400, 'inherit', 'white-space: pre-line')}</p>` : ''}${[['Release', q.release], ['Quality', q.quality], ['Size', q.size ? bytes(q.size) : ''], ['Protocol', q.protocol ? q.protocol[0].toUpperCase() + q.protocol.slice(1) : ''], ['Client', q.client], ['Indexer', q.indexer], ['Path', q.path], ['State', q.word]].filter((x) => x[1]).map(drow).join('')}${can('admin') ? `<div style="${flex} gap: 10px; padding-top: 16px; border-top: 1px solid var(--line)">${outl('', 'Block & search', { s: 40, p: 16, f: () => blockAndSearch([q]) })}${outl('', 'Remove', { s: 40, p: 16, f: () => removeFromQueue([q]) })}</div>` : ''}</aside>`;
+  return `<aside style="padding: 22px 24px 20px; border-radius: 20px; border: 1px solid var(--line); align-self: start; position: sticky; top: 20px"><div style="${flex} gap: 12px; margin-bottom: 14px">${thumb(q.poster, q.name, 44)}${two(q.title, q.word)}</div>${text ? `<p style="margin: 0 0 14px; font-size: 14px; line-height: 21px; color: var(--sub); white-space: pre-line; overflow-wrap: anywhere">${t(text, 14, 400, 'inherit', 'white-space: pre-line')}</p>` : ''}${[['Release', q.release], ['Quality', q.quality], ['Size', q.size ? bytes(q.size) : ''], ['Protocol', q.protocol ? q.protocol[0].toUpperCase() + q.protocol.slice(1) : ''], ['Client', q.client], ['Indexer', q.indexer], ['Path', q.path], ['State', q.word]].filter((x) => x[1]).map(drow).join('')}${can('admin') ? `<div style="${flex} flex-wrap: wrap; gap: 10px; padding-top: 16px; border-top: 1px solid var(--line)">${pathTo(q) ? outl('', 'Open', { s: 40, p: 16, h: pathTo(q) }) : ''}${done(q) && q.phase !== 'importBlocked' ? outl('', 'Import by hand', { s: 40, p: 16, f: () => manualImport(q) }) : ''}${outl('', 'Block & search', { s: 40, p: 16, f: () => blockAndSearch([q]) })}${outl('', 'Remove', { s: 40, p: 16, f: () => removeFromQueue([q]) })}</div>` : ''}</aside>`;
 }
 function queue() {
   const l = S.queue.filter((q) => q.phase !== 'imported' && (!st.show || q.kind === st.show));
@@ -80,7 +73,7 @@ function queue() {
   if (!l.length) return act('', right, problems(S.queueErr) + (S.queueLoaded ? empty('Nothing is downloading', 'Searches and downloads show up here.') : loading()));
   const at = l.find((q) => q.key === st.at) || lists[0][1][0];
   if (st.at !== at.key) { st.at = at.key; draw(); }
-  return act('', right, problems(S.queueErr) + `<div style="display: grid; grid-template-columns: minmax(0, 1fr) 460px; gap: 56px; padding: 0 48px"><div>${html}</div>${panel(at)}</div>`);
+  return act('', right, problems(S.queueErr) + `<div class="withpanel" style="display: grid; grid-template-columns: minmax(0, 1fr) 460px; gap: 56px; padding: 0 48px"><div>${html}</div>${panel(at)}</div>`);
 }
 
 // ---- manual import
@@ -177,11 +170,11 @@ function history() {
   const { l, errs, busy, total } = both('history', hq), shown = l.slice(0, hs.n);
   const rowsH = shown.map(({ k, r }) => {
     const { it, title } = nameOf(k, r), e = evName(r);
-    const c = [titleCell(it, title), [t(e, 14, 600, e === 'Download failed' ? 'var(--acc)' : 'var(--fg)')], r.quality && r.quality.quality.name, cleanIndexer(r.data && r.data.indexer), when(r.date), [`<span style="margin-left: auto">${icb('more', 'More for ' + title, { g: 20, f: (x, el) => menu(el, 300, () => rows([['info', 'Details', () => detail(k, r, title), { go: 1 }], it && [k === 'movie' ? 'film' : 'tv', 'Open ' + it.title, () => { location.hash = `#/${k}/${it.id}`; }, { go: 1 }], r.eventType === 'grabbed' && can('admin') && ['refresh', 'Mark as failed and search again', async () => { await arrOf(k).post('history/failed/' + r.id); toast('Marked as failed. Searching for another.'); stale(serverOf(k) + '/history'); }]]), { align: 'right' }) })}</span>`]];
+    const c = [titleCell(it, title), [t(e, 14, 600, e === 'Download failed' ? 'var(--acc)' : 'var(--fg)')], r.quality && r.quality.quality.name, cleanIndexer(r.data && r.data.indexer), when(r.date), [`<span style="${flex} margin-left: auto">${r.eventType === 'grabbed' && can('admin') ? icb('refresh', 'Mark as failed and search again', { g: 20, f: async () => { if (!(await ask('Mark as failed?', `${r.sourceTitle || title} is blocked, and another copy is searched for.`, 'Search again'))) return; await arrOf(k).post('history/failed/' + r.id); toast('Marked as failed. Searching for another.'); stale(serverOf(k) + '/history'); } }) : ''}${icb('info', 'Details of ' + title, { g: 20, f: () => detail(k, r, title) })}</span>`]];
     c.key = k + r.id;
     return c;
   });
-  return act('history', val(hs.kind, KINDS, (v) => { hs.kind = v; hs.n = 60; }) + val(hs.what, WHAT, (v) => { hs.what = v; hs.n = 60; }), problems(errs) + `<div style="padding: 0 48px">${shown.length ? table('minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 150px 44px', ['Title', 'What happened', 'Quality', 'Indexer', ['When', 1, null], ''], rowsH, { rh: 68 }) + (total > shown.length ? `<div style="${flex} justify-content: center; padding-top: 20px">${outl('', 'Show more', { f: () => { hs.n += 100; } })}</div>` : '') : busy ? loading() : empty('Nothing here yet')}</div>`);
+  return act('history', val(hs.kind, KINDS, (v) => { hs.kind = v; hs.n = 60; }) + val(hs.what, WHAT, (v) => { hs.what = v; hs.n = 60; }), problems(errs) + `<div style="padding: 0 48px">${shown.length ? table('minmax(0, 2fr) minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1fr) 150px 84px', ['Title', 'What happened', 'Quality', 'Indexer', ['When', 1, null], ''], rowsH, { rh: 68 }) + (total > shown.length ? `<div style="${flex} justify-content: center; padding-top: 20px">${outl('', 'Show more', { f: () => { hs.n += 100; } })}</div>` : '') : busy ? loading() : empty('Nothing here yet')}</div>`);
 }
 
 // ---- blocklist

@@ -51,6 +51,15 @@ const seriesTracks = {
 const fileOf = (path) => String(path || '').split(/[\\/]/).pop();
 const delayKey = (itemId, s) => 'delay:' + itemId + ':' + (s.path ? fileOf(s.path) : '#' + s.index);
 
+// How the TV draws text subtitles; the same choices as the Android app, kept for every video.
+const SUB_SIZES = [[36, 'Small'], [48, 'Normal'], [62, 'Large'], [77, 'Huge']], SUB_STYLES = [['white', 'White'], ['yellow', 'Yellow'], ['boxed', 'Boxed']];
+function dressSubs() {
+  let el = document.getElementById('subcss');
+  if (!el) { el = h('style', { id: 'subcss' }); document.head.appendChild(el); }
+  const j = store.jellyfin || {}, style = j.subtitleStyle || 'white';
+  el.textContent = 'video::cue { font-size: ' + (j.subtitleSize || 48) + 'px;' + (style === 'yellow' ? ' color: #FFE45C;' : style === 'boxed' ? ' background: rgba(0,0,0,.75); text-shadow: none;' : '') + ' }';
+}
+
 /** Moves every cue of a WebVTT file by [ms] (later when positive). */
 function shiftVtt(text, ms) {
   if (!ms) return text;
@@ -164,6 +173,7 @@ export function playJellyfin(item, resume) {
     // Off picked in the player: the rest of this film stays fully off; later episodes still get the
     // forced ("foreign parts only") track, like the phone.
     let subsOff = false;
+    dressSubs();
     const searched = {};
     // A text subtitle goes to the video as a local blob: a <track> from another server needs CORS on the
     // video element, which not every TV model handles.
@@ -350,12 +360,13 @@ export function playJellyfin(item, resume) {
         if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
       }, { tag: s.tag, value: s === track ? 'Showing now' : null, tick: s === track, autofocus: s === track })));
       if (rows.length === 1) body.appendChild(h('p', { class: 'pnote', text: 'This video has no subtitles.' }));
+      rows.push(prow('Find more online', () => { p.close(); onlinePanel(); }, { icon: 'globe', apart: true }));
       // Timing for a text track the TV draws itself; it's remembered for this video's file.
       if (track && track.url && !track.picture && rawSubs[track.index] != null) {
-        rows.push(prow('Timing', () => { p.close(); timingPanel(track); }, { icon: 'timing', value: trackDelay(track) ? delayLabel(trackDelay(track)) : '', apart: true }));
+        rows.push(prow('Timing and size', () => { p.close(); timingPanel(track); }, { icon: 'timing', value: trackDelay(track) ? delayLabel(trackDelay(track)) : '' }));
       }
       // A downloaded file that turned out wrong (other cut, out of sync) can be removed from the server.
-      if (track && track.external) rows.push(prow('Delete this subtitle file', () => { p.close(); deleteSub(track); }, { icon: 'trash', apart: !rows[rows.length - 1].classList.contains('apart') }));
+      if (track && track.external) rows.push(prow('Delete this subtitle file', () => { p.close(); deleteSub(track); }, { icon: 'trash' }));
       return rows;
     };
     const audioRows = (body, p) => {
@@ -371,9 +382,32 @@ export function playJellyfin(item, resume) {
       if (!info) return;
       openPanel(name, from, (body, p) => { if (info) rowsOf(body, p).forEach((x) => body.appendChild(x)); });
     };
+    // What the server's subtitle downloader has for this video, to pick from.
+    const onlinePanel = () => {
+      const from = info, forItem = cur, want = language(store.jellyfin.subtitleLanguage) || language('eng');
+      let state = 'Searching', list = [];
+      const look = () => { state = 'Searching'; return jf.searchSubtitles(forItem.id, want.code, from.fileName); };
+      openPanel('Find more online', subBtn, (body, p) => {
+        const run = () => look().then((l) => { list = l.slice(0, 8); state = l.length ? '' : 'No ' + want.name + ' subtitles found for this video.'; }, (e) => {
+          state = e && e.status === 403 ? "This Jellyfin user can't download subtitles. An admin can allow it in Dashboard > Users > your user > Allow subtitle management." : (e && e.message) || "Couldn't search for subtitles.";
+        }).then(() => { if (info === from && !stopped) p.draw(); });
+        if (!p.asked) { p.asked = true; run(); }
+        if (state) {
+          body.appendChild(h('p', { class: 'pnote', text: state }));
+          if (state !== 'Searching') body.appendChild(prow('Search again', () => { run(); p.draw(); }, { icon: 'restart', last: true, autofocus: true }));
+          return;
+        }
+        list.forEach((r, i) => body.appendChild(prow(r.name, () => {
+          p.close();
+          toast('Downloading subtitles');
+          subsOff = false;
+          fetchOnline(from, forItem, r, false).catch((e) => toast(e && e.status === 403 ? "This Jellyfin user can't download subtitles." : "Couldn't download it: " + ((e && e.message) || 'error')));
+        }, { sub: [r.hash ? 'Matches the file' : r.release ? 'Same release' : '', r.hearingImpaired ? 'SDH' : '', r.forced ? 'Forced' : '', r.downloads ? r.downloads + ' downloads' : ''].filter(Boolean).join(' \u00b7 ') || null, tall: true, last: i === list.length - 1, autofocus: !i })));
+      });
+    };
     const timingPanel = (s) => {
       const from = info;
-      openPanel('Timing', subBtn, (body, p) => {
+      openPanel('Timing and size', subBtn, (body, p) => {
         const nudge = (d) => {
           if (info !== from) return;
           subMemory.set(delayKey(cur.id, s), d == null ? 0 : Math.max(-60000, Math.min(60000, trackDelay(s) + d)));
@@ -384,7 +418,10 @@ export function playJellyfin(item, resume) {
         body.appendChild(h('div', { class: 'timing', text: delayLabel(trackDelay(s)) }));
         body.appendChild(prow('Fine', () => nudge(100), { value: '0.1 s', step: (d) => nudge(d * 100), autofocus: true }));
         body.appendChild(prow('Coarse', () => nudge(1000), { value: '1 s', step: (d) => nudge(d * 1000) }));
-        body.appendChild(prow('Reset', () => nudge(null), { icon: 'restart', last: true }));
+        body.appendChild(prow('Reset', () => nudge(null), { icon: 'restart' }));
+        const pick = (label, all, now, set) => { const i = Math.max(0, all.findIndex((x) => x[0] === now)), go = (d) => { set(all[(i + d + all.length) % all.length][0]); dressSubs(); p.draw(); }; return prow(label, () => go(1), { value: all[i][1], step: go, last: label === 'Style', apart: label === 'Size' }); };
+        body.appendChild(pick('Size', SUB_SIZES, store.jellyfin.subtitleSize || 48, (v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { subtitleSize: v })); }));
+        body.appendChild(pick('Style', SUB_STYLES, store.jellyfin.subtitleStyle || 'white', (v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { subtitleStyle: v })); }));
       });
     };
     const deleteSub = (s) => {
@@ -551,7 +588,6 @@ export function playJellyfin(item, resume) {
     const speedBtn = setBtn('speed', 'Speed', speedPanel);
     const skipBtn = setBtn('skip', 'Auto skip', () => toggleAutoSkip());
     const nextBtn = setBtn('next', 'Next', () => playNext());
-    setNow(nextBtn, 'episode');
     paintHead();
     nextBtn.style.display = 'none';
     [backBtn, playBtn, fwdBtn, h('span', { class: 'grow' }), subBtn, audBtn, speedBtn, skipBtn, nextBtn].forEach((b) => btnRow.appendChild(b));

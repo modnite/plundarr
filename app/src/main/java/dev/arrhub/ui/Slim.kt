@@ -485,7 +485,7 @@ fun DotLine(text: String, dot: Color, modifier: Modifier = Modifier) = Row(
     modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     Box(Modifier.size(8.dp).background(dot, CircleShape))
-    SlimText(text, 14.sp, FontWeight.SemiBold)
+    SlimText(text, 14.sp, FontWeight.SemiBold, maxLines = 2)
 }
 
 /** A page that says what is wrong and what to do: title, one or two lines, then the buttons. */
