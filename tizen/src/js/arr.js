@@ -301,9 +301,10 @@ export class ArrClient {
     }
   }
 
-  /** Who is in a movie of the library, main parts first: [{ name, character, photo }]. */
+  /** Who is in a title of the library, main parts first: [{ name, character, photo }]. */
   async cast(item) {
-    if (this.service !== 'RADARR' || !item.id) return [];
+    if (!item.id) return [];
+    if (this.service !== 'RADARR') return showCast(item);
     const list = await this.call('GET', 'credit', { movieId: item.id });
     return (list || []).filter((c) => String(c.type).toLowerCase() === 'cast').sort((a, b) => (a.order == null ? 999 : a.order) - (b.order == null ? 999 : b.order))
       .slice(0, 12).map((c) => ({ name: c.personName || '', character: c.character || '', photo: castPhoto(c) })).filter((c) => c.name);
@@ -507,4 +508,13 @@ function queueMessages(o) {
   });
   if (o.errorMessage) out.push(o.errorMessage);
   return out.filter((x, i) => out.indexOf(x) === i);
+}
+
+/** Sonarr has no cast data, so this asks TVMaze (public, no key) with the show's TVDB id, as the Android app does. */
+async function showCast(item) {
+  const id = item.raw && item.raw.tvdbId, get = async (path) => { const r = await fetch('https://api.tvmaze.com/' + path); return r.ok ? r.json() : null; };
+  if (!id) return [];
+  const show = await get('lookup/shows?thetvdb=' + id), list = show && await get('shows/' + show.id + '/cast'), seen = {};
+  return (list || []).map((c) => ({ name: (c.person && c.person.name) || '', character: (c.character && c.character.name) || '', photo: (c.person && c.person.image && c.person.image.medium) || null }))
+    .filter((c) => c.name && !seen[c.name] && (seen[c.name] = true)).slice(0, 12);
 }
