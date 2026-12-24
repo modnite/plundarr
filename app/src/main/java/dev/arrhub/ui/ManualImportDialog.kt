@@ -117,7 +117,7 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
             // A TV keeps its wider margins, and puts the two buttons side by side to leave the height to the files.
             val isTv = dev.arrhub.tv.LocalIsTv.current
             Column(Modifier.fillMaxSize().padding(horizontal = if (isTv) 28.dp else 0.dp)) {
-                BackHeader(if (entries.size == 1) "Manual import" else "Manual import · ${entries.size} downloads", { if (!busy) onDismiss() })
+                BackHeader(if (entries.size == 1) "Import by hand" else "Import by hand · ${entries.size} downloads", { if (!busy) onDismiss() })
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     when {
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }

@@ -185,7 +185,7 @@ fun TvTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modif
     }
 }
 
-/** Small grey heading over a part of a TV page ("Queue", "Calendar", "Add"). */
+/** Small grey heading over a part of a TV page ("Downloading", "Coming up", "Add"). */
 @Composable
 fun TvLabel(text: String, modifier: Modifier = Modifier) = Text(
     text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,

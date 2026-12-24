@@ -2,6 +2,7 @@ package dev.arrhub.ui
 
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -295,7 +296,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                                 "Downloading" to shown.filter { it.entry.phase == QueuePhase.DOWNLOADING },
                                 "In queue" to shown.filter { it.entry.phase != QueuePhase.DOWNLOADING && !it.entry.phase.needsAttention },
                             ).filter { it.second.isNotEmpty() }
-                            if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) })
+                            if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
                             else
                             LazyColumn(
                                 Modifier.fillMaxSize(),
@@ -494,7 +495,7 @@ val LocalTvFirstRow = androidx.compose.runtime.staticCompositionLocalOf<TvFirstR
 @Composable
 private fun TvQueue(
     groups: List<Pair<String, List<QueueRow>>>, picks: Picks,
-    onOpen: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit,
+    onOpen: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit, onBlock: (QueueRow) -> Unit, onRemove: (QueueRow) -> Unit,
 ) {
     // Only scrolls when a row is out of sight, with room for its heading. A TV's own way moves the list on every press.
     val room = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
@@ -516,8 +517,11 @@ private fun TvQueue(
             val cs = MaterialTheme.colorScheme
             val first = LocalTvFirstRow.current?.takeIf { i == 0 && row === rows.first() }
             if (first != null) androidx.compose.runtime.DisposableEffect(first) { first.there = true; onDispose { first.there = false } }
+            val acts = e.phase.needsAttention && !picks.on
+            val firstAct = remember { androidx.compose.ui.focus.FocusRequester() }
+            Column {
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 3.dp).then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(12.dp) { onOpen(row) }.padding(horizontal = 13.dp, vertical = 7.5.dp),
+                Modifier.fillMaxWidth().padding(vertical = 3.dp).focusProperties { if (acts) down = firstAct }.then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(12.dp) { onOpen(row) }.padding(horizontal = 13.dp, vertical = 7.5.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.5.dp),
             ) {
                 if (picks.on) TvTick(row.key in picks)
@@ -527,7 +531,13 @@ private fun TvQueue(
                     SlimText(queueFacts(e).joinToString(" · "), 12.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = if (e.phase.needsAttention) 2 else 1)
                     if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) SlimBar(e.progress, height = 3.dp)
                 }
-                if (e.canManualImport && !picks.on) InvertedButton("Manual import", { onImport(row) }, height = 45.dp, corner = 10.5.dp, fontSize = 13.5.sp, pad = 16.5.dp)
+            }
+            // What to do about a download that needs attention, in sight under it.
+            if (acts) Row(Modifier.padding(start = 70.dp, top = 3.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                if (e.canManualImport) dev.arrhub.tv.ui.TvButton("Import by hand", { onImport(row) }, Modifier.focusRequester(firstAct))
+                else dev.arrhub.tv.ui.TvButton("Block and search", { onBlock(row) }, Modifier.focusRequester(firstAct))
+                dev.arrhub.tv.ui.TvButton("Remove", { onRemove(row) })
+            }
             }
         }
     }
@@ -545,7 +555,7 @@ private fun TvQueueDetails(e: QueueEntry, onDismiss: () -> Unit, onManualImport:
             SlimText(e.phase.label, 13.5.sp, FontWeight.SemiBold, phaseColor(e.phase))
             e.messages.take(4).forEach { SlimText(it, 12.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 3) }
         }
-        if (e.canManualImport) SlimRow("Manual import", { sheet.close(onManualImport) }, glyph = Glyph.Folder)
+        if (e.canManualImport) SlimRow("Import by hand", { sheet.close(onManualImport) }, glyph = Glyph.Folder)
         if (e.phase == QueuePhase.DELAYED) SlimRow("Grab now", { sheet.close(onGrab) }, glyph = Glyph.Download)
         SlimRow("Blocklist and search", { sheet.close(onBlocklistSearch) }, glyph = Glyph.Block)
         SlimRow("Remove", { sheet.close(onRemove) }, glyph = Glyph.Trash, divider = false)
@@ -601,7 +611,7 @@ private fun QueueCard(
         }
         if (!selecting && e.phase.needsAttention) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (e.canManualImport) InvertedButton("Manual import", onManualImport, Modifier.weight(1f), fontSize = 13.sp, pad = 4.dp)
+                if (e.canManualImport) InvertedButton("Import by hand", onManualImport, Modifier.weight(1f), fontSize = 13.sp, pad = 4.dp)
                 OutlineSlim("Block & search", onBlocklistSearch, Modifier.weight(1f), pad = 4.dp)
                 OutlineSlim("Remove", onRemove, Modifier.weight(1f), pad = 4.dp)
             }
@@ -633,7 +643,7 @@ private fun QueueDetails(
         }
         HorizontalDivider(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
         if (e.canManualImport) {
-            SettingsRow("Manual import", onManualImport, supporting = "Pick the files, check the match, import", icon = dev.arrhub.ui.Glyph.Folder)
+            SettingsRow("Import by hand", onManualImport, supporting = "Pick the files, check the match, import", icon = dev.arrhub.ui.Glyph.Folder)
         }
         if (e.phase == QueuePhase.DELAYED) {
             SettingsRow("Grab now", onGrab, supporting = "Skip the delay profile and send it to the download client", icon = dev.arrhub.ui.Glyph.Downloads)

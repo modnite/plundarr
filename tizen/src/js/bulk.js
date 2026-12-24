@@ -32,9 +32,9 @@ export function fillBar(box, n, acts, o) {
   const at = Array.prototype.indexOf.call(box.querySelectorAll('.f'), document.activeElement);
   while (box.firstChild) box.removeChild(box.firstChild);
   box.appendChild(h('span', { class: 'selcount', text: n ? n + ' selected' : o.hint }));
-  box.appendChild(button('Done', o.done, { cls: 'small' }));
-  box.appendChild(button(o.allOn ? 'None' : 'All', o.allOn ? o.none : o.all, { cls: 'small' }));
-  acts.filter(Boolean).forEach(([label, f, off]) => box.appendChild(button(label, () => { if (n && !off) f(); }, { cls: 'small' + (!n || off ? ' disabled' : '') })));
+  box.appendChild(button('Done', o.done));
+  box.appendChild(button(o.allOn ? 'None' : 'All', o.allOn ? o.none : o.all));
+  acts.filter(Boolean).forEach(([label, f, off]) => box.appendChild(button(label, () => { if (n && !off) f(); }, { cls: (/^(Remove|Delete)/.test(label) ? 'danger' : '') + (!n || off ? ' disabled' : '') })));
   if (at >= 0) { const l = box.querySelectorAll('.f'); focus(l[at] && !l[at].classList.contains('disabled') ? l[at] : l[0]); }
 }
 

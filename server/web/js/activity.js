@@ -52,14 +52,14 @@ function removeFromQueue(list) {
 const queueMenu = (q, el) => menu(el, 300, () => rows([
   pathTo(q) && [q.kind === 'movie' ? 'film' : 'tv', 'Open ' + q.name, () => { location.hash = pathTo(q); }, { go: 1 }],
   q.phase === 'delayed' && can('admin') && ['download', 'Grab now', () => grabNow([q])],
-  done(q) && can('admin') && ['folder', 'Manual import', () => manualImport(q), { go: 1 }],
+  done(q) && can('admin') && ['folder', 'Import by hand', () => manualImport(q), { go: 1 }],
   can('admin') && ['refresh', 'Block & search', () => blockAndSearch([q])],
   can('admin') && ['trash', 'Remove', () => removeFromQueue([q]), { go: 1 }],
 ]), { align: 'right' });
 function row(q) {
   const picked = st.sel && st.sel.has(q.key), on = st.sel ? picked : st.at === q.key;
   const text = `${thumb(q.poster, q.name, 48)}<span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">${cut(q.title, 16, 600)}${cut(metaOf(q), 14, 500, 'var(--mut)')}${q.phase === 'downloading' ? bar(q.percent, 4) : ''}</span>`;
-  const right = st.sel ? '' : q.phase === 'delayed' && can('admin') ? small('Grab now', { f: () => grabNow([q]) }) : q.phase === 'importBlocked' && done(q) && can('admin') ? small('Manual import', { on: 1, f: () => manualImport(q) }) : icb('more', 'More for ' + q.title, { f: (e, el) => queueMenu(q, el) });
+  const right = st.sel ? '' : q.phase === 'delayed' && can('admin') ? small('Grab now', { f: () => grabNow([q]) }) : q.phase === 'importBlocked' && done(q) && can('admin') ? small('Import by hand', { on: 1, f: () => manualImport(q) }) : icb('more', 'More for ' + q.title, { f: (e, el) => queueMenu(q, el) });
   return `<div data-key="${q.key}" style="${flex} gap: 18px; padding: 12px 14px; margin: 0 -14px 8px; border-radius: 16px; ${on ? 'background: var(--soft)' : ''}">${B((st.sel ? box(picked) : '') + text, `${flex} gap: 18px; flex-grow: 1; min-width: 0; text-align: left`, { l: q.title, f: () => { if (st.sel) { if (picked) st.sel.delete(q.key); else st.sel.add(q.key); } else st.at = q.key; }, a: st.sel ? ` aria-pressed="${!!picked}"` : on ? ' aria-current="true"' : '' })}${right}</div>`;
 }
 const GROUPS = [['Needs attention', (q) => q.attention], ['Importing', (q) => !q.attention && ['importPending', 'importing', 'completed'].includes(q.phase)], ['Downloading', (q) => ['downloading', 'queued', 'paused', 'unknown'].includes(q.phase)], ['Delayed', (q) => q.phase === 'delayed']];
@@ -104,7 +104,7 @@ async function importAll(list) {
   let ok = 0; const bad = [];
   for (const q of list) { try { const f = (await filesOf(q)).filter((x) => matched(x, q)); if (!f.length) throw new Error('no match'); await send(q, f, 'auto'); ok += f.length; } catch (e) { bad.push(q.title); } }
   st.sel = null;
-  toast([ok ? 'Imported ' + plural(ok, 'file') : '', bad.length ? 'Open Manual import for ' + bad.join(', ') : ''].filter(Boolean).join('. '));
+  toast([ok ? 'Imported ' + plural(ok, 'file') : '', bad.length ? 'Use Import by hand for ' + bad.join(', ') : ''].filter(Boolean).join('. '));
 }
 function manualImport(q) {
   let files = null, err = null, mode = 'auto', on = new Set(), busy = false, quals = [];
@@ -127,7 +127,7 @@ function manualImport(q) {
       return [...c, ql, f.size ? bytes(f.size) : ''];
     };
     return {
-      title: 'Manual import', w: 1180, sub: '',
+      title: 'Import by hand', w: 1180, sub: '',
       body: err ? empty('The files couldn’t be read', err.message) : !files ? loading('Reading the files') : !files.length ? empty('No video files found', 'The download may be empty, packed, or already moved.')
         : `<div style="${flex} gap: 16px; padding-bottom: 8px">${status(`All matched files (${ready} of ${files.length})`, ready ? 0 : 'off')}${grow}${t('When importing', 14, 500, 'var(--mut)')}${seg([['auto', 'Auto'], ['move', 'Move'], ['copy', 'Copy']], mode, (v) => { mode = v; })}</div><div class="scroll" style="max-height: 56vh">${table(film ? '24px minmax(0, 2.6fr) minmax(0, 1.6fr) 150px 70px' : '24px minmax(0, 2.6fr) minmax(0, 1.3fr) 90px minmax(0, 1.7fr) 150px 70px', film ? ['', 'File', 'Movie', 'Quality', 'Size'] : ['', 'File', 'Series', 'Season', 'Episode', 'Quality', 'Size'], files.map(cells), { rh: 68 })}</div>`,
       foot: t('Pick the files, check the match, import', 14, 500, 'var(--mut)') + grow + cancel() + primary('', busy ? 'Importing' : 'Import ' + plural(sel.length, 'file'), { dis: !sel.length || busy, f: async () => { busy = true; draw(); try { await send(q, sel.map((i) => files[i]), mode); close(); toast('Imported ' + plural(sel.length, 'file')); } finally { busy = false; } } }),

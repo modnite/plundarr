@@ -1,5 +1,5 @@
 // Remote-control focus: arrow keys move to the nearest focusable (.f) in that direction inside the
-// topmost .scope, Enter clicks, Back goes back. Focused elements get the white ring from CSS.
+// topmost .scope, Enter clicks, Back goes back. The focused element turns white in CSS.
 
 export const KEY = {
   LEFT: 37, UP: 38, RIGHT: 39, DOWN: 40, ENTER: 13,
@@ -127,6 +127,9 @@ export function move(dir) {
     let main, cross, overlap;
     // The row across the top is reached with Up only, never sideways out of a page.
     if ((dir === 'left' || dir === 'right') && !el.closest('.topbar') !== !cur.closest('.topbar')) return;
+    if ((dir === 'left' || dir === 'right') && el.closest('.menu') !== cur.closest('.menu')) return;
+    // The same goes for what can be done with picked things: its last button is the end.
+    if ((dir === 'left' || dir === 'right') && el.closest('.selbar') !== cur.closest('.selbar')) return;
     if (dir === 'left') { if (r.right > c.left + 4 && x >= cx) return; main = c.left - r.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'right') { if (r.left < c.right - 4 && x <= cx) return; main = r.left - c.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'up') { if (r.bottom > c.top + 4 && y >= cy) return; main = c.top - r.bottom; cross = Math.min(Math.abs(x - cx), Math.abs(r.left - c.left)); overlap = r.right > c.left && r.left < c.right; }
@@ -139,6 +142,9 @@ export function move(dir) {
     if (score < bestScore) { bestScore = score; best = el; }
   });
   if (!best) return false;
+  // Up into the menu lands on the page you are on.
+  const menu = best.closest('.menu');
+  if (menu && !menu.contains(cur)) best = menu.querySelector('.tword.on') || best;
   // Entering a group (menu, a row) lands on its remembered item, not the geometrically nearest.
   const group = best.closest('[data-group]');
   if (group && !group.contains(cur)) {
@@ -189,4 +195,8 @@ export function preferred(scope) {
 document.addEventListener('focusin', (e) => {
   const g = e.target.closest && e.target.closest('[data-group]');
   if (g) g._last = e.target;
+  // The white behind a poster or an episode takes in its title too, so it is drawn by the card around it.
+  Array.prototype.forEach.call(document.querySelectorAll('.lit'), (c) => c.classList.remove('lit'));
+  const card = e.target.closest && e.target.matches('.poster, .epthumb') && e.target.closest('.card, .epcard');
+  if (card) card.classList.add('lit');
 });
