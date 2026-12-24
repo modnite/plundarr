@@ -246,7 +246,7 @@ private fun ResultRow(item: MediaItem, already: Boolean, picks: Picks, key: Any,
             }
         }
         if (already) SlimText("In library", 13.sp, FontWeight.SemiBold, cs.primary)
-        else if (!picks.on) OutlineSlim("Add", onAdd, corner = 22.dp, fontSize = 14.sp, pad = 20.dp)
+        else if (!picks.on) ActionButton("Add", null, onAdd)
     }
 }
 

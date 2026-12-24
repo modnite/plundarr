@@ -234,9 +234,9 @@ fun MediaTile(
 fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier, onPicture: Boolean = true) {
     val cs = MaterialTheme.colorScheme
     Box(
-        modifier.size(26.dp).clip(androidx.compose.foundation.shape.CircleShape)
+        modifier.size(26.dp).clip(RoundedCornerShape(7.dp))
             .background(if (selected) cs.primary else if (onPicture) Color.Black.copy(alpha = 0.45f) else Color.Transparent)
-            .border(2.dp, if (selected) cs.primary else if (onPicture) Color.White.copy(alpha = 0.85f) else cs.onSurfaceVariant, androidx.compose.foundation.shape.CircleShape),
+            .border(2.dp, if (selected) cs.primary else if (onPicture) Color.White.copy(alpha = 0.85f) else cs.onSurfaceVariant, RoundedCornerShape(7.dp)),
         contentAlignment = Alignment.Center,
     ) {
         if (selected) androidx.compose.material3.Icon(dev.arrhub.ui.Glyph.Check, "Selected", Modifier.size(16.dp), tint = cs.onPrimary)
