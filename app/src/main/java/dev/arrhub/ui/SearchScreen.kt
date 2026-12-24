@@ -86,6 +86,9 @@ fun SearchScreen(clients: List<ArrClient>) {
     val added = remember(clients) { mutableStateListOf<String>() }
     var adding by remember(clients) { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
     var details by remember(clients) { mutableStateOf<Pair<ArrClient, MediaItem>?>(null) }
+    // Picking several results to add at once.
+    val picks = remember(clients, submitted) { Picks() }
+    var addingMany by remember(clients) { mutableStateOf<List<Pair<ArrClient, List<MediaItem>>>>(emptyList()) }
     val snackbar = remember { SnackbarHostState() }
     val focus = LocalFocusManager.current
     // Results are refreshed after an add, so movies added with a collection get ticked straight away.
@@ -113,8 +116,19 @@ fun SearchScreen(clients: List<ArrClient>) {
     LaunchedEffect(Unit) { if (term.isEmpty() && pending == null) runCatching { fieldFocus.requestFocus() } }
     val cs = MaterialTheme.colorScheme
 
+    val free = found.flatMap { f -> (f.state as? Load.Ok)?.value.orEmpty().filter { !it.inLibrary && keyOf(f.client, it) !in added }.map { f.client to it } }
+    val chosen = free.filter { (c, i) -> keyOf(c, i) in picks }
+    val addAll = BulkAction(Glyph.Plus, if (chosen.isEmpty()) "Add" else "Add ${chosen.size}") {
+        addingMany = chosen.groupBy({ it.first }, { it.second }).toList()
+        picks.stop()
+    }
+    androidx.compose.runtime.SideEffect { if (picks.on) { picks.there = free.map { (c, i) -> keyOf(c, i) }; picks.actions = listOf(addAll) } }
+    androidx.activity.compose.BackHandler(enabled = picks.on) { picks.stop() }
+
     // imePadding keeps the field being typed in above the keyboard.
     Column(Modifier.imePadding()) {
+        if (picks.on) PickHeader(picks, Modifier.padding(horizontal = 10.dp))
+        else if (free.size > 1) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp), horizontalArrangement = Arrangement.End) { SelectButton({ focus.clearFocus(); picks.start() }) }
         Box(Modifier.weight(1f).readableWidth(960.dp)) {
             when {
                 submitted.isBlank() -> EmptyBox("Search by name for movies and shows to add.", Glyph.Search)
@@ -130,7 +144,7 @@ fun SearchScreen(clients: List<ArrClient>) {
                                 SlimRow("Can't search ${f.client.service.displayName}", f.reload, sub = st.message, value = "Try again", divider = false)
                             }
                             is Load.Ok -> itemsIndexed(st.value) { _, item ->
-                                ResultRow(item, item.inLibrary || keyOf(f.client, item) in added, onOpen = { details = f.client to item }, onAdd = { adding = f.client to item })
+                                ResultRow(item, item.inLibrary || keyOf(f.client, item) in added, picks, keyOf(f.client, item), onOpen = { details = f.client to item }, onAdd = { adding = f.client to item })
                             }
                         }
                     }
@@ -138,7 +152,8 @@ fun SearchScreen(clients: List<ArrClient>) {
             }
             SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
         }
-        Row(
+        if (picks.on) BulkBar(picks)
+        else Row(
             Modifier.fillMaxWidth().drawBehind { drawLine(cs.outlineVariant, androidx.compose.ui.geometry.Offset.Zero, androidx.compose.ui.geometry.Offset(size.width, 0f), 1.dp.toPx()) }
                 .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 12.dp),
         ) {
@@ -157,6 +172,26 @@ fun SearchScreen(clients: List<ArrClient>) {
         )
     }
     val scope = rememberCoroutineScope()
+    // Movies first, then shows: each server has its own qualities and folders.
+    addingMany.firstOrNull()?.let { (client, items) ->
+        val what = if (items.size == 1) items[0].title else plural(items.size, if (client is RadarrClient) "movie" else "show")
+        androidx.compose.runtime.key(client.service) {
+            AddOptionsDialog(
+                client = client, title = "Add $what", subtitle = if (items.size > 1) items.joinToString(", ") { it.title } else null,
+                onDismiss = { addingMany = addingMany.drop(1) },
+                onConfirm = { opts ->
+                    val failed = dev.arrhub.api.eachCounting(items) { client.add(it, opts); added += keyOf(client, it) }
+                    if (failed == items.size) error("${client.service.displayName} didn't add anything.")
+                    if (failed == 0) "Added $what" else "Added ${items.size - failed}. $failed couldn't be added."
+                },
+                onDone = { message ->
+                    addingMany = addingMany.drop(1)
+                    found.firstOrNull { it.client == client }?.reload?.invoke()
+                    scope.launch { snackbar.showSnackbar(message) }
+                },
+            )
+        }
+    }
     adding?.let { (client, item) ->
         AddTitleDialog(client, item, onDismiss = { adding = null }) { message ->
             added += keyOf(client, item)
@@ -192,14 +227,15 @@ fun AddTitleDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, on
 
 /** A result: small poster, title, year and kind, then "In library" or Add. */
 @Composable
-private fun ResultRow(item: MediaItem, already: Boolean, onOpen: () -> Unit, onAdd: () -> Unit) {
+private fun ResultRow(item: MediaItem, already: Boolean, picks: Picks, key: Any, onOpen: () -> Unit, onAdd: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val facts = remember(item) { item.facts() }
     Row(Modifier.fillMaxWidth().heightIn(min = 76.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
         Row(
-            Modifier.weight(1f).softTap(Modifier.clickable(onClick = onOpen)), verticalAlignment = Alignment.CenterVertically,
+            Modifier.weight(1f).softTap(Modifier.clickable { if (!picks.on) onOpen() else if (!already) picks.toggle(key) }), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
+            if (picks.on && !already) SelectBadge(key in picks, onPicture = false)
             Box(Modifier.size(40.dp, 60.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
                 item.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
@@ -210,7 +246,7 @@ private fun ResultRow(item: MediaItem, already: Boolean, onOpen: () -> Unit, onA
             }
         }
         if (already) SlimText("In library", 13.sp, FontWeight.SemiBold, cs.primary)
-        else OutlineSlim("Add", onAdd, height = 40.dp, corner = ButtonCorner, fontSize = 14.sp, pad = 18.dp)
+        else if (!picks.on) ActionButton("Add", null, onAdd)
     }
 }
 

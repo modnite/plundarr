@@ -128,6 +128,8 @@ export function move(dir) {
     // The row across the top is reached with Up only, never sideways out of a page.
     if ((dir === 'left' || dir === 'right') && !el.closest('.topbar') !== !cur.closest('.topbar')) return;
     if ((dir === 'left' || dir === 'right') && el.closest('.menu') !== cur.closest('.menu')) return;
+    // The same goes for what can be done with picked things: its last button is the end.
+    if ((dir === 'left' || dir === 'right') && el.closest('.selbar') !== cur.closest('.selbar')) return;
     if (dir === 'left') { if (r.right > c.left + 4 && x >= cx) return; main = c.left - r.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'right') { if (r.left < c.right - 4 && x <= cx) return; main = r.left - c.right; cross = Math.abs(y - cy); overlap = r.bottom > c.top && r.top < c.bottom; }
     else if (dir === 'up') { if (r.bottom > c.top + 4 && y >= cy) return; main = c.top - r.bottom; cross = Math.min(Math.abs(x - cx), Math.abs(r.left - c.left)); overlap = r.right > c.left && r.left < c.right; }

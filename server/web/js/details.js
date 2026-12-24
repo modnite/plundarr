@@ -1,11 +1,12 @@
 // One movie or show, choosing a release for it, adding it, and changing where it is kept.
 import { draw, esc, bytes, date, plural, length, left, timecode, toast, close, pad, clock, daysAgo } from './ui.js';
-import { ic, play, flex, t, cut, B, sw, bar, grow, primary, outl, small, icb, backT, art, tint, wide, lab, seg, h3, line, table, status, two, menu, rows, mrow, go, dialog, cancel, pick, val, inp, cols, loading, empty, ask } from './kit.js';
+import { ic, play, flex, t, cut, B, sw, bar, grow, primary, outl, small, icb, backT, art, tint, wide, lab, seg, h3, line, table, status, two, menu, rows, mrow, go, dialog, cancel, pick, val, inp, cols, loading, empty, ask, tick } from './kit.js';
 import { S, can, linked, jfFor, jfImage, jfItem, itemOf, arrOf, serverOf, serverName, inQueue, search, setMonitored, upgradeAndTell, refreshItem, loadLibrary, loadMatches, loadQueue, loadSessions, nextRelease, poster, lowWord, epCode, patch, cleanIndexer } from './data.js';
 import { use, need, stale, radarr, sonarr, jf } from './api.js';
 import { topbar } from './shell.js';
 import { playJf, playItem, playOn, download, QUALITIES } from './play.js';
 import { titleMenu, removeDialog } from './library.js';
+import { selectButton, bulkBar, markWatched, watchedMenu, monitorMenu } from './bulk.js';
 
 const names = (() => { try { return new Intl.DisplayNames(['en'], { type: 'language' }); } catch (e) { return null; } })();
 /** "English" from eng, en or English. */
@@ -59,6 +60,7 @@ export const movieView = { title: ([id]) => (itemOf('movie', id) || { title: 'Mo
 
 // ---- a show
 const season = {};
+let sel = null; // the ids of the episodes picked, while selecting
 const seasonName = (n) => (n === 0 ? 'Specials' : 'Season ' + n);
 const jfEps = (j) => (j ? use('jellyfin', `Shows/${j.id}/Episodes`, { userId: S.me.userId, Fields: 'Overview' }, 60000) : { data: null });
 function episodesOf(it, j) {
@@ -101,8 +103,25 @@ function episodeRow(it, e) {
   const pic = wide(j && j.image ? jfImage(j.id, 'Primary', 160) : null, it.title + e.n, 'width: 92px; height: 52px; border-radius: 8px', j && j.resume ? `<span style="position: absolute; left: 6px; right: 6px; bottom: 5px">${bar(j.percent, 3, 'rgba(255,255,255,0.35)')}</span>` : '');
   const main = `${pic}${two(name, sub)}`, r = [[t(e.n, 15, 600, 'var(--mut)')], [j ? B(main, `${flex} gap: 16px; min-width: 0; text-align: left`, { l: 'Play ' + name, f: () => playJf(j, j.resume) }) : `<span style="${flex} gap: 16px; min-width: 0">${main}</span>`], e.air ? date(e.air) : 'TBA', e.s.episodeFile ? bytes(e.s.episodeFile.size) : '', [t(st, 14, 600, st === 'Missing' || e.q ? 'var(--acc)' : 'var(--sub)')],
     [`<span style="${flex} gap: 2px; margin-left: auto">${j ? icb('playI', 'Play ' + name, { g: 18, f: () => playJf(j, j.resume) }) + icb('download', 'Download ' + name, { g: 20, f: (x, el) => downloadMenu(j, `${it.title} ${epCode(e.s.seasonNumber, e.n)}`, e.s.episodeFile && e.s.episodeFile.size, heightOf(e.s.episodeFile), el) }) : miss && !up && can('add') ? icb('search', 'Search for ' + name, { g: 19, f: () => sonarr.post('command', { name: 'EpisodeSearch', episodeIds: [e.s.id] }).then(() => { toast('Searching for ' + name); setTimeout(loadQueue, 6000); }) }) : ''}${icb('more', 'More for ' + name, { g: 20, f: (x, el) => episodeMenu(it, e, el) })}</span>`]];
+  if (sel) { const f = () => { if (!sel.delete(e.s.id)) sel.add(e.s.id); }; r.unshift([tick(sel.has(e.s.id), 'Select ' + name, f)]); r[2] = [B(main, `${flex} gap: 16px; min-width: 0; text-align: left`, { l: name, f })]; r[r.length - 1] = ''; }
   r.key = 'e' + e.s.id;
   return r;
+}
+/** What can be done with the picked episodes. They may be from several seasons. */
+function episodeActs(it, l) {
+  const done = () => { sel = null; }, n = plural(l.length, 'episode'), files = l.filter((e) => e.s.episodeFileId), seen = l.filter((e) => e.j);
+  return [
+    can('add') && ['search', 'Search', async () => { await sonarr.post('command', { name: 'EpisodeSearch', episodeIds: l.map((e) => e.s.id) }); toast(`Searching for ${n} of ${it.title}`); setTimeout(loadQueue, 6000); done(); }],
+    can('admin') && ['bookmark', 'Monitor', (x, el) => monitorMenu(el, async (v) => { await sonarr.put('episode/monitor', { episodeIds: l.map((e) => e.s.id), monitored: v }); await stale('sonarr/episode'); toast((v ? 'Monitoring ' : 'Stopped monitoring ') + n); done(); })],
+    linked('jellyfin') && ['eye', 'Watched', (x, el) => watchedMenu(el, async (v) => { const bad = await markWatched(seen.map((e) => e.j.id), v); toast(`Marked ${plural(seen.length - bad, 'episode')} as ${v ? 'watched' : 'not watched'}` + (bad ? `. ${bad} couldn’t be changed.` : '')); done(); }), { dis: !seen.length }],
+    can('admin') && ['trash', files.length ? `Delete files (${files.length})` : 'Delete files', async () => {
+      const ids = [...new Set(files.map((e) => e.s.episodeFileId))], size = files.filter((e, i) => files.findIndex((y) => y.s.episodeFileId === e.s.episodeFileId) === i).reduce((a, e) => a + (e.s.episodeFile ? e.s.episodeFile.size : 0), 0);
+      if (!(await ask(`Delete ${plural(ids.length, 'file')}?`, `${it.title}, ${bytes(size)}. This is permanent.`, 'Delete'))) return;
+      await sonarr.del('episodefile/bulk', null, { episodeFileIds: ids });
+      await Promise.all([stale('sonarr/episode'), refreshItem('show', it.id)]);
+      toast(plural(ids.length, 'file') + ' deleted'); done();
+    }, { dis: !files.length, danger: 1 }],
+  ];
 }
 const filesDialog = (it, list) => dialog(() => {
   const l = Object.keys(list).map(Number).sort((a, b) => a - b).flatMap((n) => list[n].filter((e) => e.s.episodeFile));
@@ -130,15 +149,16 @@ function showPage([id]) {
   // Without anything watched yet, the first episode is the one to play.
   const first = list && Object.keys(list).map(Number).filter((n) => n > 0).sort((a, b) => a - b).flatMap((n) => list[n]).find((e) => e.j && !e.j.played), next = at ? at.ep : first ? first.j : null;
   if (list && (season[it.id] == null || !list[season[it.id]])) season[it.id] = startSeason(list, next);
+  const picked = sel && list ? Object.values(list).flat().filter((e) => sel.has(e.s.id)) : [];
   const cur = season[it.id], eps = (list && list[cur]) || [], have = eps.filter((e) => e.s.hasFile || e.j).length;
   const full = j ? use('jellyfin', 'Items/' + j.id, { userId: S.me.userId }, 3600000).data : null, cast = peopleOf(full), word = { continuing: 'Continuing', ended: 'Ended', upcoming: 'Upcoming', deleted: 'Deleted' }[r.status] || '';
   const picker = all.length > 6 ? val(cur, all.map((n) => [n, seasonName(n), `${list[n].filter((e) => e.s.hasFile || e.j).length} of ${list[n].length} on disk`]), (n) => { season[it.id] = n; }, { l: 'Season', align: 'left' }) : all.length ? seg(all.map((n) => [n, seasonName(n)]), cur, (n) => { season[it.id] = n; }) : '';
   const side = [['Network', r.network], ['Status', word], ['Quality profile', profileName(it)]].filter((x) => x[1]).map(([a, b]) => `<span style="${flex} gap: 12px">${t(a, 14, 500, 'var(--mut)')}${grow}${cut(b, 14, 600)}</span>`).join('');
   const nextWords = next ? `Next up: ${next.name}` + (next.resume ? ', ' + left(next.length - next.at) : '') : it.have && !linked('jellyfin') ? 'Link Jellyfin to play it here' : it.have && S.matches && !j ? 'Jellyfin hasn’t found it yet' : '';
   const acts = (next ? primary(play(18), (next.resume ? 'Resume ' : 'Play ') + next.code, { s: 52, p: 28, f: () => playJf(next, next.resume) }) : j ? primary(play(18), 'Play', { s: 52, p: 28, f: () => playItem(it) }) : can('add') ? primary(ic('search', 20), 'Search', { s: 52, p: 28, f: () => search(it) }) : '') + outl(ic('more', 20), 'More', { ...O, f: (e, el) => showMenu(it, next, list, el) });
-  return `${back}<div style="display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 48px; padding: 4px 48px 48px"><div style="display: flex; flex-direction: column; gap: 18px">${mediaPoster(it)}${side}${cast.length ? `<span style="${flex} gap: 12px">${t('Cast', 14, 500, 'var(--mut)')}${grow}${B(cut(cast[0].name + (cast.length > 1 ? `, ${cast.length - 1} more` : ''), 14, 600), `${flex} min-width: 0`, { f: () => castDialog(it.title, cast) })}</span>` : ''}</div><div style="display: flex; flex-direction: column; gap: 12px; min-width: 0"><h1 style="margin: 0; font-size: 44px; line-height: 50px; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere">${esc(it.title)}</h1>${t([it.year, it.seasons ? plural(it.seasons, 'season') : null, (r.genres || [])[0], it.rating ? '★ ' + it.rating.toFixed(1) : null].filter(Boolean).join(' · '), 16, 500, 'var(--mut)')}<div style="${flex} gap: 24px">${status([word, it.total ? `${it.have} of ${it.total} on disk` : null, it.monitored ? null : 'Not monitored'].filter(Boolean).join(' · '), it.have ? 0 : 'off')}${nextWords ? cut(nextWords, 14, 500, 'var(--mut)') : ''}</div><div style="${flex} gap: 12px; padding: 6px 0 2px">${acts}</div><div style="${flex} gap: 16px; min-height: 44px; margin-top: 8px">${picker}${grow}${eps.length ? t(`${have} of ${eps.length} on disk`, 14, 500, 'var(--mut)') : ''}${eps.length && can('add') ? outl(ic('search', 18), 'Search season', { s: 40, p: 16, f: () => sonarr.post('command', { name: 'SeasonSearch', seriesId: it.id, seasonNumber: cur }).then(() => { toast(`Searching for ${it.title}, ${seasonName(cur).toLowerCase()}`); setTimeout(loadQueue, 6000); }) }) : ''}</div>${list ? (eps.length ? table('24px minmax(0, 1fr) 100px 76px 90px 128px', ['', 'Episode', 'Aired', 'Size', 'Status', ''], eps.map((e) => episodeRow(it, e)), { rh: 72, keep: 1 }) : empty('No episodes listed yet')) : error ? empty('Sonarr didn’t list the episodes', error.message) : loading()}</div></div>`;
+  return `${back}<div style="display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: 48px; padding: 4px 48px 48px"><div style="display: flex; flex-direction: column; gap: 18px">${mediaPoster(it)}${side}${cast.length ? `<span style="${flex} gap: 12px">${t('Cast', 14, 500, 'var(--mut)')}${grow}${B(cut(cast[0].name + (cast.length > 1 ? `, ${cast.length - 1} more` : ''), 14, 600), `${flex} min-width: 0`, { f: () => castDialog(it.title, cast) })}</span>` : ''}</div><div style="display: flex; flex-direction: column; gap: 12px; min-width: 0"><h1 style="margin: 0; font-size: 44px; line-height: 50px; font-weight: 700; letter-spacing: -0.02em; overflow-wrap: anywhere">${esc(it.title)}</h1>${t([it.year, it.seasons ? plural(it.seasons, 'season') : null, (r.genres || [])[0], it.rating ? '★ ' + it.rating.toFixed(1) : null].filter(Boolean).join(' · '), 16, 500, 'var(--mut)')}<div style="${flex} gap: 24px">${status([word, it.total ? `${it.have} of ${it.total} on disk` : null, it.monitored ? null : 'Not monitored'].filter(Boolean).join(' · '), it.have ? 0 : 'off')}${nextWords ? cut(nextWords, 14, 500, 'var(--mut)') : ''}</div><div style="${flex} gap: 12px; padding: 6px 0 2px">${acts}</div><div style="${flex} gap: 16px; min-height: 44px; margin-top: 8px">${picker}${grow}${eps.length ? t(`${have} of ${eps.length} on disk`, 14, 500, 'var(--mut)') : ''}${eps.length && !sel ? selectButton(() => { sel = new Set(); }) : ''}${eps.length && !sel && can('add') ? outl(ic('search', 18), 'Search season', { s: 40, p: 16, f: () => sonarr.post('command', { name: 'SeasonSearch', seriesId: it.id, seasonNumber: cur }).then(() => { toast(`Searching for ${it.title}, ${seasonName(cur).toLowerCase()}`); setTimeout(loadQueue, 6000); }) }) : ''}</div>${sel ? bulkBar(picked.length, episodeActs(it, picked), { inset: 0, done: () => { sel = null; }, allName: 'All of ' + (cur === 0 ? 'specials' : seasonName(cur).toLowerCase()), all: () => eps.forEach((e) => sel.add(e.s.id)), none: () => sel.clear(), hint: 'Pick some episodes' }) : ''}${list ? (eps.length ? table((sel ? '28px ' : '') + '24px minmax(0, 1fr) 100px 76px 90px ' + (sel ? '0' : '128px'), [...(sel ? [''] : []), '', 'Episode', 'Aired', 'Size', 'Status', ''], eps.map((e) => episodeRow(it, e)), { rh: 72, keep: 1 }) : empty('No episodes listed yet')) : error ? empty('Sonarr didn’t list the episodes', error.message) : loading()}</div></div>`;
 }
-export const showView = { title: ([id]) => (itemOf('show', id) || { title: 'Show' }).title, view: showPage, open: ([id]) => { if (S.shows) refreshItem('show', id).catch(() => {}); stale('jellyfin/Shows'); } };
+export const showView = { close: () => { sel = null; }, esc: () => (sel ? ((sel = null), true) : false), title: ([id]) => (itemOf('show', id) || { title: 'Show' }).title, view: showPage, open: ([id]) => { sel = null; if (S.shows) refreshItem('show', id).catch(() => {}); stale('jellyfin/Shows'); } };
 
 // ---- quality profile and folder
 const slash = (p) => (p && p.includes('\\') && !p.includes('/') ? '\\' : '/');

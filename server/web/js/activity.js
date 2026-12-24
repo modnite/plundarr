@@ -4,6 +4,7 @@ import { ic, flex, t, cut, B, sw, box, bar, grow, primary, outl, small, icb, bac
 import { S, can, linked, itemOf, arrOf, serverOf, serverName, loadQueue, epCode, loadLibrary, cleanIndexer } from './data.js';
 import { use, need, stale, command, radarr, sonarr } from './api.js';
 import { topbar } from './shell.js';
+import { selectButton, bulkBar } from './bulk.js';
 import { remoteView, remoteOpen, remoteClose } from './remote.js';
 
 const TABS = { '': 'Queue', calendar: 'Calendar', history: 'History', blocklist: 'Blocklist' };
@@ -51,15 +52,15 @@ function removeFromQueue(list) {
 const queueMenu = (q, el) => menu(el, 300, () => rows([
   pathTo(q) && [q.kind === 'movie' ? 'film' : 'tv', 'Open ' + q.name, () => { location.hash = pathTo(q); }, { go: 1 }],
   q.phase === 'delayed' && can('admin') && ['download', 'Grab now', () => grabNow([q])],
-  done(q) && can('admin') && ['folder', 'Manual import', () => manualImport(q), { go: 1 }],
+  done(q) && can('admin') && ['folder', 'Import by hand', () => manualImport(q), { go: 1 }],
   can('admin') && ['refresh', 'Block & search', () => blockAndSearch([q])],
   can('admin') && ['trash', 'Remove', () => removeFromQueue([q]), { go: 1 }],
 ]), { align: 'right' });
 function row(q) {
   const picked = st.sel && st.sel.has(q.key), on = st.sel ? picked : st.at === q.key;
   const text = `${thumb(q.poster, q.name, 48)}<span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px">${cut(q.title, 16, 600)}${cut(metaOf(q), 14, 500, 'var(--mut)')}${q.phase === 'downloading' ? bar(q.percent, 4) : ''}</span>`;
-  const right = st.sel ? '' : q.phase === 'delayed' && can('admin') ? small('Grab now', { f: () => grabNow([q]) }) : q.phase === 'importBlocked' && done(q) && can('admin') ? small('Manual import', { on: 1, f: () => manualImport(q) }) : icb('more', 'More for ' + q.title, { f: (e, el) => queueMenu(q, el) });
-  return `<div data-key="${q.key}" style="${flex} gap: 18px; padding: 12px 14px; margin: 0 -14px; border-radius: 16px; ${on ? 'background: var(--soft)' : ''}">${B((st.sel ? box(picked) : '') + text, `${flex} gap: 18px; flex-grow: 1; min-width: 0; text-align: left`, { l: q.title, f: () => { if (st.sel) { if (picked) st.sel.delete(q.key); else st.sel.add(q.key); } else st.at = q.key; }, a: st.sel ? ` aria-pressed="${!!picked}"` : on ? ' aria-current="true"' : '' })}${right}</div>`;
+  const right = st.sel ? '' : q.phase === 'delayed' && can('admin') ? small('Grab now', { f: () => grabNow([q]) }) : q.phase === 'importBlocked' && done(q) && can('admin') ? small('Import by hand', { on: 1, f: () => manualImport(q) }) : icb('more', 'More for ' + q.title, { f: (e, el) => queueMenu(q, el) });
+  return `<div data-key="${q.key}" style="${flex} gap: 18px; padding: 12px 14px; margin: 0 -14px 8px; border-radius: 16px; ${on ? 'background: var(--soft)' : ''}">${B((st.sel ? box(picked) : '') + text, `${flex} gap: 18px; flex-grow: 1; min-width: 0; text-align: left`, { l: q.title, f: () => { if (st.sel) { if (picked) st.sel.delete(q.key); else st.sel.add(q.key); } else st.at = q.key; }, a: st.sel ? ` aria-pressed="${!!picked}"` : on ? ' aria-current="true"' : '' })}${right}</div>`;
 }
 const GROUPS = [['Needs attention', (q) => q.attention], ['Importing', (q) => !q.attention && ['importPending', 'importing', 'completed'].includes(q.phase)], ['Downloading', (q) => ['downloading', 'queued', 'paused', 'unknown'].includes(q.phase)], ['Delayed', (q) => q.phase === 'delayed']];
 const drow = ([a, b]) => `<div style="display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 12px; padding: 9px 0; border-top: 1px solid var(--line)">${t(a, 14, 500, 'var(--mut)')}${t(b, 14, 600, 'var(--fg)', 'white-space: normal; line-height: 20px; overflow-wrap: anywhere')}</div>`;
@@ -73,9 +74,9 @@ function queue() {
   const lists = GROUPS.map(([n, f]) => [n, l.filter(f)]).filter((g) => g[1].length), html = lists.map(([n, g], i) => (i ? '<div style="height: 22px"></div>' : '') + lab(n, '', `margin: ${i ? 0 : 6}px 0 6px`) + g.map(row).join('')).join('');
   if (st.sel) {
     const p = l.filter((q) => st.sel.has(q.key)), imp = p.filter(done), gr = p.filter((q) => q.phase === 'delayed');
-    return topbar(backT('Activity'), { on: 'activity' }) + `<div style="${flex} gap: 10px; padding: 0 48px 18px; height: 44px">${icb('x', 'Cancel selection', { f: () => { st.sel = null; }, x: 'margin-left: -10px' })}${t(p.length + ' selected', 18, 700)}<span style="width: 8px"></span>${small('All', { f: () => { st.sel = new Set(l.map((q) => q.key)); } })}${small('None', { f: () => { st.sel = new Set(); } })}${grow}${imp.length ? small(`Import (${imp.length})`, { on: 1, f: () => importAll(imp) }) : ''}${small('Block & search', { dis: !p.length, f: () => blockAndSearch(p) })}${small('Remove', { dis: !p.length, f: () => removeFromQueue(p) })}${gr.length ? small(`Grab (${gr.length})`, { f: () => grabNow(gr) }) : ''}</div><div style="padding: 0 48px 48px; max-width: 960px">${html}</div>`;
+    return bulkBar(p.length, can('admin') ? [imp.length && ['folder', `Import (${imp.length})`, () => importAll(imp)], ['refresh', 'Block & search', () => blockAndSearch(p)], gr.length && ['download', `Grab (${gr.length})`, () => grabNow(gr)], ['trash', 'Remove', () => removeFromQueue(p), { danger: 1 }]] : [], { done: () => { st.sel = null; }, all: () => { st.sel = new Set(l.map((q) => q.key)); }, none: () => { st.sel = new Set(); }, hint: 'Pick some downloads' }) + `<div style="padding: 0 48px 48px; max-width: 960px">${html}</div>`;
   }
-  const right = remoteB() + val(st.show, [['', 'All'], ['movie', 'Movies'], ['show', 'Shows']], (v) => { st.show = v; }, { text: 'Show: ' + ({ movie: 'Movies', show: 'Shows' }[st.show] || 'All') }) + icb('refresh', 'Refresh now', { f: () => loadQueue(true) }) + (can('admin') && l.length ? small('Select', { f: () => { st.sel = new Set(); } }) : '');
+  const right = remoteB() + val(st.show, [['', 'All'], ['movie', 'Movies'], ['show', 'Shows']], (v) => { st.show = v; }, { text: 'Show: ' + ({ movie: 'Movies', show: 'Shows' }[st.show] || 'All') }) + icb('refresh', 'Refresh now', { f: () => loadQueue(true) }) + (can('admin') && l.length ? selectButton(() => { st.sel = new Set(); }) : '');
   if (!l.length) return act('', right, problems(S.queueErr) + (S.queueLoaded ? empty('Nothing is downloading', 'Searches and downloads show up here.') : loading()));
   const at = l.find((q) => q.key === st.at) || lists[0][1][0];
   if (st.at !== at.key) { st.at = at.key; draw(); }
@@ -103,7 +104,7 @@ async function importAll(list) {
   let ok = 0; const bad = [];
   for (const q of list) { try { const f = (await filesOf(q)).filter((x) => matched(x, q)); if (!f.length) throw new Error('no match'); await send(q, f, 'auto'); ok += f.length; } catch (e) { bad.push(q.title); } }
   st.sel = null;
-  toast([ok ? 'Imported ' + plural(ok, 'file') : '', bad.length ? 'Open Manual import for ' + bad.join(', ') : ''].filter(Boolean).join('. '));
+  toast([ok ? 'Imported ' + plural(ok, 'file') : '', bad.length ? 'Use Import by hand for ' + bad.join(', ') : ''].filter(Boolean).join('. '));
 }
 function manualImport(q) {
   let files = null, err = null, mode = 'auto', on = new Set(), busy = false, quals = [];
@@ -126,7 +127,7 @@ function manualImport(q) {
       return [...c, ql, f.size ? bytes(f.size) : ''];
     };
     return {
-      title: 'Manual import', w: 1180, sub: '',
+      title: 'Import by hand', w: 1180, sub: '',
       body: err ? empty('The files couldn’t be read', err.message) : !files ? loading('Reading the files') : !files.length ? empty('No video files found', 'The download may be empty, packed, or already moved.')
         : `<div style="${flex} gap: 16px; padding-bottom: 8px">${status(`All matched files (${ready} of ${files.length})`, ready ? 0 : 'off')}${grow}${t('When importing', 14, 500, 'var(--mut)')}${seg([['auto', 'Auto'], ['move', 'Move'], ['copy', 'Copy']], mode, (v) => { mode = v; })}</div><div class="scroll" style="max-height: 56vh">${table(film ? '24px minmax(0, 2.6fr) minmax(0, 1.6fr) 150px 70px' : '24px minmax(0, 2.6fr) minmax(0, 1.3fr) 90px minmax(0, 1.7fr) 150px 70px', film ? ['', 'File', 'Movie', 'Quality', 'Size'] : ['', 'File', 'Series', 'Season', 'Episode', 'Quality', 'Size'], files.map(cells), { rh: 68 })}</div>`,
       foot: t('Pick the files, check the match, import', 14, 500, 'var(--mut)') + grow + cancel() + primary('', busy ? 'Importing' : 'Import ' + plural(sel.length, 'file'), { dis: !sel.length || busy, f: async () => { busy = true; draw(); try { await send(q, sel.map((i) => files[i]), mode); close(); toast('Imported ' + plural(sel.length, 'file')); } finally { busy = false; } } }),
@@ -192,9 +193,16 @@ function blocklist() {
     for (const k of ks) await arrOf(k).del('blocklist/bulk', null, { ids: l.filter((x) => x.k === k).map((x) => x.r.id) });
     await stale('radarr/blocklist', 'sonarr/blocklist'); toast('Blocklist cleared');
   };
+  const allow = async (some) => {
+    for (const k of ['movie', 'show']) { const ids = some.filter((x) => x.k === k).map((x) => x.r.id); if (ids.length) await arrOf(k).del('blocklist/bulk', null, { ids }); }
+    st.sel = null; await stale('radarr/blocklist', 'sonarr/blocklist'); toast(some.length === 1 ? 'That release may be picked again' : `${some.length} releases may be picked again`);
+  };
+  const idOf = (x) => x.k + x.r.id, p = st.sel ? l.filter((x) => st.sel.has(idOf(x))) : [];
   const trash = async (k, r) => { await arrOf(k).del('blocklist/' + r.id); await stale(serverOf(k) + '/blocklist'); toast('That release may be picked again'); };
-  return act('blocklist', val(hs.kind, KINDS, (v) => { hs.kind = v; }) + (l.length && can('admin') ? outl('', 'Clear blocklist', { s: 40, p: 16, f: clear }) : ''), problems(errs) + `<div style="padding: 0 48px">${l.length ? table('minmax(0, 1.4fr) minmax(0, 2.6fr) 130px 110px 150px 44px', ['Title', 'Release', 'Quality', 'Indexer', ['Blocked', 1, null], ''], l.map(({ k, r }) => {
+  const wrap = (right, body) => (st.sel ? bulkBar(p.length, [['check', 'Allow again', () => allow(p)]], { done: () => { st.sel = null; }, all: () => { st.sel = new Set(l.map(idOf)); }, none: () => { st.sel = new Set(); }, hint: 'Pick some releases' }) + body : act('blocklist', right, body));
+  return wrap(val(hs.kind, KINDS, (v) => { hs.kind = v; }) + (l.length && can('admin') ? selectButton(() => { st.sel = new Set(); }) + outl('', 'Clear blocklist', { s: 40, p: 16, f: clear }) : ''), problems(errs) + `<div style="padding: 0 48px">${l.length ? table((st.sel ? '28px ' : '') + 'minmax(0, 1.4fr) minmax(0, 2.6fr) 130px 110px 150px 44px', [...(st.sel ? [''] : []), 'Title', 'Release', 'Quality', 'Indexer', ['Blocked', 1, null], ''], l.map(({ k, r }) => {
     const { it, title } = nameOf(k, { ...r, episode: null }), c = [titleCell(it, title), r.sourceTitle, r.quality && r.quality.quality.name, cleanIndexer(r.indexer), when(r.date), [can('admin') ? icb('trash', 'Allow this release again', { g: 19, f: () => trash(k, r) }) : '']];
+    if (st.sel) c.unshift([tick(st.sel.has(k + r.id), 'Select ' + title, () => { if (!st.sel.delete(k + r.id)) st.sel.add(k + r.id); })]);
     c.key = k + r.id;
     return c;
   }), { rh: 68 }) : busy ? loading() : empty('Nothing is blocked', 'Releases that failed or that you blocked are listed here.')}</div>`);

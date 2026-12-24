@@ -69,7 +69,7 @@ data class RemoveOptions(
     val skipRedownload: Boolean = false,
 )
 
-data class EpisodeRef(val id: Int, val season: Int, val number: Int, val title: String, val hasFile: Boolean, val airDateUtc: String? = null) {
+data class EpisodeRef(val id: Int, val season: Int, val number: Int, val title: String, val hasFile: Boolean, val airDateUtc: String? = null, val fileId: Int? = null) {
     val label get() = "S%02dE%02d · %s".format(season, number, title)
 }
 

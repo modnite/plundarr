@@ -183,9 +183,13 @@ private fun Home(
     fun go(t: Tab) { searching = false; onTab(t) }
     // The bar makes way for the keyboard.
     val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
+    // And for the bar with what can be done to the picked things (BulkBar), on whichever page that is.
+    val bulkBars = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val barShown = !typing && bulkBars.intValue == 0
 
+    androidx.compose.runtime.CompositionLocalProvider(LocalBulkBars provides bulkBars) {
     androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-    Box(Modifier.weight(1f).fillMaxSize().then(if (typing) Modifier else Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars))) {
+    Box(Modifier.weight(1f).fillMaxSize().then(if (!barShown) Modifier else Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars))) {
     if (searching) androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
         ScreenHeader("Search and add", null)
         Box(Modifier.weight(1f)) { tabStates.SaveableStateProvider("search") { SearchScreen(clientList) } }
@@ -222,7 +226,7 @@ private fun Home(
         }
     }
     }
-    if (!typing) PhoneBottomBar(
+    if (barShown) PhoneBottomBar(
         listOf(
             BarItem("Library", Glyph.Film) { go(Tab.LIBRARY) },
             BarItem("Search", Glyph.Search, "Search and add") { searching = true },
@@ -231,6 +235,7 @@ private fun Home(
         ),
         selected = if (searching) 1 else when (tab) { Tab.LIBRARY -> 0; Tab.SETTINGS -> 3; else -> 2 },
     )
+    }
     }
 }
 

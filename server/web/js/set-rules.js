@@ -112,7 +112,7 @@ function tagChips() {
   if (!l.length) return para('No tags yet. Tags link titles to rules, lists and indexers.', 'margin: 4px 0 0', 'var(--mut)');
   return `<div style="display: flex; flex-wrap: wrap; gap: 8px; padding-top: 8px">${l.map((x) => {
     const n = Object.values(x.n).reduce((a, b) => a + b, 0);
-    return chip(`${x.label} · ${n}`, false, (e, el) => menu(el, 300, () => `<div style="padding: 4px 0 10px; font-size: 13px; line-height: 19px; color: var(--mut)">${esc(Object.keys(x.n).map((k) => plural(x.n[k], k, k === 'proxy' ? 'proxies' : undefined)).join(', ') || 'Not used by anything')}</div>` + rows([['edit', 'Rename', () => renameTag(x)], ['trash', 'Delete', async () => { if (n && !await ask(`Delete the tag ${x.label}?`, 'It is taken off everything that has it.', 'Delete')) return; for (const s of Object.keys(x.at)) await arrs[s].del('tag/' + x.at[s].id); await stale(...SRV().map((s) => s + '/tag')); }]])));
+    return small(`${x.label} · ${n}`, { f: (e, el) => menu(el, 300, () => `<div style="padding: 4px 0 10px; font-size: 13px; line-height: 19px; color: var(--mut)">${esc(Object.keys(x.n).map((k) => plural(x.n[k], k, k === 'proxy' ? 'proxies' : undefined)).join(', ') || 'Not used by anything')}</div>` + rows([['edit', 'Rename', () => renameTag(x)], ['trash', 'Delete', async () => { if (n && !await ask(`Delete the tag ${x.label}?`, 'It is taken off everything that has it.', 'Delete')) return; for (const s of Object.keys(x.at)) await arrs[s].del('tag/' + x.at[s].id); await stale(...SRV().map((s) => s + '/tag')); }]])) });
   }).join('')}</div>`;
 }
 function tagName(title, v, done) {

@@ -159,6 +159,11 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // Search results survive opening a title and switching sections.
     val searchState = remember { TvSearchState() }
     var refreshActivity by remember { mutableStateOf(0) }
+    // Picking several titles or downloads: while it is on, the top row holds what can be done with them.
+    val queuePicks = remember(clients) { dev.arrhub.ui.Picks() }
+    val queueFirst = remember { dev.arrhub.ui.TvFirstRow() }
+    val picks = when (section) { TvSection.MOVIES -> moviePlace.picks; TvSection.SHOWS -> showPlace.picks; TvSection.ACTIVITY -> queuePicks; else -> null }
+    LaunchedEffect(section) { listOf(moviePlace.picks, showPlace.picks, queuePicks).forEach { if (it !== picks) { it.stop(); it.comeBack = false } } }
 
     // Remote search button / "search Plundarr for …" lands on Search.
     val pending by PendingSearch.request.collectAsState()
@@ -199,15 +204,26 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // No background fill here: the Surface behind already paints it, and every full-screen layer costs a
     // slow TV's GPU time.
     Column(Modifier.fillMaxSize()) {
-        TvTopRow(
+        if (picks?.on == true) dev.arrhub.ui.TvBulkRow(picks, Modifier.fillMaxWidth().padding(start = TvDims.edge, end = TvDims.edge, top = 22.dp, bottom = 6.dp))
+        else TvTopRow(
             sections, section, queue,
             // Search puts the remote on Speak; every other page keeps it in the menu until Down is pressed.
             onSelect = { s -> libraryFocus = s == TvSection.SEARCH; if (s == TvSection.SETTINGS && section != s) settings.show(SettingsPage.SERVERS); section = s },
         )
-        when (section) {
-            TvSection.MOVIES -> if (moviePlace.collection == null) TvToolRow({ TvViewButton(moviePlace, (movies?.state as? Load.Ok)?.value.orEmpty(), true, matches != null) })
-            TvSection.SHOWS -> if (showPlace.collection == null) TvToolRow({ TvViewButton(showPlace, (shows?.state as? Load.Ok)?.value.orEmpty(), false, matches != null) })
-            TvSection.ACTIVITY -> TvToolRow({ TvButton("Refresh", { refreshActivity++ }, icon = Glyph.Refresh) })
+        if (picks?.on != true) when (section) {
+            TvSection.MOVIES, TvSection.SHOWS -> {
+                val movie = section == TvSection.MOVIES
+                val place = if (movie) moviePlace else showPlace
+                val items = ((if (movie) movies else shows)?.state as? Load.Ok)?.value.orEmpty()
+                TvToolRow(
+                    { if (place.collection == null) TvViewButton(place, items, movie, matches != null) },
+                    { if (items.isNotEmpty() && (place.filter != TvFilter.COLLECTIONS || place.collection != null)) dev.arrhub.ui.TvSelectButton(place.picks) },
+                )
+            }
+            TvSection.ACTIVITY -> TvToolRow({
+                if (queuePicks.there.isNotEmpty()) dev.arrhub.ui.TvSelectButton(queuePicks) { queueFirst.focus.requestFocus() }
+                TvButton("Refresh", { refreshActivity++ }, icon = Glyph.Refresh)
+            })
             else -> {}
         }
         // Without Jellyfin's answer the "Continue watching" row can't be there: say so instead of dropping it silently.
@@ -224,15 +240,15 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 val active = lib == section
                 androidx.compose.runtime.key(lib) {
                     Box(if (active) Modifier.fillMaxSize() else HiddenPage) {
-                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active, radarr = radarr as? dev.arrhub.api.RadarrClient, active = active, downloading = radarrQueue?.percent.orEmpty()) { libraryFocus = true; open = radarr to it }
-                        if (lib == TvSection.SHOWS && sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus && active, active = active, downloading = sonarrQueue?.percent.orEmpty()) { libraryFocus = true; open = sonarr to it }
+                        if (lib == TvSection.MOVIES && radarr != null && movies != null) TvLibrary(ArrService.RADARR, movies, matches, moviePlace, libraryFocus && active, client = radarr, radarr = radarr as? dev.arrhub.api.RadarrClient, active = active, downloading = radarrQueue?.percent.orEmpty()) { libraryFocus = true; open = radarr to it }
+                        if (lib == TvSection.SHOWS && sonarr != null && shows != null) TvLibrary(ArrService.SONARR, shows, matches, showPlace, libraryFocus && active, client = sonarr, active = active, downloading = sonarrQueue?.percent.orEmpty()) { libraryFocus = true; open = sonarr to it }
                     }
                 }
             }
             when (section) {
                 TvSection.MOVIES, TvSection.SHOWS -> {}
                 TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
-                TvSection.ACTIVITY -> TvActivity(clients.values.toList(), refreshActivity)
+                TvSection.ACTIVITY -> TvActivity(remember(clients) { clients.values.toList() }, refreshActivity, queuePicks, queueFirst)
                 TvSection.SETTINGS -> TvSettings(store, jellyfin, settings, onLoggedOut = { section = home })
             }
         }
@@ -289,17 +305,16 @@ internal fun TvToolRow(start: @Composable () -> Unit, end: @Composable () -> Uni
 
 /** Activity on TV: the queue of every server on the left, the calendar on the right. */
 @Composable
-private fun TvActivity(clients: List<ArrClient>, refresh: Int) {
-    // The rows reach 9dp past the text on both sides, for the focus ring. tvFocusRing: the buttons inside get it too.
-    val first = remember { dev.arrhub.ui.TvFirstRow() }
+private fun TvActivity(clients: List<ArrClient>, refresh: Int, picks: dev.arrhub.ui.Picks, first: dev.arrhub.ui.TvFirstRow) {
+    // The rows reach past the text on both sides, for the highlight. tvFocusRing: the buttons inside get it too.
     @OptIn(ExperimentalComposeUiApi::class)
     Row(
-        Modifier.fillMaxSize().padding(start = TvDims.edge - 9.dp, end = TvDims.edge - 9.dp, top = 5.dp).tvFocusRing()
+        Modifier.fillMaxSize().padding(start = TvDims.edge - 18.dp, end = TvDims.edge - 9.dp, top = 10.dp).tvFocusRing()
             .focusProperties { enter = { if (it == androidx.compose.ui.focus.FocusDirection.Down && first.there) first.focus else androidx.compose.ui.focus.FocusRequester.Default } }
             .focusGroup(),
     ) {
-        Box(Modifier.width(423.dp).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(dev.arrhub.ui.LocalTvFirstRow provides first) { QueueScreen(clients, refresh) } }
-        Spacer(Modifier.width(36.dp))
+        Box(Modifier.width(441.dp).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(dev.arrhub.ui.LocalTvFirstRow provides first) { QueueScreen(clients, refresh, picks) } }
+        Spacer(Modifier.width(27.dp))
         Box(Modifier.weight(1f).fillMaxHeight()) { CalendarScreen(clients, refresh) }
     }
 }

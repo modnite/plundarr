@@ -10,6 +10,8 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -127,9 +129,9 @@ fun LibraryScreen(
     }
     val layoutPrefs = rememberLibraryLayoutPrefs()
     var layout by remember { mutableStateOf(layoutPrefs.load()) }
-    // Selection mode (long-press a poster or row) for removing several at once.
-    var selecting by remember(client) { mutableStateOf(false) }
-    val picked = remember(client) { androidx.compose.runtime.mutableStateListOf<Int>() }
+    // Picking several titles: the Select button beside View, or holding a poster.
+    val picks = remember(client) { Picks() }
+    val selecting = picks.on
     var deleting by remember(client) { mutableStateOf<List<MediaItem>?>(null) }
     var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
     var notice by remember(client) { mutableStateOf<String?>(null) }
@@ -153,9 +155,9 @@ fun LibraryScreen(
             android.util.Log.i(dev.arrhub.jellyfin.LOG_TAG, "  unmatched: ${it.title} (${it.year}) tmdb=${it.raw.int("tmdbId")} tvdb=${it.raw.int("tvdbId")} imdb=${it.raw.str("imdbId")}; Jellyfin has: ${matches.describeNear(client.service, it.title)}")
         }
     }
-    fun toggle(item: MediaItem) { if (item.groupId != null) return; val id = item.id ?: return; if (id in picked) picked.remove(id) else picked.add(id); if (picked.isEmpty()) selecting = false }
-    fun startSelect(item: MediaItem) { if (item.groupId != null) return; selecting = true; picked.clear(); item.id?.let { picked.add(it) } }
-    androidx.activity.compose.BackHandler(enabled = selecting) { selecting = false; picked.clear() }
+    fun toggle(item: MediaItem) { if (item.groupId == null) item.id?.let { picks.toggle(it) } }
+    fun startSelect(item: MediaItem) { if (item.groupId == null) picks.start(item.id) }
+    androidx.activity.compose.BackHandler(enabled = selecting) { picks.stop() }
     androidx.activity.compose.BackHandler(enabled = openCol != null && !selecting) { openCol = null }
     /** A tap on a poster or row: a collection opens to its movies, a title to its details. */
     fun tap(item: MediaItem) {
@@ -173,31 +175,14 @@ fun LibraryScreen(
     val compact = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
     val header: @Composable (androidx.compose.ui.unit.Dp) -> Unit = { edge ->
         Column {
-            if (selecting) {
-                Row(Modifier.padding(horizontal = edge, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { selecting = false; picked.clear() }) { Icon(dev.arrhub.ui.Glyph.Close, "Cancel selection") }
-                    Text("${picked.size} selected", style = androidx.compose.material3.MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                    TextButton(onClick = {
-                        val ids = all.mapNotNull { it.id }
-                        if (picked.size == ids.size) picked.clear() else { picked.clear(); picked.addAll(ids) }
-                    }, contentPadding = TextButtonPadding) { ButtonLabel(if (picked.size == all.size) "None" else "All") }
-                    dev.arrhub.ui.Button(
-                        enabled = picked.isNotEmpty(),
-                        onClick = { deleting = all.filter { it.id in picked } },
-                        contentPadding = ButtonPadding,
-                        colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                            containerColor = androidx.compose.material3.MaterialTheme.colorScheme.error,
-                            contentColor = androidx.compose.material3.MaterialTheme.colorScheme.onError,
-                        ),
-                    ) { ButtonLabel("Remove") }
-                }
-            } else if (openCol != null) {
+            if (openCol != null && !selecting) {
                 val c = colInfo[openCol]
                 val name = c?.title ?: all.firstOrNull { it.collectionTmdbId == openCol }?.raw?.obj("collection")?.str("title") ?: "Collection"
                 Row(Modifier.padding(horizontal = edge, vertical = 8.dp).height(52.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = { openCol = null }) { Icon(dev.arrhub.ui.Glyph.Back, "Back") }
                     Text(name, style = androidx.compose.material3.MaterialTheme.typography.titleMedium, maxLines = 1,
                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    SelectButton({ picks.start() })
                     if (c != null) TextButton(onClick = { managing = c }, contentPadding = TextButtonPadding) { ButtonLabel("Manage") }
                 }
             }
@@ -262,8 +247,11 @@ fun LibraryScreen(
     }
 
     Column {
-        titleBar(if (openCol != null || selecting || loader.state is Load.Failed) null else ({
+        if (selecting) PickHeader(picks, Modifier.statusBarsPadding().padding(start = 10.dp, end = 10.dp, top = 12.dp))
+        else titleBar(if (openCol != null || loader.state is Load.Failed) null else ({
             DropPill(viewLabel, "View: $viewLabel", { viewOpen = true })
+            Spacer(Modifier.weight(1f))
+            if (!inCollections && all.isNotEmpty()) SelectButton({ picks.start() })
         }))
         val failed = loader.state as? Load.Failed
         if (failed != null) {
@@ -284,12 +272,12 @@ fun LibraryScreen(
         }
         if (!inline) header(20.dp)
 
-        LoadContent(loader) { all ->
+        Box(Modifier.weight(1f)) { LoadContent(loader) { all ->
             // Filtered once per change of library, filter or Jellyfin state, not on every recomposition
             // (selection taps, notices): a whole-library pass is noticeable on slower phones.
             val shown = remember(all, query, filter, unwatchedOnly, matches) { visible(all) }
-            val resume = remember(shown, query, matches, openCol, inCollections) {
-                if (query.isBlank() && openCol == null && !inCollections) continueWatching(shown) else emptyList()
+            val resume = remember(shown, query, matches, openCol, inCollections, selecting) {
+                if (query.isBlank() && openCol == null && !inCollections && !selecting) continueWatching(shown) else emptyList()
             }
             // The Collections view: one entry per collection with a movie in the library, filtered by name.
             val groups = remember(all, shown, inCollections, colInfo, query) {
@@ -363,7 +351,7 @@ fun LibraryScreen(
                             item, layout.size, onClick = { tap(item) }, jf = jf,
                             onPlay = if (selecting) null else jf?.let { { play(item) } },
                             onLongClick = { if (selecting) toggle(item) else startSelect(item) },
-                            selected = if (selecting && item.groupId == null) item.id in picked else null,
+                            selected = if (selecting && item.groupId == null) item.id in picks else null,
                             count = countOf(item), downloading = if (item.groupId == null) item.id?.let { downloading[it] } else null,
                         )
                     }
@@ -392,7 +380,7 @@ fun LibraryScreen(
                         MediaRow(
                             item, onClick = { tap(item) }, size = layout.size, jf = jf, downloading = if (item.groupId == null) item.id?.let { downloading[it] } else null,
                             onLongClick = { if (selecting) toggle(item) else startSelect(item) },
-                            selected = if (selecting && item.groupId == null) item.id in picked else null,
+                            selected = if (selecting && item.groupId == null) item.id in picks else null,
                         ) {
                             if (jf != null && !selecting) {
                                 IconButton(onClick = { play(item) }) {
@@ -411,6 +399,11 @@ fun LibraryScreen(
                     }
                 }
             }
+        } }
+        if (selecting) {
+            val list = openCol?.let { id -> all.filter { it.collectionTmdbId == id } } ?: remember(all, query, filter, unwatchedOnly, matches) { visible(all) }
+            TitleBulk(client, all, list, picks, matches)
+            BulkBar(picks)
         }
     }
     if (viewOpen) ViewSheet(
@@ -447,7 +440,7 @@ fun LibraryScreen(
         DeleteMediaDialog(
             client, list, onDismiss = { deleting = null },
             onDeleted = { ok, failed ->
-                deleting = null; open = null; selecting = false; picked.clear()
+                deleting = null; open = null
                 notice = "Removed $ok" + (if (failed > 0) ", $failed couldn't be removed" else "") + "."
                 loader.reload()
             },
