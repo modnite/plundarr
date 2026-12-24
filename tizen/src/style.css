@@ -209,17 +209,19 @@ b.code { font-size: 44px; letter-spacing: 6px; color: #fff; margin-left: 8px; }
 .fname { font-size: 24px; line-height: 30px; font-weight: 500; color: #A3A3A3; }
 .fval { margin-top: 7px; font-size: 28.5px; line-height: 36px; font-weight: 600; }
 /* Shows: a smaller poster, then the season's episodes. */
-.stop { display: flex; align-items: center; height: 467px; padding: 80px 96px 0; }
-.stop .dposter { width: 258px; height: 387px; border-radius: 18px; }
+.stop { display: flex; align-items: center; height: 490px; padding: 56px 96px 0; }
+.stop .dposter { width: 290px; height: 434px; border-radius: 18px; }
 .stop .dfacts { margin-left: 60px; }
 .stop .title { font-size: 72px; line-height: 81px; letter-spacing: -1.8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .stop .meta { margin-top: 16px; font-size: 28.5px; line-height: 36px; }
 .stop .sline { font-size: 28.5px; line-height: 36px; margin-top: 18px; }
 .stop .buttons { margin-top: 32px; }
+.details .buttons.keep { margin-top: 20px; }
+.stop .buttons > * + *, .details .buttons + .buttons > * + *, .dprog + .buttons > * + * { margin-left: 20px; }
 .episodes h3 { font-size: 30px; line-height: 36px; font-weight: 500; color: #A3A3A3; white-space: nowrap; }
 .episodes > h3 { margin: 61px 96px 0; }
 /* The seasons as words, how many are on disk, and Select at the end. */
-.epbar { display: flex; align-items: center; height: 80px; margin-top: 39px; padding: 0 96px 0 68px; }
+.epbar { display: flex; align-items: center; height: 80px; margin-top: 32px; padding: 0 96px 0 68px; }
 .epbar > * { flex: none; }
 .epbar h3 { margin-left: 12px; }
 .seasons { display: flex; align-items: center; max-width: 1200px; padding: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }

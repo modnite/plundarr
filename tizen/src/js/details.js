@@ -32,7 +32,7 @@ export function openDetails(item, opts) {
   page('details', (el, closePage) => {
     const body = h('div', { class: 'dbody' });
     el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '110' } }, body));
-    let cast = [], show = null, season = null, nextEp = null, searching = false, drawnFor = '', lastButton = -1, showError = null, actorsInRow = false;
+    let cast = [], show = null, season = null, nextEp = null, searching = false, drawnFor = '', lastButton = null, showError = null;
     const picks = new Picks();
     const isShow = () => item.service === 'SONARR' && item.inLibrary && !!item.id;
     const stateOf = (jf) => (jf ? [jf.id, jf.positionTicks, jf.played].join(':') : '') + '|' + !!data.jf + '|' + [item.id, item.monitored, item.missing, item.raw.qualityProfileId, item.raw.path, item.raw.movieFile && item.raw.movieFile.id].join(':');
@@ -70,18 +70,6 @@ export function openDetails(item, opts) {
     }));
 
     /** The rest of what you can do with a title in the library. */
-    const morePanel = () => panel('More', (box, p) => {
-      const acts = {};
-      titleActs([item], item.service, (gone) => { if (gone) closePage(); }).filter(Boolean).forEach(([label, f, off]) => { if (!off) acts[label] = f; });
-      const jf = jfFor(item), row = (label, name, f, o) => box.appendChild(prow(label, () => { p.close(); f(); }, Object.assign({ icon: name }, o)));
-      if (cast.length && !actorsInRow) row('Actors', 'people', castPanel);
-      if (acts.Watched) row('Watched', 'eye', acts.Watched, { value: jf.played ? 'Yes' : 'No' });
-      if (acts.Quality) row('Quality', 'film', acts.Quality);
-      row('Choose a release', 'search', () => { if (isShow()) chooseEpisode(client, item, show); else releasesPanel(client, { movieId: item.id }, item.title); });
-      row('Files', 'folder', () => filesPanel(client, item, () => { reloadLibrary(item.service); if (isShow()) loadShow(); }));
-      if (acts.Remove) row('Remove from the library', 'trash', acts.Remove, { last: true });
-    });
-
     /** An episode there is nothing to play of. */
     const episodePanel = (e, why) => panel((e.number == null ? '' : e.number + '. ') + e.title, (box, p) => {
       box.appendChild(h('p', { class: 'pnote', text: why }));
@@ -125,23 +113,36 @@ export function openDetails(item, opts) {
         if (jf) care.push(button('Search', search, { icon: 'search' }));
         if (low || (item.service === 'RADARR' && !item.missing)) care.push(button(upgradesRunning[item.key] ? 'Searching' : 'Upgrade', upgrade, { icon: 'upgrade' }));
       }
-      // A full row has no room for it: then it is under More.
-      actorsInRow = cast.length > 0 && !isShow() && care.length < 3;
-      if (actorsInRow) care.push(button('Actors', castPanel, { icon: 'people' }));
-      if (item.inLibrary && client) care.push(button('More', morePanel, { icon: 'more' }));
-      if (isShow()) return [h('div', { class: 'buttons' }, watch, care)];
-      return [watch.length ? h('div', { class: 'buttons' }, watch) : null, jf && jf.canResume && jf.progress ? bar(jf.progress, 'dprog') : null, care.length ? h('div', { class: 'buttons' }, care) : null];
+      if (cast.length) care.push(button('Actors', castPanel, { icon: 'people' }));
+      // Looking after the title itself has a row of its own. Nothing is behind a menu.
+      const keep = [];
+      if (item.inLibrary && client) {
+        const acts = {};
+        titleActs([item], item.service, (gone) => { if (gone) closePage(); }).filter(Boolean).forEach(([label, f, off]) => { if (!off) acts[label] = f; });
+        if (acts.Watched) (isShow() ? keep : watch).push(button('Watched', acts.Watched, Object.assign({ icon: 'eye' }, size)));
+        if (acts.Quality) keep.push(button('Quality', acts.Quality, { icon: 'film' }));
+        keep.push(button('Releases', () => { if (isShow()) chooseEpisode(client, item, show); else releasesPanel(client, { movieId: item.id }, item.title); }, { icon: 'download' }));
+        keep.push(button('Files', () => filesPanel(client, item, () => { reloadLibrary(item.service); if (isShow()) loadShow(); }), { icon: 'folder' }));
+        if (acts.Remove) keep.push(button('Remove', acts.Remove, { icon: 'trash' }));
+      }
+      const under = keep.length ? h('div', { class: 'buttons keep' }, keep) : null;
+      if (isShow()) return [h('div', { class: 'buttons' }, watch, care), under];
+      return [watch.length ? h('div', { class: 'buttons' }, watch) : null, jf && jf.canResume && jf.progress ? bar(jf.progress, 'dprog') : null, care.length ? h('div', { class: 'buttons' }, care) : null, under];
     };
 
     /** Why there is no Play button, when that isn't obvious. */
     const noPlay = () => (!item.inLibrary || jfFor(item) || item.missing && item.service === 'RADARR' ? ''
       : !data.jf ? 'Sign in to Jellyfin in Settings to play here.' : data.matches ? "Jellyfin doesn't have this yet." : '');
 
+    /** Which button of which row, so a button that comes or goes in one row doesn't move the remote in another. */
+    const buttonAt = (b) => { const row = b.closest('.buttons'), i = (l, x) => Array.prototype.indexOf.call(l, x); return row ? [i(body.querySelectorAll('.buttons'), row), i(row.querySelectorAll('.f'), b)] : null; };
+    const sameButton = (p) => { const row = p && body.querySelectorAll('.buttons')[p[0]], l = row ? row.querySelectorAll('.f') : []; return l[Math.min(p ? p[1] : 0, l.length - 1)]; };
+
     const draw = (toEpisode) => {
       const jf = jfFor(item);
       drawnFor = stateOf(jf);
       const mine = el.contains(document.activeElement);
-      const at = mine ? Array.prototype.indexOf.call(body.querySelectorAll('.buttons .f'), document.activeElement) : -1;
+      const at = mine ? buttonAt(document.activeElement) : null;
       const onSelect = mine && !!document.activeElement.closest('.epbar .btn'), onSeason = mine && !!document.activeElement.closest('.season');
       const card = mine ? Array.prototype.indexOf.call(body.querySelectorAll('.epthumb'), document.activeElement) : -1;
       const s = statusWords(item);
@@ -164,11 +165,11 @@ export function openDetails(item, opts) {
         body.appendChild(h('div', { class: 'dtop' }, detailPoster(item), col));
       }
       // Drawn again under an open panel: closing it goes back to the button that opened it.
-      const under = !mine && lastButton >= 0 && topScope() !== el && body.querySelectorAll('.buttons .f')[lastButton];
+      const under = !mine && lastButton && topScope() !== el && sameButton(lastButton);
       if (under) { const was = body.querySelector('[data-autofocus]'); if (was) delete was.dataset.autofocus; under.dataset.autofocus = ''; }
       if (mine || (el.parentNode && document.activeElement === document.body && topScope() === el)) {
         const b = body.querySelectorAll('.buttons .f');
-        focus((onSelect || toEpisode === 'select') && body.querySelector('.epbar .btn') || (onSeason || toEpisode === 'season') && body.querySelector('.season.on') || body.querySelectorAll('.epthumb')[card] || b[Math.max(0, Math.min(at, b.length - 1))] || preferred(el));
+        focus((onSelect || toEpisode === 'select') && body.querySelector('.epbar .btn') || (onSeason || toEpisode === 'season') && body.querySelector('.season.on') || body.querySelectorAll('.epthumb')[card] || sameButton(at) || b[0] || preferred(el));
       }
     };
 
@@ -192,7 +193,7 @@ export function openDetails(item, opts) {
         if (!picks.on) draw(toEpisode);
       });
     };
-    body.addEventListener('focusin', (e) => { lastButton = Array.prototype.indexOf.call(body.querySelectorAll('.buttons .f'), e.target); });
+    body.addEventListener('focusin', (e) => { lastButton = buttonAt(e.target); });
     // Coming back from the player: Resume and the episodes follow what was just watched.
     const onChange = () => {
       if (picks.on) return;   // it is all loaded again when picking ends

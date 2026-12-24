@@ -46,6 +46,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -88,7 +89,7 @@ import dev.arrhub.ui.subText
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-private enum class TvSheet { CAST, MORE, RELEASES, FILES, EPISODE }
+private enum class TvSheet { CAST, RELEASES, FILES, EPISODE }
 
 /**
  * Full-screen details for a movie or show. The remote starts on the main button (Play or Resume when Jellyfin
@@ -197,8 +198,6 @@ fun TvDetails(
     }
     /** Search is already the main button when there is nothing to play. */
     val searchIsMain = playable == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
-    /** A show's row is full with Resume and Start over, a movie's with Search and Upgrade: then the actors are under More. */
-    val actorsInRow = people.isNotEmpty() && !isShow && (manage == null || searchIsMain || radarr == null || item.missing)
     /** Everything else you can do with this title, all on the page. */
     val sideButtons: @Composable () -> Unit = {
         if (item.inLibrary && item.id != null) {
@@ -206,8 +205,20 @@ fun TvDetails(
             if (!searchIsMain) TvButton(if (searching) "Searching" else "Search", search, icon = Glyph.Search)
             if (radarr != null && !item.missing) TvButton(if (upgrading) "Searching" else "Upgrade", upgrade, icon = Glyph.Upgrade)
         }
-        if (actorsInRow) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People)
-        if (manage != null) TvButton("More", { sheet = TvSheet.MORE }, icon = Glyph.More)
+        if (people.isNotEmpty()) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People)
+    }
+    /** Marking it as watched sits with Play on a movie, and with the other actions on a show. */
+    val watchedButton: @Composable (Dp) -> Unit = { height ->
+        manage?.watched?.let { TvButton("Watched", it, icon = Glyph.Eye, height = height) }
+    }
+    /** The row under that: looking after the title itself. Nothing is behind a menu. */
+    val careButtons: @Composable () -> Unit = {
+        if (manage != null) {
+            TvButton("Quality", manage.quality, icon = Glyph.Film)
+            TvButton("Releases", { sheet = TvSheet.RELEASES }, icon = Glyph.Download)
+            if (dev.arrhub.ui.fileCount(item, service) > 0) TvButton("Files", { sheet = TvSheet.FILES }, icon = Glyph.Folder)
+            TvButton("Remove", manage.remove, icon = Glyph.Trash)
+        }
     }
     val buttonRow = Modifier.onFocusChanged { buttonsFocused = it.hasFocus }.onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched[0] = false; false }
 
@@ -229,24 +240,28 @@ fun TvDetails(
                     maxLines = 4, overflow = TextOverflow.Ellipsis,
                 )
                 Column(buttonRow) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons() }
+                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons(); watchedButton(big) }
                     playable?.progress?.takeIf { playable.canResume }?.let { SlimBar(it, Modifier.padding(top = 11.dp).width(216.dp)) }
                     noPlay?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 11.dp)) }
                     Row(Modifier.padding(top = 19.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { sideButtons() }
+                    if (manage != null) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { careButtons() }
                 }
             }
-        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 40.dp, bottom = 36.dp)) {
-            Row(Modifier.padding(start = TvDims.edge, end = 20.dp).heightIn(min = 193.5.dp), verticalAlignment = Alignment.CenterVertically) {
-                BakedImage(item.posterUrl, 129.dp, 193.5.dp, 9.dp, item.title)
+        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 28.dp, bottom = 36.dp)) {
+            Row(Modifier.padding(start = TvDims.edge, end = 20.dp).heightIn(min = 217.dp), verticalAlignment = Alignment.CenterVertically) {
+                BakedImage(item.posterUrl, 145.dp, 217.dp, 9.dp, item.title)
                 Spacer(Modifier.width(30.dp))
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                     BigTitle(item.title, 36.sp, 40.5.sp)
                     SlimText(listOfNotNull(metaLine(item, facts).ifBlank { null }, studio).joinToString(" · "), 15.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
                     SlimText(listOfNotNull(status?.first, fileFact(item, service)?.first, noPlay).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
-                    Row(buttonRow.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
+                    Column(buttonRow.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
+                        if (manage != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { watchedButton(40.dp); careButtons() }
+                    }
                 }
             }
-            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 22.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }, { episode = it; sheet = TvSheet.EPISODE }) { pickedSeason = it }
+            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 16.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }, { episode = it; sheet = TvSheet.EPISODE }) { pickedSeason = it }
             Text(
                 item.overview?.ifBlank { null } ?: "No summary available.",
                 Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 16.dp).widthIn(max = 620.dp),
@@ -270,15 +285,6 @@ fun TvDetails(
     val close = { sheet = null }
     when (sheet) {
         TvSheet.CAST -> CastSheet(people, close)
-        TvSheet.MORE -> if (manage != null) AppSheet(close, "More") { s ->
-            val files = dev.arrhub.ui.fileCount(item, service)
-            manage.watched?.let { ask -> SlimRow("Watched", { s.close(ask) }, glyph = Glyph.Eye, value = dev.arrhub.ui.watchedText(jf)) }
-            if (!actorsInRow && people.isNotEmpty()) SlimRow("Actors", { s.close { sheet = TvSheet.CAST } }, glyph = Glyph.People)
-            SlimRow("Quality", { s.close(manage.quality) }, glyph = Glyph.Film)
-            SlimRow("Choose a release", { s.close { sheet = TvSheet.RELEASES } }, glyph = Glyph.Search)
-            if (files > 0) SlimRow("Files", { s.close { sheet = TvSheet.FILES } }, glyph = Glyph.Folder, value = "$files")
-            SlimRow("Remove from the library", { s.close(manage.remove) }, glyph = Glyph.Trash, glyphColor = cs.error)
-        }
         TvSheet.RELEASES -> dev.arrhub.ui.ReleaseChooser(client, item, show, season, close)
         TvSheet.FILES -> dev.arrhub.ui.MediaFilesDialog(client, item, close)
         // An episode there is nothing to play of: look for it instead.
