@@ -318,9 +318,10 @@ fun LibraryScreen(
                 LazyVerticalGrid(
                     state = if (openCol != null) colGrid else if (inCollections) colsGrid else gridState,
                     columns = GridCells.Adaptive(layout.size.gridMin),
-                    modifier = Modifier.fillMaxWidth(),
+                    // Scrolled posters stop short of the buttons above instead of touching them.
+                    modifier = Modifier.padding(top = 10.dp).fillMaxWidth(),
                     // Posters with their title and status underneath, 20 dp from the edges (2 columns at Large on phones).
-                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 20.dp),
+                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 20.dp),
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(layout.size.gridGap),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(14.dp),
                 ) {
@@ -356,7 +357,7 @@ fun LibraryScreen(
                     }
                 }
             } else {
-                LazyColumn(Modifier.fillMaxWidth(), state = if (openCol != null) colList else if (inCollections) colsList else listState) {
+                LazyColumn(Modifier.padding(top = 10.dp).fillMaxWidth(), state = if (openCol != null) colList else if (inCollections) colsList else listState) {
                     if (inline) {
                         item { header(20.dp) }
                         if (entries.isEmpty()) item { NoMatches() }
