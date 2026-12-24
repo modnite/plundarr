@@ -22,6 +22,7 @@ import (
 const (
 	newsIdle  = 50 * time.Second // servers drop a quiet connection after a minute or more
 	newsWait  = 20 * time.Second
+	newsLate  = 1200 * time.Millisecond
 	newsCache = 128 // decoded articles kept, about 90 MB
 )
 
@@ -139,14 +140,14 @@ func dialNews(s newsServer, names *newsNames) (*newsConn, error) {
 	}
 	c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, s.Port), 6*time.Second)
 	if err != nil {
-		return nil, errNewsAway
+		return nil, fmt.Errorf("%w: %w", errNewsAway, err)
 	}
 	if s.TLS {
 		t := tls.Client(c, &tls.Config{ServerName: s.Host})
 		c.SetDeadline(time.Now().Add(10 * time.Second))
 		if err := t.Handshake(); err != nil {
 			c.Close()
-			return nil, errNewsAway
+			return nil, fmt.Errorf("%w: %w", errNewsAway, err)
 		}
 		c = t
 	}
@@ -164,7 +165,7 @@ func dialNews(s newsServer, names *newsNames) (*newsConn, error) {
 		if code := newsCode(err); code != 0 { // never the server's own words, which can repeat the login
 			return nil, fmt.Errorf("%w: it refused the connection (%d)", errNewsAway, code)
 		}
-		return nil, errNewsAway
+		return nil, fmt.Errorf("%w: %w", errNewsAway, err)
 	}
 	return n, nil
 }
@@ -209,10 +210,42 @@ func (p *newsPool) rest() {
 	}
 }
 
-// fetch gets one article from the first server that has it.
+// fetch gets one article. While SABnzbd fills the line, a single connection can hang for seconds, so when an answer is late
+// it asks again over another one and takes what comes first.
 func (p *newsPool) fetch(id string) (*yencPart, error) {
+	type answer struct {
+		part *yencPart
+		err  error
+	}
+	got := make(chan answer, 2)
+	ask := func() {
+		defer func() { <-p.slots }()
+		part, err := p.ask(id)
+		got <- answer{part, err}
+	}
 	p.slots <- struct{}{}
-	defer func() { <-p.slots }()
+	go ask()
+	late := time.NewTimer(newsLate)
+	defer late.Stop()
+	for waiting := 1; ; {
+		select {
+		case a := <-got:
+			if waiting--; a.err == nil || waiting == 0 {
+				return a.part, a.err
+			}
+		case <-late.C:
+			select {
+			case p.slots <- struct{}{}:
+				waiting++
+				go ask()
+			default: // everything is in use, so another one would only be slower
+			}
+		}
+	}
+}
+
+// ask gets one article from the first server that has it.
+func (p *newsPool) ask(id string) (*yencPart, error) {
 	err := errors.New("no Usenet server is set up")
 	for s := range p.servers {
 		for range 3 {

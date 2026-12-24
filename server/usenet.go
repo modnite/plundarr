@@ -940,12 +940,18 @@ func (u *usenet) start(name string, raw []byte) *newsJob {
 		defer close(j.done)
 		for try := range 6 { // a hiccup on the way says nothing about the release
 			time.Sleep(time.Duration(try) * time.Second)
+			at := time.Now()
 			if j.videos, j.err = openNews(pool, doc); j.err == nil {
+				opened := time.Since(at)
 				j.err = j.videos[0].whole()
+				if t := time.Since(at); t > 3*time.Second {
+					log.Printf("%s was slow to open: %.1f s to find the video, %.1f s to check it", name, opened.Seconds(), (t - opened).Seconds())
+				}
 			}
 			if !errors.Is(j.err, errNewsAway) {
 				break
 			}
+			log.Printf("%s: %v. Trying again", name, j.err)
 		}
 		if j.err != nil {
 			log.Printf("%s can't play before it is complete: %v", name, j.err)
