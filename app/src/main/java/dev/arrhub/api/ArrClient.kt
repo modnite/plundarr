@@ -63,15 +63,23 @@ interface ArrClient {
         runCommand(config, "EpisodeSearch", mapOf("episodeIds" to ids))
     }
 
-    /** Turns monitoring on or off for a library movie or series (the server's own object, with one field changed). */
+    /** Turns monitoring on or off for a library movie or series. Only that one setting is sent. */
     suspend fun setMonitored(item: MediaItem, monitored: Boolean) {
-        val id = item.id ?: return
+        if (item.id == null || service == ArrService.PROWLARR) return
+        editTitles(listOf(item), monitored = monitored)
+    }
+
+    /** What the server says about monitoring right now, or null when it can't be asked. */
+    suspend fun isMonitored(item: MediaItem): Boolean? {
+        val id = item.id ?: return null
         val path = when (service) {
             ArrService.RADARR -> "movie/$id"
             ArrService.SONARR -> "series/$id"
-            ArrService.PROWLARR -> return
+            ArrService.PROWLARR -> return null
         }
-        ArrHttp.put(config, path, kotlinx.serialization.json.JsonObject(item.raw + ("monitored" to kotlinx.serialization.json.JsonPrimitive(monitored))))
+        return try {
+            (ArrHttp.get(config, path) as? kotlinx.serialization.json.JsonObject)?.bool("monitored")
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { null }
     }
 
     companion object {

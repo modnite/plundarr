@@ -113,7 +113,8 @@ fun TvDetails(
     var added by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var sheet by remember(item.id) { mutableStateOf<TvSheet?>(null) }
-    var monitored by remember(item.id) { mutableStateOf(item.monitored) }
+    val monitoring = dev.arrhub.ui.rememberMonitoring(client, item, "Monitoring on.", "Monitoring off.")
+    val monitored = monitoring.on
     var searching by remember(item.id) { mutableStateOf(false) }
     var upgrading by remember(item.id) { mutableStateOf(false) }
     val snackbar = remember { SnackbarHostState() }
@@ -140,17 +141,7 @@ fun TvDetails(
             }
         }
     }
-    val setMonitored: () -> Unit = {
-        val want = !monitored
-        monitored = want
-        scope.launch {
-            val msg = try {
-                client.setMonitored(item, want)
-                if (want) "Monitoring on." else "Monitoring off."
-            } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
-            snackbar.showSnackbar(msg)
-        }
-    }
+    val setMonitored: () -> Unit = { monitoring.set(!monitoring.on) { msg -> scope.launch { snackbar.showSnackbar(msg) } } }
     val upgrade: () -> Unit = {
         if (!upgrading && radarr != null) {
             upgrading = true

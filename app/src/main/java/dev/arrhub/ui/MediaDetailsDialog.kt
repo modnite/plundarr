@@ -154,7 +154,8 @@ fun DetailsPage(r: DetailsRequest) {
     val matches = if (item.inLibrary) dev.arrhub.jellyfin.rememberJellyfinMatches() else null
     val jf = matches?.forItem(service, item)
     val isShow = service == ArrService.SONARR && item.inLibrary
-    var monitored by remember(item.id) { mutableStateOf(item.monitored) }
+    val monitoring = dev.arrhub.ui.rememberMonitoring(client, item, "Monitoring is on. It downloads when a release is found.", "Monitoring is off. It won't be downloaded or upgraded.")
+    val monitored = monitoring.on
     var note by remember(item.id) { mutableStateOf<String?>(null) }
     var searching by remember(item.id) { mutableStateOf(false) }
     var upgrading by remember(item.id) { mutableStateOf(false) }
@@ -175,16 +176,7 @@ fun DetailsPage(r: DetailsRequest) {
     val nextUp = rememberLoader(jf?.id, matches) { if (isShow && jf != null) matches.episodeFor(jf) else null }
     val playable: JfItem? = if (isShow) (nextUp.state as? Load.Ok<JfItem?>)?.value else jf
 
-    val setMonitored: () -> Unit = {
-        val want = !monitored
-        monitored = want
-        scope.launch {
-            note = try {
-                client.setMonitored(item, want)
-                if (want) "Monitoring is on. It downloads when a release is found." else "Monitoring is off. It won't be downloaded or upgraded."
-            } catch (e: Exception) { monitored = !want; "Couldn't change monitoring: ${e.message ?: "unknown error"}" }
-        }
-    }
+    val setMonitored: () -> Unit = { monitoring.set(!monitoring.on) { note = it } }
     val search: () -> Unit = {
         searching = true
         scope.launch {
