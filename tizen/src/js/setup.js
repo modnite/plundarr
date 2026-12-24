@@ -226,9 +226,6 @@ export function settingsPage(state, onChanged) {
   const pane = h('div', { class: 'spane', dataset: { marginY: '110', group: 'menu' } });
   const j = store.jellyfin, signedIn = !!(j && j.token);
   const setJf = (change) => { store.setJellyfin(Object.assign({}, store.jellyfin, change)); onChanged(); };
-  const errors = (data.movieError ? 1 : 0) + (data.showError ? 1 : 0);
-  const connected = store.servers.length + (signedIn ? 1 : 0) - errors;
-
   const serverRow = (glyph, cls, title, sub, onClick) => {
     const r = prow(title, onClick, { sub, go: true });
     r.classList.add('server');
@@ -261,22 +258,22 @@ export function settingsPage(state, onChanged) {
     if (!signedIn) { pane.appendChild(h('p', { class: 'pnote', text: 'Sign in to Jellyfin under Servers to play movies and shows here.' })); return; }
     const sub = language(j.subtitleLanguage) || language('eng'), audio = language(j.audioLanguage);
     const langs = LANGUAGES.map((l) => [l.code, l.name]);
-    const row = (glyph, label, onClick, o) => pane.appendChild(prow(label, onClick, Object.assign({ icon: glyph, tall: true }, o)));
-    row('screen', 'Play on this TV', () => setJf({ playbackEnabled: !j.playbackEnabled }), { on: j.playbackEnabled });
-    row('sliders', 'Streaming quality', () => pickPanel('Streaming quality', RATES.map((x) => [x, rateName(x)]), j.maxBitrate || null, (v) => setJf({ maxBitrate: v })), { value: rateName(j.maxBitrate), go: true });
-    row('volume', 'Audio language', () => pickPanel('Audio language', [['', "The file's default"]].concat(langs), audio ? audio.code : '', (v) => setJf({ audioLanguage: v }), 'Used when a video has it. Commentary tracks are skipped.'), { value: audio ? audio.name : "The file's default", go: true });
-    row('subs', 'Subtitles', () => pickPanel('Subtitles', [['', 'Off']].concat(langs), j.autoSubtitles ? sub.code : '', (v) => setJf(v ? { autoSubtitles: true, subtitleLanguage: v } : { autoSubtitles: false }),
-      'Turned on when a video has them. When off, lines spoken in another language are still subtitled.'), { value: j.autoSubtitles ? sub.name : 'Off', go: true });
-    row('download', 'Download missing subtitles', () => setJf({ downloadSubtitles: !j.downloadSubtitles }), { on: j.downloadSubtitles });
-    row('skip', 'Auto skip', () => setJf({ autoSkip: !j.autoSkip }), { on: j.autoSkip, last: true });
+    const row = (label, onClick, o) => pane.appendChild(prow(label, onClick, o));
+    row('Quality', () => pickPanel('Quality', RATES.map((x) => [x, rateName(x)]), j.maxBitrate || null, (v) => setJf({ maxBitrate: v })), { value: rateName(j.maxBitrate) });
+    row('Audio', () => pickPanel('Audio', [['', 'As in the file']].concat(langs), audio ? audio.code : '', (v) => setJf({ audioLanguage: v }), 'Used when a video has it. Commentary tracks are skipped.'), { value: audio ? audio.name : 'As in the file' });
+    row('Subtitles', () => pickPanel('Subtitles', [['', 'Off']].concat(langs), j.autoSubtitles ? sub.code : '', (v) => setJf(v ? { autoSubtitles: true, subtitleLanguage: v } : { autoSubtitles: false }),
+      'Turned on when a video has them. When off, lines spoken in another language are still subtitled.'), { value: j.autoSubtitles ? sub.name : 'Off' });
+    row('Download missing subtitles', () => setJf({ downloadSubtitles: !j.downloadSubtitles }), { on: j.downloadSubtitles });
+    row('Auto skip', () => setJf({ autoSkip: !j.autoSkip }), { on: j.autoSkip });
+    row('Play on this TV', () => setJf({ playbackEnabled: !j.playbackEnabled }), { on: j.playbackEnabled });
   };
-  const note = (title, text) => { pane.appendChild(h('h2', { text: title })); pane.appendChild(h('p', { text })); };
+  const note = (text) => { pane.appendChild(h('p', { text })); };
 
   const pages = [
-    ['Servers', connected + ' connected', servers],
-    ['Playback', signedIn ? rateName(j.maxBitrate) : '', playback],
-    ['Copy between devices', '', () => note('Copy between devices', 'Shows a code to scan with Plundarr on your phone. Its servers and Jellyfin sign-in are copied to this TV.'), () => copyFromPhone(onChanged)],
-    ['Log out', '', () => note('Log out', 'Removes every server and sign-in from this TV.'), () => confirmDialog('Log out?', 'This removes every server, key and sign-in from this TV.', 'Log out', () => {
+    ['Servers', servers],
+    ['Playback', playback],
+    ['Copy between devices', () => note('Shows a code to scan with Plundarr on your phone. Its servers and Jellyfin sign-in are copied to this TV.'), () => copyFromPhone(onChanged)],
+    ['Log out', () => note('Removes every server and sign-in from this TV.'), () => confirmDialog('Log out?', 'This removes every server, key and sign-in from this TV.', 'Log out', () => {
       if (signedIn) new Jellyfin(j).signOut();
       store.logout();
     })],
@@ -285,11 +282,12 @@ export function settingsPage(state, onChanged) {
     state.page = i;
     Array.prototype.forEach.call(list.children, (r, n) => { r.classList.toggle('selected', n === i); });
     clear(pane); pane.scrollTop = 0;
-    pages[i][2]();
+    pane.appendChild(h('h2', { text: pages[i][0] }));
+    pages[i][1]();
     const first = pane.querySelector('.f'); if (first) first.classList.add('selected');
   };
-  pages.forEach(([title, value, , onClick], i) => {
-    const r = h('div', { class: 'srow f', tabindex: '-1' }, h('span', { text: title }), value ? h('span', { class: 'pval', text: value }) : null);
+  pages.forEach(([title, , onClick], i) => {
+    const r = h('div', { class: 'srow f', tabindex: '-1' }, h('span', { text: title }));
     r.addEventListener('focus', () => { if (state.page !== i) open(i); });
     r.addEventListener('click', () => { if (onClick) onClick(); else { const f = pane.querySelector('.f'); if (f) focus(f); } });
     list.appendChild(r);

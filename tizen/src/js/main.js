@@ -1,4 +1,4 @@
-// Plundarr for Samsung TVs: a top row, the library grid, full-screen details and a built-in Jellyfin player.
+// Plundarr for Samsung TVs: a menu across the top, the library grid, full-screen details and a built-in Jellyfin player.
 import './compat.js';
 import { store } from './store.js';
 import { data, onData, offData, loadAll, reloadLibrary, reloadMatches, jfFor, allTitles } from './data.js';
@@ -9,7 +9,7 @@ import { openDetails, page } from './details.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
 
-// The pages: the two libraries (the page title switches between them), then what the top row's pills open.
+// The pages, each a word in the menu across the top.
 const SECTIONS = [
   { id: 'search', label: 'Search' },
   { id: 'movies', label: 'Movies', needs: 'RADARR' },
@@ -21,6 +21,7 @@ const SECTIONS = [
 const root = document.getElementById('app');
 let section = 'movies';
 let shell = null;           // { main, top, content, views: {} }
+let clockTimer = 0;
 
 function start() {
   registerTvKeys();
@@ -70,51 +71,53 @@ function startSection() {
 }
 
 /**
- * The row across the top of every page, as on Android TV: Movies / Shows as the page title (or the page's
- * own title) with the View button, then the search pill, Activity with the queue badge, and Settings.
+ * The top of every page, as on Android TV: the menu (Movies, Shows, Activity with its count, Search, Settings and
+ * the time), and under it a second row with the page's own buttons.
  */
 function buildTop() {
   clear(shell.top);
-  const titles = h('div', { class: 'titles' });
-  SECTIONS.filter((s) => s.needs && (data.clients[s.needs] || store.server(s.needs))).forEach((s) => {
-    const w = h('div', { class: 'tword f', tabindex: '-1', dataset: { id: s.id }, text: s.label });
-    w.addEventListener('click', () => show(s.id, false));
-    titles.appendChild(w);
+  const menu = h('nav', { class: 'menu' });
+  ['movies', 'shows', 'activity', 'search', 'settings'].map((id) => SECTIONS.filter((s) => s.id === id)[0]).forEach((s) => {
+    if (s.needs && !(data.clients[s.needs] || store.server(s.needs))) return;
+    const w = h('div', { class: 'tword f', tabindex: '-1', dataset: { id: s.id } }, s.id === 'search' ? icon('search') : null, h('span', { class: 'label', text: s.label }));
+    w.addEventListener('click', () => {
+      show(s.id, false);
+      // Search starts typing straight away: the TV keyboard has its own microphone for saying the title.
+      const fld = s.id === 'search' && shell.views.search.querySelector('.field');
+      if (fld) { focus(fld); fld.click(); }
+    });
+    if (s.id === 'activity') shell.act = w;
+    menu.appendChild(w);
   });
-  const heading = h('h1', { class: 'pagetitle' });
+  const time = h('span', { class: 'tclock' });
+  menu.appendChild(h('div', { class: 'grow' })); menu.appendChild(time);
+  const tick = () => { time.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); };
+  clearInterval(clockTimer); clockTimer = setInterval(tick, 5000); tick();
   // Which titles the library shows; it opens a panel.
-  const view = h('div', { class: 'viewbtn f', tabindex: '-1' }, h('span', { class: 'label' }), icon('down'));
-  view.addEventListener('click', () => { const v = shell.views[section]; if (v && v._openView) v._openView(); });
-  const again = h('div', { class: 'again f', tabindex: '-1' }, icon('refresh'));
-  again.addEventListener('click', () => { const v = shell.views.activity; if (v && v._again) v._again(); });
+  const view = button('All movies', () => { const v = shell.views[section]; if (v && v._openView) v._openView(); }, { cls: 'viewbtn' });
+  view.appendChild(icon('down'));
+  const again = button('Refresh', () => { const v = shell.views.activity; if (v && v._again) v._again(); }, { icon: 'refresh' });
   const stamp = h('span', { class: 'qstamp' });
-  const voice = h('div', { class: 'vpill f', tabindex: '-1' }, icon('mic'), h('span', { class: 'label', text: 'Search or say a title' }));
-  // Opens Search and starts typing: the TV keyboard has its own microphone for saying the title.
-  voice.addEventListener('click', () => { show('search', false); const fld = shell.views.search && shell.views.search.querySelector('.field'); if (fld) { focus(fld); fld.click(); } });
-  const act = h('div', { class: 'apill f', tabindex: '-1' }, h('span', { class: 'label', text: 'Activity' }));
-  act.addEventListener('click', () => show('activity', false));
-  const gear = h('div', { class: 'gear f', tabindex: '-1' }, icon('sliders'));
-  gear.addEventListener('click', () => show('settings', false));
-  [titles, heading, view, again, stamp, h('div', { class: 'grow' }), voice, act, gear].forEach((x) => shell.top.appendChild(x));
-  shell.titles = titles; shell.heading = heading; shell.act = act; shell.view = view; shell.again = again; shell.stamp = stamp;
+  const tools = h('div', { class: 'tools' }, view, again, stamp, h('div', { class: 'grow' }));
+  shell.top.appendChild(menu); shell.top.appendChild(tools);
+  shell.menu = menu; shell.tools = tools; shell.view = view; shell.again = again; shell.stamp = stamp;
   syncTop();
   drawBadge();
 }
 
 function syncTop() {
-  const lib = section === 'movies' || section === 'shows';
-  shell.titles.style.display = lib ? '' : 'none';
-  shell.heading.style.display = lib ? 'none' : '';
+  const lib = section === 'movies' || section === 'shows', activity = section === 'activity';
+  shell.tools.style.display = lib || activity ? '' : 'none';
+  shell.main.classList.toggle('tooled', lib || activity);
   shell.view.style.display = lib ? '' : 'none';
-  shell.again.style.display = shell.stamp.style.display = section === 'activity' ? '' : 'none';
+  shell.again.style.display = shell.stamp.style.display = activity ? '' : 'none';
   syncView();
-  shell.heading.textContent = (SECTIONS.filter((s) => s.id === section)[0] || {}).label || '';
-  Array.prototype.forEach.call(shell.titles.children, (w) => w.classList.toggle('on', w.dataset.id === section));
+  Array.prototype.forEach.call(shell.menu.querySelectorAll('.tword'), (w) => w.classList.toggle('on', w.dataset.id === section));
 }
 
 function syncView() {
   const v = shell && shell.views[section];
-  if (shell) setLabel(shell.view, v && v._viewLabel ? v._viewLabel() : 'All');
+  if (shell) setLabel(shell.view, v && v._viewLabel ? v._viewLabel() : section === 'shows' ? 'All shows' : 'All movies');
 }
 
 function enterContent() {
@@ -158,7 +161,7 @@ const PER_ROW = 6;            // posters across, like the Android TV app
 
 // What the View panel offers; the same names as the phone's.
 const FILTERS = [
-  { id: 'all', label: 'All' }, { id: 'missing', label: 'Missing' }, { id: 'have', label: 'On disk' },
+  { id: 'all', label: 'All' }, { id: 'have', label: 'On disk' }, { id: 'missing', label: 'Missing' },
   { id: 'low', label: 'Cam/TS' }, { id: 'collections', label: 'Collections' },
 ];
 
@@ -298,6 +301,7 @@ function renderLibrary(service) {
   return (v) => {
     let lastVersion = -1;
     let filter = 'all', unwatched = false;
+    const everything = service === 'RADARR' ? 'All movies' : 'All shows';
     const f = libFrame(v);
     const rows = f.rows, scroller = f.scroller;
     // Above the rows, so it stays in sight while they scroll under the remote.
@@ -337,19 +341,19 @@ function renderLibrary(service) {
     };
     v._refresh = draw;
     v._viewLabel = () => {
-      const name = FILTERS.filter((x) => x.id === filter)[0].label;
-      return !unwatched || filter === 'collections' ? name : filter === 'all' ? 'Unwatched' : name + ' +1';
+      const name = filter === 'all' ? everything : FILTERS.filter((x) => x.id === filter)[0].label;
+      return !unwatched || filter === 'collections' ? name : filter === 'all' ? 'Unwatched' : name + ', unwatched';
     };
     v._openView = () => {
       const list = (service === 'RADARR' ? data.movies : data.shows) || [];
       const redraw = () => { lastVersion = -1; draw(); };
-      panel('View', (body, p) => {
+      panel('Show', (body, p) => {
         const filters = filtersFor(service, list);
-        filters.forEach((x, i) => body.appendChild(prow(x.label, () => { p.close(); if (filter !== x.id) { filter = x.id; redraw(); } }, {
+        filters.forEach((x, i) => body.appendChild(prow(x.id === 'all' ? everything : x.label, () => { p.close(); if (filter !== x.id) { filter = x.id; redraw(); } }, {
           tick: x.id === filter, autofocus: x.id === filter, last: i === filters.length - 1 && !data.jf,
           value: x.id === 'low' && x.id !== filter ? String(list.filter((it) => lowQuality(it)).length) : null,
         })));
-        if (data.jf) body.appendChild(prow('Unwatched only', () => { unwatched = !unwatched; if (unwatched && filter === 'collections') filter = 'all'; redraw(); p.draw(); }, { on: unwatched, last: true }));
+        if (data.jf) body.appendChild(prow('Unwatched only', () => { unwatched = !unwatched; if (unwatched && filter === 'collections') filter = 'all'; redraw(); p.draw(); }, { on: unwatched, last: true, apart: true }));
       });
     };
     // Redraw when data arrives, but not under the viewer's feet (unless there was nothing to show yet).
@@ -634,11 +638,11 @@ function renderQueue(v) {
     };
     // Problems first, so they're the first thing you land on, with what they are in the heading.
     const bad = good.filter((e) => e.attention);
-    group('bad', 'Queue: needs attention' + (bad.length > 1 ? ' · ' + attentionReason(bad) : ''), bad);
-    group('live', 'Queue: downloading', good.filter((e) => !e.attention && e.phase === 'downloading'));
-    group('rest', 'Queue: waiting', good.filter((e) => !e.attention && e.phase !== 'downloading'));
+    group('bad', 'Needs attention' + (bad.length > 1 ? ' · ' + attentionReason(bad) : ''), bad);
+    group('live', 'Downloading', good.filter((e) => !e.attention && e.phase === 'downloading'));
+    group('rest', 'Waiting', good.filter((e) => !e.attention && e.phase !== 'downloading'));
     Object.keys(rows).forEach((k) => { if (!keep[k]) delete rows[k]; });
-    if (!els.length) els.push(headFor('none', 'Queue'), h('div', { class: 'empty', text: 'Nothing downloading right now.' }));
+    if (!els.length) els.push(headFor('none', 'Downloads'), h('div', { class: 'empty', text: 'Nothing downloading right now.' }));
     // Put rows in order without rebuilding them, so bars slide instead of jumping and focus stays put.
     els.forEach((el, i) => { if (list.children[i] !== el) list.insertBefore(el, list.children[i] || null); });
     while (list.children.length > els.length) list.removeChild(list.lastChild);
@@ -685,7 +689,7 @@ const DAY = 864e5;
 /** Two weeks at a time from today; the arrows move it a week. */
 function renderCalendar(v) {
   const list = h('div', { class: 'list' });
-  const title = h('h3', { text: 'Calendar' });
+  const title = h('h3', { text: 'Coming up' });
   let weeks = 0, seq = 0;
   const arrow = (name, d) => { const b = h('div', { class: 'carrow f', tabindex: '-1' }, icon(name)); b.addEventListener('click', () => { weeks += d; load(); }); return b; };
   v.appendChild(h('div', { class: 'chead' }, title, arrow('back', -1), arrow('right', 1)));
@@ -695,7 +699,7 @@ function renderCalendar(v) {
     const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() + weeks * 7);
     const end = new Date(start.getTime() + 15 * DAY);
     const day = (d) => d.toLocaleDateString([], { month: 'short', day: 'numeric' });
-    title.textContent = weeks ? 'Calendar · ' + day(start) + ' – ' + day(new Date(end.getTime() - DAY)) : 'Calendar';
+    title.textContent = weeks ? day(start) + ' – ' + day(new Date(end.getTime() - DAY)) : 'Coming up';
     if (!list.children.length) list.appendChild(spinner());
     Promise.all(Object.keys(data.clients).map((k) => data.clients[k].calendar(start, end).catch(() => []))).then((parts) => {
       if (my !== seq) return;
@@ -723,7 +727,7 @@ function renderCalendar(v) {
 }
 
 // ---------- Activity ----------
-// Queue on the left, Calendar on the right, as on Android TV. Refresh and when it last ran sit beside the title.
+// Downloads on the left, what is coming up on the right, as on Android TV. Refresh sits in the second row.
 
 function renderActivity(v) {
   const left = h('div', { class: 'acol l' }), right = h('div', { class: 'acol r' });
@@ -784,9 +788,11 @@ function onKey(e) {
     if (e.repeat && moveBusy) return;
     moveBusy = true;
     raf2(() => { moveBusy = false; });
-    // From the top row, Down lands on the list (or where you last were in it), not on whatever is right below.
-    const a = document.activeElement;
-    if (dir === 'down' && a && a.closest && a.closest('.topbar') && (section === 'settings' || section === 'activity')) enterContent();
+    // From the menu, Down lands on the first button under it, or straight on the page when it has none. From there
+    // it lands on the list (or where you last were in it), not on whatever is right below.
+    const a = document.activeElement, at = dir === 'down' && a && a.closest ? (a.closest('.menu') ? 'menu' : a.closest('.tools') ? 'tools' : '') : '';
+    if (at === 'menu' && shell.tools.style.display !== 'none') focus(preferred(shell.tools));
+    else if (at === 'menu' || (at === 'tools' && section === 'activity')) enterContent();
     else move(dir);
     return;
   }
@@ -809,7 +815,7 @@ function back() {
   if (v && v._back && v._back()) return;
   const home = startSection();
   if (section !== home) { show(home, true); return; }
-  // On the home library the first Back goes up to the top row, the next one leaves.
+  // On the home library the first Back goes up to the menu, the next one leaves.
   if (!shell.top.contains(document.activeElement)) {
     const w = shell.top.querySelector('.tword.on') || preferred(shell.top);
     if (w) { focus(w); return; }

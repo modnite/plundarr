@@ -29,6 +29,7 @@ export function clear(el) { while (el.firstChild) el.removeChild(el.firstChild);
 
 // Line icons from the approved design: 24 x 24, drawn with a 1.8 stroke. Play, pause and the warning sign are solid.
 const ICONS = {
+  people: '<circle cx="9" cy="8.5" r="3.2"/><path d="M3.2 19c.5-3.3 2.8-5 5.8-5s5.3 1.7 5.8 5M15.8 5.6a3.2 3.2 0 0 1 0 5.8M17.4 14.4c1.9.7 3 2.3 3.4 4.6"/>',
   mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3"/>',
   search: '<circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/>',
   sliders: '<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>',
@@ -69,7 +70,7 @@ export function icon(name, cls) {
   return box.firstChild;
 }
 
-/** Pill button. kind: 'primary' (the screen's main action, accent fill), 'accent' (Jellyfin purple) or default outline. */
+/** A button: a solid grey block with its name on it. */
 export function button(label, onClick, opts) {
   opts = opts || {};
   const el = h('div', { class: 'btn f' + (opts.kind ? ' ' + opts.kind : '') + (opts.cls ? ' ' + opts.cls : ''), tabindex: '-1' },
@@ -194,12 +195,12 @@ export function switchMark(on) { return h('span', { class: 'switch' + (on ? ' on
 
 /**
  * One row of a panel or a settings page. o: icon, tag (small grey word after the label), value (grey, right),
- * tick, go (arrow), on (true/false draws a switch), step (function for Left/Right, draws the arrows around
+ * tick, apart (a line and some space above it), go (arrow), on (true/false draws a switch), step (function for Left/Right, draws the arrows around
  * value), sub (second line), tall, last (no line under it), autofocus.
  */
 export function prow(label, onClick, o) {
   o = o || {};
-  const r = h('div', { class: 'prow f' + (o.tall ? ' tall' : '') + (o.last ? ' last' : ''), tabindex: '-1' },
+  const r = h('div', { class: 'prow f' + (o.tall ? ' tall' : '') + (o.last ? ' last' : '') + (o.apart ? ' apart' : ''), tabindex: '-1' },
     o.icon ? icon(o.icon, 'mut') : null,
     h('span', { class: 'plab' }, h('span', { text: label }), o.tag ? h('span', { class: 'ptag', text: o.tag }) : null, o.sub ? h('div', { class: 'psubl', text: o.sub }) : null),
     o.step ? h('span', { class: 'pstep' }, icon('back', 'mut'), h('b', { text: o.value }), icon('right', 'mut')) : o.value ? h('span', { class: 'pval', text: o.value }) : null,
