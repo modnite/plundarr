@@ -31,6 +31,12 @@ import dev.arrhub.api.RootFolder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+/** Which episodes of a new show to get: Sonarr's word for it, and ours. */
+private val EPISODES = listOf(
+    "all" to "All episodes", "future" to "New episodes only", "firstSeason" to "First season",
+    "latestSeason" to "Latest season", "pilot" to "First episode", "none" to "None for now",
+)
+
 /**
  * Pick quality profile, root folder and "search now", then run [onConfirm].
  * [onConfirm] returns the message to show when it's done.
@@ -53,7 +59,15 @@ fun AddOptionsDialog(
     var searchNow by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
+    val shows = client.service == dev.arrhub.auth.ArrService.SONARR
+    var episodes by remember { mutableStateOf(EPISODES[0]) }
+    val say = rememberSay()
+    val here = remember { booleanArrayOf(true) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { here[0] = false } }
+    // Starts at what was picked last time.
+    val ctx = androidx.compose.ui.platform.LocalContext.current.applicationContext
+    val last = remember { ctx.getSharedPreferences("add_options", android.content.Context.MODE_PRIVATE) }
+    val name = client.service.name
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -66,14 +80,15 @@ fun AddOptionsDialog(
                 is Load.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val (profiles, folders) = s.value
-                    if (profile == null) profile = profiles.firstOrNull()
-                    if (folder == null) folder = folders.firstOrNull()
+                    if (profile == null) profile = last.getInt("profile_$name", -1).let { id -> profiles.firstOrNull { it.id == id } } ?: profiles.firstOrNull { "HD-1080p" in it.name } ?: profiles.firstOrNull()
+                    if (folder == null) folder = last.getString("folder_$name", null).let { p -> folders.firstOrNull { it.path == p } } ?: folders.firstOrNull()
                     // The mockup's three lines: profile and folder with their value on the right, then a switch.
                     LazyColumn {
                         if (subtitle != null) item { Text(subtitle, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp)) }
                         item { ChoiceRow("Quality profile", profile?.name ?: "", profiles, { it.name }, { profile = it }) }
                         if (folders.isEmpty()) item { Text("No root folders are set up on the server. Add one in its web UI first.", modifier = Modifier.padding(vertical = 12.dp)) }
                         else item { ChoiceRow("Folder", folder?.path ?: "", folders, { it.path }, { folder = it }) }
+                        if (shows) item { ChoiceRow("Episodes to get", episodes.second, EPISODES, { it.second }, { episodes = it }) }
                         item { SwitchLine("Start searching now", searchNow, { searchNow = it }) }
                         if (extra != null) item { extra() }
                         error?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
@@ -86,16 +101,19 @@ fun AddOptionsDialog(
                 enabled = !busy && profile != null && folder != null,
                 onClick = {
                     busy = true; error = null
-                    scope.launch {
+                    val options = AddOptions(profile!!.id, folder!!.path, searchNow = searchNow, episodes = episodes.first)
+                    last.edit().putInt("profile_$name", options.qualityProfileId).putString("folder_$name", options.rootFolderPath).apply()
+                    // Not tied to the dialog: turning the phone doesn't stop several titles halfway.
+                    dev.arrhub.jellyfin.AppScope.launch {
                         try {
-                            val msg = onConfirm(AddOptions(profile!!.id, folder!!.path, searchNow = searchNow))
+                            val msg = onConfirm(options)
                             // The new title shows in the library straight away, on every screen.
                             LibraryRefresh.request(client.service)
-                            onDone(msg)
+                            if (here[0]) onDone(msg) else say(msg)
                         } catch (e: CancellationException) {
                             throw e
                         } catch (e: Exception) {
-                            error = e.message; busy = false
+                            if (here[0]) { error = e.message; busy = false } else say(e.message ?: "That couldn't be added.")
                         }
                     }
                 }, contentPadding = TextButtonPadding) { ButtonLabel(if (busy) "Working…" else confirmLabel) }

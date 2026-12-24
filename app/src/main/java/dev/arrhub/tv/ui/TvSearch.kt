@@ -69,9 +69,14 @@ class TvSearchState {
     var submitted by mutableStateOf("")
     /** Key of the result last opened; focus returns there. Plain field: only read when the page opens. */
     var openedKey: String? = null
+    /** Picking several results to add. */
+    val picks = dev.arrhub.ui.Picks()
+    internal val first = FocusRequester()
     private val cache = HashMap<ArrService, Pair<String, List<MediaItem>>>()
     fun cached(s: ArrService, q: String) = cache[s]?.takeIf { it.first == q }?.second
     fun store(s: ArrService, q: String, list: List<MediaItem>) { cache[s] = q to list }
+    /** After an add: the next visit asks again, so the title says it is in the library. */
+    fun forget(s: ArrService) { cache.remove(s) }
     fun search(text: String) { term = text; submitted = text.trim(); openedKey = null }
 }
 
@@ -92,6 +97,8 @@ fun TvSearch(
     val micFocus = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
 
+    val picks = state.picks
+    var adding by remember { mutableStateOf<List<Pair<ArrClient, List<MediaItem>>>>(emptyList()) }
     val voice = rememberVoiceInput("Say a title") { text -> state.search(text); focus.clearFocus() }
     val pending by PendingSearch.request.collectAsState()
     LaunchedEffect(pending) {
@@ -115,6 +122,7 @@ fun TvSearch(
                 modifier = Modifier.weight(1f),
                 onSearch = { state.search(state.term); focus.clearFocus() },
             )
+            if (!picks.on && picks.there.size > 1) dev.arrhub.ui.TvSelectButton(picks) { state.first.requestFocus() }
         }
         val submitted = state.submitted
         if (submitted.isBlank()) {
@@ -127,6 +135,18 @@ fun TvSearch(
                 Triple(client, l.state) { l.reload() }
             }
         }
+        // What can be picked: everything found that isn't in the library yet.
+        val free = found.flatMap { (c, st, _) -> (st as? Load.Ok)?.value.orEmpty().filter { !it.inLibrary }.map { c to it } }
+        val chosen = free.filter { (c, m) -> resultKey(c.service, m) in picks }
+        androidx.compose.runtime.SideEffect {
+            val keys = free.map { (c, m) -> resultKey(c.service, m) as Any }
+            if (picks.there != keys) picks.there = keys
+            if (picks.on) picks.actions = listOf(dev.arrhub.ui.BulkAction(Glyph.Plus, if (chosen.isEmpty()) "Add" else "Add ${chosen.size}") {
+                adding = chosen.groupBy({ it.first }, { it.second }).toList(); picks.stop()
+            })
+        }
+        val firstFree = free.firstOrNull()?.let { (c, m) -> resultKey(c.service, m) }
+        dev.arrhub.ui.AddManyDialogs(adding, { adding = adding.drop(1) }) { c -> state.forget(c.service); found.firstOrNull { it.first == c }?.third?.invoke() }
         when {
             found.all { it.second is Load.Loading } -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
             found.all { (it.second as? Load.Ok)?.value?.isEmpty() == true } -> EmptyBox("Nothing found for \"$submitted\".", Glyph.Search)
@@ -140,7 +160,7 @@ fun TvSearch(
                             SlimText("Can't search ${client.service.displayName}: ${st.message}", 13.5.sp, FontWeight.Medium, modifier = Modifier.weight(1f, fill = false), maxLines = 2)
                             TvButton("Try again", reload, height = 36.dp)
                         }
-                        is Load.Ok -> Results(client, st.value, state, restore, onOpen)
+                        is Load.Ok -> Results(client, st.value, state, restore, firstFree, onOpen)
                     }
                 }
                 // Back from a title: the remote lands on the poster that was opened.
@@ -155,7 +175,8 @@ fun TvSearch(
 }
 
 @Composable
-private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchState, restore: FocusRequester, onOpen: (ArrClient, MediaItem) -> Unit) {
+private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchState, restore: FocusRequester, firstFree: String?, onOpen: (ArrClient, MediaItem) -> Unit) {
+    val picks = state.picks
     val results = remember(found) { found.sortedBy { !it.inLibrary } }
     val back = state.openedKey
     val at = remember(results) { results.indexOfFirst { resultKey(client.service, it) == back } }
@@ -167,8 +188,9 @@ private fun Results(client: ArrClient, found: List<MediaItem>, state: TvSearchSt
         items(results) { m ->
             val key = resultKey(client.service, m)
             PosterCard(
-                m, onClick = { state.openedKey = key; onOpen(client, m) },
-                modifier = if (key == back) Modifier.focusRequester(restore) else Modifier,
+                m, onClick = { if (picks.on) { if (!m.inLibrary) picks.toggle(key) } else { state.openedKey = key; onOpen(client, m) } },
+                modifier = (if (key == back) Modifier.focusRequester(restore) else Modifier).then(if (key == firstFree) Modifier.focusRequester(state.first) else Modifier),
+                badge = if (m.inLibrary) null else ({ dev.arrhub.ui.TvPickMark(picks, key) }),
                 status = listOfNotNull(m.year?.takeIf { it > 0 }?.toString(), if (m.inLibrary) "In library" else "Add").joinToString(" · "),
                 highlight = m.inLibrary,
             )

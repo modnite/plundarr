@@ -166,32 +166,14 @@ fun SearchScreen(clients: List<ArrClient>) {
 
     details?.let { (client, item) ->
         val already = item.inLibrary || keyOf(client, item) in added
-        MediaDetailsDialog(
+        if (item.inLibrary && item.id != null) LibraryTitlePage(client, item, { details = null }, onRemoved = { found.firstOrNull { it.client == client }?.reload?.invoke() })
+        else MediaDetailsDialog(
             client = client, item = item, onDismiss = { details = null },
             action = if (already) null else ("Add" to { details = null; adding = client to item }),
         )
     }
     val scope = rememberCoroutineScope()
-    // Movies first, then shows: each server has its own qualities and folders.
-    addingMany.firstOrNull()?.let { (client, items) ->
-        val what = if (items.size == 1) items[0].title else plural(items.size, if (client is RadarrClient) "movie" else "show")
-        androidx.compose.runtime.key(client.service) {
-            AddOptionsDialog(
-                client = client, title = "Add $what", subtitle = if (items.size > 1) items.joinToString(", ") { it.title } else null,
-                onDismiss = { addingMany = addingMany.drop(1) },
-                onConfirm = { opts ->
-                    val failed = dev.arrhub.api.eachCounting(items) { client.add(it, opts); added += keyOf(client, it) }
-                    if (failed == items.size) error("${client.service.displayName} didn't add anything.")
-                    if (failed == 0) "Added $what" else "Added ${items.size - failed}. $failed couldn't be added."
-                },
-                onDone = { message ->
-                    addingMany = addingMany.drop(1)
-                    found.firstOrNull { it.client == client }?.reload?.invoke()
-                    scope.launch { snackbar.showSnackbar(message) }
-                },
-            )
-        }
-    }
+    AddManyDialogs(addingMany, { addingMany = addingMany.drop(1) }, onAdded = { c, m -> added += keyOf(c, m) }, say = { scope.launch { snackbar.showSnackbar(it) } }) { c -> found.firstOrNull { it.client == c }?.reload?.invoke() }
     adding?.let { (client, item) ->
         AddTitleDialog(client, item, onDismiss = { adding = null }) { message ->
             added += keyOf(client, item)
@@ -199,6 +181,28 @@ fun SearchScreen(clients: List<ArrClient>) {
             found.firstOrNull { it.client == client }?.reload?.invoke()
             scope.launch { snackbar.showSnackbar(message) }
         }
+    }
+}
+
+/** Adding several results. Movies first, then shows: each server has its own qualities and folders. */
+@Composable
+fun AddManyDialogs(
+    asked: List<Pair<ArrClient, List<MediaItem>>>, onNext: () -> Unit, onAdded: (ArrClient, MediaItem) -> Unit = { _, _ -> },
+    say: (String) -> Unit = rememberSay(), onDone: (ArrClient) -> Unit,
+) {
+    val (client, items) = asked.firstOrNull() ?: return
+    val what = if (items.size == 1) items[0].title else plural(items.size, if (client is RadarrClient) "movie" else "show")
+    androidx.compose.runtime.key(client.service) {
+        AddOptionsDialog(
+            client = client, title = "Add $what", subtitle = if (items.size > 1) items.joinToString(", ") { it.title } else null,
+            onDismiss = onNext,
+            onConfirm = { opts ->
+                val failed = dev.arrhub.api.eachCounting(items) { client.add(it, opts); onAdded(client, it) }
+                if (failed == items.size) error("${client.service.displayName} didn't add anything.")
+                if (failed == 0) "Added $what" else "Added ${items.size - failed}. $failed couldn't be added."
+            },
+            onDone = { message -> onNext(); onDone(client); say(message) },
+        )
     }
 }
 

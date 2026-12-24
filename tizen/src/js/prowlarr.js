@@ -106,11 +106,12 @@ export function prowlarrPage(onEdit) {
       wrap.appendChild(h('div', { class: 'actions left' },
         testBtn,
         button('Sync apps', () => c.call('POST', 'command', null, { name: 'ApplicationIndexerSync' }).then(() => toast('Sync started'), (e) => toast('Sync failed: ' + e.message))),
+        button('Add indexer', () => addIndexer(c, (msg) => { toast(msg); load(true); }), { icon: 'plus' }),
         button('Refresh', () => load(true), { icon: 'refresh' }),
         onEdit ? button('Change server', () => { el._back(); onEdit(); }) : null));
       wrap.appendChild(h('div', { style: 'height:36px' }));
 
-      if (!list.length) wrap.appendChild(h('p', { class: 'soft', text: 'No indexers yet. Add them in Prowlarr or the phone app.' }));
+      if (!list.length) wrap.appendChild(h('p', { class: 'soft', text: 'No indexers yet. Add one with the button above.' }));
       list.forEach((ix) => {
         const s = st[ix.id] || {};
         const t = tests[ix.id];
@@ -145,6 +146,50 @@ function choice(label, options, value, onPick) {
 }
 
 function help(text) { return text ? h('p', { class: 'soft small', style: 'margin:-12px 0 24px;white-space:pre-line', text }) : document.createTextNode(''); }
+
+/** Every indexer Prowlarr knows, to pick one from; then the same page as editing. */
+function addIndexer(c, onSaved) {
+  page('form', (el, close) => {
+    const wrap = h('div', { class: 'formwrap' });
+    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
+    wrap.appendChild(h('h1', { text: 'Add indexer' }));
+    wrap.appendChild(spinner());
+    const choices = Promise.all(['tag', 'appprofile', 'downloadclient'].map((p) => c.call('GET', p).catch(() => [])));
+    c.call('GET', 'indexer/schema', null, null, 60000).then((all) => {
+      all = (all || []).slice().sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()));
+      const list = h('div'), note = h('p', { class: 'soft' });
+      const fill = (words) => {
+        const hit = all.filter((x) => (x.name || '').toLowerCase().indexOf(words.trim().toLowerCase()) >= 0);
+        note.textContent = hit.length > 60 ? 'Showing 60 of ' + hit.length + '. Type part of the name to see others.' : hit.length ? '' : 'No matches.';
+        clear(list);
+        hit.slice(0, 60).forEach((x) => {
+          const r = h('div', { class: 'irow f', tabindex: '-1' }, h('div', { class: 'stext' }, h('div', { class: 'stitle', text: x.name }),
+            h('div', { class: 'soft', text: [(x.protocol || '').replace(/^./, (y) => y.toUpperCase()), privacy(x.privacy), x.language].filter(Boolean).join(' · ') })));
+          r.addEventListener('click', () => choices.then(([tags, profiles, clients]) => page('form', (el2, close2) => {
+            const w = h('div', { class: 'formwrap' });
+            el2.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, w));
+            const fresh = Object.assign({}, x, { id: 0, enable: true, priority: x.priority || 25, appProfileId: x.appProfileId || (profiles[0] && profiles[0].id) });
+            form(c, fresh, tags || [], profiles || [], clients || [], w, close2, (msg) => { close(); onSaved(msg); });
+          })));
+          list.appendChild(r);
+        });
+      };
+      clear(wrap);
+      wrap.appendChild(h('h1', { text: 'Add indexer' }));
+      wrap.appendChild(h('p', { class: 'soft', text: 'Pick one to fill in and add.' }));
+      wrap.appendChild(h('div', { class: 'frow' }, field('Filter by name', '', { cls: 'long', onDone: fill })));
+      wrap.appendChild(note); wrap.appendChild(list);
+      fill('');
+      focus(preferred(el));
+    }, (e) => {
+      clear(wrap);
+      wrap.appendChild(h('h1', { text: 'Add indexer' }));
+      wrap.appendChild(h('p', { text: "Couldn't load the list: " + e.message }));
+      wrap.appendChild(h('div', { class: 'actions left' }, button('Close', close, { autofocus: true })));
+      focus(preferred(el));
+    });
+  });
+}
 
 /** Prowlarr's edit dialog on one page: name, on/off, priority, sync profile, download client, tags and the site's own fields. */
 function editIndexer(c, id, onSaved) {
@@ -280,24 +325,24 @@ function form(c, ix, allTags, profiles, clients, wrap, close, onSaved) {
     if (redirect) body.redirect = redirect.value;
     status.textContent = forced ? 'Saving…' : 'Testing and saving…';
     if (force) { force.remove(); force = null; }
-    c.call('PUT', 'indexer/' + ix.id, forced ? { forceSave: 'true' } : null, body).then(() => {
+    c.call(ix.id ? 'PUT' : 'POST', ix.id ? 'indexer/' + ix.id : 'indexer', forced ? { forceSave: 'true' } : null, body).then(() => {
       close();
-      onSaved('Saved ' + body.name);
+      onSaved((ix.id ? 'Saved ' : 'Added ') + body.name);
     }, (e) => {
       status.textContent = problem(e);
       // Prowlarr refused because its test failed: offer to save without the test, as its own page does.
       if (!forced && body.enable && e.status === 400) {
-        force = button('Save anyway', () => save(true));
+        force = button(ix.id ? 'Save anyway' : 'Add anyway', () => save(true));
         actions.appendChild(force);
       }
     });
   };
   const actions = h('div', { class: 'actions left' },
-    button('Test and save', () => save(false), { kind: 'primary', icon: 'check' }),
+    button(ix.id ? 'Test and save' : 'Test and add', () => save(false), { kind: 'primary', icon: 'check' }),
     button('Cancel', close),
-    button('Remove', () => confirmDialog('Remove ' + ix.name + '?', 'Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.', 'Remove', () => {
+    ix.id ? button('Remove', () => confirmDialog('Remove ' + ix.name + '?', 'Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.', 'Remove', () => {
       c.call('DELETE', 'indexer/' + ix.id).then(() => { close(); onSaved('Removed ' + ix.name); }, (e) => { status.textContent = "Couldn't remove it: " + e.message; });
-    })));
+    })) : null);
   wrap.appendChild(status);
   wrap.appendChild(actions);
 }

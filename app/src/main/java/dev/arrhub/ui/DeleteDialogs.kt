@@ -68,7 +68,6 @@ fun DeleteMediaDialog(client: ArrClient, items: List<MediaItem>, onDismiss: () -
     var busy by remember { mutableStateOf(false) }
     var done by remember { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val n = items.size
     val what = noun(client.service, n)
     val err = MaterialTheme.colorScheme.error
@@ -114,10 +113,12 @@ fun DeleteMediaDialog(client: ArrClient, items: List<MediaItem>, onDismiss: () -
                 contentPadding = ButtonPadding,
                 onClick = {
                     busy = true; error = null
-                    scope.launch {
+                    // Not tied to the dialog: turning the phone doesn't stop it halfway.
+                    dev.arrhub.jellyfin.AppScope.launch {
                         val ids = items.mapNotNull { it.id }
                         val failed = client.deleteItems(ids, DeleteOptions(deleteFiles, exclude)) { done = it }
                         busy = false
+                        if (failed.size < ids.size) LibraryRefresh.request(client.service)
                         if (failed.isEmpty()) onDeleted(ids.size, 0)
                         else if (failed.size == ids.size) error = failed.values.first()
                         else onDeleted(ids.size - failed.size, failed.size)
@@ -158,7 +159,6 @@ fun MediaFilesDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit) 
     var confirm by remember { mutableStateOf<Pair<String, List<MediaFile>>?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
     val err = MaterialTheme.colorScheme.error
 
     AlertDialog(
@@ -225,11 +225,12 @@ fun MediaFilesDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit) 
                     colors = ButtonDefaults.buttonColors(containerColor = err, contentColor = MaterialTheme.colorScheme.onError),
                     onClick = {
                         busy = true
-                        scope.launch {
+                        dev.arrhub.jellyfin.AppScope.launch {
                             val failed = client.deleteMediaFiles(files.map { it.id })
                             busy = false; confirm = null
                             message = if (failed.isEmpty()) "Deleted ${files.size} file" + (if (files.size == 1) "." else "s.")
                             else "Couldn't delete ${failed.size} of ${files.size}: ${failed.values.first()}"
+                            if (failed.size < files.size) LibraryRefresh.request(client.service)
                             loader.reload()
                         }
                     },

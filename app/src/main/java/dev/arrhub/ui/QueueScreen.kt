@@ -138,6 +138,12 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
     val selecting = picks.on
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    // Work on downloads goes on when you leave the page; its outcome then comes as a message.
+    val work = dev.arrhub.jellyfin.AppScope
+    val say = rememberSay()
+    val here = remember { booleanArrayOf(true) }
+    androidx.compose.runtime.DisposableEffect(Unit) { onDispose { here[0] = false } }
+    fun tell(text: String) { if (here[0]) scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(text) } else say(text) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
 
     fun seen(client: ArrClient, q: List<QueueEntry>) { servers[client.service] = ServerQueue(q, null, System.currentTimeMillis()) }
@@ -195,7 +201,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         stillThere: (now: QueueEntry?) -> Boolean = { it != null },
         op: suspend (QueueRow) -> Unit,
     ) {
-        scope.launch {
+        work.launch {
             var ok = 0
             val errored = mutableListOf<QueueRow>()
             for (e in items) {
@@ -217,20 +223,20 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                 if (failed.isNotEmpty()) add("${failed.size} failed: ${failed.take(3).joinToString()}")
                 if (unsure.isNotEmpty()) add("couldn't confirm ${unsure.size}, check the queue")
             }
-            snackbar.showSnackbar(parts.joinToString(" · "))
+            tell(parts.joinToString(" · "))
             pollNow++
         }
     }
 
     /** Follows a ManualImport command until the server says it finished, so "started" isn't mistaken for "done". */
     fun followImport(client: ArrClient, count: Int, commandId: Int?) {
-        scope.launch {
+        work.launch {
             val files = "$count file${if (count == 1) "" else "s"}"
             if (commandId == null) {
-                snackbar.showSnackbar("Import of $files sent. Watch the queue to confirm.")
+                tell("Import of $files sent. Watch the queue to confirm.")
                 pollNow++; return@launch
             }
-            launch { snackbar.showSnackbar("Importing $files…") }
+            tell("Importing $files…")
             var last: dev.arrhub.api.CommandStatus? = null
             val deadline = System.currentTimeMillis() + 120_000
             while (System.currentTimeMillis() < deadline) {
@@ -238,8 +244,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                 last = runCatching { client.commandStatus(commandId) }.getOrNull() ?: last
                 if (last?.finished == true) break
             }
-            snackbar.currentSnackbarData?.dismiss()
-            snackbar.showSnackbar(
+            tell(
                 when {
                     last == null -> "Couldn't confirm the import. Check the queue or the server's history."
                     last.succeeded -> "Imported $files"

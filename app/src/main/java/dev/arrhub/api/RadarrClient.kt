@@ -35,6 +35,8 @@ class RadarrClient(override val config: ServerConfig) : ArrClient {
         )
     }
 
+    override suspend fun title(id: Int) = (ArrHttp.get(config, "movie/$id").objOrNull() ?: error("It isn't in Radarr any more.")).toItem()
+
     override suspend fun library() =
         ArrHttp.get(config, "movie").objects().map { it.toItem() }.sortedBy { it.title.lowercase() }
 
@@ -134,7 +136,7 @@ class RadarrClient(override val config: ServerConfig) : ArrClient {
                     val instant = m.str(key)?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return@mapNotNull null
                     val date = instant.atZone(zone).toLocalDate()
                     if (date < start || date > end) return@mapNotNull null
-                    CalendarEntry(date, null, m.str("title") ?: "Untitled", label, m.bool("hasFile") == true)
+                    CalendarEntry(date, null, m.str("title") ?: "Untitled", label, m.bool("hasFile") == true, service, m.int("id"))
                 }
         }.sortedBy { it.date }
     }

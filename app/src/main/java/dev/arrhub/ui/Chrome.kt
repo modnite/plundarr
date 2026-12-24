@@ -42,6 +42,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -108,11 +109,11 @@ fun PlainIconButton(icon: ImageVector, description: String, onClick: () -> Unit,
 
 /** A round grey button with no outline, for the remote's playback buttons. */
 @Composable
-fun RoundButton(description: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp, content: @Composable () -> Unit) {
+fun RoundButton(description: String, onClick: () -> Unit, modifier: Modifier = Modifier, size: Dp = 56.dp, enabled: Boolean = true, content: @Composable () -> Unit) {
     val cs = MaterialTheme.colorScheme
     Box(
-        modifier.size(size).clip(CircleShape).background(cs.surfaceVariant)
-            .clickable(role = Role.Button, onClick = onClick).semantics { contentDescription = description },
+        modifier.size(size).alpha(if (enabled) 1f else 0.4f).clip(CircleShape).background(cs.surfaceVariant)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = description },
         contentAlignment = Alignment.Center,
     ) { CompositionLocalProvider(LocalContentColor provides cs.onSurface) { content() } }
 }

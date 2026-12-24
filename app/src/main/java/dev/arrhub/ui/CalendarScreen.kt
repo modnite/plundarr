@@ -21,6 +21,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.clickable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import dev.arrhub.api.ArrClient
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -47,7 +50,20 @@ private data class Agenda(val entries: List<dev.arrhub.api.CalendarEntry>, val u
 
 /** Two-week agenda starting today, movies and shows together, with arrows to move a week at a time. */
 @Composable
-fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
+fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClient, dev.arrhub.api.MediaItem) -> Unit)? = null) {
+    // Tapping a row opens its title: here, or where [onOpen] shows it (the TV).
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val say = rememberSay()
+    var title by remember(clients) { androidx.compose.runtime.mutableStateOf<Pair<ArrClient, dev.arrhub.api.MediaItem>?>(null) }
+    val open: (dev.arrhub.api.CalendarEntry) -> Unit = { e ->
+        val client = clients.firstOrNull { it.service == e.service }
+        if (client != null && e.titleId != null) scope.launch {
+            try { client.title(e.titleId).let { if (onOpen != null) onOpen(client, it) else title = client to it } }
+            catch (x: kotlinx.coroutines.CancellationException) { throw x }
+            catch (x: Exception) { say("Couldn't open ${e.title}: ${x.message ?: "unknown error"}") }
+        }
+    }
+    title?.let { (client, item) -> LibraryTitlePage(client, item, { title = null }) }
     var startEpochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
     val start = LocalDate.ofEpochDay(startEpochDay)
     val end = start.plusDays(13)
@@ -64,7 +80,7 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
     }
 
     if (dev.arrhub.tv.LocalIsTv.current) {
-        TvCalendar(loader, if (start == LocalDate.now()) "Coming up" else "Coming up · ${start.format(rangeFormat)} – ${end.format(rangeFormat)}") { startEpochDay += it }
+        TvCalendar(loader, if (start == LocalDate.now()) "Coming up" else "Coming up · ${start.format(rangeFormat)} – ${end.format(rangeFormat)}", open) { startEpochDay += it }
         return
     }
     Column {
@@ -100,8 +116,8 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
                     items(day) { e ->
                         val date = e.date
                         // Day column (weekday over date), then the title and detail; a hairline under each.
-                        Column(Modifier.padding(horizontal = 20.dp)) {
-                            Row(Modifier.fillMaxWidth().tvFocusable().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Column(Modifier.softTap(Modifier.clickable { open(e) }).padding(horizontal = 20.dp)) {
+                            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                                 Column(Modifier.width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                                     Text(date.format(weekdayFormat), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
                                     Text("${date.dayOfMonth}", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), maxLines = 1)
@@ -129,7 +145,7 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0) {
 
 /** The calendar on a TV: its label with the two week arrows, then a row for each day something is due. */
 @Composable
-private fun TvCalendar(loader: Loader<Agenda>, label: String, move: (Long) -> Unit) {
+private fun TvCalendar(loader: Loader<Agenda>, label: String, open: (dev.arrhub.api.CalendarEntry) -> Unit, move: (Long) -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column {
         Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp).height(33.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -145,7 +161,7 @@ private fun TvCalendar(loader: Loader<Agenda>, label: String, move: (Long) -> Un
             else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 36.dp)) {
                 items(agenda.unreachable) { UnreachableLabel(it, 0L, Modifier.padding(vertical = 4.dp)) }
                 items(agenda.entries) { e ->
-                    Row(Modifier.fillMaxWidth().tvFocusable().height(66.5.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(Modifier.fillMaxWidth().clickable { open(e) }.height(66.5.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                         SlimText("${e.date.format(weekdayFormat)} ${e.date.dayOfMonth}", 15.sp, FontWeight.Medium, cs.onSurfaceVariant, modifier = Modifier.width(56.dp))
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.5.dp)) {
                             SlimText(e.title, 15.sp, FontWeight.SemiBold)

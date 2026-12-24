@@ -9,6 +9,8 @@ interface ArrClient {
     val service: ArrService
     val config: ServerConfig
     suspend fun library(): List<MediaItem>
+    /** One title of the library, by its id. */
+    suspend fun title(id: Int): MediaItem
     suspend fun lookup(term: String): List<MediaItem>
     suspend fun qualityProfiles(): List<QualityProfile>
     suspend fun rootFolders(): List<RootFolder>

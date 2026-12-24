@@ -24,6 +24,9 @@ data class CalendarEntry(
     val title: String,
     val detail: String,
     val hasFile: Boolean,
+    val service: dev.arrhub.auth.ArrService,
+    /** The movie or show it belongs to, in the library. */
+    val titleId: Int?,
 )
 
 data class QualityProfile(val id: Int, val name: String)
@@ -34,4 +37,6 @@ data class AddOptions(
     val rootFolderPath: String,
     val monitored: Boolean = true,
     val searchNow: Boolean = true,
+    /** Shows: which episodes to get, in Sonarr's own words ("all", "future", "firstSeason"...). */
+    val episodes: String = "all",
 )

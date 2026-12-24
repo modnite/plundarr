@@ -218,7 +218,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                                 { r ->
                                     tests.clear(); r.forEach { tests[it.id] = it }
                                     val bad = r.count { !it.ok }
-                                    if (bad == 0) "All ${r.size} indexers passed" else "$bad of ${r.size} failed"
+                                    if (r.isEmpty()) "No indexer is turned on." else if (r.size == 1 && bad == 0) "The indexer passed" else if (bad == 0) "All ${r.size} indexers passed" else "$bad of ${r.size} failed"
                                 },
                                 { "Test failed: ${it.message}" },
                             )
@@ -356,7 +356,6 @@ private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: 
     var canForce by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val nameSrc = remember { MutableInteractionSource() }
-    val prioSrc = remember { MutableInteractionSource() }
     val prio = priority.trim().toIntOrNull()
     val prioOk = prio != null && prio in 1..50
 
@@ -392,28 +391,12 @@ private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: 
         if (edit.supportsRedirect) {
             SwitchRow("Redirect", "Send grabs straight to the site instead of through Prowlarr.", redirect) { redirect = it }
         }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            dev.arrhub.ui.AppField(
-                value = priority, onValueChange = { priority = it.filter(Char::isDigit).take(2) },
-                label = { Text("Priority") }, singleLine = true, isError = !prioOk,
-                keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number)),
-                modifier = Modifier.fillMaxWidth().tvTextInput(prioSrc), interactionSource = prioSrc,
-            )
-            Text("1 to 50. Lower wins when two indexers have the same release; 25 is the default.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-        }
+        PriorityField(priority, prioOk) { priority = it }
         if (edit.profiles.size > 1) Choice("Sync profile", edit.profiles, profileId) { profileId = it }
         if (edit.downloadClients.isNotEmpty()) {
             Choice("Download client", listOf(0 to "Prowlarr's default") + edit.downloadClients, clientId) { clientId = it }
         }
-        if (edit.allTags.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("Tags", style = MaterialTheme.typography.labelLarge)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                edit.allTags.forEach { (tid, label) ->
-                    PillChip(label, selected = tags[tid] == true, onClick = { if (tags[tid] == true) tags.remove(tid) else tags[tid] = true })
-                }
-            }
-            Text("Tags link the indexer to a proxy (such as FlareSolverr) or limit which apps get it.", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-        }
+        if (edit.allTags.isNotEmpty()) TagChoice(edit.allTags, tags)
         HorizontalDivider()
         shown.filter { !it.advanced }.forEach { f -> EditField(f, f.name in secrets, values[f.name]) { values[f.name] = it } }
         if (shown.any { it.advanced }) {
@@ -461,6 +444,32 @@ private fun SwitchRow(label: String, help: String?, checked: Boolean, onChange: 
 @Composable
 private fun Choice(label: String, options: List<Pair<Int, String>>, selected: Int?, onPick: (Int) -> Unit) {
     ChoiceRow(label, options.firstOrNull { it.first == selected }?.second ?: "Choose", options, { it.second }, { onPick(it.first) }, divider = true)
+}
+
+@Composable
+private fun PriorityField(value: String, ok: Boolean, onChange: (String) -> Unit) {
+    val src = remember { MutableInteractionSource() }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        dev.arrhub.ui.AppField(
+            value = value, onValueChange = { onChange(it.filter(Char::isDigit).take(2)) },
+            label = { Text("Priority") }, singleLine = true, isError = !ok,
+            keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number)),
+            modifier = Modifier.fillMaxWidth().tvTextInput(src), interactionSource = src,
+        )
+        Text("1 to 50. Lower wins when two indexers have the same release; 25 is the default.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun TagChoice(all: List<Pair<Int, String>>, picked: androidx.compose.runtime.snapshots.SnapshotStateMap<Int, Boolean>) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    Text("Tags", style = MaterialTheme.typography.labelLarge)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        all.forEach { (tid, label) ->
+            PillChip(label, selected = picked[tid] == true, onClick = { if (picked[tid] == true) picked.remove(tid) else picked[tid] = true })
+        }
+    }
+    Text("Tags link the indexer to a proxy (such as FlareSolverr) or limit which apps get it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 // ---- Add an indexer ----
@@ -517,16 +526,35 @@ private fun JsonElement?.text(): String = (this as? JsonPrimitive)?.contentOrNul
 
 @Composable
 private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBack: () -> Unit, onAdded: (String) -> Unit) {
-    // Only the fields someone normally fills in; advanced ones keep Prowlarr's defaults.
+    // What someone normally fills in comes first; the rest keeps Prowlarr's defaults behind a switch.
     val fields = remember(template) {
-        template.fields.filter { !it.hidden && !it.advanced && (it.type in TEXT_TYPES || it.type == "checkbox" || it.type == "select" || it.type == "info") }
+        template.fields.filter { !it.hidden && (it.type in TEXT_TYPES || it.type == "checkbox" || it.type == "select" || it.type == "info") }
     }
     var name by rememberSaveable(template.name) { mutableStateOf(template.name) }
     val values = remember(template) { mutableStateMapOf<String, JsonElement>().apply { fields.forEach { f -> f.value?.let { put(f.name, it) } } } }
     var saving by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var canForce by remember { mutableStateOf(false) }
+    val choices = rememberLoader(client) { client.addChoices() }
+    val (profiles, allTags) = (choices.state as? Load.Ok)?.value ?: (emptyList<Pair<Int, String>>() to emptyList())
+    var more by rememberSaveable(template.name) { mutableStateOf(false) }
+    var profile by rememberSaveable(template.name) { mutableStateOf<Int?>(null) }
+    var priority by rememberSaveable(template.name) { mutableStateOf("25") }
+    val tags = remember(template) { mutableStateMapOf<Int, Boolean>() }
+    val prioOk = priority.toIntOrNull() in 1..50
     val scope = rememberCoroutineScope()
     val nameSrc = remember { MutableInteractionSource() }
+
+    fun add(force: Boolean) {
+        if (!prioOk) { error = "Priority must be a number from 1 to 50."; return }
+        saving = true; error = null
+        scope.launch {
+            runCatching { client.addIndexer(template, name.trim(), values.toMap(), profile, priority.toInt(), tags.filterValues { it }.keys.sorted(), force) }
+                .onSuccess { onAdded(name.trim().ifBlank { template.name }) }
+                .onFailure { error = it.message ?: "Couldn't add it"; canForce = !force }
+            saving = false
+        }
+    }
 
     Column(Modifier.fillMaxSize().imePadding()) {
         BackHeader(template.name, onBack)
@@ -540,21 +568,20 @@ private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBac
                 keyboardOptions = tvKeyboard(KeyboardOptions()),
                 modifier = Modifier.fillMaxWidth().tvTextInput(nameSrc), interactionSource = nameSrc,
             )
-            fields.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
+            fields.filter { !it.advanced }.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
+            SwitchRow("Show more settings", null, more) { more = it }
+            if (more) {
+                PriorityField(priority, prioOk) { priority = it }
+                if (profiles.size > 1) Choice("Sync profile", profiles, profile ?: profiles.first().first) { profile = it }
+                if (allTags.isNotEmpty()) TagChoice(allTags, tags)
+                fields.filter { it.advanced }.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
+            }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         }
-        Column(Modifier.navigationBarsPadding().readableWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp)) {
+        Column(Modifier.navigationBarsPadding().readableWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (canForce && !saving) OutlinedButton(contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = { add(force = true) }) { ButtonLabel("Add anyway") }
             Button(
-                enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth().height(52.dp),
-                onClick = {
-                    saving = true; error = null
-                    scope.launch {
-                        runCatching { client.addIndexer(template, name.trim(), values.toMap()) }
-                            .onSuccess { onAdded(name.trim().ifBlank { template.name }) }
-                            .onFailure { error = it.message ?: "Couldn't add it" }
-                        saving = false
-                    }
-                },
+                enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = { add(force = false) },
             ) {
                 if (saving) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); ButtonLabel("Testing") }
                 else ButtonLabel("Test and add")

@@ -35,6 +35,8 @@ class SonarrClient(override val config: ServerConfig) : ArrClient {
         )
     }
 
+    override suspend fun title(id: Int) = (ArrHttp.get(config, "series/$id").objOrNull() ?: error("It isn't in Sonarr any more.")).toItem()
+
     override suspend fun library() =
         ArrHttp.get(config, "series").objects().map { it.toItem() }.sortedBy { it.title.lowercase() }
 
@@ -77,7 +79,7 @@ class SonarrClient(override val config: ServerConfig) : ArrClient {
             "monitored" to options.monitored.json(),
             "seasonFolder" to true.json(),
             "addOptions" to mapOf(
-                "monitor" to "all",
+                "monitor" to options.episodes,
                 "searchForMissingEpisodes" to options.searchNow,
                 "searchForCutoffUnmetEpisodes" to false,
             ).json(),
@@ -159,6 +161,8 @@ class SonarrClient(override val config: ServerConfig) : ArrClient {
                 title = e.obj("series")?.str("title") ?: "Unknown series",
                 detail = "S%02dE%02d · %s".format(e.int("seasonNumber") ?: 0, e.int("episodeNumber") ?: 0, e.str("title") ?: "TBA"),
                 hasFile = e.bool("hasFile") == true,
+                service = service,
+                titleId = e.int("seriesId") ?: e.obj("series")?.int("id"),
             )
         }.sortedWith(compareBy({ it.date }, { it.time }))
     }

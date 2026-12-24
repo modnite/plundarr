@@ -162,8 +162,8 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // Picking several titles or downloads: while it is on, the top row holds what can be done with them.
     val queuePicks = remember(clients) { dev.arrhub.ui.Picks() }
     val queueFirst = remember { dev.arrhub.ui.TvFirstRow() }
-    val picks = when (section) { TvSection.MOVIES -> moviePlace.picks; TvSection.SHOWS -> showPlace.picks; TvSection.ACTIVITY -> queuePicks; else -> null }
-    LaunchedEffect(section) { listOf(moviePlace.picks, showPlace.picks, queuePicks).forEach { if (it !== picks) { it.stop(); it.comeBack = false } } }
+    val picks = when (section) { TvSection.MOVIES -> moviePlace.picks; TvSection.SHOWS -> showPlace.picks; TvSection.ACTIVITY -> queuePicks; TvSection.SEARCH -> searchState.picks; else -> null }
+    LaunchedEffect(section) { listOf(moviePlace.picks, showPlace.picks, queuePicks, searchState.picks).forEach { if (it !== picks) { it.stop(); it.comeBack = false } } }
 
     // Remote search button / "search Plundarr for …" lands on Search.
     val pending by PendingSearch.request.collectAsState()
@@ -173,14 +173,19 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     }
     LaunchedEffect(pending) { if (pending != null) { open = null; libraryFocus = true; section = TvSection.SEARCH } }
 
-    open?.let { (client, item) ->
+    open?.let { (client, asked) ->
         BackHandler { open = null }
+        // The library's newest copy, so the page follows what happens while it is open.
+        val list = ((if (client === radarr) movies else shows)?.state as? Load.Ok)?.value
+        val item = remember(list, asked) { asked.id?.let { id -> list?.firstOrNull { it.id == id } } ?: asked }
         Box(Modifier.fillMaxSize()) {
             TvDetails(
                 client, item, matches,
                 // The library reloads by itself after an add (LibraryRefresh).
                 onSetupJellyfin = { open = null; section = TvSection.SETTINGS; settings.show(SettingsPage.SERVERS, SettingsPage.JELLYFIN) },
                 jellyfinSignedIn = jellyfin?.isReady == true,
+                onAdded = { searchState.forget(client.service) },
+                onRemoved = { searchState.forget(client.service); open = null },
             )
         }
         return
@@ -216,7 +221,10 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 val place = if (movie) moviePlace else showPlace
                 val items = ((if (movie) movies else shows)?.state as? Load.Ok)?.value.orEmpty()
                 TvToolRow(
-                    { if (place.collection == null) TvViewButton(place, items, movie, matches != null) },
+                    {
+                        val r = radarr as? dev.arrhub.api.RadarrClient
+                        if (place.collection == null) TvViewButton(place, items, movie, matches != null) else if (movie && r != null) TvManageButton(place, r)
+                    },
                     { if (items.isNotEmpty() && (place.filter != TvFilter.COLLECTIONS || place.collection != null)) dev.arrhub.ui.TvSelectButton(place.picks) },
                 )
             }
@@ -248,7 +256,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
             when (section) {
                 TvSection.MOVIES, TvSection.SHOWS -> {}
                 TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
-                TvSection.ACTIVITY -> TvActivity(remember(clients) { clients.values.toList() }, refreshActivity, queuePicks, queueFirst)
+                TvSection.ACTIVITY -> TvActivity(remember(clients) { clients.values.toList() }, refreshActivity, queuePicks, queueFirst) { c, item -> libraryFocus = false; open = c to item }
                 TvSection.SETTINGS -> TvSettings(store, jellyfin, settings, onLoggedOut = { section = home })
             }
         }
@@ -305,7 +313,7 @@ internal fun TvToolRow(start: @Composable () -> Unit, end: @Composable () -> Uni
 
 /** Activity on TV: the queue of every server on the left, the calendar on the right. */
 @Composable
-private fun TvActivity(clients: List<ArrClient>, refresh: Int, picks: dev.arrhub.ui.Picks, first: dev.arrhub.ui.TvFirstRow) {
+private fun TvActivity(clients: List<ArrClient>, refresh: Int, picks: dev.arrhub.ui.Picks, first: dev.arrhub.ui.TvFirstRow, onOpen: (ArrClient, MediaItem) -> Unit) {
     // The rows reach past the text on both sides, for the highlight. tvFocusRing: the buttons inside get it too.
     @OptIn(ExperimentalComposeUiApi::class)
     Row(
@@ -315,7 +323,7 @@ private fun TvActivity(clients: List<ArrClient>, refresh: Int, picks: dev.arrhub
     ) {
         Box(Modifier.width(441.dp).fillMaxHeight()) { androidx.compose.runtime.CompositionLocalProvider(dev.arrhub.ui.LocalTvFirstRow provides first) { QueueScreen(clients, refresh, picks) } }
         Spacer(Modifier.width(27.dp))
-        Box(Modifier.weight(1f).fillMaxHeight()) { CalendarScreen(clients, refresh) }
+        Box(Modifier.weight(1f).fillMaxHeight()) { CalendarScreen(clients, refresh, onOpen) }
     }
 }
 

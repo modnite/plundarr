@@ -7,7 +7,7 @@ import { pref } from './prefs.js';
 import { topbar } from './shell.js';
 import { playItem, playJf } from './play.js';
 import { editDialog, addDialog, playOnMenu } from './details.js';
-import { selectButton, bulkBar, titleActs, addMany } from './bulk.js';
+import { selectButton, bulkBar, titleActs, addMany, watchedMany } from './bulk.js';
 
 // ---- the header: Movies, Shows and the view
 const st = { filter: '', on: false, sel: new Set(), all: false, upgrading: null };
@@ -87,6 +87,12 @@ function listW(kind, l) {
   }), { rh: [52, 66, 82][pref.posterSize] })}</div>`;
 }
 
+/** Mark a whole movie or show as watched or not. A show that is partly watched can go either way. */
+export function watchedRows(x, j) {
+  if (!j) return [];
+  const seen = !!j.played;
+  return [!seen && ['check', 'Mark as watched', () => watchedMany([x], true)], (seen || x.kind === 'show' || j.resume) && ['x', 'Mark as not watched', () => watchedMany([x], false)]];
+}
 /** The same choices as More on a title's own page. */
 export function titleMenu(it, el) {
   menu(el, 320, () => {
@@ -94,12 +100,13 @@ export function titleMenu(it, el) {
     return rows([
       j && j.playable && j.resume && ['restart', 'Restart', () => playJf(j, false)],
       j && ['tv', 'Play on another device', () => playOnMenu(x, el), { go: 1 }],
+      ...watchedRows(x, j),
       can('admin') && ['bookmark', 'Monitored', () => setMonitored(x, !x.monitored), { stay: 1, r: sw(x.monitored, 'Monitored', (v) => setMonitored(x, v)) }],
       can('add') && ['search', film ? 'Search' : 'Search for missing episodes', () => search(x)],
       can('admin') && film && ['list', 'Choose a release', () => { location.hash = '#/releases/movie/' + x.id; }, { go: 1 }],
       can('admin') && film && x.onDisk && ['upgrade', 'Upgrade', () => upgradeAndTell(x)],
       can('admin') && ['sliders', 'Quality and folder', () => editDialog(x), { go: 1 }],
-      can('admin') && ['trash', 'Remove', () => removeDialog([x]), { go: 1 }],
+      can('admin') && ['trash', 'Remove', () => removeDialog([x], () => { if (location.hash === `#/${x.kind}/${x.id}`) location.hash = `#/${x.kind}s`; }), { go: 1 }],
       !can('add') && !j && ['info', 'Open details', () => { location.hash = `#/${x.kind}/${x.id}`; }],
     ]);
   }, { align: el.getBoundingClientRect().left > innerWidth / 2 ? 'right' : 'left' });
@@ -155,15 +162,19 @@ function collections() {
   const have = new Set((S.movies || []).map((m) => m.raw.tmdbId));
   return sec('Collections', plural(l.length, 'collection')) + gridW(l.map((x) => cell({ kind: 'movie', key: 'c' + x.tmdbId, title: x.title, poster: poster(x) }, { plain: 1, sub: `${x.movies.filter((m) => have.has(m.tmdbId)).length} of ${x.movies.length} in your library`, f: () => { location.hash = '#/collection/' + x.tmdbId; } })).join('')) + '<div style="height: 48px"></div>';
 }
+let adding = ''; // what the button says while a collection is being completed
 async function addMissing(c, rest) {
   let n = 0;
-  for (const m of rest) {
+  if (adding) return;
+  for (const [i, m] of rest.entries()) {
+    adding = `Adding ${i + 1} of ${rest.length}`; draw();
     try {
       const full = await radarr.get('movie/lookup/tmdb', { tmdbId: m.raw.tmdbId });
       await radarr.post('movie', { ...full, qualityProfileId: c.qualityProfileId, rootFolderPath: c.rootFolderPath, monitored: true, minimumAvailability: c.minimumAvailability || 'released', addOptions: { searchForMovie: c.searchOnAdd !== false } });
       n++;
     } catch (e) { /* counted below */ }
   }
+  adding = '';
   await loadLibrary('movie'); await stale('radarr/collection');
   toast(n === rest.length ? 'Added ' + plural(n, 'movie') : `Added ${n} of ${rest.length}`);
 }
@@ -176,7 +187,7 @@ export const collectionPage = {
     const rest = c.movies.filter((m) => !own.has(m.tmdbId)).map((m) => ({ ...toItem('movie', { ...m, id: 0 }), key: 'n' + m.tmdbId })).sort((a, b) => (a.year || 9999) - (b.year || 9999)), now = new Date().getFullYear();
     const mineOn = mine.filter((x) => st.sel.has(x.key)), restOn = rest.filter((x) => st.sel.has(x.key));
     const top = st.on ? bulkBar(st.sel.size, [can('add') && rest.length && ['plus', restOn.length ? `Add (${restOn.length})` : 'Add', () => addMany(restOn, stop), { dis: !restOn.length }], ...(mineOn.length ? titleActs(mineOn, stop, { remove: removeDialog, upgrade: upgradeAll }) : [])], { done: stop, all: () => [...mine, ...rest].forEach((x) => st.sel.add(x.key)), none: () => st.sel.clear(), hint: 'Pick some movies' }) : topbar(backT(c.title) + selectButton(() => { st.on = true; }));
-    return top + `<div style="${flex} gap: 20px; padding: 4px 48px 26px">${can('admin') ? `<span style="display: flex; flex-direction: column; gap: 4px">${t('Follow collection', 15, 600)}${t('Radarr adds new movies in it automatically', 13, 500, 'var(--mut)')}</span>${sw(c.monitored, 'Follow collection', async (v) => { await radarr.put('collection/' + c.id, { ...c, monitored: v }); await stale('radarr/collection'); })}` : ''}${grow}${rest.length && can('admin') ? primary(ic('plus', 20), `Add ${rest.length} missing`, { f: () => addMissing(c, rest) }) : ''}</div>`
+    return top + `<div style="${flex} gap: 20px; padding: 4px 48px 26px">${can('admin') ? `<span style="display: flex; flex-direction: column; gap: 4px">${t('Follow collection', 15, 600)}${t('Radarr adds new movies in it automatically', 13, 500, 'var(--mut)')}</span>${sw(c.monitored, 'Follow collection', async (v) => { await radarr.put('collection/' + c.id, { ...c, monitored: v }); await stale('radarr/collection'); })}` : ''}${grow}${rest.length && can('admin') ? primary(ic('plus', 20), adding || `Add ${rest.length} missing`, { dis: !!adding, f: () => addMissing(c, rest) }) : ''}</div>`
       + (mine.length ? sec('In your library', `${mine.length} of ${c.movies.length}`) + gridW(mine.map((m) => cell(m)).join('')) + '<div style="height: 34px"></div>' : '')
       + (rest.length ? sec(`Not in your library (${rest.length})`, '') + gridW(rest.map((m) => cell(m, { plain: 1, pick: can('add'), sub: [m.year, !m.year || m.year > now ? 'Not released' : ''].filter(Boolean).join(' · '), f: () => { if (can('add')) addDialog(m); } })).join('')) : '') + '<div style="height: 48px"></div>';
   },

@@ -11,7 +11,8 @@ import { head, sep, gap, para, add, more, clone, waiting, fieldsForm, hasFields,
 
 // ======== playback
 const langs = () => LANGUAGES.map((l) => [l.code, l.name]);
-const SKIPS = [[5, 5], [10, 10], [10, 30], [15, 15], [15, 30], [30, 30]];
+const BACK = [5, 10, 15, 20, 30], FORWARD = [5, 10, 15, 30, 45, 60, 90];
+const skipLine = (l, k, all, icon) => line(icon, l, '', val(pref[k], [...new Set([...all, pref[k]])].sort((a, b) => a - b).map((n) => [n, n + ' seconds']), (v) => { pref[k] = Number(v); }, { l }));
 const PIP = !!(document.pictureInPictureEnabled && 'mediaSession' in navigator);
 export const playback = {
   view() {
@@ -23,7 +24,7 @@ export const playback = {
       + line('volume', 'Audio language', '', val(pref.audioLanguage, [['', 'As in the file'], ...langs()], (v) => { pref.audioLanguage = v; }, { l: 'Audio language', w: 260 }))
       + line('subs', 'Subtitles', pref.autoSubtitles ? 'On automatically' : 'Off until you turn them on', val(pref.autoSubtitles ? pref.subtitleLanguage : 'off', [['off', 'Off'], ...langs()], (v) => { if (v === 'off') pref.autoSubtitles = false; else { pref.autoSubtitles = true; pref.subtitleLanguage = v; } }, { l: 'Subtitles', w: 260 }))
       + s('download', 'Download missing subtitles', '', 'downloadSubtitles', { dis: !pref.autoSubtitles }) + s('skip', 'Auto skip', 'Shows only', 'autoSkip')
-      + line('timing', 'Skip buttons', '', val(`${pref.skipBack}/${pref.skipForward}`, SKIPS.map(([a, b]) => [`${a}/${b}`, `−${a} s, +${b} s`]), (v) => { const [a, b] = v.split('/').map(Number); pref.skipBack = a; pref.skipForward = b; }, { l: 'Skip buttons' }))
+      + skipLine('Skip back', 'skipBack', BACK, 'timing') + skipLine('Skip forward', 'skipForward', FORWARD, 'timing')
       + s('pip', 'Picture in picture when you change tab', PIP ? 'Chrome and Edge' : 'This browser can’t do this', 'autoPip', { dis: !PIP })
       + line('user', 'Watch as', 'Resume points and watched marks', val(S.me.userId, [[S.me.userId, S.me.user], ...people.map((u) => [u.Id, u.Name]), ...(people.length ? [] : [['', 'Someone else']])], change, { l: 'Watch as', w: 260 }), { last: 1 });
   },
