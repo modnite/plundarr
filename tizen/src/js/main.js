@@ -3,7 +3,7 @@ import './compat.js';
 import { store } from './store.js';
 import { data, onData, loadAll } from './data.js';
 import { KEY, move, focus, preferred, topScope, registerTvKeys } from './nav.js';
-import { h, clear, label, toast } from './ui.js';
+import { h, clear, label, toast, fadeLong } from './ui.js';
 import { apply } from './look.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
@@ -116,7 +116,7 @@ function show(id, takeFocus) {
     shell.views[id] = v;
     shell.content.appendChild(v);
     renderers[id](v);
-  } else if (v._refresh) v._refresh();
+  } else { if (v._refresh) v._refresh(); fadeLong(v); }   // the text size may have changed meanwhile
   syncBar();
   if (takeFocus) setTimeout(enterContent, 0);
 }

@@ -48,7 +48,7 @@ export function apply() {
   const seed = white ? rgb(light ? '#85858c' : '#6e6e6e') : rgb(accent);
   const ground = light ? mix(seed, rgb('#f7f7f9'), 0.08) : state.mode === 'DARK' ? mix(seed, rgb('#0b0b10'), 0.07) : [0, 0, 0];
   const mark = white ? (light ? '#111114' : '#ffffff') : light && bright(rgb(accent)) > 0.4 ? hex(mix([0, 0, 0], rgb(accent), 0.35)) : accent;
-  root.className = light ? 'light' : 'dark';
+  root.className = (light ? 'light' : 'dark') + ' text-' + state.text.toLowerCase();
   root.style.fontSize = 20 * SIZES.filter((s) => s[0] === state.text)[0][2] + 'px';
   root.style.setProperty('--bgc', ground.map(Math.round).join(','));
   root.style.setProperty('--accent', mark);

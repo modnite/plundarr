@@ -507,7 +507,7 @@ video::cue { font: 500 48px 'Albert Sans', sans-serif; color: #fff; background: 
 .layer.over .prose { font-size: 1.45rem; margin-bottom: 12px; }
 .layer.over .seg { padding: 10px; }
 .layer.over .sopt { height: 76px; font-size: 1.45rem; }
-.light .layer.over, .light .player { --ink: #f4f4f4; --light: #dcdce0; --grey: #a6a6a6; --prose: #d2d2d6; --faint: #8a8a90; --glass: rgba(77,77,80,.56); --soft: rgba(255,255,255,.15); --track: rgba(255,255,255,.23); --off: rgba(255,255,255,.18); --hi: #fff; --hink: #0a0a0a; --hsub: #444; }
+.light .layer.over, .light .player, .light .big, .light .sample { --ink: #f4f4f4; --light: #dcdce0; --grey: #a6a6a6; --prose: #d2d2d6; --faint: #8a8a90; --glass: rgba(77,77,80,.56); --soft: rgba(255,255,255,.15); --track: rgba(255,255,255,.23); --off: rgba(255,255,255,.18); --hi: #fff; --hink: #0a0a0a; --hsub: #444; }
 .pstate { position: absolute; left: 860px; top: 440px; width: 200px; height: 200px; border-radius: 100px; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; opacity: 0; }
 .pstate.show { animation: flash .7s ease-out; }
 @keyframes flash { 0% { opacity: 1; } 60% { opacity: 1; } 100% { opacity: 0; } }
@@ -595,3 +595,15 @@ video::cue { font: 500 48px 'Albert Sans', sans-serif; color: #fff; background: 
 #toast.left { left: 96px; right: auto; bottom: 56px; max-width: 860px; transform: translate(0, 20px); }
 #toast.left.show { transform: none; }
 .scol .headline .btn { margin-right: 14px; }
+
+/* A picture behind dark words has to be a pale one. */
+.light .art { opacity: .42; }
+.light .away > .art { opacity: 0; }
+
+/* Extra large words take the room above them, so nothing meets what is below. */
+.text-extra .hero { padding-top: 6px; }
+.text-extra .hero h1 { margin: 0; line-height: 1.12; }
+.text-extra .hero .meta { margin-bottom: 14px; }
+.text-extra .series .facts { top: 40px; }
+.text-extra .series .facts .meta { margin: 4px 0 24px; }
+.text-extra .series .facts .sheet { margin-top: 22px; }

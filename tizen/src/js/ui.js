@@ -103,6 +103,7 @@ export function name(text) { return h('div', { class: 'cname' }, h('span', { tex
 /** Measures the names in [root], so the long ones fade instead of being cut. */
 export function fadeLong(root) {
   Array.prototype.forEach.call(root.querySelectorAll('.cname'), (n) => { if (n.scrollWidth > n.clientWidth + 1) n.classList.add('long'); });
+  Array.prototype.forEach.call(root.querySelectorAll('.csub'), (n) => fit(n, 0.75));
 }
 
 /** Draws a line of words smaller until it fits its box, down to [least] of its size. */

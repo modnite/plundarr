@@ -2,7 +2,7 @@
 import { arriving, playArriving } from './arriving.js';
 import { data, reloadLibrary, reloadMatches } from './data.js';
 import { focus, preferred, glide } from './nav.js';
-import { h, clear, icon, button, label, panel, prose, bar, fit, spinner, emptyPage, toast } from './ui.js';
+import { h, clear, icon, button, label, panel, prose, bar, fit, fitRow, spinner, emptyPage, toast } from './ui.js';
 import { sizedImageUrl, formatBytes } from './arr.js';
 import { openDetails } from './details.js';
 import { Picks, tickMark, selectButton, fillBar, queueActs } from './bulk.js';
@@ -216,7 +216,7 @@ function renderQueue(v, onCount) {
     if (!shown && !empty) { shown = true; setTimeout(() => { const a = document.activeElement; if (a && a.classList.contains('tab') && a.classList.contains('on')) focus(preferred(scroller)); }, 0); }
     clear(none);
     if (empty) none.appendChild(emptyPage('down', 'Nothing is downloading', 'What you add or search for shows up here while it comes in.'));
-    [rows, cards].forEach((m) => Object.keys(m).forEach((k) => { if (m[k].fresh && scroller.offsetParent) { m[k].fresh = false; fit(m[k].title || m[k].h2, 0.62); } }));
+    [rows, cards].forEach((m) => Object.keys(m).forEach((k) => { if (m[k].fresh && scroller.offsetParent) { m[k].fresh = false; fit(m[k].title || m[k].h2, 0.62); const b = m[k].el.querySelector('.bigin .buttons'); if (b) fitRow(b); } }));
     onCount(good.length);
     if (mine && document.activeElement !== had) { const f = scroller.querySelectorAll('.f'); if (scroller.contains(had)) focus(had); else focus(f[Math.min(at, f.length - 1)] || preferred(v)); }
     if (picks.on) mark();
