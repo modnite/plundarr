@@ -56,7 +56,7 @@ func (s *Server) source(near string) *source {
 	off := false
 	s.store.Read(func(d *data) { off = d.LeaveIndexers })
 	id, err := strconv.Atoi(path.Base(near))
-	if off || err != nil {
+	if off || env("PLUNDARR_INDEXERS", "") == "prowlarr" || err != nil {
 		return nil
 	}
 	d := s.sources

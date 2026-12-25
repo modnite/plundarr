@@ -1,4 +1,6 @@
 *
 !*.go
 !go.mod
+!go.sum
 !web
+!testdata
