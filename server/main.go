@@ -54,6 +54,7 @@ func main() {
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := srv.engine(id); e != nil {
 			go srv.importLoop(ctx, e)
+			go srv.libraryLoop(ctx, e)
 		}
 	}
 	go func() {

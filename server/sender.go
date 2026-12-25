@@ -403,7 +403,69 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 		log.Print("error: can't write down a download: ", err)
 	}
 	go s.poke(t.Engine)
+	go s.untwin(it)
 	return nil
+}
+
+// untwin looks whether Radarr or Sonarr took a release for the same title by themselves at the same moment, before they saw
+// Plundarr's in their queue. Theirs is cancelled then. What was there before Plundarr's is left alone.
+func (s *Server) untwin(it Sent) {
+	for _, wait := range []time.Duration{10 * time.Second, 30 * time.Second, time.Minute} {
+		time.Sleep(wait)
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		s.dropTwins(c, it)
+		cancel()
+	}
+}
+
+func (s *Server) dropTwins(ctx context.Context, it Sent) {
+	e := s.engine(it.Engine)
+	var q struct {
+		Records []struct {
+			ID       int    `json:"id"`
+			Movie    int    `json:"movieId"`
+			Episode  int    `json:"episodeId"`
+			Download string `json:"downloadId"`
+			Title    string `json:"title"`
+		} `json:"records"`
+	}
+	if s.arr(ctx, e, "GET", "queue?pageSize="+strconv.Itoa(importListed), nil, &q) != nil {
+		return
+	}
+	about := fmt.Sprintf("history/movie?movieId=%d&eventType=grabbed", it.Movie)
+	if it.Engine == "sonarr" {
+		about = fmt.Sprintf("history/series?seriesId=%d&eventType=grabbed", it.Series)
+	}
+	var past []struct {
+		At       time.Time `json:"date"`
+		Episode  int       `json:"episodeId"`
+		Download string    `json:"downloadId"`
+		Data     struct {
+			How string `json:"releaseSource"`
+		} `json:"data"`
+	}
+	for _, r := range q.Records {
+		if r.Movie != it.Movie || r.Episode != it.Episode || r.Download == "" || strings.EqualFold(r.Download, it.ID) {
+			continue
+		}
+		if past == nil && s.arr(ctx, e, "GET", about, nil, &past) != nil {
+			return
+		}
+		whole := 0 // a release with more episodes than this one isn't a twin
+		theirs := false
+		for _, h := range past {
+			if strings.EqualFold(h.Download, r.Download) {
+				whole++
+				theirs = theirs || h.Data.How == "Rss" && h.At.After(it.At.Add(-2*time.Second))
+			}
+		}
+		if !theirs || whole != 1 {
+			continue
+		}
+		if err := s.arr(ctx, e, "DELETE", fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=false&skipRedownload=true", r.ID), nil, nil); err == nil {
+			log.Printf("%s took %s at the same moment as Plundarr took %s, so that one is cancelled", e.Name, r.Title, it.Title)
+		}
+	}
 }
 
 // poke has Radarr or Sonarr look at its download client now instead of within a minute.
