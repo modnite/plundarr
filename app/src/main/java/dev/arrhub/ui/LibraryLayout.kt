@@ -1,5 +1,10 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -126,7 +131,7 @@ internal fun TileWords(title: String, status: String, small: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     // What needs noticing is white, the rest grey.
     val loud = status.startsWith("Downloading") || status == "Missing"
-    SlimText(title, if (small) 14.sp else 16.sp, FontWeight.Medium, modifier = Modifier.padding(top = 8.dp), fit = true)
+    SlidingName(title, if (small) 14.sp else 16.sp, Modifier.padding(top = 8.dp))
     if (status.isNotEmpty()) SlimText(status, if (small) 13.sp else 14.sp, FontWeight.Normal, if (loud) cs.onSurface else cs.onSurfaceVariant, Modifier.padding(top = 1.dp), fit = true)
 }
 
@@ -139,4 +144,52 @@ fun SelectBadge(selected: Boolean, modifier: Modifier = Modifier, onPicture: Boo
             .semantics { contentDescription = if (selected) "Chosen" else "Not chosen" },
         contentAlignment = Alignment.Center,
     ) { if (selected) Icon(Glyph.Check, null, Modifier.size(18.dp), tint = onColorFor(LocalAccent.current)) }
+}
+
+/** Names that already slid across since the app started: once is enough. */
+private val slid = java.util.Collections.synchronizedSet(HashSet<String>())
+
+/**
+ * The name under a poster. A little too wide is drawn a little smaller; far too wide keeps its size, fades out at the edge
+ * and slides across once to show its end. On a TV it slides each time the remote rests on it ([run]).
+ */
+@Composable
+internal fun SlidingName(
+    text: String, size: androidx.compose.ui.unit.TextUnit, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = androidx.compose.ui.graphics.Color.Unspecified,
+    weight: FontWeight = FontWeight.Medium, run: Boolean? = null,
+) {
+    val x = remember(text) { androidx.compose.animation.core.Animatable(0f) }
+    var over by remember(text) { androidx.compose.runtime.mutableIntStateOf(0) }
+    val speed = with(androidx.compose.ui.platform.LocalDensity.current) { 45.dp.toPx() }
+    androidx.compose.runtime.LaunchedEffect(text, over, run) {
+        if (over == 0 || run == false || run == null && !slid.add(text)) { x.snapTo(0f); return@LaunchedEffect }
+        kotlinx.coroutines.delay(1_200)
+        x.animateTo(over.toFloat(), androidx.compose.animation.core.tween((over / speed * 1000).toInt().coerceAtLeast(300), easing = androidx.compose.animation.core.LinearEasing))
+        kotlinx.coroutines.delay(1_500)
+        x.animateTo(0f, androidx.compose.animation.core.tween(500))
+    }
+    val fade = if (over == 0) Modifier else Modifier
+        .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+        .drawWithContent {
+            drawContent()
+            val edge = 0.14f
+            drawRect(
+                androidx.compose.ui.graphics.Brush.horizontalGradient(
+                    0f to androidx.compose.ui.graphics.Color.Black.copy(alpha = if (x.value > 1f) 0f else 1f), edge to androidx.compose.ui.graphics.Color.Black,
+                    1f - edge to androidx.compose.ui.graphics.Color.Black, 1f to androidx.compose.ui.graphics.Color.Black.copy(alpha = if (x.value < over - 1f) 0f else 1f),
+                ), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn,
+            )
+        }
+    SlimText(
+        text, size, weight, color,
+        modifier.then(fade).layout { m, c ->
+            val p = m.measure(androidx.compose.ui.unit.Constraints(maxHeight = c.maxHeight))
+            val room = if (c.hasBoundedWidth) c.maxWidth else p.width
+            val scale = if (p.width > room && p.width * 0.88f <= room) room / p.width.toFloat() else 1f
+            over = if (scale < 1f) 0 else (p.width - room).coerceAtLeast(0)
+            layout(minOf(room, p.width).coerceAtLeast(c.minWidth), p.height) {
+                p.placeWithLayer(0, 0) { translationX = -x.value; scaleX = scale; scaleY = scale; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }
+            }
+        },
+    )
 }

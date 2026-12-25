@@ -221,7 +221,7 @@ fun DownloadsScreen() {
         val stop = e != null && !e.done
         dev.arrhub.ui.Ask(
             if (e == null) "Delete ${many.size} downloads?" else if (stop) "Stop this download?" else "Delete this download?",
-            if (e == null) "They are removed from this phone and stay in Jellyfin." else "${DownloadNotices.title(e.info)} is removed from this phone. It stays in Jellyfin.",
+            if (e == null) "They are removed from this phone and stay in Jellyfin." else "${DownloadNotices.title(e.info)} is removed from this phone. It stays in Jellyfin, so you can still stream it.",
             if (stop) "Stop" else "Delete", danger = true, no = if (e == null) "Keep them" else "Keep it", icon = if (stop) dev.arrhub.ui.Glyph.Close else null, onDismiss = { confirm = null },
         ) { many.forEach { Offline.remove(ctx, it.info.itemId) }; picks.stop() }
     }

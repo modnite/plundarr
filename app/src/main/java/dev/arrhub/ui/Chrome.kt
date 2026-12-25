@@ -92,12 +92,14 @@ fun RoundButton(description: String, onClick: () -> Unit, modifier: Modifier = M
 
 /** The library's header: its name, and at the end what is shown and Select. */
 @Composable
-fun LibraryHeader(title: String, tools: (@Composable RowScope.() -> Unit)? = null) = Row(
+fun LibraryHeader(title: String, tools: (@Composable RowScope.() -> Unit)? = null) = CapText(1.08f) {
+    Row(
     Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp).heightIn(min = 42.dp),
     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
-    SlimText(title, 27.sp, FontWeight.Normal, modifier = Modifier.weight(1f), fit = true)
+    SlimText(title, if (tools == null) 30.sp else 27.sp, FontWeight.Normal, modifier = Modifier.weight(1f), fit = true)
     tools?.invoke(this)
+    }
 }
 
 /**

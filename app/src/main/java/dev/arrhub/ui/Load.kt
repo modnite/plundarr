@@ -72,28 +72,17 @@ fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
 fun <T> LoadContent(loader: Loader<T>, content: @Composable (T) -> Unit) {
     when (val s = loader.state) {
         Load.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-        is Load.Failed -> ErrorBox(s.message, loader.reload)
+        is Load.Failed -> ErrorBox(s.message, s.unreachable, loader.reload)
         is Load.Ok -> content(s.value)
     }
 }
 
 @Composable
-fun ErrorBox(message: String, retry: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = 32.dp, vertical = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        StateIcon(androidx.compose.material.icons.Icons.Filled.CloudOff, MaterialTheme.colorScheme.error)
-        Text("Couldn't reach the server", style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-        Text(
-            message, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.widthIn(max = 420.dp),
-        )
-        Button(onClick = retry, contentPadding = ButtonPadding) { ButtonLabel("Try again") }
-    }
-}
+fun ErrorBox(message: String, unreachable: Boolean = false, retry: () -> Unit) = MessagePage(
+    if (unreachable) "Can't reach the server" else "That didn't work",
+    if (unreachable) "Check your connection, or the address under Settings, Servers." else message,
+    Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), if (unreachable) Glyph.Servers else Glyph.Warning,
+) { MainButton("Try again", retry, icon = Glyph.Restart) }
 
 /**
  * Empty state: a soft round icon over a short line of text, centred. The same look on every screen,

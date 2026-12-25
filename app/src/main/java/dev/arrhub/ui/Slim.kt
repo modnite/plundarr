@@ -335,7 +335,7 @@ fun SlimRow(
             SlimText(title, size, if (selected && sub == null) FontWeight.SemiBold else if (sub != null || picture != null) FontWeight.Medium else FontWeight.Normal, ink, fit = true)
             if (sub != null) SlimText(sub, subSize, FontWeight.Normal, if (subColor == Color.Unspecified) quiet else subColor, Modifier.fitWidth(0.72f, orWrap = true), maxLines = 2)
         }
-        if (value != null) SlimText(value, 15.sp, FontWeight.Normal, quiet, Modifier.widthIn(max = if (tight) 96.dp else 170.dp), fit = true)
+        if (value != null) SlimText(value, 15.sp, FontWeight.Normal, quiet, Modifier.widthIn(max = if (tight) 96.dp else 200.dp), fit = true)
         if (trailing != null) trailing()
         if (chevron) Icon(Glyph.ChevronRight, null, Modifier.size(16.dp), tint = if (selected) quiet else cs.faint)
     }
@@ -494,12 +494,12 @@ class PanelItem(val label: String, val icon: ImageVector, val enabled: Boolean =
 fun GlassPanel(items: List<PanelItem>, modifier: Modifier = Modifier, columns: Int = 4, cell: Dp = 62.dp, plain: Boolean = false) {
     val shape = RoundedCornerShape(20.dp)
     Column(modifier.fillMaxWidth().then(if (plain) Modifier else Modifier.glass(shape).padding(6.dp))) {
-        items.chunked(columns).forEach { line ->
+        CapText(1.18f) { items.chunked(columns).forEach { line ->
             Row(Modifier.fillMaxWidth()) {
                 line.forEach { PanelCell(it, Modifier.weight(1f), cell) }
                 repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
             }
-        }
+        } }
     }
 }
 

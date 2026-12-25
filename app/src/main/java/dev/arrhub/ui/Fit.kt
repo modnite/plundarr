@@ -79,3 +79,11 @@ internal fun shareRow(need: List<Int>, room: Int, gap: Int): List<Int> {
     val extra = ((free - need.sum()) / need.size.toFloat()).coerceAtLeast(0f).toInt()
     return need.map { minOf(it + extra, free) }
 }
+
+/** Where the width is fixed, large text grows only up to [most] times, so that no word beside it has to shrink. */
+@Composable
+internal fun CapText(most: Float, content: @Composable () -> Unit) {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    if (d.fontScale <= most) content()
+    else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, most), content = content)
+}

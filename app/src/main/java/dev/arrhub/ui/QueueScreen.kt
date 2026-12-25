@@ -279,10 +279,12 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             PullBox(!tv, refreshing, ::refreshNow, Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     list == null && clients.all { servers[it.service]?.error != null } -> MessagePage(
-                        "Can't reach " + clients.joinToString(" or ") { it.service.displayName },
-                        clients.mapNotNull { servers[it.service]?.error }.distinct().joinToString("\n"),
-                        Modifier.fillMaxSize(),
-                    ) { SideButton("Try again", { pollNow++ }, Modifier.width(220.dp)) }
+                        "Can't reach your servers",
+                        // A server that answers but says no, a wrong key for one, says why itself.
+                        clients.mapNotNull { servers[it.service]?.error }.distinct().filterNot { Regex("connect|resolve|timeout|timed out|unreachable|reset", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                            .joinToString("\n").ifEmpty { "Check your connection, or the addresses under Settings, Servers." },
+                        Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), Glyph.Servers,
+                    ) { MainButton("Try again", { pollNow++ }, icon = Glyph.Restart) }
                     list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     else -> {
                         val shown = visible

@@ -417,7 +417,7 @@ private fun AddIndexerScreen(client: ProwlarrClient, have: List<String>, onBack:
             LoadContent(templates) { found ->
                 val q = filter.trim()
                 val shown = if (q.isEmpty()) found else found.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true }
-                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".", dev.arrhub.ui.Glyph.Search)
+                if (shown.isEmpty()) MessagePage("Nothing found", "No indexer matches “$q”.", glyph = Glyph.Search)
                 else LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp + LocalNavSpace.current)) {
                     items(shown) { t ->
                         SlimRow(
