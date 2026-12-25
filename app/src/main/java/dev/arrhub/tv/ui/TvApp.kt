@@ -147,7 +147,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     val pending by PendingSearch.request.collectAsState()
     val openSettings by dev.arrhub.ui.PendingSettings.open.collectAsState()
     LaunchedEffect(openSettings) {
-        if (openSettings) { dev.arrhub.ui.PendingSettings.open.value = false; open = null; settings.show(SettingsPage.UPDATES); section = TvSection.SETTINGS }
+        if (openSettings) { dev.arrhub.ui.PendingSettings.open.value = false; open = null; settings.show(dev.arrhub.ui.PendingSettings.page, onPage = dev.arrhub.ui.PendingSettings.page != SettingsPage.UPDATES); dev.arrhub.ui.PendingSettings.page = SettingsPage.UPDATES; section = TvSection.SETTINGS }
     }
     LaunchedEffect(pending) { if (pending != null) { open = null; libraryFocus = true; section = TvSection.SEARCH } }
 
@@ -206,7 +206,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     Column(Modifier.fillMaxSize()) {
         if (picks?.on == true) dev.arrhub.ui.TvBulkRow(picks, Modifier.fillMaxWidth().padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 15.dp))
         else TvTopRow(
-            sections, section, queue,
+            sections, section, if (section == TvSection.ACTIVITY && !queuePicks.on && (activity.calendar || !activity.queueEmpty)) activity.names[if (activity.calendar) 1 else 0] else null, queue,
             onSelect = { s -> libraryFocus = false; if (s == TvSection.SETTINGS && section != s) settings.show(SettingsPage.SERVERS); section = s },
         )
         // Without Jellyfin's answer the "Continue watching" row can't be there: say so instead of dropping it silently.
@@ -237,7 +237,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
                 TvSection.MOVIES, TvSection.SHOWS -> {}
                 TvSection.SEARCH -> TvSearch(clients, searchState, libraryFocus) { c, item -> libraryFocus = true; open = c to item }
                 TvSection.ACTIVITY -> TvActivity(remember(clients) { clients.values.toList() }, queuePicks, activity, queue.sumOf { it.second.downloading + it.second.attention }) { c, item -> libraryFocus = false; open = c to item }
-                TvSection.SETTINGS -> TvSettings(store, jellyfin, settings, onLoggedOut = { section = home })
+                TvSection.SETTINGS -> TvSettings(store, jellyfin, settings, moviePlace.hero ?: (movies ?: shows)?.let { (it.state as? dev.arrhub.ui.Load.Ok)?.value?.maxByOrNull { m -> m.raw.str("added").orEmpty() } }, onLoggedOut = { section = home })
             }
         }
     }
@@ -246,7 +246,7 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
 
 /** The menu across the top of every TV page: always the same words, the page you are on in white, the clock at the end. */
 @Composable
-private fun TvTopRow(sections: List<TvSection>, section: TvSection, queue: List<Pair<Color, dev.arrhub.ui.QueueSummary>>, onSelect: (TvSection) -> Unit) {
+private fun TvTopRow(sections: List<TvSection>, section: TvSection, /** Where Down goes, if not to what is nearest. */ below: FocusRequester?, queue: List<Pair<Color, dev.arrhub.ui.QueueSummary>>, onSelect: (TvSection) -> Unit) {
     val current = remember { FocusRequester() }
     val quiet = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.76f)
     Row(
@@ -258,7 +258,7 @@ private fun TvTopRow(sections: List<TvSection>, section: TvSection, queue: List<
         sections.forEach { s ->
             val n = if (s == TvSection.ACTIVITY) queue.sumOf { it.second.downloading + it.second.attention } else 0
             TvTab(
-                s.label, s == section, { onSelect(s) }, if (s == section) Modifier.focusRequester(current) else Modifier, size = 19.sp, pad = 16.dp, quiet = quiet,
+                s.label, s == section, { onSelect(s) }, (if (s == section) Modifier.focusRequester(current) else Modifier).focusProperties { if (below != null) down = below }, size = 19.sp, pad = 16.dp, quiet = quiet,
                 after = if (n > 0) ({ dev.arrhub.ui.SlimText("$n", 19.sp, FontWeight.SemiBold, dev.arrhub.ui.BadgePink) }) else null,
             )
         }
@@ -282,7 +282,7 @@ private fun clockNow(): String {
 private fun TvActivity(clients: List<ArrClient>, picks: dev.arrhub.ui.Picks, place: dev.arrhub.ui.TvActivityPlace, count: Int, onOpen: (ArrClient, MediaItem) -> Unit) {
     val empty = !place.calendar && place.queueEmpty
     var inside by remember { mutableStateOf(false) }
-    val names = remember { List(2) { FocusRequester() } }
+    val names = place.names
     // The names go when nothing is left, and come back with the calendar: the remote stays on the page.
     LaunchedEffect(empty) { if (inside && empty) repeat(2) { kotlinx.coroutines.delay(60); runCatching { place.focus.requestFocus() } } }
     var wasEmpty by remember { mutableStateOf(false) }

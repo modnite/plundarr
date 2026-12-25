@@ -127,7 +127,7 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
 
 /** Settings > Copy and back up: send this setup to another device or bring one here, and the backup file. */
 @Composable
-fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onSaveBackup: () -> Unit) = dev.arrhub.ui.SettingsFrame("Copy and back up", onBack) {
+fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onServers: () -> Unit = {}, onSaveBackup: () -> Unit) = dev.arrhub.ui.SettingsFrame("Copy and back up", onBack) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val isTv = dev.arrhub.tv.LocalIsTv.current
@@ -136,12 +136,15 @@ fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onSaveBackup: 
     var message by remember { mutableStateOf<String?>(null) }
 
     @Composable fun line(title: String, glyph: androidx.compose.ui.graphics.vector.ImageVector, sub: String, bad: Boolean = false, onClick: () -> Unit) = dev.arrhub.ui.SlimRow(
-        title, onClick, glyph = glyph, sub = sub, chevron = true, height = if (isTv) 0.dp else 70.dp, size = 18.sp, subSize = 15.sp, subColor = if (bad) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+        title, onClick, glyph = glyph, sub = sub, chevron = true, height = if (isTv) 74.dp else 70.dp, size = 18.sp, subSize = 15.sp, subColor = if (bad) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
     )
-    dev.arrhub.ui.SlimHeading("Another device", top = 0.dp)
+    if (!isTv) dev.arrhub.ui.SlimHeading("Another device", top = 0.dp)
     // Sending scans the other device's code, so it needs a camera: phones only.
     if (!isTv) line("Send", dev.arrhub.ui.Glyph.Devices, "Scan the code on a phone or TV") { sending = true }
-    line("Copy here", dev.arrhub.ui.Glyph.Download, "Bring the setup from another device") { copying = true }
+    if (isTv) line("Copy from my phone", dev.arrhub.ui.Glyph.Devices, "Shows a code to scan with Plundarr on the phone") { copying = true }
+    // The servers' own pages are where it is typed.
+    if (isTv) line("Enter it by hand", dev.arrhub.ui.Glyph.Settings, "Addresses and keys", onClick = onServers)
+    if (!isTv) line("Copy here", dev.arrhub.ui.Glyph.Download, "Bring the setup from another device") { copying = true }
     if (!isTv) {
         var connecting by remember { mutableStateOf(false) }
         line("Plundarr Server", dev.arrhub.ui.Glyph.Servers, if (connecting) "Connecting…" else "Scan the code from Add a device") {
@@ -154,7 +157,7 @@ fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onSaveBackup: 
             }
         }
     }
-    dev.arrhub.ui.SlimHeading("Backup file", top = 22.dp)
+    if (!isTv) dev.arrhub.ui.SlimHeading("Backup file", top = 22.dp)
     line("Save a backup", dev.arrhub.ui.Glyph.Folder, "Choose what goes in it", onClick = onSaveBackup)
     // Restoring here saves straight away what the file holds (servers without a key wait in Servers).
     RestoreFromBackup(onRestored = { c -> scope.launch { message = "Restored " + storeContents(store, c, replace = false) } }) { start, error ->

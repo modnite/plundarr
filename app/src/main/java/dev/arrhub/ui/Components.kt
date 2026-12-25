@@ -140,7 +140,7 @@ fun AppSwitch(
     val pill = androidx.compose.foundation.shape.RoundedCornerShape(10.dp)
     androidx.compose.foundation.layout.Box(
         modifier
-            .padding(end = 6.dp)
+            .offset(x = (-6).dp)
             // Highlights itself, so the page doesn't do it again.
             .tvOwnRing()
             .tvFlat({ focused })
@@ -197,6 +197,7 @@ fun AppField(
     label: (@Composable () -> Unit)? = null,
     placeholder: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
+    leadingIcon: ImageVector? = null,
     supportingText: (@Composable () -> Unit)? = null,
     isError: Boolean = false,
     visualTransformation: androidx.compose.ui.text.input.VisualTransformation = androidx.compose.ui.text.input.VisualTransformation.None,
@@ -209,23 +210,30 @@ fun AppField(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
-    val text = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 22.sp, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    val panel = LocalSheetStart.current != null
+    val text = MaterialTheme.typography.bodyLarge.copy(fontSize = if (!tv) 17.sp else if (panel) 17.5.sp else 18.sp, lineHeight = 22.sp, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
     androidx.compose.foundation.layout.Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label != null) androidx.compose.material3.ProvideTextStyle(
             MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, color = cs.soft),
         ) { label() }
+        // The cursor starts behind what is already there: a remote can't tap it into place.
+        var typed by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length))) }
         BasicTextField(
-            value = value, onValueChange = onValueChange, enabled = enabled, readOnly = readOnly,
+            value = if (typed.text == value) typed else androidx.compose.ui.text.input.TextFieldValue(value, androidx.compose.ui.text.TextRange(value.length)),
+            onValueChange = { typed = it; if (it.text != value) onValueChange(it.text) }, enabled = enabled, readOnly = readOnly,
             singleLine = singleLine, textStyle = text, cursorBrush = SolidColor(LocalAccent.current),
             visualTransformation = visualTransformation, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
             interactionSource = source,
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
                 Row(
-                    Modifier.fillMaxWidth().height(50.dp).glass(shape).then(if (focused && !readOnly) Modifier.background(cs.onSurface.copy(alpha = 0.12f)) else Modifier)
+                    Modifier.fillMaxWidth().height(if (!tv) 50.dp else if (panel) 52.dp else 54.dp).glass(shape)
+                        .then(if (tv) Modifier.tvFlat({ focused }, 14.dp) else if (focused && !readOnly) Modifier.background(cs.onSurface.copy(alpha = 0.12f)) else Modifier)
                         .padding(start = 16.dp, end = if (trailingIcon != null) 4.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (leadingIcon != null) Icon(leadingIcon, null, Modifier.padding(end = 12.dp).size(21.dp), tint = cs.onSurface)
                     Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                         if (value.isEmpty() && placeholder != null) androidx.compose.material3.ProvideTextStyle(text.copy(color = cs.onSurfaceVariant.copy(alpha = 0.7f))) { placeholder() }
                         inner()
@@ -309,10 +317,16 @@ fun Field(
     val source = remember { MutableInteractionSource() }
     var shown by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val plain = type != androidx.compose.ui.text.input.KeyboardType.Text
+    // A TV has no Show button: a key can be read while the remote is on it, a password never.
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    val focused by source.collectIsFocusedAsState()
+    val clear = if (tv) label == "API key" && focused else shown
+    // In a TV's panel the words line up with the title.
+    val inset = if (tv && LocalSheetStart.current != null && label != null) 14.dp else 0.dp
     androidx.compose.foundation.layout.Column(modifier.padding(bottom = below)) {
         AppField(
             value = value, onValueChange = onChange, label = label?.let { { Text(it) } }, placeholder = placeholder?.let { { Text(it) } }, isError = bad, enabled = enabled,
-            visualTransformation = if (secret && !shown) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            visualTransformation = if (secret && !clear) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
             keyboardOptions = dev.arrhub.tv.tvKeyboard(
                 KeyboardOptions(
                     keyboardType = if (secret) androidx.compose.ui.text.input.KeyboardType.Password else type,
@@ -320,8 +334,8 @@ fun Field(
                     autoCorrectEnabled = if (secret || plain) false else null,
                 ),
             ),
-            trailingIcon = if (secret) ({ WordButton(if (shown) "Hide" else "Show") { shown = !shown } }) else null,
-            modifier = Modifier.fillMaxWidth().tvTextInput(source), interactionSource = source,
+            trailingIcon = if (secret && !tv) ({ WordButton(if (shown) "Hide" else "Show") { shown = !shown } }) else null,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = inset).tvTextInput(source), interactionSource = source,
         )
         if (help != null) Prose(help, Modifier.padding(top = 6.dp), 14.sp, if (bad) cs.error else cs.onSurfaceVariant)
     }
@@ -329,17 +343,18 @@ fun Field(
 
 /** Port and "Secure (HTTPS)" side by side, the same on every server's page. */
 @Composable
-fun PortAndHttps(port: String, onPort: (String) -> Unit, https: Boolean, onHttps: (Boolean) -> Unit, bad: Boolean = false) = Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-    Field("Port", port, onPort, Modifier.width(120.dp), bad = bad, type = androidx.compose.ui.text.input.KeyboardType.Number)
+fun PortAndHttps(port: String, onPort: (String) -> Unit, https: Boolean, onHttps: (Boolean) -> Unit, bad: Boolean = false) = Row(horizontalArrangement = Arrangement.spacedBy(if (dev.arrhub.tv.LocalIsTv.current && LocalSheetStart.current != null) 6.dp else 20.dp)) {
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    Field("Port", port, onPort, Modifier.width(if (!tv) 120.dp else if (LocalSheetStart.current != null) 138.dp else 130.dp), bad = bad, type = androidx.compose.ui.text.input.KeyboardType.Number)
     androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         SlimText("Secure (HTTPS)", 15.sp, FontWeight.Medium, MaterialTheme.colorScheme.soft, fit = true)
-        Box(Modifier.height(50.dp).semantics { contentDescription = "Secure (HTTPS)" }, contentAlignment = Alignment.CenterStart) { AppSwitch(https, onHttps) }
+        Box(Modifier.height(if (tv) 54.dp else 50.dp).semantics { contentDescription = "Secure (HTTPS)" }, contentAlignment = Alignment.CenterStart) { AppSwitch(https, onHttps) }
     }
 }
 
 /** A line with a tick: "Connected to Radarr 5.14". */
 @Composable
-fun TickLine(text: String, modifier: Modifier = Modifier, bad: Boolean = false) = Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+fun TickLine(text: String, modifier: Modifier = Modifier, bad: Boolean = false) = Row(if (LocalSheetStart.current != null) modifier.padding(horizontal = 14.dp) else modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
     val ink = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
     Icon(if (bad) Glyph.Warning else Glyph.Check, null, Modifier.size(22.dp), tint = ink)
     SlimText(text, 16.5.sp, FontWeight.Medium, ink, Modifier.fitWidth(0.75f, orWrap = true), maxLines = 3)

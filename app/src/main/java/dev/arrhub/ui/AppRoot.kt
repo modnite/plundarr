@@ -293,6 +293,8 @@ private fun NotificationsWhileOpen() {
 /** Set by a notification tap that should land in Settings (e.g. "Plundarr X is out"). */
 object PendingSettings {
     val open = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Which page [open] goes to on a TV. */
+    var page = SettingsPage.UPDATES
     /** Set by a download notification tap: open the Downloads page. */
     val downloads = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Set by "See the download" on a title's page: open the queue. */

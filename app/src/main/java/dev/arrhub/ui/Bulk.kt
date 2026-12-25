@@ -293,11 +293,13 @@ fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMat
                     }
                 }, icon = Glyph.Check)
                 SideButton("Cancel", { sheet.close {} })
-            }) {
-                SlimHeading("How good should the copy be?", top = 0.dp)
-                PickRows(profiles.map { it.name }, profiles.indexOf(profile)) { profile = profiles[it] }
+            }) { sheet ->
+                val tv = dev.arrhub.tv.LocalIsTv.current
+                val inset = if (tv) Modifier.padding(start = 14.dp) else Modifier
+                SlimHeading("How good should the copy be?", inset, top = 0.dp)
+                PickRows(profiles.map { it.name }, profiles.indexOf(profile), start = if (tv) sheet.start else null) { profile = profiles[it] }
                 if (folders.size > 1) {
-                    SlimHeading("Folder")
+                    SlimHeading("Folder", inset)
                     PickRows(folders.map { it.path }, folders.indexOf(folder)) { folder = folders[it] }
                 }
             }

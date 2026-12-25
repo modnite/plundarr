@@ -105,6 +105,9 @@ class SheetScope internal constructor(val close: (then: () -> Unit) -> Unit) {
 /** TV: where the remote starts in a sheet, for the button that should have it. */
 internal val LocalSheetStart = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.ui.focus.FocusRequester?> { null }
 
+/** The panels open on a TV, the newest last. Only that one shows: a question takes the place of the panel it came from. */
+private val openPanels = androidx.compose.runtime.mutableStateListOf<Any>()
+
 /**
  * The TV's version of a sheet: a panel of the same glass floating at the right, over the dimmed page, as high as what is in
  * it. Back closes it. The remote starts on the current choice, or on the first row.
@@ -117,6 +120,7 @@ private fun TvSidePanel(
     val cs = MaterialTheme.colorScheme
     val sheet = remember { SheetScope { then -> onDismiss(); then() } }
     val page = rememberSoftPage()
+    androidx.compose.runtime.DisposableEffect(sheet) { openPanels += sheet; onDispose { openPanels -= sheet } }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -134,7 +138,7 @@ private fun TvSidePanel(
                 if (runCatching { sheet.start.requestFocus() }.isSuccess || runCatching { group.requestFocus() }.isSuccess) return@LaunchedEffect
             }
         }
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.CenterEnd) {
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (openPanels.lastOrNull().let { it == null || it === sheet }) 1f else 0f }.background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.CenterEnd) {
             androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface, LocalSheetStart provides sheet.start, LocalGlassArt provides null) {
                 Column(Modifier.width(width).sheetGround(RoundedCornerShape(26.dp), page, floating = true).padding(horizontal = 18.dp, vertical = 22.dp).focusRequester(group).focusGroup()) {
                     if (title != null) Row(Modifier.fillMaxWidth().padding(start = if (picture != null) 6.dp else 14.dp, end = 14.dp, bottom = if (picture != null) 14.dp else 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -300,6 +304,7 @@ fun SlimRow(
     subSize: TextUnit = 14.5.sp,
     /** TV: the name a little heavier, for a list to pick from. */
     strong: Boolean = false,
+    tvSize: TextUnit = 18.sp,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -312,7 +317,7 @@ fun SlimRow(
             if (picture != null) Box(Modifier.tvPicture(9.dp)) { picture() }
             else if (glyph != null) Icon(glyph, null, Modifier.size(22.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurface else glyphColor)
             Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SlimText(title, 18.sp, if (strong || sub != null || picture != null) FontWeight.Medium else FontWeight.Normal, if (enabled) Color.Unspecified else cs.onSurfaceVariant, fit = true)
+                SlimText(title, tvSize, if (strong || sub != null || picture != null) FontWeight.Medium else FontWeight.Normal, if (enabled) Color.Unspecified else cs.onSurfaceVariant, fit = true)
                 if (sub != null) SlimText(sub, 15.sp, FontWeight.Normal, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, Modifier.fitWidth(0.72f, orWrap = true), maxLines = 2)
             }
             if (value != null) SlimText(value, 15.5.sp, FontWeight.Normal, cs.onSurfaceVariant, Modifier.widthIn(max = 230.dp), fit = true)
@@ -350,9 +355,9 @@ fun SlimRow(
 fun SlimSwitchRow(
     title: String, checked: Boolean, onChange: (Boolean) -> Unit, modifier: Modifier = Modifier,
     glyph: ImageVector? = null, glyphColor: Color = Color.Unspecified, sub: String? = null,
-    height: Dp = 0.dp, divider: Boolean = true, enabled: Boolean = true, inset: Dp = 0.dp, size: TextUnit = 17.sp,
+    height: Dp = 0.dp, divider: Boolean = true, enabled: Boolean = true, inset: Dp = 0.dp, size: TextUnit = 17.sp, value: String? = null, tvSize: TextUnit = 18.sp,
 ) = SlimRow(
-    title, onClick = { onChange(!checked) }, inset = inset, size = size, glyph = glyph, glyphColor = glyphColor, sub = sub, height = height, divider = divider, enabled = enabled,
+    title, onClick = { onChange(!checked) }, inset = inset, size = size, value = value, tvSize = tvSize, glyph = glyph, glyphColor = glyphColor, sub = sub, height = height, divider = divider, enabled = enabled,
     // TalkBack reads the row as one switch.
     modifier = modifier.semantics(mergeDescendants = true) {
         this[androidx.compose.ui.semantics.SemanticsProperties.ToggleableState] = androidx.compose.ui.state.ToggleableState(checked)
@@ -498,12 +503,12 @@ fun PanelCell(item: PanelItem, modifier: Modifier = Modifier, height: Dp = 62.dp
     ButtonLabel(item.label, style = slimLabel(fontSize, FontWeight.Medium))
 }
 
-/** A page inside Settings, Activity or a title: a worded Back button, the title under it, and buttons that stay at the bottom. */
+/** On a TV a panel beside the page it belongs to. A page inside Settings, Activity or a title: a worded Back button, the title under it, and buttons that stay at the bottom. */
 @Composable
 fun SlimPage(
     title: String, onBack: () -> Unit, back: String = "Back", sub: String? = null, modifier: Modifier = Modifier, scroll: Boolean = true,
     action: (@Composable () -> Unit)? = null, foot: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
-) = Column(modifier.fillMaxSize()) {
+) = if (LocalIsTv.current) AppSheet(onBack, title, action, sub, foot = foot?.let { f -> { _ -> f() } }) { content() } else Column(modifier.fillMaxSize()) {
     WithoutBar()
     ScreenHeader(title, onBack, back, sub) { action?.invoke() }
     Column(

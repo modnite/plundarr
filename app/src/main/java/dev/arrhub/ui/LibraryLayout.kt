@@ -62,6 +62,12 @@ class LibraryLayoutPrefs(context: Context) {
 
     fun save(layout: LibraryLayout) {
         prefs.edit().putString("view", layout.view.name).putString("look_${layout.view.name}", layout.size.name).apply()
+        changes.value++
+    }
+
+    companion object {
+        /** Counts what was saved, for pages that stay open behind Settings on a TV. */
+        val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
     }
 }
 

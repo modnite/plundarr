@@ -58,6 +58,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.runtime.saveable.rememberSaveable
 import dev.arrhub.auth.ArrService
@@ -172,7 +175,7 @@ private tailrec fun android.content.Context.activity(): android.app.Activity? = 
 @Composable
 fun SettingsPageView(
     page: SettingsPage, store: CredentialStore, jellyfin: JellyfinConfig?, updates: dev.arrhub.update.Updates,
-    open: (SettingsPage) -> Unit, back: (() -> Unit)?,
+    open: (SettingsPage) -> Unit, back: (() -> Unit)?, sample: dev.arrhub.api.MediaItem? = null,
 ) {
     val leave = back ?: {}
     when (page) {
@@ -193,9 +196,9 @@ fun SettingsPageView(
         SettingsPage.PLAYBACK -> dev.arrhub.jellyfin.PlaybackPage(jellyfin, back, onSignIn = { open(SettingsPage.JELLYFIN) })
         SettingsPage.NOTIFICATIONS -> NotificationSettingsScreen(jellyfinReady = jellyfin?.isReady == true, onBack = back)
         SettingsPage.APPEARANCE -> SettingsFrame("Appearance", back) {
-            if (dev.arrhub.tv.LocalIsTv.current) { AppearanceSection(); AboutText(Modifier.padding(top = 24.dp)) } else AppearancePage()
+            if (dev.arrhub.tv.LocalIsTv.current) TvAppearance(sample) else AppearancePage()
         }
-        SettingsPage.COPY -> dev.arrhub.auth.CopyBackupPage(store, back, onSaveBackup = { open(SettingsPage.SAVE_BACKUP) })
+        SettingsPage.COPY -> dev.arrhub.auth.CopyBackupPage(store, back, onServers = { open(SettingsPage.SERVERS) }, onSaveBackup = { open(SettingsPage.SAVE_BACKUP) })
         SettingsPage.SAVE_BACKUP -> dev.arrhub.auth.BackupScreen(store, onBack = leave)
         SettingsPage.UPDATES -> dev.arrhub.update.UpdatesPage(updates, back)
         SettingsPage.ABOUT -> SettingsFrame("About", back) { AboutText() }
@@ -203,37 +206,39 @@ fun SettingsPageView(
 }
 
 /**
- * A settings page: Back, the title, then the scrolling body and [foot]'s buttons, which stay at the bottom. Beside the
- * TV's list there is no title and no Back.
+ * A settings page: Back, the title, then the scrolling body and [foot]'s buttons, which stay at the bottom. On a TV it is
+ * the page beside the list, without a title; a page opened from that one ([onBack]) is a panel over it.
  */
 @Composable
 fun SettingsFrame(
     title: String, onBack: (() -> Unit)?, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}, sub: String? = null, backTo: String = "Settings",
     foot: (@Composable () -> Unit)? = null, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    if (onBack != null && !dev.arrhub.tv.LocalIsTv.current) SlimPage(
-        title, onBack, backTo, sub, foot = foot, content = content,
+    if (onBack != null) SlimPage(
+        title, onBack, backTo, sub.takeIf { !dev.arrhub.tv.LocalIsTv.current }, foot = foot, content = content,
         action = { androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, content = actions) },
-    ) else Column(Modifier.fillMaxSize()) {
-        if (onBack != null) ScreenHeader(title, onBack, backTo, actions = actions)
-        SettingsBody {
-            content()
-            if (foot != null) ButtonRow(Modifier.padding(top = 14.dp)) { foot() }
-        }
-    }
+    ) else TvMargin { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        content()
+        if (foot != null) androidx.compose.foundation.layout.Row(Modifier.padding(start = 14.dp, top = 18.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { foot() }
+    } }
 }
 
+/** TV: what the remote moves to never stops right at the edge of the screen. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun androidx.compose.foundation.layout.ColumnScope.SettingsBody(
-    scroll: androidx.compose.foundation.ScrollState = rememberScrollState(),
-    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
-) {
-    val tv = dev.arrhub.tv.LocalIsTv.current
-    Column(
-        Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(scroll).navigationBarsPadding()
-            .padding(start = if (tv) 4.dp else 20.dp, end = if (tv) 4.dp else 20.dp, top = if (tv) 4.dp else 8.dp, bottom = 24.dp),
-        content = content,
-    )
+internal fun TvMargin(content: @Composable () -> Unit) {
+    val edge = with(androidx.compose.ui.platform.LocalDensity.current) { 32.dp.toPx() }
+    val spec = remember(edge) {
+        object : androidx.compose.foundation.gestures.BringIntoViewSpec {
+            override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = when {
+                size + edge * 2 > containerSize -> if (offset < 0) offset else (offset + size - containerSize).coerceAtLeast(0f)
+                offset < edge -> offset - edge
+                offset + size > containerSize - edge -> offset + size - containerSize + edge
+                else -> 0f
+            }
+        }
+    }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec, content = content)
 }
 
 /** The servers that are set up, in the order the Servers page lists them. */
@@ -256,12 +261,12 @@ private fun ServersPage(store: CredentialStore, jellyfin: JellyfinConfig?, open:
     var message by remember { mutableStateOf<String?>(null) }
     val phone = !dev.arrhub.tv.LocalIsTv.current
     val foot: @Composable () -> Unit = {
-        SideButton("Test all", { round++ }, icon = Glyph.Restart)
-        SideButton("Copy from a device", { copying = true }, icon = Glyph.Devices)
+        SideButton("Test all", { round++ }, if (phone) Modifier else Modifier.width(150.dp), icon = Glyph.Restart)
+        SideButton(if (phone) "Copy from a device" else "Copy from my phone", { copying = true }, if (phone) Modifier else Modifier.width(230.dp), icon = Glyph.Devices)
     }
-    SettingsFrame("Servers", back, foot = if (phone) foot else null) {
+    SettingsFrame("Servers", back, foot = foot) {
         @Composable fun line(title: String, glyph: androidx.compose.ui.graphics.vector.ImageVector, sub: String, bad: Boolean, page: SettingsPage) = SlimRow(
-            title, { open(page) }, glyph = glyph, chevron = true, height = if (phone) 76.dp else 0.dp, size = 19.sp, subSize = 15.5.sp, sub = sub, subColor = if (bad) red else Color.Unspecified,
+            title, { open(page) }, glyph = glyph, chevron = true, height = if (phone) 76.dp else 72.dp, size = 19.sp, subSize = 15.5.sp, sub = sub, subColor = if (bad) red else Color.Unspecified,
         )
         @Composable fun library(service: ArrService, page: SettingsPage, glyph: androidx.compose.ui.graphics.vector.ImageVector) {
             val config = all[service]
@@ -358,58 +363,80 @@ private fun AppearancePage() {
     if (picking) YourChoiceSheet(a, onDismiss = { picking = false })
 }
 
-/** Theme mode pills and accent colour swatches. Changes apply instantly. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Settings > Appearance on a TV: the text size on a picture from the library, the Manage buttons, theme, accent and posters. */
 @Composable
-private fun AppearanceSection() {
-    val a by ThemePrefs.appearance.collectAsState()
+private fun TvAppearance(sample: dev.arrhub.api.MediaItem?) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val cs = MaterialTheme.colorScheme
-    Column {
-        SlimHeading("Appearance")
-        // One segmented switch so all four modes always fit on a single line.
-        SegmentedSwitch(ThemeMode.entries.map { it.label }, ThemeMode.entries.indexOf(a.mode), { ThemePrefs.set(a.copy(mode = ThemeMode.entries[it])) }, fontSize = androidx.compose.ui.unit.TextUnit(14f, androidx.compose.ui.unit.TextUnitType.Sp))
-        SlimHeading("Accent colour", bottom = 3.dp)
-        // Seven fixed colours, then "Your choice" (any colour, and the wallpaper option on Android 12+).
-        val accents = Accent.entries.filter { it != Accent.DYNAMIC }
-        var picking by remember { mutableStateOf(false) }
-        // 30dp swatches in equal columns; the chosen one gets a 2dp ring 3dp out.
-        androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
-            accents.forEach { ac ->
-                val custom = ac == Accent.CUSTOM
-                val on = a.accent == ac || (custom && a.accent == Accent.DYNAMIC)
-                val fill = if (custom) androidx.compose.ui.graphics.Brush.sweepGradient(RAINBOW)
-                else androidx.compose.ui.graphics.SolidColor(ac.seed)
-                // On a TV the tile behind the swatch turns white under the remote; the colour itself stays as it is.
-                Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-                    Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(10.dp))
-                            .clickable { if (custom) picking = true else ThemePrefs.set(a.copy(accent = ac)) }
-                            .semantics { contentDescription = ac.label; selected = on },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier.size(40.dp),
-                            contentAlignment = Alignment.Center,
+    val a by ThemePrefs.appearance.collectAsState()
+    val manage = rememberManageShown()
+    val prefs = rememberLibraryLayoutPrefs()
+    var layout by remember { mutableStateOf(prefs.load()) }
+    var picking by remember { mutableStateOf(false) }
+    val medium = androidx.compose.ui.text.font.FontWeight.Medium
+    val now = remember { TextSize.load(ctx) }
+    val art = remember(sample) { sample?.facts()?.fanartUrl }
+    Column(Modifier.padding(start = 14.dp, top = 6.dp)) {
+        Box(Modifier.fillMaxWidth().height(300.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainer)) {
+            if (art != null) {
+                coil3.compose.AsyncImage(art, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to Color(0x33000000), 0.4f to Color.Transparent, 1f to Color(0x99000000))))
+            }
+            val ink = if (art != null) Color.White else cs.onSurface
+            SlimText("Text size", 18.sp, medium, ink, Modifier.padding(start = 22.dp, top = 20.dp))
+            Column(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp, vertical = 14.dp)) {
+                SlimText(sample?.title ?: "Plundarr", 32.sp, androidx.compose.ui.text.font.FontWeight.Normal, ink, Modifier.padding(start = 8.dp, end = 8.dp, bottom = 22.dp), fit = true)
+                androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(19.dp)).background(if (art != null) Color(0x8C3A3A3C) else cs.surfaceContainerHigh).padding(6.dp)) {
+                    TextSize.entries.forEachIndexed { i, t ->
+                        val on = t == now
+                        var focused by remember { mutableStateOf(false) }
+                        androidx.compose.foundation.layout.Row(
+                            Modifier.weight(1f).height(58.dp).semantics { selected = on }.then(if (on) Modifier.background(ink.copy(alpha = 0.18f), RoundedCornerShape(14.dp)) else Modifier)
+                                .onFocusChanged { focused = it.isFocused }
+                                .tvRowTap { if (!on) ctx.activity()?.let { PendingSettings.page = SettingsPage.APPEARANCE; PendingSettings.open.value = true; TextSize.set(it, t) } },
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(Modifier.size(30.dp).tvPicture(15.dp).clip(CircleShape).background(fill), contentAlignment = Alignment.Center) {
-                                // Once a colour of your own is in use, the rainbow rim holds it in the middle.
-                                if (custom && a.accent == Accent.CUSTOM) Box(Modifier.size(20.dp).clip(CircleShape).background(a.seed))
-                                else if (custom && a.accent == Accent.DYNAMIC) Box(Modifier.size(20.dp).clip(CircleShape).background(LocalAccent.current))
-                                else if (on) Icon(Glyph.Check, null, Modifier.size(18.dp), tint = onColorFor(ac.seed))
-                            }
+                            if (on) Icon(Glyph.Check, null, Modifier.size(17.dp), tint = ink)
+                            dev.arrhub.tv.ui.SteadyLabel(t.label, listOf(17.sp, 20.sp, 23.sp)[i], on || focused, ink)
                         }
                     }
                 }
             }
         }
-        if (picking) YourChoiceSheet(a, onDismiss = { picking = false })
+        androidx.compose.foundation.layout.Row(
+            Modifier.padding(top = 18.dp).fillMaxWidth().heightIn(min = 76.dp).glass(RoundedCornerShape(20.dp)).tvRowTap(20.dp) { ManageButtons.set(ctx, !manage) }.padding(horizontal = 20.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SlimText("Manage buttons", 18.sp, medium, fit = true)
+                SlimText("Turn off to leave only the watching buttons", 15.sp, androidx.compose.ui.text.font.FontWeight.Normal, cs.subText, fit = true)
+            }
+            SlimText(if (manage) "Shown" else "Hidden", 16.5.sp, medium)
+        }
     }
+    val modes = listOf(ThemeMode.SYSTEM, ThemeMode.AMOLED, ThemeMode.DARK, ThemeMode.LIGHT)
+    SlimHeading("Theme", top = 26.dp, bottom = 8.dp)
+    SegmentedSwitch(modes.map { it.label }, modes.indexOf(a.mode), { ThemePrefs.set(a.copy(mode = modes[it])) })
+    SlimHeading("Accent colour", top = 20.dp, bottom = 6.dp)
+    androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth()) {
+        Accent.entries.filter { it != Accent.DYNAMIC }.forEach { ac ->
+            val on = a.accent == ac
+            val fill = if (ac == Accent.CUSTOM) customAccent(a.customHue, a.customShade) else ac.seed
+            Column(
+                Modifier.weight(1f).tvRowTap { if (ac == Accent.CUSTOM) picking = true else ThemePrefs.set(a.copy(accent = ac)) }.semantics(mergeDescendants = true) { selected = on }.padding(vertical = 6.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                // White on the white of the remote still needs an edge to be seen.
+                Box(Modifier.size(44.dp).tvPicture(22.dp).background(fill, CircleShape), contentAlignment = Alignment.Center) { if (on) Icon(Glyph.Check, null, Modifier.size(22.dp), tint = onColorFor(fill)) }
+                SlimText(ac.label, 14.sp, if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal, if (on) cs.onSurface else cs.onSurfaceVariant, fit = true)
+            }
+        }
+    }
+    SlimHeading("Posters", top = 16.dp, bottom = 8.dp)
+    SegmentedSwitch(listOf("Small", "Medium", "Large"), layout.size.ordinal, { layout = layout.copy(size = ItemSize.entries[it]); prefs.save(layout) })
+    AboutText(Modifier.padding(top = 18.dp))
+    if (picking) YourChoiceSheet(a, onDismiss = { picking = false })
 }
-
-private val RAINBOW = listOf(
-    Color(0xFFFF4D4D), Color(0xFFFFC230), Color(0xFF7BE05A), Color(0xFF2ED1C4), Color(0xFF35A4F4),
-    Color(0xFF9B5CF6), Color(0xFFF2557A), Color(0xFFFF4D4D),
-)
 
 /**
  * "Your choice": a sheet with a hue bar and a shade bar (pale .. full .. deep) and a live preview. The colour

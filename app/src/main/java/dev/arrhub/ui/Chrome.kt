@@ -40,6 +40,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -47,6 +49,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -129,22 +132,36 @@ fun BackButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier
 
 /** Two to four options side by side; the chosen one is white, or a lighter grey on a TV, where white means the remote. */
 @Composable
-fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, fontSize: TextUnit = 16.sp, even: Boolean = false) {
+fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, fontSize: TextUnit = 16.sp, even: Boolean = false, start: FocusRequester? = null) {
     val cs = MaterialTheme.colorScheme
     val tv = dev.arrhub.tv.LocalIsTv.current
     val white = if (cs.background.luminance() > 0.5f) cs.primary else LocalAccent.current
-    Row(modifier.fillMaxWidth().then(if (tv) Modifier.clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer).padding(4.dp) else Modifier.glass(RoundedCornerShape(17.dp)).padding(5.dp))) {
+    Row(modifier.fillMaxWidth().then(Modifier.glass(RoundedCornerShape(17.dp)).padding(5.dp))) {
         options.forEachIndexed { i, label ->
             val on = i == selected
+            if (tv) {
+                // White is the remote; the current one is a lighter grey with a tick.
+                var focused by remember { androidx.compose.runtime.mutableStateOf(false) }
+                Row(
+                    Modifier.weight(1f).height(46.dp).then(if (on && start != null) Modifier.focusRequester(start) else Modifier).semantics { this.selected = on }
+                        .then(if (on) Modifier.background(cs.onSurface.copy(alpha = 0.15f), RoundedCornerShape(12.dp)) else Modifier)
+                        .onFocusChanged { focused = it.isFocused }.tvRowTap(12.dp) { onSelect(i) },
+                    horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (on) Icon(Glyph.Check, null, Modifier.size(16.dp), tint = cs.onSurface)
+                    dev.arrhub.tv.ui.SteadyLabel(label, 16.5.sp, on || focused, cs.onSurface)
+                }
+                return@forEachIndexed
+            }
             Box(
                 // A long word gets more of the width, so that it isn't drawn smaller than the others.
-                Modifier.weight(if (even || tv) 1f else 1f + (label.length - 6).coerceIn(0, 12) * 0.08f).height(if (tv) 40.dp else 46.dp).clip(RoundedCornerShape(if (tv) 9.dp else 12.dp))
-                    .then(if (on) Modifier.background(if (tv) cs.surfaceContainerHighest else white) else Modifier)
+                Modifier.weight(if (even) 1f else 1f + (label.length - 6).coerceIn(0, 12) * 0.08f).height(46.dp).clip(RoundedCornerShape(12.dp))
+                    .then(if (on) Modifier.background(white) else Modifier)
                     .clickable(role = Role.Tab) { onSelect(i) }.semantics { this.selected = on },
                 contentAlignment = Alignment.Center,
             ) {
                 ButtonLabel(
-                    label, Modifier.padding(horizontal = 4.dp), color = if (on && !tv) onColorFor(white) else if (on || !tv) cs.onSurface else cs.onSurfaceVariant,
+                    label, Modifier.padding(horizontal = 4.dp), color = if (on) onColorFor(white) else cs.onSurface,
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Medium),
                 )
             }

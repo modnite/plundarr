@@ -164,7 +164,8 @@ fun TvLibrary(
         val colInfo by androidx.compose.runtime.produceState(place.collections, radarr, all, place.askAgain) {
             if (radarr != null) { value = radarr.collectionsFor(all); place.collections = value }
         }
-        val size = remember { dev.arrhub.ui.LibraryLayoutPrefs(ctx.applicationContext).load().size }
+        val sizes = dev.arrhub.ui.LibraryLayoutPrefs.changes.let { c -> androidx.compose.runtime.produceState(c.value) { c.collect { value = it } } }.value
+        val size = remember(sizes) { dev.arrhub.ui.LibraryLayoutPrefs(ctx.applicationContext).load().size }
         val low = remember(all) { if (movies) all.filter { it.lowQuality != null } else emptyList() }
         val show = place.show.let { if (it == LibShow.LOW && low.isEmpty() || it == LibShow.UNWATCHED && matches == null) LibShow.ALL else it }
         val picking = place.picks.on

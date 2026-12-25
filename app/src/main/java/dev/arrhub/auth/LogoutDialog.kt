@@ -22,7 +22,7 @@ fun LogoutDialog(store: CredentialStore, onDismiss: () -> Unit, onLoggedOut: () 
     val tv = dev.arrhub.tv.LocalIsTv.current
     dev.arrhub.ui.Ask(
         "Log out?",
-        if (tv) "This TV forgets your servers. Nothing changes on the servers."
+        if (tv) "This TV forgets every server, key and sign-in. Nothing changes on the servers."
         else "This phone forgets your servers, and downloaded videos are deleted from it. Nothing changes on the servers.",
         "Log out", danger = true, icon = dev.arrhub.ui.Glyph.LogOut, no = "Stay signed in", onDismiss = onDismiss,
     ) {

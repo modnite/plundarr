@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.width
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.ButtonPadding
 import dev.arrhub.ui.MainButton
@@ -115,22 +116,39 @@ fun UpdatesPage(updates: Updates, onBack: (() -> Unit)?) = SettingsFrame("Update
         is UpdateState.Failed -> s.message
         UpdateState.Checking -> "Version $installed."
     }
-    val align = if (tv) androidx.compose.ui.text.style.TextAlign.Start else androidx.compose.ui.text.style.TextAlign.Center
-    Column(
-        Modifier.fillMaxWidth().padding(top = if (tv) 12.dp else 56.dp),
-        horizontalAlignment = if (tv) androidx.compose.ui.Alignment.Start else androidx.compose.ui.Alignment.CenterHorizontally,
-    ) {
-        if (!tv) androidx.compose.material3.Icon(if (s is UpdateState.UpToDate) dev.arrhub.ui.Glyph.Check else dev.arrhub.ui.Glyph.Upgrade, null, Modifier.padding(bottom = 16.dp).size(58.dp))
+    val center = androidx.compose.ui.text.style.TextAlign.Center
+    val glyph = if (s is UpdateState.UpToDate) dev.arrhub.ui.Glyph.Check else dev.arrhub.ui.Glyph.Upgrade
+    if (tv) Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 26.dp)) {
+        androidx.compose.material3.Icon(glyph, null, Modifier.size(54.dp))
+        dev.arrhub.ui.SlimText(title, 28.sp, androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 14.dp), fit = true)
+        dev.arrhub.ui.Prose(words.replace("Android asks", "The TV asks"), Modifier.padding(top = 6.dp, bottom = 24.dp), 17.5.sp)
+        if (s is UpdateState.Downloading) dev.arrhub.ui.SlimBar(s.progress)
+        else androidx.compose.foundation.layout.Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (s is UpdateState.Available) MainButton("Update", { updates.install(s.release) }, Modifier.width(170.dp), icon = dev.arrhub.ui.Glyph.Upgrade)
+            // Stays under the remote while it checks.
+            dev.arrhub.ui.SideButton("Check again", { if (s !is UpdateState.Checking) updates.check() }, Modifier.width(180.dp), icon = dev.arrhub.ui.Glyph.Restart)
+        }
+        (s as? UpdateState.Available)?.release?.newLines()?.let { notes ->
+            dev.arrhub.ui.SlimHeading("What's new", top = 26.dp)
+            notes.forEach { dev.arrhub.ui.Prose(it, Modifier.padding(bottom = 4.dp), 16.sp) }
+        }
+    }
+    else Column(Modifier.fillMaxWidth().padding(top = 56.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+        androidx.compose.material3.Icon(glyph, null, Modifier.padding(bottom = 16.dp).size(58.dp))
         dev.arrhub.ui.SlimText(title, 24.sp, androidx.compose.ui.text.font.FontWeight.Medium, fit = true)
-        dev.arrhub.ui.Prose(words, Modifier.padding(top = 8.dp, bottom = 26.dp), align = align)
+        dev.arrhub.ui.Prose(words, Modifier.padding(top = 8.dp, bottom = 26.dp), align = center)
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (s is UpdateState.Available) MainButton("Update", { updates.install(s.release) }, Modifier.fillMaxWidth(), icon = dev.arrhub.ui.Glyph.Upgrade, height = 56.dp)
             if (s is UpdateState.Downloading) dev.arrhub.ui.SlimBar(s.progress)
             dev.arrhub.ui.SideButton("Check again", { updates.check() }, Modifier.fillMaxWidth(), icon = dev.arrhub.ui.Glyph.Restart, enabled = s !is UpdateState.Checking && s !is UpdateState.Downloading)
         }
-        (s as? UpdateState.Available)?.release?.notes?.lineSequence()?.map { it.trim().trimStart('-', '*', ' ') }?.filter { it.isNotBlank() }?.take(6)?.toList()?.takeIf { it.isNotEmpty() }?.let { notes ->
+        (s as? UpdateState.Available)?.release?.newLines()?.let { notes ->
             dev.arrhub.ui.SlimHeading("What's new", Modifier.fillMaxWidth(), top = 26.dp)
             notes.forEach { dev.arrhub.ui.Prose(it, Modifier.fillMaxWidth().padding(bottom = 4.dp), 15.5.sp) }
         }
     }
 }
+
+/** The first lines of what is new, or null when the release says nothing. */
+private fun Release.newLines(): List<String>? =
+    notes.lineSequence().map { it.trim().trimStart('-', '*', ' ') }.filter { it.isNotBlank() }.take(6).toList().takeIf { it.isNotEmpty() }

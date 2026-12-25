@@ -1,5 +1,7 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.height
@@ -283,7 +285,7 @@ fun QueueScreen(clients: List<ArrClient>, /** The TV's page around it. */ place:
                                 "Downloading" to shown.filter { it.entry.phase == QueuePhase.DOWNLOADING },
                                 "In queue" to shown.filter { it.entry.phase != QueuePhase.DOWNLOADING && !it.entry.phase.needsAttention },
                             ).filter { it.second.isNotEmpty() }
-                            if (tv) TvQueue(shown, picks, place?.focus, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
+                            if (tv) TvQueue(shown, picks, place?.focus, place?.names?.first(), onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
                             else
                             LazyColumn(
                                 Modifier.padding(top = 6.dp).fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
@@ -452,6 +454,8 @@ private fun queueDetailRows(e: QueueEntry): List<Pair<String, String?>> = listOf
 
 /** The TV's Activity page: which of its two parts is open, and what the buttons beside their names do. */
 class TvActivityPlace {
+    /** Queue and Calendar, the names above the page. */
+    val names = List(2) { FocusRequester() }
     /** The first thing to do in the queue: pressing Down on the names above lands on it. */
     val focus = androidx.compose.ui.focus.FocusRequester()
     var calendar by mutableStateOf(false)
@@ -478,7 +482,7 @@ private fun stayAtTop(what: Any): androidx.compose.foundation.lazy.LazyListState
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TvQueue(
-    rows: List<QueueRow>, picks: Picks, first: androidx.compose.ui.focus.FocusRequester?,
+    rows: List<QueueRow>, picks: Picks, first: androidx.compose.ui.focus.FocusRequester?, above: FocusRequester?,
     onOpen: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit, onBlock: (QueueRow) -> Unit, onRemove: (QueueRow) -> Unit,
 ) {
     // Only scrolls when something is out of sight, with a little room around it. A TV's own way moves the list on every press.
@@ -518,7 +522,7 @@ private fun TvQueue(
             LazyColumn(
                 Modifier.width(548.dp).fillMaxHeight(), stayAtTop(hand.first().key),
                 contentPadding = PaddingValues(start = 48.dp, top = 16.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
-            ) { items(hand, key = { it.key }) { row -> TvHandCard(row.entry, if (row === hand.first()) start else Modifier, { onOpen(row) }, { onImport(row) }, { onBlock(row) }, { onRemove(row) }) } }
+            ) { items(hand, key = { it.key }) { row -> TvHandCard(row.entry, if (row === hand.first()) start.focusProperties { if (above != null) up = above } else Modifier, { onOpen(row) }, { onImport(row) }, { onBlock(row) }, { onRemove(row) }) } }
             if (rest.isNotEmpty()) LazyColumn(Modifier.weight(1f).fillMaxHeight(), stayAtTop(rest.first().key), contentPadding = PaddingValues(start = 21.dp, end = 41.dp, top = 16.dp, bottom = 40.dp)) {
                 item(key = "heading") { dev.arrhub.tv.ui.TvLabel(restName(rest), Modifier.padding(start = 7.dp, bottom = 5.dp)) }
                 items(rest, key = { it.key }) { row -> TvDownload(row.entry, Modifier) { onOpen(row) } }
