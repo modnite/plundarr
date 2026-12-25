@@ -108,6 +108,7 @@ type indexer struct {
 	Protocol    string `json:"protocol"`
 	Priority    int    `json:"priority"`
 	Interactive bool   `json:"enableInteractiveSearch"`
+	Watched     bool   `json:"enableRss"`
 	Fields      []struct {
 		Name  string          `json:"name"`
 		Value json.RawMessage `json:"value"`
@@ -141,6 +142,8 @@ type rules struct {
 	upgrades bool
 	cutoff   int // a file this good doesn't need a better one
 	enough   int
+	most     int64                    // bytes, whatever the length
+	hold     map[string]time.Duration // how long a new release waits for a better one, by protocol
 }
 
 type finder struct {
@@ -302,11 +305,15 @@ func (s *Server) rules(ctx context.Context, e *Engine, profile int) (*rules, err
 	wg.Go(func() { errs[0] = s.arr(ctx, e, "GET", "qualityprofile/"+strconv.Itoa(profile), nil, &p) })
 	wg.Go(func() { errs[1] = s.arr(ctx, e, "GET", "qualitydefinition", nil, &sizes) })
 	wg.Go(func() { s.arr(ctx, e, "GET", "delayprofile", nil, &delay) })
+	var limits struct {
+		Most int64 `json:"maximumSize"` // MB
+	}
+	wg.Go(func() { s.arr(ctx, e, "GET", "config/indexer", nil, &limits) })
 	wg.Wait()
 	if err := errors.Join(errs[:]...); err != nil {
 		return nil, err
 	}
-	r := &rules{rank: map[int]int{}, minScore: p.MinScore, size: map[int][2]float64{}, usenet: true, upgrades: p.Upgrades, enough: p.Enough}
+	r := &rules{rank: map[int]int{}, minScore: p.MinScore, size: map[int][2]float64{}, usenet: true, upgrades: p.Upgrades, enough: p.Enough, most: limits.Most << 20}
 	for n, i := range p.Items { // from worst to best, and a group counts as one
 		if !i.Allowed {
 			continue
@@ -333,6 +340,7 @@ func (s *Server) rules(ctx context.Context, e *Engine, profile int) (*rules, err
 	for _, d := range delay {
 		if len(d.Tags) == 0 {
 			r.usenet, r.waits = d.Preferred != "torrent", d.Torrent > d.Usenet
+			r.hold = map[string]time.Duration{"usenet": time.Duration(d.Usenet) * time.Minute, "torrent": time.Duration(d.Torrent) * time.Minute}
 		}
 	}
 	return r, nil
@@ -813,6 +821,9 @@ func weigh(f *found, t *target, want *rules) {
 		case each > m[1]:
 			no("%.1f GB is larger than maximum allowed %.1f GB", float64(f.Size)/(1<<30), m[1]*float64(t.runtime)/1024)
 		}
+	}
+	if want.most > 0 && f.Size > want.most {
+		no("%.1f GB is too big, maximum size is %.1f GB", float64(f.Size)/(1<<30), float64(want.most)/(1<<30))
 	}
 	if now := want.rank[t.haveRank]; t.have && !want.upgrades {
 		no("Existing file on disk and upgrades are off in the profile")
