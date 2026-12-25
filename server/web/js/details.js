@@ -49,7 +49,7 @@ function downloadDialog(j, name, size, height) {
 // ---- watching a download before it is complete
 const notYet = { soon: 'Ready in a few seconds', slow: 'Too slow to watch yet', waiting: 'Waiting for the download' };
 let starting = null;
-async function playArriving(a) {
+export async function playArriving(a) {
   if (starting) return;
   starting = a.hash + a.file; draw();
   try { playJf({ id: (await own.post('arriving/play', { hash: a.hash, file: a.file })).item }, true); } finally { starting = null; draw(); }
@@ -264,7 +264,7 @@ export async function addDialog(it, then) {
 const rel = { key: '', list: null, error: null, indexer: '', quality: '', busy: false, sort: 'score', done: new Set() };
 const ageText = (r) => { const h = r.ageHours || (r.age || 0) * 24; return h < 24 ? 'New today' : h < 48 ? plural(Math.round(h), 'hour') : h < 24 * 14 ? plural(Math.round(h / 24), 'day') : h < 24 * 60 ? plural(Math.round(h / 168), 'week') : h < 24 * 730 ? plural(Math.round(h / 730), 'month') : plural(Math.round(h / 8760), 'year'); };
 /** "1080p Blu-ray, x265": what a copy is, without the file name's code. */
-function copyName(r) {
+export function copyName(r) {
   const q = (r.quality && r.quality.quality && r.quality.quality.name) || '', w = q.toLowerCase(), size = (/\d{3,4}p/.exec(q) || [''])[0].replace('2160p', '4K');
   if (!q) return r.title || '';
   const kind = /remux/.test(w) ? 'Blu-ray, full size' : /bluray|br-disk/.test(w) ? 'Blu-ray' : /web/.test(w) ? 'web copy' : /hdtv|sdtv/.test(w) ? 'TV recording' : /dvd/.test(w) ? 'DVD' : /telesync|telecine/.test(w) ? 'telesync copy' : /cam/.test(w) ? 'cam copy' : '';

@@ -56,3 +56,6 @@ input[type=range]{accent-color:var(--accent)}
 input[type="number"]{appearance:textfield;-moz-appearance:textfield}
 input[type="number"]::-webkit-inner-spin-button,input[type="number"]::-webkit-outer-spin-button{appearance:none;margin:0}
 [role="alert"]{scroll-margin:0 0 110px}
+/* Buttons on a picture stay dark and see-through, on a light page too. */
+.glassy{--gl:linear-gradient(#FFFFFF1F,#FFFFFF1F),#1C1C2080}
+.glassy button{backdrop-filter:blur(26px) saturate(1.5)}

@@ -1,9 +1,9 @@
 // Files you already have: folders on the disk that aren't in the library yet, matched by name. Used by setup and by Settings, Folders and naming.
 import { esc, draw, toast, close, debounce } from './ui.js';
-import { flex, grow, t, tick, seg, val, table, status, inp, thumb, mrow, dialog, cancel, loading, primary, backT, B, choose } from './kit.js';
+import { t, cut, tick, words, val, table, inp, thumb, mrow, dialog, cancel, loading, empty, bb, backB, hd } from './kit.js';
 import { arrs } from './api.js';
 import { linked, poster, loadLibrary, loadMatches } from './data.js';
-import { topbar } from './shell.js';
+import { page } from './shell.js';
 import { para } from './set-kit.js';
 
 const st = { kind: 'radarr', radarr: null, sonarr: null, busy: false, profiles: {} };
@@ -48,9 +48,9 @@ function find(r) {
   const s = st.kind; let q = read(r.name).title, res = r.options, busy = false;
   const look = debounce(async () => { const at = q; if (at.trim().length < 2) return; busy = true; draw(); const l = await arrs[s].get(s === 'radarr' ? 'movie/lookup' : 'series/lookup', { term: at }).catch(() => []); if (at === q) { res = l.filter((x) => !(x.id > 0)).slice(0, 20); busy = false; } draw(); }, 400);
   dialog(() => ({
-    title: r.name, w: 560, sub: `Which ${WORD[s][0]} is this?`,
-    body: inp('Title', q, (v) => { q = v; look(); }) + `<div class="scroll" style="height: 320px; margin-top: 12px">${busy ? loading('Searching') : res.length ? res.map((x) => mrow(null, `${x.title}${x.year ? ` (${x.year})` : ''}`, thumb(poster(x), x.title, 28), { f: () => { r.m = x; r.on = true; if (!r.options.includes(x)) r.options.unshift(x); close(); } })).join('') : para('Nothing found.', 'margin: 16px 0')}</div>`,
-    foot: grow + cancel(),
+    title: `Which ${WORD[s][0]} is this?`, sub: r.name, w: 560,
+    body: inp('Name', q, (v) => { q = v; look(); }) + `<div class="scroll" style="height: 320px; margin: 12px -14px 0">${busy ? loading('Searching') : res.length ? res.map((x) => mrow(thumb(poster(x), x.title, 32), x.title, '', { h2: 62, sub: x.year ? String(x.year) : '', f: () => { r.m = x; r.on = true; if (!r.options.includes(x)) r.options.unshift(x); close(); } })).join('') : para('Nothing found.', 'margin: 16px 0')}</div>`,
+    foot: cancel(),
   }));
 }
 const chosen = () => (st[st.kind] || []).filter((r) => r.on && r.m);
@@ -64,27 +64,27 @@ async function add() {
   const other = servers().find((x) => x !== s && st[x] && st[x].length);
   if (!chosen().length && other) st.kind = other;
 }
-/** The switch, the count and the table. */
+const now = () => { const l = servers(); if (!l.includes(st.kind)) st.kind = l[0]; return st.kind; };
+/** Movies or shows, when both have folders. */
+export const haveTabs = () => (servers().length > 1 ? words(servers().map((x) => [x, WORD[x][2] + (st[x] ? ' ' + st[x].length : '')]), now(), (v) => { st.kind = v; }, { l: 'Movies or shows' }) : '');
+/** The quality everything on this list gets. */
+export const haveQuality = () => { const s = now(), p = st.profiles[s] || [], l = st[s] || []; return p.length > 1 && l.length ? val(l[0].profile, p.map((x) => [x.id, x.name]), (v) => { l.forEach((r) => { r.profile = v; }); }, { l: 'Quality', w: 280 }) : ''; };
+/** The folders with what was found for them. */
 export function haveList(height) {
-  const s = servers().includes(st.kind) ? st.kind : servers()[0], l = st[s];
-  st.kind = s;
-  const n = l ? l.filter((r) => r.m).length : 0, busy = l && l.some((r) => r.busy), prof = (st.profiles[s] || []).map((p) => [p.id, p.name]);
-  return `<div style="${flex} gap: 12px; margin-bottom: 8px">${servers().length > 1 ? seg(servers().map((x) => [x, WORD[x][2] + (st[x] ? ' ' + st[x].length : '')]), s, (v) => { st.kind = v; }, { x: 'width: 240px', l: 'Movies or shows' }) : ''}${grow}${l && l.length ? status(busy ? `Matching, ${l.filter((r) => !r.busy).length} of ${l.length}` : `${n} of ${l.length} matched`, busy ? 'off' : false) : ''}</div>`
-    + (!l ? loading('Looking in your folders') : !l.length ? para(`Every folder is already in your library.`, 'margin: 24px 0') : `<div class="scroll" style="${height}">${table('24px minmax(0, 1.2fr) minmax(0, 1fr) 120px', ['', 'Folder', 'Match', 'Quality'], l.map((r) => {
-      const opts = r.options.map((x) => [x.tmdbId || x.tvdbId, `${x.title}${x.year ? ` (${x.year})` : ''}`]);
-      const row = [[tick(r.on, r.name, () => { if (r.m) r.on = !r.on; else find(r); })], [`<span class="cut" title="${esc(r.path)}">${t(r.name, 14, 600)}</span>`],
-        [r.busy ? t('Matching', 14, 500, 'var(--mut)') : r.m ? val(r.m.tmdbId || r.m.tvdbId, [...opts, ['', 'Something else', 'Search by name']], (v) => { if (v === '') { find(r); return; } r.m = r.options.find((x) => (x.tmdbId || x.tvdbId) === v); }, { l: 'Match', text: r.m.title + (norm(read(r.name).title) === norm(r.m.title) && !read(r.name).year && r.m.year ? ` (${r.m.year})` : ''), max: 170, w: 300 }) : notMatched(r)],
-        [r.m ? prof.length > 1 ? plainPick(r, prof) : esc((prof[0] || ['', ''])[1]) : '–']];
-      row.key = r.path; return row;
-    }), { rh: 58 })}</div>`);
+  const s = now(), l = st[s], busy = l ? l.filter((r) => r.busy).length : 0;
+  if (!l) return loading('Looking in your folders');
+  if (!l.length) return empty('Nothing left to add', 'Every folder is already in your library.', '', 'folder');
+  return `<div class="scroll" style="${height}">${table('26px minmax(0, 420fr) minmax(0, 480fr) 130px', ['', 'Folder', busy ? `Match, looking for ${busy} more` : 'Match', ''], l.map((r) => {
+    const flip = () => { if (r.m) r.on = !r.on; else find(r); };
+    const row = [[tick(r.on, r.name, flip)], [`<span title="${esc(r.path)}" style="min-width: 0">${cut(r.name, 16, 400)}</span>`], [r.busy ? t('Looking', 16, 400, 'var(--mut)') : r.m ? `${thumb(poster(r.m), r.m.title, 36)}<span style="min-width: 0; margin-left: 14px">${cut(r.m.title + (r.m.year ? ', ' + r.m.year : ''), 16.5, 500)}</span>` : t('Not matched', 16, 400, 'var(--lt)')], [r.busy ? '' : bb('search', r.m ? 'Change' : 'Find it', { s: 40, x: 'margin-left: auto', l: `${r.m ? 'Change' : 'Find'} ${r.name}`, f: () => find(r) })]];
+    row.key = r.path; return row;
+  }), { rh: 70 })}</div>`;
 }
-const notMatched = (r) => B(t('Not matched', 14, 600, 'var(--acc)'), 'height: 40px', { f: () => find(r), tip: 'Search by name' });
-const plainPick = (r, prof) => B(`<span class="cut">${esc((prof.find((p) => p[0] === r.profile) || ['', ''])[1])}</span>`, 'height: 40px; max-width: 100%; font-size: 14px; font-weight: 500; color: var(--sub)', { f: (e, el) => choose(el, prof, r.profile, (v) => { r.profile = v; }), tip: 'Quality profile' });
-export const addB = (o) => { const n = chosen().length; return primary('', `Add ${n} ${WORD[st.kind][n === 1 ? 0 : 1]}`, { ...o, dis: !n, f: add }); };
+export const addB = (o) => { const n = chosen().length; return bb('plus', `Add ${n} ${WORD[now()][n === 1 ? 0 : 1]}`, { on: 1, ...o, dis: !n, f: add }); };
 export const left = () => servers().some((s) => st[s] && st[s].some((r) => r.on && r.m));
 
 export const havePage = {
   title: () => 'Files you already have',
   open: () => { lookForFiles().catch((e) => toast(e.message)); },
-  view: () => topbar(backT('Files you already have', '#/settings/folders'), { on: 'settings' }) + `<main style="max-width: 960px; padding: 8px 48px 64px">${para('Check the matches, then add them. Files stay where they are.', 'margin: 0 0 22px; font-size: 15px')}${haveList('')}<div style="${flex} padding-top: 24px">${grow}${addB({ s: 44 })}</div></main>`,
+  view: () => page(`<div style="margin-bottom: 14px">${backB('Folders and naming', '#/settings/folders')}</div>${hd('Files you already have', haveQuality() + addB(), 'Check the matches, then add them. Files stay where they are.')}${haveTabs()}${haveList('')}`),
 };

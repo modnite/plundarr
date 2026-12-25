@@ -162,13 +162,11 @@ export const clock = (d) => new Date(d).toLocaleTimeString('en-US', { hour: 'num
 export const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 export const daysAgo = (d) => Math.round((dayStart(Date.now()) - dayStart(d)) / 864e5);
 export function date(d, year) { const x = new Date(d); if (!d || isNaN(x)) return ''; return `${x.getDate()} ${MON[x.getMonth()]}` + (year || x.getFullYear() !== new Date().getFullYear() ? ' ' + x.getFullYear() : ''); }
+/** "Today, 8:10 PM", "Yesterday, 11:20 PM", "23 Dec, 6:40 PM". */
 export function when(d, short) {
   if (!d) return '';
-  const n = daysAgo(d);
-  if (n === 0) return short ? 'Today' : 'Today ' + clock(d);
-  if (n === 1 && !short) return 'Yesterday ' + clock(d);
-  if (n > 0 && n < 7 && !short) return DAY[new Date(d).getDay()] + ' ' + clock(d);
-  return date(d);
+  const n = daysAgo(d), day = n === 0 ? 'Today' : n === 1 ? 'Yesterday' : date(d);
+  return short || n > 300 ? day : day + ', ' + clock(d);
 }
 export function ago(d) {
   const s = (Date.now() - new Date(d)) / 1000;
