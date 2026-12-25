@@ -41,6 +41,10 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		what := strings.Trim(strings.TrimPrefix(strings.ToLower(r.URL.Path), "/"+e.ID+"/api/"+e.API+"/"), "/")
 		id, _ := strconv.Atoi(what[strings.LastIndex(what, "/")+1:])
+		if r.Method == http.MethodGet {
+			q := r.URL.Query()
+			r = r.WithContext(context.WithValue(r.Context(), spareKey{}, func(w http.ResponseWriter) bool { return s.fromCopy(e, what, q, w) }))
+		}
 		switch {
 		case r.Method == http.MethodGet && slices.Contains([]string{"history", "history/since", "history/movie", "history/series", "blocklist"}, what):
 			k := &kept{head: http.Header{}, code: 200}

@@ -79,6 +79,8 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **New releases.** Plundarr reads the newest releases of every indexer each ten minutes. When something you follow is among them, it looks everywhere for the best release and takes it, with the quality, size and delay settings from Radarr and Sonarr. Those two keep watching as well and see what Plundarr sent, so nothing is taken twice and nothing is missed when one of them is down. To leave it to them alone, an administrator sends `PUT /plundarr/v1/watching {"own": false}`.
 
+**The lists.** Plundarr keeps its own copy of Radarr's and Sonarr's lists and works out the wanted list and the calendar from it. Every hour it compares those with their answers; `GET /plundarr/v1/library` tells an administrator whether they are the same. Radarr and Sonarr stay in charge, but when one of them is down, the apps still get its lists, wanted list and calendar from the copy. Plundarr also looks up the air dates of your shows at [TVmaze](https://www.tvmaze.com) (CC BY-SA), which gets their TheTVDB numbers.
+
 For both:
 
 - Radarr, Sonarr, the download client, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
