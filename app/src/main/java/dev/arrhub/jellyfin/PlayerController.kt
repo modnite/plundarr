@@ -195,6 +195,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     // ---- Start / load ----
 
     fun start(itemId: String, startTicks: Long?) {
+        asked = itemId to startTicks
         scope.launch {
             try {
                 val config = AppGraph.jellyfinStore.current()?.takeIf { it.isReady }
@@ -252,6 +253,16 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 fail(e.message ?: "Couldn't start playback.")
             }
         }
+    }
+
+    private var asked: Pair<String, Long?>? = null
+
+    /** After an error: the same video again, from where it stopped. */
+    fun tryAgain() {
+        val (id, ticks) = asked ?: return
+        val playing = item
+        error = null; loading = true
+        start(playing?.id ?: id, activePlayer?.currentPosition?.takeIf { it > 0 }?.times(TICKS_PER_MS) ?: ticks)
     }
 
     private fun fail(message: String) { loading = false; error = message }

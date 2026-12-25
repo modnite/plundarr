@@ -18,28 +18,18 @@ import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import dev.arrhub.ui.Button
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
@@ -47,10 +37,14 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
-import dev.arrhub.ui.ButtonLabel
-import dev.arrhub.ui.ButtonPadding
-import dev.arrhub.ui.ProgressBar
-import dev.arrhub.ui.TextButtonPadding
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import dev.arrhub.ui.Glyph
+import dev.arrhub.ui.MainButton
+import dev.arrhub.ui.SideButton
+import dev.arrhub.ui.SlimText
 import dev.arrhub.ui.tvFlat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,7 +52,7 @@ import kotlinx.coroutines.coroutineScope
 
 /** What the side panel shows: one per button on the controls, or a page behind one of its rows ([parent] is where Back goes). */
 internal enum class Menu(val parent: Menu? = null) {
-    NONE, SUBTITLES, ONLINE(SUBTITLES), TIMING(SUBTITLES), AUDIO, SPEED, TOGETHER, DOWNLOAD, CAST
+    NONE, SUBTITLES, ONLINE(SUBTITLES), TIMING(SUBTITLES), AUDIO, SPEED, TOGETHER, DOWNLOAD, CAST, VOLUME
 }
 
 
@@ -71,6 +65,9 @@ fun PlayerScreen(
     /** Phone extras (brightness, swipe gestures); null on TV. */
     phone: PhoneExtras? = null,
 ) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val letters = remember { runCatching { androidx.core.content.res.ResourcesCompat.getFont(ctx, dev.arrhub.R.font.albert_600) }.getOrNull() ?: Typeface.DEFAULT_BOLD }
+    var screen by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
     var controlsVisible by remember { mutableStateOf(true) }
     // Remote / D-pad support (Google TV, keyboards).
     val rootFocus = remember { FocusRequester() }
@@ -94,6 +91,13 @@ fun PlayerScreen(
     var swipeDown by remember { mutableStateOf(false) }
     LaunchedEffect(swipeDown) { if (!swipeDown) { delay(600); swipe = null } }
 
+    // Moving with a remote: where it would play from. It goes there on OK, or by itself after a moment.
+    var scrub by remember { mutableStateOf<Long?>(null) }
+    var scrubTick by remember { mutableIntStateOf(0) }
+    fun playHere() { scrub?.let { c.seekTo(it); position = it; scrub = null; if (!controlsVisible) seekFlash++ } }
+    fun scrubBy(by: Long) { if (duration > 0) { scrub = ((scrub ?: position) + by).coerceIn(0, duration); scrubTick++; interaction++ } }
+    LaunchedEffect(scrubTick) { if (scrub != null) { delay(1_000); playHere() } }
+
     // Progress clock.
     LaunchedEffect(c) {
         while (true) {
@@ -112,6 +116,8 @@ fun PlayerScreen(
     // are hidden, so the offer steps aside (and its countdown waits) while the controls are up.
     val prompt = c.prompt
     val remoteBusy = keyMode && controlsVisible
+    val skipFocus = remember { FocusRequester() }
+    var lastKey by remember { mutableLongStateOf(0L) }
     val promptShown = prompt != null && !inPip && menu == Menu.NONE && c.error == null && !remoteBusy
     var promptChoice by remember { mutableIntStateOf(0) }
     LaunchedEffect(prompt is SkipPrompt.UpNext) {
@@ -134,10 +140,16 @@ fun PlayerScreen(
             delay(80)
             val back = menuFocus[opener].takeIf { isTv }
             opener = Menu.NONE
-            if (back == null || runCatching { back.requestFocus() }.isFailure) runCatching { playFocus.requestFocus() }
+            val start = if (isTv && c.prompt is SkipPrompt.Skip) skipFocus else playFocus
+            if (back == null || runCatching { back.requestFocus() }.isFailure) if (runCatching { start.requestFocus() }.isFailure) runCatching { playFocus.requestFocus() }
         }
         else if (!controlsVisible) runCatching { rootFocus.requestFocus() }
     }
+    // Skip intro comes up under controls nobody is using: the remote is on it. When it goes away, Pause is next.
+    LaunchedEffect(prompt is SkipPrompt.Skip) {
+        if (prompt is SkipPrompt.Skip && isTv && controlsVisible && menu == Menu.NONE && System.currentTimeMillis() - lastKey > 2_000) { delay(80); runCatching { skipFocus.requestFocus() } }
+    }
+    LaunchedEffect(prompt == null) { if (prompt == null && isTv && controlsVisible && menu == Menu.NONE && !controlsFocused) runCatching { playFocus.requestFocus() } }
     LaunchedEffect(seekFlash) { if (seekFlash > 0) { delay(1_500); seekFlash = 0 } }
     // Back hides the controls first; a second Back leaves the player.
     BackHandler(enabled = controlsVisible && menu == Menu.NONE && c.error == null && !inPip) { controlsVisible = false }
@@ -154,13 +166,14 @@ fun PlayerScreen(
             return true
         }
         if (e.key == Key.Back) {
+            if (scrub != null) { if (e.type == KeyEventType.KeyUp) scrub = null; return true }
             if (e.type == KeyEventType.KeyUp) {
                 if (offered is SkipPrompt.UpNext) c.dismissPrompt() else if (controlsVisible && c.error == null) controlsVisible = false else onBack()
             }
             return true
         }
         if (e.type != KeyEventType.KeyDown) return false
-        keyMode = true; interaction++
+        keyMode = true; interaction++; lastKey = System.currentTimeMillis()
         val center = e.key == Key.DirectionCenter || e.key == Key.Enter || e.key == Key.NumPadEnter
         val direction = e.key == Key.DirectionLeft || e.key == Key.DirectionRight || e.key == Key.DirectionUp || e.key == Key.DirectionDown
         when (e.key) {
@@ -180,10 +193,12 @@ fun PlayerScreen(
                     return true
                 }
             }
+            val held = e.nativeKeyEvent.repeatCount
             when {
+                center && scrub != null -> playHere()
                 center -> { c.togglePlay(); controlsVisible = true }
-                e.key == Key.DirectionLeft -> { c.skipBack(); seekFlash++ }
-                e.key == Key.DirectionRight -> { c.skipForward(); seekFlash++ }
+                e.key == Key.DirectionLeft -> scrubBy(-heldStep(held, c.skipBackMs))
+                e.key == Key.DirectionRight -> scrubBy(heldStep(held, c.skipForwardMs))
                 e.key == Key.DirectionUp || e.key == Key.DirectionDown -> controlsVisible = true
                 else -> return false
             }
@@ -198,12 +213,12 @@ fun PlayerScreen(
     LaunchedEffect(c.toast) { if (c.toast != null) { delay(3_500); c.toast = null } }
 
     Box(
-        Modifier.fillMaxSize().background(Color.Black)
+        Modifier.fillMaxSize().background(Color.Black).onSizeChanged { screen = it }
             .focusRequester(rootFocus).focusable()
             .onPreviewKeyEvent(::onKey)
             .pointerInput(c) {
             detectTapGestures(
-                onTap = { keyMode = false; controlsVisible = !controlsVisible; interaction++ },
+                onTap = { keyMode = false; if (menu != Menu.NONE) menu = Menu.NONE else controlsVisible = !controlsVisible; interaction++ },
                 onDoubleTap = { o ->
                     val back = o.x < size.width / 2
                     if (back) c.skipBack() else c.skipForward()
@@ -249,130 +264,125 @@ fun PlayerScreen(
             )
         }
 
-        if (c.casting) {
-            // Above the centre so it never sits behind the play button.
-            Column(
-                Modifier.align(BiasAlignment(0f, -0.45f))
-                    .padding(end = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp).padding(horizontal = 24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Filled.CastConnected, null, Modifier.size(26.dp), tint = playerAccent)
-                    Text("Playing on ${castDeviceName(c.casting) ?: "your TV"}", color = Color.White, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-                }
-                Text("Use these controls, or the TV's remote.", color = Color.White.copy(alpha = 0.6f), style = MaterialTheme.typography.bodySmall)
-            }
+        val nextCard = promptShown && prompt is SkipPrompt.UpNext
+        val moving = scrub != null || (seekFlash > 0 && !controlsVisible)
+        // The next episode's card has the picture to itself.
+        val controlsUp = controlsVisible && c.error == null && !nextCard
+        val beside = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp
+
+        if (c.casting) Column(
+            Modifier.align(BiasAlignment(0f, -0.35f)).padding(end = beside).padding(horizontal = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Icon(Glyph.Cast, null, Modifier.size(44.dp), tint = OnPicture)
+            SlimText("Playing on ${castDeviceName(c.casting) ?: "your TV"}", 25.sp, FontWeight.Medium, OnPicture, Modifier.padding(top = 8.dp), fit = true)
+            SlimText("Use these buttons, or the TV’s own remote", 16.sp, FontWeight.Normal, SoftOnPicture, fit = true)
         }
 
-        // The controls stay up behind an open panel, except on a TV while the subtitles are being adjusted.
-        val controlsUp = controlsVisible && c.error == null && !(isTv && menu == Menu.TIMING)
+        // Under the subtitles, so that they stay bright.
+        if (!inPip) AnimatedVisibility(visible = controlsUp, enter = fadeIn(), exit = fadeOut()) { Box(Modifier.fillMaxSize().background(if (c.item?.isEpisode == true) EpisodeShade else PictureShade)) }
 
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
             modifier = Modifier.fillMaxSize()
-                .padding(end = if (menu != Menu.NONE && !inPip) panelWidth(isTv) else 0.dp)
-                .padding(bottom = if (controlsUp && !inPip) (if (isTv) 196.dp else 132.dp) else if (seekFlash > 0 && !inPip) 48.dp else 8.dp),
+                .padding(start = if (isTv) beside else 0.dp, end = if (isTv) 0.dp else beside)
+                .padding(bottom = if (inPip) 8.dp else if (moving) (if (isTv) 130.dp else 90.dp) else if (controlsUp) (if (isTv) 190.dp else 152.dp) else 8.dp),
             factory = { ctx -> SubtitleView(ctx) },
             update = { v ->
-                v.setCues(c.cues)
-                v.setFractionalTextSize(SubtitleView.DEFAULT_TEXT_SIZE_FRACTION * c.subtitleScale * (if (inPip) 1.4f else 1f))
+                v.setCues(if (moving) emptyList() else c.cues)
+                // One size, measured by the picture: it doesn't change when the buttons come up and there is less room.
+                val picture = minOf(screen.height.toFloat(), screen.width * 9f / 16f)
+                v.setFixedTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, picture * (if (isTv) 0.0444f else 0.0556f) * c.subtitleScale * (if (inPip) 1.4f else 1f))
                 v.setApplyEmbeddedStyles(false)
-                v.setStyle(captionStyle(c.subtitleStyle))
+                v.setStyle(captionStyle(c.subtitleStyle, letters))
             },
         )
 
-        // While the phone's controls are up the ring turns around their play button instead.
-        if (c.loading && c.error == null && (isTv || inPip || !controlsUp)) CircularProgressIndicator(Modifier.align(Alignment.Center), color = playerAccent)
+        if (c.loading && c.error == null && !c.casting) CircularProgressIndicator(Modifier.align(Alignment.Center).padding(start = if (isTv) beside else 0.dp, end = if (isTv) 0.dp else beside), color = playerAccent)
 
-        c.error?.let { msg ->
-            Column(
-                Modifier.align(Alignment.Center).padding(32.dp).background(Color.Black.copy(alpha = 0.7f)).padding(24.dp),
-                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text(msg, color = Color.White)
-                Button(onClick = onBack, contentPadding = ButtonPadding) { ButtonLabel("Close") }
-            }
-        }
+        c.error?.let { msg -> if (!inPip) ErrorView(msg, isTv, onAgain = { c.tryAgain() }, onBack = onBack) }
 
         if (!inPip) {
             AnimatedVisibility(visible = controlsUp, enter = fadeIn(), exit = fadeOut()) {
-                if (isTv) TvPlayerControls(
+                // While the remote moves through the video the buttons step aside, but keep their place.
+                if (isTv) Box(Modifier.graphicsLayer { alpha = if (scrub != null) 0f else 1f }) { TvPlayerControls(
                     c = c, position = position, duration = duration,
                     onMenu = { menu = it; interaction++ }, onInteract = { interaction++ },
-                    playFocus = playFocus, menuFocus = menuFocus, onFocusState = { controlsFocused = it },
-                ) else PhonePlayerControls(
+                    onScrub = { dir, held -> scrubBy(dir * heldStep(held, 10_000L)) }, onPlayHere = { if (scrub != null) playHere() else { c.togglePlay(); interaction++ } },
+                    playFocus = playFocus, skipFocus = skipFocus, menuFocus = menuFocus, onFocusState = { controlsFocused = it },
+                ) } else PhonePlayerControls(
                     c = c, position = position, duration = duration, dragging = dragging,
                     onDrag = { dragging = it; interaction++ },
                     onDragEnd = { dragging?.let { f -> c.seekTo((f * duration).toLong()) }; dragging = null },
-                    onBack = onBack, onMenu = { menu = it; interaction++ },
+                    onBack = { if (menu != Menu.NONE) menu = menu.parent ?: Menu.NONE else onBack() }, panel = menu != Menu.NONE, onStopCasting = { stopCasting(ctx) }, onMenu = { menu = it; interaction++ },
                     extras = phone, onPip = onPip.takeIf { pipSupported },
                     onInteract = { interaction++ },
                     playFocus = playFocus, onFocusState = { controlsFocused = it },
                 )
             }
+            if (nextCard) Box(Modifier.fillMaxSize().background(NextShade))
             if (promptShown && prompt != null) SkipPromptView(
                 prompt, imageUrl = { id -> c.jellyfin?.imageUrl(id, 270) }, tv = isTv, selected = if (keyMode) promptChoice else -1,
                 onAccept = { c.acceptPrompt() }, onDismiss = { c.dismissPrompt() },
                 modifier = Modifier.align(Alignment.BottomEnd).safeDrawingPadding()
-                    .padding(end = if (isTv) 48.dp else 16.dp, bottom = if (isTv) 48.dp else if (controlsVisible) 118.dp else 24.dp),
+                    .padding(end = if (isTv) 48.dp else 24.dp, bottom = if (nextCard) (if (isTv) 88.dp else 42.dp) else if (isTv) 48.dp else if (controlsUp) 158.dp else 24.dp),
             )
-            // Seeking with the remote while the controls are hidden: a small position bar instead of the full overlay.
-            if (seekFlash > 0 && !controlsVisible && duration > 0) {
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().safeDrawingPadding().padding(horizontal = 32.dp, vertical = 16.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Text("${clockMs(position)} / ${clockMs(duration)}", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                    Spacer(Modifier.height(8.dp))
-                    ProgressBar(progress = { position.toFloat() / duration }, modifier = Modifier.fillMaxWidth(), color = playerAccent, trackColor = Color.White.copy(alpha = 0.3f))
-                }
-            }
+            // Moving with a remote: only the bar and the time, whatever else was up.
+            if (moving && duration > 0) MovingView(scrub ?: position, duration, isTv, hint = scrub != null)
             skipBubble?.let { (back, secs) ->
-                Text(
-                    if (back) "−$secs s" else "+$secs s", color = Color.White, style = MaterialTheme.typography.titleLarge,
-                    modifier = Modifier.align(if (back) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp)
-                        .clip(BubbleShape).background(Color.Black.copy(alpha = 0.62f))
-                        .padding(horizontal = 20.dp, vertical = 12.dp),
-                )
+                Said(if (back) "Back $secs s" else "Forward $secs s", Modifier.align(if (back) Alignment.CenterStart else Alignment.CenterEnd).padding(horizontal = 48.dp), if (back) Glyph.Restart else Glyph.Forward)
             }
-            swipe?.let { SwipeFeedbackBubble(it, Modifier.align(BiasAlignment(0f, -0.4f))) }
-            if (speedBeforeHold != null) {
-                Row(
-                    Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp)
-                        .clip(BubbleShape).background(Color.Black.copy(alpha = 0.62f)).padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.Filled.FastForward, null, tint = playerAccent, modifier = Modifier.size(20.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("2×", color = Color.White, style = MaterialTheme.typography.titleMedium)
-                }
-            }
+            swipe?.let { SwipeFeedbackBubble(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 40.dp)) }
+            if (speedBeforeHold != null) Said("Double speed", Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 24.dp), Glyph.Speed)
             if (menu != Menu.NONE) PlayerPanel(c, menu, isTv) { menu = it; interaction++ }
-            c.toast?.let {
-                Text(
-                    it, color = Color.White,
-                    modifier = Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = 64.dp)
-                        .clip(BubbleShape).background(Color.Black.copy(alpha = 0.75f)).padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-            }
+            c.toast?.let { Said(it, Modifier.align(Alignment.TopCenter).safeDrawingPadding().padding(top = if (isTv) 40.dp else 76.dp)) }
         }
     }
 
 }
 
+/** How far one press of Left or Right goes: [first], and further the longer the key is held. */
+private fun heldStep(held: Int, first: Long): Long = when { held > 30 -> 120_000L; held > 12 -> 60_000L; held > 4 -> 30_000L; else -> first }
+
+/** A short message on the picture. */
+@Composable
+private fun Said(text: String, modifier: Modifier = Modifier, icon: androidx.compose.ui.graphics.vector.ImageVector? = null) = Row(
+    modifier.padding(horizontal = 24.dp).clip(RoundedCornerShape(16.dp)).background(PlayerGlass).padding(horizontal = 18.dp, vertical = 13.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
+) {
+    if (icon != null) Icon(icon, null, Modifier.size(20.dp), tint = OnPicture)
+    SlimText(text, 16.5.sp, FontWeight.Medium, OnPicture, maxLines = 2)
+}
+
+/** Nothing to play: why, and the two ways on. */
+@Composable
+private fun ErrorView(message: String, tv: Boolean, onAgain: () -> Unit, onBack: () -> Unit) = Box(Modifier.fillMaxSize().background(Color(0x99000000)).safeDrawingPadding()) {
+    val first = remember { FocusRequester() }
+    LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
+    if (!tv) Box(Modifier.padding(start = 24.dp, top = 18.dp)) { WordButton("Back", Glyph.Back, onBack) }
+    Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        SlimText("This won’t play right now", if (tv) 32.sp else 27.sp, if (tv) FontWeight.Normal else FontWeight.Medium, OnPicture, fit = true)
+        dev.arrhub.ui.Prose(message, Modifier.widthIn(max = if (tv) 640.dp else 500.dp).padding(top = 8.dp, bottom = if (tv) 26.dp else 22.dp), if (tv) 18.sp else 17.sp, SoftOnPicture, androidx.compose.ui.text.style.TextAlign.Center)
+        Row(horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 10.dp)) {
+            MainButton("Try again", onAgain, Modifier.width(if (tv) 180.dp else 176.dp).focusRequester(first), icon = Glyph.Restart)
+            SideButton("Back", onBack, Modifier.width(140.dp), icon = Glyph.Back)
+        }
+    }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
-private fun captionStyle(style: SubStyle): CaptionStyleCompat = when (style) {
+private fun captionStyle(style: SubStyle, letters: Typeface): CaptionStyleCompat = when (style) {
     SubStyle.WHITE -> CaptionStyleCompat(
         Color.White.toArgb(), Color.Transparent.toArgb(), Color.Transparent.toArgb(),
-        CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.Black.toArgb(), Typeface.DEFAULT_BOLD,
+        CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.Black.toArgb(), letters,
     )
     SubStyle.YELLOW -> CaptionStyleCompat(
         Color(0xFFFFE14D).toArgb(), Color.Transparent.toArgb(), Color.Transparent.toArgb(),
-        CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.Black.toArgb(), Typeface.DEFAULT_BOLD,
+        CaptionStyleCompat.EDGE_TYPE_OUTLINE, Color.Black.toArgb(), letters,
     )
     SubStyle.BOXED -> CaptionStyleCompat(
         Color.White.toArgb(), Color.Black.copy(alpha = 0.7f).toArgb(), Color.Transparent.toArgb(),
-        CaptionStyleCompat.EDGE_TYPE_NONE, Color.Transparent.toArgb(), Typeface.DEFAULT,
+        CaptionStyleCompat.EDGE_TYPE_NONE, Color.Transparent.toArgb(), letters,
     )
 }
 
@@ -411,8 +421,6 @@ internal fun PlainSlider(
     )
 }
 
-/** What the player says over the picture: a soft rectangle, like every other button and message. */
-private val BubbleShape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
 
 /** The flat white highlight of the remote; invisible until the element is focused. */
 @Composable

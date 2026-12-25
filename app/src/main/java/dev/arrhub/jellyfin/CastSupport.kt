@@ -57,3 +57,6 @@ fun castDeviceName(casting: Boolean): String? {
     val ctx = LocalContext.current
     return remember(casting) { runCatching { MediaRouter.getInstance(ctx).selectedRoute.takeIf { !it.isDefault }?.name }.getOrNull() }
 }
+
+/** Ends casting; the video goes on here. */
+internal fun stopCasting(ctx: android.content.Context) = androidx.mediarouter.media.MediaRouter.getInstance(ctx).unselect(androidx.mediarouter.media.MediaRouter.UNSELECT_REASON_STOPPED)

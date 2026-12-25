@@ -1,70 +1,79 @@
 package dev.arrhub.jellyfin
 
-import dev.arrhub.ui.fitWidth
-import dev.arrhub.ui.DropdownMenuItem
-import dev.arrhub.ui.softTap
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.font.FontWeight
-import dev.arrhub.ui.TextButton
-
-import androidx.compose.material.icons.filled.Cast
-import dev.arrhub.ui.ButtonLabel
-import dev.arrhub.ui.ButtonPadding
-import dev.arrhub.ui.TextButtonPadding
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import dev.arrhub.ui.Button
-import dev.arrhub.ui.OutlinedButton
-import dev.arrhub.ui.FilledTonalButton
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import coil3.compose.AsyncImage
-import dev.arrhub.ui.EmptyBox
-import dev.arrhub.ui.ErrorBox
-import dev.arrhub.ui.readableWidth
+import dev.arrhub.ui.ArtGround
+import dev.arrhub.ui.BackButton
+import dev.arrhub.ui.BigTitle
+import dev.arrhub.ui.GlassArt
+import dev.arrhub.ui.Glyph
+import dev.arrhub.ui.LocalAccent
+import dev.arrhub.ui.LocalGlassArt
+import dev.arrhub.ui.MainButton
+import dev.arrhub.ui.MessagePage
+import dev.arrhub.ui.PickSheet
+import dev.arrhub.ui.Prose
+import dev.arrhub.ui.ScreenHeader
+import dev.arrhub.ui.SlimRow
+import dev.arrhub.ui.SlimText
+import dev.arrhub.ui.glassSource
+import dev.arrhub.ui.onColorFor
+import dev.arrhub.ui.rememberSoftArt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val POLL_MS = 2_000L
 
-/** Lists Jellyfin players and controls the chosen one. Polls the server while open. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** Lists the devices with Plundarr or Jellyfin open and controls the chosen one. Polls the server while open. */
 @Composable
-fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup: () -> Unit) {
+fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit) {
     val client = remember(config) { JellyfinClient(config) }
+    val ctx = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     var sessions by remember { mutableStateOf<List<JfSession>?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
-    var actionError by remember { mutableStateOf<String?>(null) }
+    // Only on opening: going back to the list has to stay there.
+    var jumped by rememberSaveable { mutableStateOf(false) }
     var refreshTick by remember { mutableIntStateOf(0) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -75,10 +84,9 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
                 val list = client.sessions()
                 sessions = list
                 loadError = null
-                // Jump straight to the player when exactly one controllable one is playing.
-                if (selectedId == null) {
-                    list.filter { it.controllable && it.nowPlaying != null }.singleOrNull()?.let { selectedId = it.id }
-                }
+                // Jump straight to the device when exactly one that can be controlled is playing.
+                if (selectedId == null && !jumped) list.filter { it.controllable && it.nowPlaying != null }.singleOrNull()?.let { selectedId = it.id }
+                jumped = true
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -88,290 +96,256 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit, onEditSetup
         } }
     }
 
-    /** Sends a command, shows any error, and refreshes right away so the screen catches up. */
+    /** Sends a command, says what went wrong, and refreshes right away so the screen catches up. */
     fun send(block: suspend JellyfinClient.() -> Unit) {
         scope.launch {
             try {
                 client.block()
-                actionError = null
                 delay(350)
                 refreshTick++
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                actionError = e.message ?: "That didn't work."
+                dev.arrhub.ui.say(ctx, e.message ?: "That didn't work.")
             }
         }
     }
 
-    val selected = sessions?.firstOrNull { it.id == selectedId }
-
-    Scaffold(
-        topBar = {
-            dev.arrhub.ui.BackHeader(
-                "Jellyfin remote",
-                onBack = { if (selectedId != null) selectedId = null else onBack() },
-                actions = { dev.arrhub.ui.HeaderIconButton(dev.arrhub.ui.Glyph.Settings, "Jellyfin settings", onEditSetup) },
-            )
-        },
-        snackbarHost = {
-            actionError?.let { msg ->
-                Snackbar(
-                    Modifier.padding(12.dp),
-                    action = { TextButton(onClick = { actionError = null }, contentPadding = TextButtonPadding) { ButtonLabel("OK") } },
-                ) { Text(msg) }
-            }
-        },
-    ) { padding ->
-        Box(Modifier.padding(padding).fillMaxSize()) {
-            val list = sessions
-            when {
-                list == null && loadError != null -> ErrorBox(loadError!!) { refreshTick++ }
-                list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                selectedId != null && selected == null -> {
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text("That player isn't connected any more.")
-                        Spacer(Modifier.height(12.dp))
-                        Button(onClick = { selectedId = null }, contentPadding = ButtonPadding) { ButtonLabel("Other players") }
-                    }
-                }
-                selected != null -> PlayerControls(selected, client, loadError, ::send, onOtherPlayers = { selectedId = null })
-                else -> SessionList(list, loadError) { selectedId = it.id }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: (JfSession) -> Unit) {
-    if (sessions.isEmpty()) {
-        EmptyBox("No Jellyfin players are active right now. Open Jellyfin on your TV or computer and it will show up here.", dev.arrhub.ui.Glyph.Cast)
-        return
-    }
+    BackHandler(selectedId != null) { selectedId = null }
+    val list = sessions
+    val selected = list?.firstOrNull { it.id == selectedId }
     val cs = MaterialTheme.colorScheme
-    LazyColumn(Modifier.fillMaxSize().readableWidth(), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 8.dp)) {
-        if (staleError != null) item { Text(staleError, color = cs.error, style = MaterialTheme.typography.bodySmall) }
-        itemsIndexed(sessions, key = { _, it -> it.id }) { i, s ->
-            Column {
-                Row(
-                    Modifier.fillMaxWidth().heightIn(min = 64.dp).then(if (s.controllable) Modifier.softTap(Modifier.clickable { onPick(s) }) else Modifier).padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer), contentAlignment = Alignment.Center) {
-                        Icon(deviceIcon(s), null, Modifier.size(22.dp))
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(s.deviceName, Modifier.fitWidth(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            when {
-                                !s.controllable -> "This app doesn't accept remote control"
-                                s.nowPlaying != null -> (if (s.isPaused) "Paused: " else "Playing: ") + listOfNotNull(s.nowPlaying!!.title, s.nowPlaying!!.subtitle).joinToString(" · ")
-                                else -> listOfNotNull(s.client.ifBlank { null }, s.userName).joinToString(" · ")
-                            },
-                            style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium), color = cs.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+    Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
+        if (selected != null) DeviceRemote(selected, client, loadError, ::send) { selectedId = null }
+        else Column(Modifier.fillMaxSize()) {
+            val gone = selectedId != null && list != null
+            ScreenHeader("TV remote", if (gone) ({ selectedId = null }) else onBack, if (gone) "Devices" else "Activity")
+            when {
+                list == null && loadError != null -> MessagePage("Can’t reach Jellyfin", loadError!!, glyph = Glyph.Servers) { MainButton("Try again", { refreshTick++ }, icon = Glyph.Restart) }
+                list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                gone -> MessagePage("That device isn’t connected any more", "Open Plundarr or Jellyfin on it, then choose it again.", glyph = Glyph.Tv) { MainButton("See the devices", { selectedId = null }) }
+                else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp)) {
+                    loadError?.let { Prose(it, Modifier.padding(bottom = 8.dp), 15.sp, cs.error) }
+                    list.forEach { s ->
+                        SlimRow(
+                            s.deviceName, if (s.controllable) ({ selectedId = s.id }) else null, glyph = if (s.onTv) Glyph.Tv else Glyph.Servers,
+                            sub = if (!s.controllable) "This app can’t be controlled from here" else s.nowPlaying?.let { (if (s.isPaused) "Paused: " else "Playing ") + it.title } ?: "Nothing playing",
+                            height = 76.dp, chevron = s.controllable, enabled = s.controllable,
                         )
                     }
-                    if (s.controllable) Icon(dev.arrhub.ui.Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+                    Prose((if (list.isEmpty()) "Nothing to control right now. " else "Not in the list? ") + "Open Plundarr or Jellyfin on that device first.", Modifier.padding(top = 12.dp), 15.5.sp)
                 }
-                if (i < sessions.lastIndex) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
             }
         }
     }
 }
 
-private fun deviceIcon(s: JfSession): ImageVector {
-    val text = (s.client + " " + s.deviceName).lowercase()
-    return when {
-        listOf("tv", "android tv", "roku", "fire", "webos", "tizen", "kodi").any { it in text } -> dev.arrhub.ui.Glyph.Tv
-        listOf("android", "ios", "iphone", "phone").any { it in text } -> dev.arrhub.ui.Glyph.Devices
-        else -> dev.arrhub.ui.Glyph.Tv
+@Composable
+private fun DeviceRemote(s: JfSession, client: JellyfinClient, staleError: String?, send: (suspend JellyfinClient.() -> Unit) -> Unit, onDevices: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val np = s.nowPlaying
+    var wideFailed by remember(np?.id) { mutableStateOf(false) }
+    val picture = np?.let { if (wideFailed) client.imageUrl(it.id) else client.backdropUrl(it.id) }
+    val art = remember { GlassArt() }
+    art.image = rememberSoftArt(picture)
+    val canMove = s.supports("MoveUp") || s.supports("Select")
+    var moving by rememberSaveable(s.id) { mutableStateOf(false) }
+    val scroll = rememberScrollState()
+
+    ArtGround(picture) {
+        if (picture != null) Box(
+            Modifier.fillMaxWidth().height(380.dp).graphicsLayer { translationY = -scroll.value.toFloat(); compositingStrategy = CompositingStrategy.Offscreen }.glassSource(art),
+        ) {
+            AsyncImage(picture, null, contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -1f), onError = { wideFailed = true }, modifier = Modifier.matchParentSize())
+            val veil = cs.background
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to veil.copy(alpha = 0.4f), 0.25f to veil.copy(alpha = 0.2f), 0.6f to veil.copy(alpha = 0.5f), 1f to veil.copy(alpha = 0.6f))))
+            Box(Modifier.matchParentSize().drawBehind { drawRect(Brush.verticalGradient(0.55f to Color.Black, 1f to Color.Transparent), blendMode = BlendMode.DstIn) })
+        }
+        CompositionLocalProvider(LocalGlassArt provides if (picture != null) art else null) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(scroll).statusBarsPadding().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Column(Modifier.widthIn(max = 560.dp).fillMaxWidth()) {
+                    BackButton("Devices", onDevices)
+                    Spacer(Modifier.height(if (np != null) 54.dp else 24.dp))
+                    SlimText(s.deviceName, 15.5.sp, FontWeight.Medium, fit = true)
+                    BigTitle(np?.title ?: "Nothing playing", size = 32f)
+                    np?.let(::whichOne)?.let { SlimText(it, 16.sp, FontWeight.Normal, fit = true) }
+                    staleError?.let { Prose(it, Modifier.padding(top = 6.dp), 15.sp, cs.error) }
+                }
+                Spacer(Modifier.height(14.dp))
+                Column(Modifier.widthIn(max = 560.dp).fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val around = canMove && (moving || np == null)
+                    if (np != null && !around) Where(s, np.runTimeTicks?.takeIf { it > 0 }, send)
+                    if (np != null && canMove) Row(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+                        Choice("Playing", !around, Modifier.weight(1f)) { moving = false }
+                        Choice("Move around", around, Modifier.weight(1f)) { moving = true }
+                    }
+                    if (around) Arrows(s, send)
+                    else {
+                        if (np != null) Playback(s, client, send)
+                        else Prose("Start something on that device, or choose a movie or an episode here and press Another device.", Modifier.padding(bottom = 10.dp))
+                        Volume(s, send)
+                        if (np != null) More(s, np, send)
+                    }
+                }
+            }
+        }
     }
 }
 
+/** "Season 2, episode 5 · Pop", a movie's year, or who made the music. */
+private fun whichOne(np: JfNowPlaying): String? =
+    if (np.seriesName != null) listOfNotNull(if (np.season != null && np.episode != null) (if (np.season == 0) "Special ${np.episode}" else "Season ${np.season}, episode ${np.episode}") else null, np.name).joinToString(" · ")
+    else np.subtitle
+
 @Composable
-private fun PlayerControls(
-    s: JfSession,
-    client: JellyfinClient,
-    staleError: String?,
-    send: (suspend JellyfinClient.() -> Unit) -> Unit,
-    onOtherPlayers: () -> Unit,
-) {
-    // Ticks twice a second so the progress bar moves between polls.
+private fun Where(s: JfSession, run: Long?, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
+    if (run == null) return
+    // Ticks twice a second so the bar moves between polls.
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(500) } }
-    val cs = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf<Float?>(null) }
-    var navOpen by rememberSaveable(s.id) { mutableStateOf(false) }
-    val np = s.nowPlaying
-    val run = np?.runTimeTicks?.takeIf { it > 0 }
-    val pos = s.positionAt(now)
-
-    Column(
-        Modifier.fillMaxSize().readableWidth(560.dp).verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-    ) {
-        // Which player this controls; "Other players" goes back to the list.
-        Row(
-            Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant)
-                .clickable(onClick = onOtherPlayers).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(s.deviceName, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 10.dp).fitWidth())
-            Text("Other players", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
-        }
-        if (staleError != null) Text(staleError, color = cs.error, style = MaterialTheme.typography.bodySmall)
-
-        if (np != null) {
-            var wideFailed by remember(np.id) { mutableStateOf(false) }
-            AsyncImage(
-                model = if (wideFailed) client.imageUrl(np.id) else client.backdropUrl(np.id),
-                contentDescription = null,
-                contentScale = ContentScale.Crop,
-                onError = { wideFailed = true },
-                modifier = Modifier.fillMaxWidth().aspectRatio(16f / 8.2f).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer),
-            )
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(if (s.isPaused) cs.onSurfaceVariant else dev.arrhub.ui.LocalAccent.current, CircleShape))
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    (if (s.isPaused) "Paused: " else "Playing: ") + listOfNotNull(np.title, np.subtitle).joinToString(" · "),
-                    Modifier.fitWidth(0.7f, orWrap = true),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (run != null) Column {
-                val shown = dragging ?: (pos.toFloat() / run).coerceIn(0f, 1f)
-                PlainSlider(
-                    value = shown,
-                    onValueChange = { dragging = it },
-                    onValueChangeFinished = {
-                        val target = ((dragging ?: shown) * run).toLong()
-                        dragging = null
-                        send { playstate(s.id, "Seek", target) }
-                    },
-                    enabled = s.canSeek && s.supportsMediaControl,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Row(Modifier.fillMaxWidth()) {
-                    Text(formatTicks((shown * run).toLong()), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
-                    Spacer(Modifier.weight(1f))
-                    Text(formatTicks(run), style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
-                }
-            }
-            // As far as the Skip buttons setting says, like the player.
-            val back = client.config.skipBackSec
-            val forward = client.config.skipForwardSec
-            val canSkip = s.canSeek && s.supportsMediaControl
-            // The mockup's transport row: small skip ends, ±seconds, and the big white play/pause. Smaller where they would touch.
-            val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                dev.arrhub.ui.RoundButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = if (narrow) 42.dp else 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
-                dev.arrhub.ui.RoundButton("Back $back seconds", { send { playstate(s.id, "Seek", (s.positionAt(System.currentTimeMillis()) - back * 1_000L * TICKS_PER_MS).coerceAtLeast(0)) } }, size = if (narrow) 50.dp else 56.dp, enabled = canSkip) {
-                    Text("−$back", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
-                }
-                Box(
-                    Modifier.size(if (narrow) 64.dp else 76.dp).clip(CircleShape).background(cs.onSurface)
-                        .clickable(onClickLabel = if (s.isPaused) "Play" else "Pause") { send { playstate(s.id, if (s.isPaused) "Unpause" else "Pause") } },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(if (s.isPaused) dev.arrhub.ui.Glyph.Play else dev.arrhub.ui.Glyph.Pause, if (s.isPaused) "Play" else "Pause", Modifier.size(30.dp), tint = cs.surface)
-                }
-                dev.arrhub.ui.RoundButton("Forward $forward seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + forward * 1_000L * TICKS_PER_MS) } }, size = if (narrow) 50.dp else 56.dp, enabled = canSkip) {
-                    Text("+$forward", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
-                }
-                dev.arrhub.ui.RoundButton("Next", { send { playstate(s.id, "NextTrack") } }, size = if (narrow) 42.dp else 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
-            }
-        } else {
-            Text("Nothing is playing on ${s.deviceName}.", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
-            Text(
-                "Start something on the player, or use Navigation to browse.",
-                style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant,
-            )
-        }
-
-        // Buttons in rows of three, like the mockup.
-        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            val canSet = s.supports("SetVolume") && s.volume != null
-            val canStep = s.supports("VolumeUp") || canSet
-            if (canStep || s.supports("ToggleMute")) dev.arrhub.ui.ButtonRow(gap = 10.dp) {
-                RemoteButton("Vol −", enabled = canStep) {
-                    if (canSet) send { setVolume(s.id, ((s.volume ?: 0) - 10).coerceAtLeast(0)) } else send { command(s.id, "VolumeDown") }
-                }
-                RemoteButton(if (s.isMuted) "Unmute" else "Mute", enabled = s.supports("ToggleMute")) { send { command(s.id, "ToggleMute") } }
-                RemoteButton("Vol +", enabled = canStep) {
-                    if (canSet) send { setVolume(s.id, ((s.volume ?: 0) + 10).coerceAtMost(100)) } else send { command(s.id, "VolumeUp") }
-                }
-            }
-            if (np != null) dev.arrhub.ui.ButtonRow(gap = 10.dp) {
-                val showAudio = np.audio.size > 1 && s.supports("SetAudioStreamIndex")
-                val showSubs = np.subtitles.isNotEmpty() && s.supports("SetSubtitleStreamIndex")
-                StreamMenu("Audio", np.audio, s.audioIndex, includeOff = false, enabled = showAudio) { idx -> send { setAudio(s.id, idx) } }
-                StreamMenu("Subtitles", np.subtitles, s.subtitleIndex, includeOff = true, enabled = showSubs) { idx -> send { setSubtitles(s.id, idx) } }
-                RemoteButton("Stop") { send { playstate(s.id, "Stop") } }
-            }
-            if (s.supports("MoveUp") || s.supports("Select")) {
-                // With nothing playing the arrows are the whole point, so they stay open.
-                if (np != null) RemoteButton(if (navOpen) "Hide navigation" else "Navigation", Modifier.fillMaxWidth()) { navOpen = !navOpen }
-                if (navOpen || np == null) DPad(s, send)
-            }
-        }
+    val shown = dragging ?: (s.positionAt(now).toFloat() / run).coerceIn(0f, 1f)
+    val ink = LocalAccent.current
+    val rest = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.29f)
+    PlainSlider(
+        value = shown,
+        onValueChange = { dragging = it },
+        onValueChangeFinished = {
+            val target = ((dragging ?: shown) * run).toLong()
+            dragging = null
+            send { playstate(s.id, "Seek", target) }
+        },
+        enabled = s.canSeek && s.supportsMediaControl,
+        modifier = Modifier.fillMaxWidth().height(30.dp).wider(9.dp).semantics { contentDescription = "Where it is" },
+        colors = SliderDefaults.colors(thumbColor = ink, activeTrackColor = ink, inactiveTrackColor = rest, disabledThumbColor = ink, disabledActiveTrackColor = ink, disabledInactiveTrackColor = rest),
+        thumbSize = 18.dp, trackHeight = 6.dp,
+    )
+    val at = (shown * run).toLong() / TICKS_PER_MS
+    Row(Modifier.fillMaxWidth()) {
+        SlimText(clockMs(at), 14.5.sp, FontWeight.Medium)
+        Spacer(Modifier.weight(1f))
+        SlimText(leftWords(run / TICKS_PER_MS - at), 14.5.sp, FontWeight.Medium)
     }
 }
 
+/** One of two choices side by side: white is where you are. */
 @Composable
-private fun RemoteButton(label: String, modifier: Modifier = Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    OutlinedButton(onClick = onClick, enabled = enabled, modifier = modifier.height(48.dp), contentPadding = PaddingValues(horizontal = 8.dp)) { ButtonLabel(label) }
+private fun Choice(label: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(15.dp)
+    val fill = LocalAccent.current
+    Box(
+        modifier.padding(horizontal = 4.dp).height(46.dp).focusRing(shape).clip(shape).then(if (on) Modifier.background(fill) else Modifier).clickable(role = Role.Tab, onClick = onClick).padding(horizontal = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) { SlimText(label, 16.sp, FontWeight.Medium, if (on) onColorFor(fill) else MaterialTheme.colorScheme.onBackground, fit = true) }
 }
 
+/** An icon over its word, or beside it with [across]; [white] is the one main button. */
 @Composable
-private fun StreamMenu(
-    label: String, options: List<JfStream>, selected: Int?, includeOff: Boolean, enabled: Boolean, modifier: Modifier = Modifier, onPick: (Int) -> Unit,
+private fun Key(
+    label: String, icon: ImageVector?, onClick: () -> Unit, modifier: Modifier, enabled: Boolean = true, white: Boolean = false, across: Boolean = false,
+    corner: Dp = 18.dp, iconSize: Dp = 24.dp, text: TextUnit = 14.5.sp, says: String = label,
 ) {
-    var open by remember { mutableStateOf(false) }
-    val cs = MaterialTheme.colorScheme
-    Box(modifier) {
-        RemoteButton(label, Modifier.fillMaxWidth(), enabled = enabled) { open = true }
-        DropdownMenu(
-            expanded = open, onDismissRequest = { open = false },
-            shape = RoundedCornerShape(14.dp), containerColor = cs.surfaceContainer, tonalElevation = 0.dp, shadowElevation = 0.dp,
-            border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
-        ) {
-            if (includeOff) DropdownMenuItem(
-                text = { Text("Off") }, onClick = { open = false; onPick(-1) },
-                trailingIcon = { if (selected == null || selected < 0) Icon(dev.arrhub.ui.Glyph.Check, null, tint = dev.arrhub.ui.LocalAccent.current) },
-            )
-            options.forEach { o ->
-                DropdownMenuItem(
-                    text = { Text(o.title) }, onClick = { open = false; onPick(o.index) },
-                    trailingIcon = { if (selected == o.index) Icon(dev.arrhub.ui.Glyph.Check, null, tint = dev.arrhub.ui.LocalAccent.current) },
-                )
-            }
-        }
+    val shape = RoundedCornerShape(corner)
+    val fill = LocalAccent.current
+    val ink = if (white) onColorFor(fill) else MaterialTheme.colorScheme.onBackground
+    val box = modifier.alpha(if (enabled) 1f else 0.4f).focusRing(shape).clip(shape).then(if (white) Modifier.background(fill) else Modifier)
+        .clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics { contentDescription = says }.padding(horizontal = 4.dp)
+    val parts = @Composable {
+        if (icon != null) Icon(icon, null, Modifier.size(iconSize), tint = ink)
+        if (label.isNotEmpty()) SlimText(label, text, FontWeight.Medium, ink, fit = true)
+    }
+    if (across) Row(box, Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) { parts() }
+    else Column(box, Arrangement.spacedBy(7.dp, Alignment.CenterVertically), Alignment.CenterHorizontally) { parts() }
+}
+
+@Composable
+private fun Three(top: Dp, gap: Dp = 10.dp, content: @Composable RowScope.() -> Unit) =
+    Row(Modifier.fillMaxWidth().padding(top = top), Arrangement.spacedBy(gap, Alignment.CenterHorizontally), Alignment.CenterVertically, content)
+
+@Composable
+private fun Playback(s: JfSession, client: JellyfinClient, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
+    // As far as the Skip buttons setting says, like the player.
+    val back = client.config.skipBackSec
+    val ahead = client.config.skipForwardSec
+    val canSkip = s.canSeek && s.supportsMediaControl
+    fun jump(seconds: Int) = send { playstate(s.id, "Seek", (s.positionAt(System.currentTimeMillis()) + seconds * 1_000L * TICKS_PER_MS).coerceAtLeast(0)) }
+    Three(22.dp) {
+        val m = Modifier.weight(96f).height(84.dp)
+        Key("Back $back", Glyph.Restart, { jump(-back) }, m, canSkip, corner = 22.dp, iconSize = 28.dp, says = "Back $back seconds")
+        Key(if (s.isPaused) "Play" else "Pause", if (s.isPaused) Glyph.Play else Glyph.Pause, { send { playstate(s.id, if (s.isPaused) "Unpause" else "Pause") } }, Modifier.weight(108f).height(84.dp), white = true, corner = 22.dp, iconSize = 30.dp)
+        Key("Forward $ahead", Glyph.Forward, { jump(ahead) }, m, canSkip, corner = 22.dp, iconSize = 28.dp, says = "Forward $ahead seconds")
     }
 }
 
 @Composable
-private fun DPad(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
-    fun c(name: String) = send { command(s.id, name) }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        IconButton(onClick = { c("MoveUp") }) { Icon(dev.arrhub.ui.Glyph.ChevronUp, "Up", Modifier.size(36.dp)) }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { c("MoveLeft") }) { Icon(dev.arrhub.ui.Glyph.Back, "Left", Modifier.size(36.dp)) }
-            dev.arrhub.ui.RoundButton("OK", { c("Select") }, size = 72.dp) { ButtonLabel("OK") }
-            IconButton(onClick = { c("MoveRight") }) { Icon(dev.arrhub.ui.Glyph.ChevronRight, "Right", Modifier.size(36.dp)) }
-        }
-        IconButton(onClick = { c("MoveDown") }) { Icon(dev.arrhub.ui.Glyph.ChevronDown, "Down", Modifier.size(36.dp)) }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick = { c("Back") }, contentPadding = ButtonPadding, modifier = Modifier.height(48.dp)) { ButtonLabel("Back") }
-            OutlinedButton(onClick = { c("GoHome") }, modifier = Modifier.height(48.dp)) { Icon(dev.arrhub.ui.Glyph.Layout, "Home") }
-            if (s.supports("ToggleOsdMenu")) OutlinedButton(onClick = { c("ToggleOsdMenu") }, modifier = Modifier.height(48.dp)) { Icon(dev.arrhub.ui.Glyph.ListView, "Menu") }
-        }
+private fun Volume(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
+    val canSet = s.supports("SetVolume") && s.volume != null
+    val canStep = s.supports("VolumeUp") || canSet
+    if (!canStep && !s.supports("ToggleMute")) return
+    fun step(by: Int) = if (canSet) send { setVolume(s.id, ((s.volume ?: 0) + by).coerceIn(0, 100)) } else send { command(s.id, if (by < 0) "VolumeDown" else "VolumeUp") }
+    Three(10.dp) {
+        val m = Modifier.weight(1f).height(66.dp)
+        Key("Quieter", Glyph.VolumeLow, { step(-10) }, m, canStep)
+        Key(if (s.isMuted) "Sound on" else "Mute", if (s.isMuted) Glyph.Volume else Glyph.Mute, { send { command(s.id, "ToggleMute") } }, m, s.supports("ToggleMute"))
+        Key("Louder", Glyph.Volume, { step(10) }, m, canStep)
     }
 }
 
-private fun formatTicks(ticks: Long): String {
-    val total = (ticks.coerceAtLeast(0) / TICKS_PER_MS / 1000)
-    val h = total / 3600; val m = (total % 3600) / 60; val sec = total % 60
-    return if (h > 0) "%d:%02d:%02d".format(h, m, sec) else "%d:%02d".format(m, sec)
+@Composable
+private fun More(s: JfSession, np: JfNowPlaying, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
+    var picking by remember { mutableStateOf<String?>(null) }
+    val showSubs = np.subtitles.isNotEmpty() && s.supports("SetSubtitleStreamIndex")
+    val showAudio = np.audio.size > 1 && s.supports("SetAudioStreamIndex")
+    val subs = trackNames(np.subtitles); val audio = trackNames(np.audio)
+    val sub = np.subtitles.indexOfFirst { it.index == s.subtitleIndex }
+    val sound = np.audio.indexOfFirst { it.index == s.audioIndex }
+    Column(Modifier.fillMaxWidth().padding(top = 10.dp)) {
+        if (showSubs) SlimRow("Subtitles", { picking = "Subtitles" }, glyph = Glyph.Subs, value = subs.getOrNull(sub) ?: "Off", height = 56.dp, chevron = true)
+        if (showAudio) SlimRow("Audio", { picking = "Audio" }, glyph = Glyph.Volume, value = audio.getOrNull(sound), height = 56.dp, chevron = true)
+    }
+    Three(8.dp, 6.dp) {
+        val m = Modifier.weight(1f).height(50.dp)
+        Key("Previous", Glyph.Previous, { send { playstate(s.id, "PreviousTrack") } }, m, across = true, corner = 15.dp, iconSize = 18.dp, text = 15.sp)
+        Key("Next", Glyph.Next, { send { playstate(s.id, "NextTrack") } }, m, across = true, corner = 15.dp, iconSize = 18.dp, text = 15.sp)
+        Key("Stop", null, { send { playstate(s.id, "Stop") } }, m, across = true, corner = 15.dp, text = 15.sp)
+    }
+    when (picking) {
+        "Subtitles" -> PickSheet("Subtitles", listOf("Off") + subs, sub + 1, { picking = null }) { i -> send { setSubtitles(s.id, if (i == 0) -1 else np.subtitles[i - 1].index) } }
+        "Audio" -> PickSheet("Audio", audio, sound, { picking = null }) { i -> send { setAudio(s.id, np.audio[i].index) } }
+    }
+}
+
+/** Jellyfin says "English - DTS-HD MA - 5.1 - Default": "English 5.1" is enough, unless two would read the same. */
+private fun trackNames(tracks: List<JfStream>): List<String> {
+    val keep = Regex("\\d\\.\\d|stereo|mono|sdh|forced|commentary", RegexOption.IGNORE_CASE)
+    val short = tracks.map { t ->
+        val p = t.title.split(" - ").map(String::trim).filter(String::isNotEmpty)
+        if (p.size < 2) t.title else (listOf(p[0]) + p.drop(1).filter { keep.matches(it) }.map { if (it.equals("stereo", true) || it.equals("mono", true)) it.lowercase() else it }).joinToString(" ")
+    }
+    return short.mapIndexed { i, n -> if (short.count { it == n } > 1) tracks[i].title else n }
+}
+
+@Composable
+private fun Arrows(s: JfSession, send: (suspend JellyfinClient.() -> Unit) -> Unit) {
+    fun go(name: String) = send { command(s.id, name) }
+    val side = Modifier.size(100.dp, 86.dp)
+    Spacer(Modifier.height(22.dp))
+    Key("", Glyph.ChevronUp, { go("MoveUp") }, side, iconSize = 34.dp, says = "Up")
+    Three(10.dp) {
+        Key("", Glyph.Back, { go("MoveLeft") }, side, iconSize = 34.dp, says = "Left")
+        Key("OK", null, { go("Select") }, side, white = true, corner = 24.dp, text = 24.sp)
+        Key("", Glyph.ChevronRight, { go("MoveRight") }, side, iconSize = 34.dp, says = "Right")
+    }
+    Spacer(Modifier.height(10.dp))
+    Key("", Glyph.ChevronDown, { go("MoveDown") }, side, iconSize = 34.dp, says = "Down")
+    Three(18.dp, 6.dp) {
+        val m = Modifier.weight(1f).height(54.dp)
+        Key("Back", Glyph.Back, { go("Back") }, m, across = true, corner = 15.dp, iconSize = 20.dp, text = 16.sp)
+        Key("Home", Glyph.Film, { go("GoHome") }, m, across = true, corner = 15.dp, iconSize = 20.dp, text = 16.sp)
+        if (s.supports("ToggleOsdMenu")) Key("Menu", Glyph.ListView, { go("ToggleOsdMenu") }, m, across = true, corner = 15.dp, iconSize = 20.dp, text = 16.sp)
+    }
+    if (s.nowPlaying == null) Volume(s, send)
 }

@@ -46,7 +46,6 @@ import dev.arrhub.auth.BackupScreen
 import dev.arrhub.auth.SetupScreen
 import dev.arrhub.AppGraph
 import dev.arrhub.jellyfin.JellyfinRemoteScreen
-import dev.arrhub.jellyfin.JellyfinSetupScreen
 
 enum class Tab(val title: String, val icon: ImageVector) {
     LIBRARY("Library", dev.arrhub.ui.Glyph.Jellyfin),
@@ -56,7 +55,7 @@ enum class Tab(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", dev.arrhub.ui.Glyph.Settings),
 }
 
-private enum class Overlay { NONE, JELLYFIN_SETUP, JELLYFIN_REMOTE }
+private enum class Overlay { NONE, JELLYFIN_REMOTE }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -98,18 +97,11 @@ fun AppRoot(store: CredentialStore) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         current.isEmpty() -> SetupScreen(store = store, onDone = { overlay = Overlay.NONE })
-        // From the remote. Everything else about servers is inside Settings.
-        overlay == Overlay.JELLYFIN_SETUP -> {
-            val back = { overlay = Overlay.JELLYFIN_REMOTE }
-            BackHandler { back() }
-            JellyfinSetupScreen(store = AppGraph.jellyfinStore, onDone = back, onBack = back)
-        }
         overlay == Overlay.JELLYFIN_REMOTE && jellyfin?.isReady == true -> {
             BackHandler { overlay = Overlay.NONE }
             JellyfinRemoteScreen(
                 config = jellyfin!!,
                 onBack = { overlay = Overlay.NONE },
-                onEditSetup = { overlay = Overlay.JELLYFIN_SETUP },
             )
         }
         // Coming back from the remote lands on the same tab, View and scroll position.

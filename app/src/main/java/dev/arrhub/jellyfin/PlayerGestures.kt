@@ -10,16 +10,7 @@ import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeDown
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.BrightnessHigh
-import androidx.compose.material.icons.filled.BrightnessLow
-import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -34,6 +25,9 @@ import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.arrhub.ui.Glyph
+import dev.arrhub.ui.SlimText
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -144,48 +138,31 @@ internal fun Modifier.playerSwipes(
     }
 }
 
-/** The bubble that shows a swipe's level or seek target. */
+/** What a swipe is doing: the brightness or volume with its bar, or where the video would go on. */
 @Composable
-internal fun SwipeFeedbackBubble(f: SwipeFeedback, modifier: Modifier = Modifier) {
-    val white = Color.White
-    Column(
-        modifier.clip(RoundedCornerShape(16.dp)).background(Color.Black.copy(alpha = 0.62f))
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
+internal fun SwipeFeedbackBubble(f: SwipeFeedback, modifier: Modifier = Modifier) = Row(
+    modifier.heightIn(min = 72.dp).widthIn(min = 200.dp).clip(RoundedCornerShape(20.dp)).background(PlayerGlass).padding(horizontal = 18.dp, vertical = 12.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+) {
+    val level = when (f) { is SwipeFeedback.Seek -> f.targetMs.toFloat() / f.durationMs.coerceAtLeast(1); is SwipeFeedback.Brightness -> f.level; is SwipeFeedback.Volume -> f.level }.coerceIn(0f, 1f)
+    val percent = "${(level * 100).roundToInt()}%"
+    Icon(
         when (f) {
-            is SwipeFeedback.Seek -> {
-                val sign = if (f.deltaMs < 0) "−" else "+"
-                Text("$sign${clockMs(abs(f.deltaMs))}", color = white, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(
-                    "${clockMs(f.targetMs)} / ${clockMs(f.durationMs)}", color = white.copy(alpha = 0.8f),
-                    style = MaterialTheme.typography.labelLarge, maxLines = 1, softWrap = false,
-                )
-            }
-            is SwipeFeedback.Brightness, is SwipeFeedback.Volume -> {
-                val level = if (f is SwipeFeedback.Brightness) f.level else (f as SwipeFeedback.Volume).level
-                val icon = if (f is SwipeFeedback.Brightness) when {
-                    level > 0.66f -> Icons.Filled.BrightnessHigh
-                    level > 0.33f -> Icons.Filled.BrightnessMedium
-                    else -> Icons.Filled.BrightnessLow
-                } else when {
-                    level <= 0f -> Icons.AutoMirrored.Filled.VolumeOff
-                    level < 0.5f -> Icons.AutoMirrored.Filled.VolumeDown
-                    else -> Icons.AutoMirrored.Filled.VolumeUp
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(icon, if (f is SwipeFeedback.Brightness) "Brightness" else "Volume", Modifier.size(24.dp), tint = white)
-                    Spacer(Modifier.width(12.dp))
-                    Box(Modifier.width(140.dp).height(6.dp).clip(CircleShape).background(white.copy(alpha = 0.25f))) {
-                        Box(Modifier.fillMaxHeight().fillMaxWidth(level.coerceIn(0f, 1f)).clip(CircleShape).background(playerAccent))
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Text(
-                        "${(level * 100).roundToInt()}%", color = white, style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1, softWrap = false, modifier = Modifier.widthIn(min = 40.dp),
-                    )
-                }
-            }
+            is SwipeFeedback.Seek -> if (f.deltaMs < 0) Glyph.Restart else Glyph.Forward
+            is SwipeFeedback.Brightness -> Glyph.Sun
+            is SwipeFeedback.Volume -> if (level <= 0f) Glyph.Mute else if (level < 0.5f) Glyph.VolumeLow else Glyph.Volume
+        }, null, Modifier.size(24.dp), tint = OnPicture,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SlimText(
+            when (f) {
+                is SwipeFeedback.Seek -> "${clockMs(f.targetMs)}, ${if (f.deltaMs < 0) "back" else "forward"} ${clockMs(abs(f.deltaMs))}"
+                is SwipeFeedback.Brightness -> "Brightness $percent"
+                is SwipeFeedback.Volume -> "Volume $percent"
+            }, 17.sp, FontWeight.Medium, OnPicture,
+        )
+        Box(Modifier.width(if (f is SwipeFeedback.Seek) 180.dp else 130.dp).height(6.dp).clip(CircleShape).background(Color(0x3AFFFFFF))) {
+            Box(Modifier.fillMaxHeight().fillMaxWidth(level).clip(CircleShape).background(playerAccent))
         }
     }
 }
