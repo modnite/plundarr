@@ -137,8 +137,8 @@ async function upgradeAll(list) {
 }
 
 // ---- the page
-const wall = (g, s, sub, r) => page(empty(s, sub, r, g));
-function unreachable(kind) {
+const wall = (g, s, sub, r) => page(`<div style="padding-top: 52px">${empty(s, sub, r, g)}</div>`);
+export function unreachable(kind) {
   const n = serverName(kind), fine = !S.err[kind === 'movie' ? 'sonarr' : 'radarr'];
   return wall('servers', `Can’t reach your ${kind}s`, `${n} isn’t answering.${fine ? ' Everything else still works.' : ''}`, bb('refresh', 'Try again', { on: 1, f: () => loadLibrary(kind) }) + (can('admin') ? bb('servers', 'Servers', { h: '#/settings/servers' }) : ''));
 }

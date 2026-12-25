@@ -6,7 +6,7 @@ import { use, need, stale, radarr, sonarr, jf, own } from './api.js';
 import { page } from './shell.js';
 import { pref } from './prefs.js';
 import { playJf, playItem, playOn, download, QUALITIES } from './play.js';
-import { removeDialog, watchedRows, titleH, topbarOn } from './library.js';
+import { removeDialog, watchedRows, titleH, topbarOn, unreachable } from './library.js';
 import { selectButton, bulkBar, bulkRoom, markWatched, watchedMany, watchedMenu, monitorMenu } from './bulk.js';
 
 const names = (() => { try { return new Intl.DisplayNames(['en'], { type: 'language' }); } catch (e) { return null; } })();
@@ -86,6 +86,7 @@ const SIDE = 'linear-gradient(90deg, var(--veil), color-mix(in srgb, var(--veil)
 // ---- a movie
 function moviePage([id]) {
   const it = itemOf('movie', id);
+  if (!it && !S.movies && S.err[serverOf('movie')]) return unreachable('movie');
   if (!it) return page(row(backB('Movies')) + (S.movies ? empty('That movie isn’t in your library') : loading()));
   const r = it.raw, j = jfFor(it), q = inQueue(it).find((x) => x.phase !== 'imported'), credits = use('radarr', 'credit', { movieId: it.id }, 3600000).data || [], f = r.movieFile;
   const cast = castOf(credits.filter((c) => c.type === 'cast').sort((a, b) => a.order - b.order)), a = !j && !it.onDisk ? arrivingFor(it) : null;
@@ -175,6 +176,7 @@ function episodeActs(it, l) {
 }
 function showPage([id]) {
   const it = itemOf('show', id);
+  if (!it && !S.shows && S.err[serverOf('show')]) return unreachable('show');
   if (!it) return page(row(backB('Shows', '#/shows')) + (S.shows ? empty('That show isn’t in your library') : loading()));
   const r = it.raw, j = jfFor(it), at = j && S.matches.prog[j.id], { list, error } = episodesOf(it, j), all = list ? Object.keys(list).map(Number).sort((a, b) => (a || 1e9) - (b || 1e9)) : [];
   // Without anything watched yet, the first episode is the one to play.
