@@ -239,7 +239,11 @@ func (x *source) askSubs(ctx context.Context, q url.Values) ([]feedItem, error) 
 	if n, err := strconv.Atoi(q.Get("ep")); err == nil {
 		words += fmt.Sprintf(" %02d", n) // it doesn't count seasons
 	}
-	u, err := url.Parse(x.subs + "api/?" + url.Values{"f": {"search"}, "tz": {"UTC"}, "s": {words}}.Encode())
+	ask := url.Values{"f": {"search"}, "tz": {"UTC"}, "s": {words}}
+	if words == "" {
+		ask = url.Values{"f": {"latest"}, "tz": {"UTC"}}
+	}
+	u, err := url.Parse(x.subs + "api/?" + ask.Encode())
 	if err != nil {
 		return nil, errors.New("its address isn't right")
 	}

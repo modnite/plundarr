@@ -62,6 +62,7 @@ type data struct {
 
 	LeaveDownloads bool            `json:"leaveDownloads,omitempty"` // Radarr and Sonarr send and save everything themselves
 	LeaveIndexers  bool            `json:"leaveIndexers,omitempty"`  // every search goes through Prowlarr
+	LeaveWatching  bool            `json:"leaveWatching,omitempty"`  // only Radarr and Sonarr watch for new releases
 	Sent           map[string]Sent `json:"sent,omitempty"`           // what Plundarr sent, by SABnzbd's id
 	Events         []Event         `json:"events,omitempty"`         // oldest first
 }

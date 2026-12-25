@@ -77,6 +77,8 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **Finding releases.** Plundarr reads the list of indexers from Prowlarr's own folder (`/engines/prowlarr`, read-only) and asks them itself, all at once. That saves the two seconds that Prowlarr leaves between questions. Sites that need signing in or check for a person, and any indexer that doesn't answer, still go through Prowlarr, and Radarr and Sonarr keep using it for new releases. Set `PLUNDARR_INDEXERS` to `prowlarr` to send every search through Prowlarr again.
 
+**New releases.** Plundarr reads the newest releases of every indexer each ten minutes. When something you follow is among them, it looks everywhere for the best release and takes it, with the quality, size and delay settings from Radarr and Sonarr. Those two keep watching as well and see what Plundarr sent, so nothing is taken twice and nothing is missed when one of them is down. To leave it to them alone, an administrator sends `PUT /plundarr/v1/watching {"own": false}`.
+
 For both:
 
 - Radarr, Sonarr, the download client, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
