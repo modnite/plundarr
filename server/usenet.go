@@ -698,6 +698,27 @@ func (v *newsVideo) whole() error {
 	return nil
 }
 
+// probe asks for a few articles of a release, wherever they are. It says less than opening it, but much sooner.
+func (p *newsPool) probe(doc *nzbDoc) error {
+	var ids []string
+	for _, f := range doc.Files {
+		for _, s := range f.Segments {
+			ids = append(ids, s.ID)
+		}
+	}
+	bad := make(chan error, newsProbe)
+	for range newsProbe {
+		go func() { bad <- p.has(ids[rand.IntN(len(ids))]) }()
+	}
+	var err error
+	for range newsProbe {
+		if e := <-bad; errors.Is(e, errNoArticle) {
+			err = e
+		}
+	}
+	return err
+}
+
 // has asks for an article without reading it.
 func (p *newsPool) has(id string) error {
 	p.slots <- struct{}{}
@@ -979,14 +1000,14 @@ func (u *usenet) start(name string, raw []byte) *newsJob {
 }
 
 // again opens a release someone just picked, also when it was downloaded and deleted a while ago.
-func (u *usenet) again(name string, raw []byte) {
+func (u *usenet) again(name string, raw []byte) *newsJob {
 	k := jobKey(name)
 	u.mu.Lock()
-	if j := u.jobs[k]; j != nil && time.Since(j.seen) > 20*time.Second {
+	if j := u.jobs[k]; j != nil && (time.Since(j.seen) > 20*time.Second || j.over() && j.err != nil) { // another copy may have the same name
 		delete(u.jobs, k)
 	}
 	u.mu.Unlock()
-	u.start(name, raw)
+	return u.start(name, raw)
 }
 
 // resume opens a release again after a restart.

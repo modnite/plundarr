@@ -37,6 +37,7 @@ type Sent struct {
 	Episode int          `json:"episodeId,omitempty"`
 	Title   string       `json:"title"`
 	Indexer string       `json:"indexer"`
+	Size    int64        `json:"size"`
 	Quality foundQuality `json:"quality"`
 	Try     int          `json:"try"`
 	At      time.Time    `json:"at"`
@@ -65,6 +66,9 @@ type Event struct {
 const (
 	eventsKept = 500
 	sendTries  = 3
+	checkWait  = 4 * time.Second // for knowing whether a release is complete
+	checkAhead = 3               // releases to look at together once one wasn't complete
+	checkMost  = 8               // releases to check before settling for one that isn't
 	fetchWait  = 6 * time.Second // an indexer that hasn't sent the list of articles by then is passed over
 )
 
@@ -209,22 +213,50 @@ func (s *Server) fetch(ctx context.Context, f *found) ([]byte, error) {
 	}
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
-		s.finder.hush(f.Indexer)
+		if ctx.Err() == nil { // else nobody wanted it any more
+			s.finder.hush(f.Indexer)
+		}
 		return nil, errors.New("the indexer doesn't answer")
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
 	if err != nil {
-		s.finder.hush(f.Indexer)
+		if ctx.Err() == nil { // else nobody wanted it any more
+			s.finder.hush(f.Indexer)
+		}
 		return nil, errors.New("the indexer stopped halfway")
 	}
 	if res.StatusCode != 200 {
 		return nil, fmt.Errorf("the indexer answered %d", res.StatusCode)
 	}
-	if doc, err := parseNzb(bytes.NewReader(raw)); err != nil || len(doc.Files) == 0 {
+	doc, err := parseNzb(bytes.NewReader(raw))
+	if err != nil || len(doc.Files) == 0 || len(doc.Files[0].Segments) == 0 {
 		return nil, errors.New("the indexer sent something else than a download")
 	}
+	s.news.mu.Lock()
+	pool := s.news.pool
+	s.news.mu.Unlock()
+	if pool != nil {
+		if err := pool.probe(doc); err != nil {
+			return raw, &weakErr{err}
+		}
+	}
 	return raw, nil
+}
+
+// offer is a release's list of articles, or why there is none.
+type offer struct {
+	raw []byte
+	err error
+}
+
+func (s *Server) offer(ctx context.Context, f *found) chan offer {
+	got := make(chan offer, 1)
+	go func() {
+		raw, err := s.fetch(ctx, f)
+		got <- offer{raw, err}
+	}()
+	return got
 }
 
 // taken says whether something as good is on its way for this title, and which releases Radarr or Sonarr blocked.
@@ -273,18 +305,24 @@ func (s *Server) blocked(ctx context.Context, t *target) (map[string]bool, error
 	s.store.Read(func(d *data) {
 		for _, e := range d.Events {
 			if e.EventType == "downloadFailed" && !e.Allowed && e.MovieID == t.Movie && e.EpisodeID == t.Episode {
-				no[jobKey(e.Release)] = true
+				no[jobKey(e.Release)+e.Data["size"]] = true
 			}
 		}
 	})
 	return no, nil
 }
 
+// weakErr is about a release that can be downloaded and maybe repaired, but not played before that.
+type weakErr struct{ error }
+
+func (w *weakErr) Unwrap() error { return w.error }
+
 // errTaken means something as good is on its way already.
 var errTaken = errors.New("something as good is on its way")
 
-// send gives a release to SABnzbd. Without rules it is one that someone picked, and that goes before any objection. errLeave means it is Radarr's or Sonarr's to do.
-func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try int) error {
+// send gives a release to SABnzbd. Without rules it is one that someone picked, and that goes before any objection.
+// It may have been fetched ahead. When picky it has to be complete and playable. errLeave means it is Radarr's or Sonarr's to do.
+func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try int, picky bool, ahead chan offer) error {
 	if f.Protocol != "usenet" || f.unknown || t.Engine == "sonarr" && t.Episode == 0 {
 		return errLeave
 	}
@@ -300,21 +338,30 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 	type fetched struct {
 		raw []byte
 		err error
+		job *newsJob
+	}
+	if ahead == nil {
+		ahead = s.offer(ctx, f)
 	}
 	got := make(chan fetched, 1)
 	go func() {
-		raw, err := s.fetch(ctx, f)
-		if err == nil && s.canArrive() {
-			s.news.again(f.as, zipped(raw))
+		o := <-ahead
+		raw, err := o.raw, o.err
+		if w := (*weakErr)(nil); errors.As(err, &w) && !picky {
+			err = nil
 		}
-		got <- fetched{raw, err}
+		var job *newsJob
+		if err == nil && s.canArrive() {
+			job = s.news.again(f.as, zipped(raw))
+		}
+		got <- fetched{raw, err, job}
 	}()
 	if want != nil {
 		no, err := s.blocked(ctx, t)
 		if err != nil {
 			return err
 		}
-		if no[jobKey(f.Title)] || no[jobKey(f.as)] {
+		if no[jobKey(f.Title)] || no[jobKey(f.as)] || no[jobKey(f.as)+strconv.FormatInt(f.Size, 10)] {
 			return errors.New("it failed or was blocked before")
 		}
 		if busy, err := s.taken(ctx, t, f, want); err != nil {
@@ -327,13 +374,23 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 	if x.err != nil {
 		return x.err
 	}
+	if picky && x.job != nil {
+		select {
+		case <-x.job.done:
+			if x.job.err != nil && !errors.Is(x.job.err, errNewsAway) {
+				return &weakErr{x.job.err}
+			}
+		case <-time.After(checkWait):
+		case <-ctx.Done():
+		}
+	}
 	id, err := c.add(ctx, f.as, x.raw)
 	if err != nil {
 		log.Printf("error: can't send %s to SABnzbd: %v", f.Title, err)
 		return errLeave
 	}
 	now := time.Now().UTC()
-	it := Sent{ID: id, Engine: t.Engine, Movie: t.Movie, Series: t.Series, Season: t.Season, Episode: t.Episode, Title: f.as, Indexer: f.Indexer, Quality: f.Quality, Try: try, At: now}
+	it := Sent{ID: id, Engine: t.Engine, Movie: t.Movie, Series: t.Series, Season: t.Season, Episode: t.Episode, Title: f.as, Indexer: f.Indexer, Size: f.Size, Quality: f.Quality, Try: try, At: now}
 	e := it.event("grabbed", map[string]string{"indexer": f.Indexer, "downloadClient": "SABnzbd", "downloadClientName": "SABnzbd", "nzbInfoUrl": f.Info, "size": strconv.FormatInt(f.Size, 10), "publishedDate": f.Published.UTC().Format(time.RFC3339)})
 	e.Languages = f.Languages
 	if err := s.store.Change(func(d *data) {
@@ -520,7 +577,7 @@ func (s *Server) failed(ctx context.Context, c *sabClient, x Sent, why string) {
 	log.Printf("%s failed: %s", x.Title, why)
 	s.store.Change(func(d *data) {
 		delete(d.Sent, x.ID)
-		d.note(x.event("downloadFailed", map[string]string{"message": why, "indexer": x.Indexer, "downloadClient": "SABnzbd"}))
+		d.note(x.event("downloadFailed", map[string]string{"message": why, "size": strconv.FormatInt(x.Size, 10), "indexer": x.Indexer, "downloadClient": "SABnzbd"}))
 	})
 	if err := c.forget(ctx, x.ID); err != nil {
 		log.Print("error: can't clean up a failed download: ", err)
@@ -760,8 +817,12 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 	if _, err := os.Lstat(to); err == nil {
 		return errors.New("there is a file with that name already")
 	}
-	if err := os.MkdirAll(path.Dir(to), 0o775); err != nil {
-		return errors.New("Plundarr can't write in the library's folder")
+	for _, d := range []string{path.Dir(path.Dir(to)), path.Dir(to)} { // a season's folder is in the show's
+		if err := os.Mkdir(d, 0o775); err == nil {
+			os.Chmod(d, 0o775) // whatever the system would rather have
+		} else if !errors.Is(err, os.ErrExist) {
+			return errors.New("Plundarr can't write in the library's folder")
+		}
 	}
 	if err := os.Rename(video, to); err != nil {
 		return errors.New("the file can't be moved in one go")

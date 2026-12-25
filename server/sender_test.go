@@ -164,7 +164,7 @@ func kinds(s *Server) (l []string) {
 
 func sendOne(t *testing.T, a *arrWorld, s *Server) error {
 	f := &found{Title: "Plan.9.1957.1080p.BluRay.x264-GRP", as: "Plan.9.1957.1080p.BluRay.x264-GRP", Protocol: "usenet", Indexer: "I", near: a.URL + "/api/v3/nzb", rank: 5, engine: "radarr"}
-	return s.send(context.Background(), &target{Engine: "radarr", Movie: 4}, f, &rules{rank: map[int]int{}}, 1)
+	return s.send(context.Background(), &target{Engine: "radarr", Movie: 4}, f, &rules{rank: map[int]int{}}, 1, false, nil)
 }
 
 func follow(s *Server) {

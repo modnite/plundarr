@@ -170,7 +170,7 @@ func (s *Server) blockOwn(engine string, which func(*Event) bool, again bool) {
 		for _, x := range l {
 			delete(d.Sent, x.DownloadID)
 			x.EventType, x.Date = "downloadFailed", time.Now().UTC()
-			x.Data = map[string]string{"message": "Marked as failed", "indexer": x.Data["indexer"], "downloadClient": "SABnzbd"}
+			x.Data = map[string]string{"message": "Marked as failed", "size": x.Data["size"], "indexer": x.Data["indexer"], "downloadClient": "SABnzbd"}
 			d.note(x)
 		}
 	})

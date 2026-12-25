@@ -171,6 +171,12 @@ func (f *finder) hush(name string) {
 	f.quiet[name] = time.Now()
 }
 
+func (f *finder) unhush(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	delete(f.quiet, name)
+}
+
 func (f *finder) hushed(name string) bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -547,13 +553,16 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 					got = append(got, f)
 				}
 			}
+			s.finder.unhush(i.Name)
 			s.judge(ctx, e, t, got)
 			answers <- batch{got, first, quiet}
 		}
 		go func() {
 			c := s.ask(soon, &i, near)
 			if c.at.IsZero() {
-				s.finder.hush(i.Name)
+				if !errors.Is(soon.Err(), context.Canceled) {
+					s.finder.hush(i.Name)
+				}
 				answers <- batch{nil, true, quiet}
 				answers <- batch{nil, false, quiet}
 				return
@@ -1052,7 +1061,7 @@ func (s *Server) postRelease(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	// A pick is a pick: only a download client that is missing leads to Radarr or Sonarr.
 	if s.aim(ctx, s.engine(b.Engine), &b.target) == nil {
-		err := s.send(ctx, &b.target, f, nil, sendTries)
+		err := s.send(ctx, &b.target, f, nil, sendTries, false, nil)
 		if err == nil {
 			reply(w, http.StatusOK, map[string]any{"title": f.Title})
 			return
@@ -1143,9 +1152,20 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 	if err != nil {
 		log.Printf("Leaving the search to %s: %v", b.Engine, err)
 	}
-	why := ""
+	why, handed := "", 0
+	var weak *found
+	ahead := map[*found]chan offer{}
+	early, shown := func() {}, ""
+	drop := func() { // what Jellyfin was told already
+		early()
+		early, shown = func() {}, ""
+	}
+	sent := func(f *found) (map[string]any, error) {
+		log.Printf("Sent %s after %.1f s", f.Title, time.Since(at).Seconds())
+		return map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name}, nil
+	}
 	for n, f := range l {
-		if f.Rejected || n == findTry {
+		if f.Rejected || n == checkMost || handed == findTry {
 			if n == 0 {
 				why = strings.Join(f.Rejections, ". ")
 				log.Printf("Nothing suits %s. The best one: %s (%s)", b.title, f.Title, strings.Join(f.Rejections, ", "))
@@ -1156,24 +1176,42 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 			continue
 		}
 		looked := time.Since(at)
-		early := func() {}
-		if n == 0 {
-			early = s.early(b, f)
+		if weak != nil && (f.Protocol != "usenet" || f.unknown || f.rank < weak.rank) {
+			break // repairing the better one is quicker than that
 		}
-		err := s.send(ctx, b, f, b.want, try)
+		if k := jobKey(f.as); (n == 0 || weak != nil) && k != shown {
+			drop()
+			early, shown = s.early(b, f), k
+		}
+		err := s.send(ctx, b, f, b.want, try, true, ahead[f])
 		if err == nil {
-			log.Printf("Sent %s: %.1f s to find it, %.1f s to send it", f.Title, looked.Seconds(), (time.Since(at) - looked).Seconds())
-			return map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name}, nil
+			return sent(f)
+		}
+		if w := (*weakErr)(nil); errors.As(err, &w) {
+			log.Printf("%s is passed over: %v", f.Title, err)
+			if weak == nil {
+				weak = f
+			}
+			for _, x := range l[n+1 : min(n+1+checkAhead, len(l))] { // these often go in rows
+				if ahead[x] == nil && !x.Rejected && !x.unknown && x.Protocol == "usenet" && x.rank >= weak.rank {
+					ahead[x] = s.offer(ctx, x)
+				}
+			}
+			continue
 		}
 		if errors.Is(err, errTaken) {
-			early()
+			drop()
 			return map[string]any{"result": "queued"}, nil
 		}
 		if !errors.Is(err, errLeave) {
-			early()
+			drop()
 			log.Printf("%s wasn't taken: %v", f.Title, err)
 			continue
 		}
+		if weak != nil {
+			break
+		}
+		handed++
 		if n == 0 {
 			go s.pre(f)
 		}
@@ -1182,7 +1220,7 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		if f.unknown {
 			if err = s.insist(ctx, b, f); err != nil {
 				log.Printf("%s wasn't taken: %v", f.Title, err)
-				early()
+				drop()
 				continue
 			}
 			ok = true
@@ -1200,7 +1238,7 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 			}
 		}
 		if !ok {
-			early()
+			drop()
 		}
 		if err != nil {
 			log.Printf("error: can't hand over %s: %v", f.Title, err)
@@ -1218,6 +1256,14 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 			return map[string]any{"result": "queued"}, nil
 		}
 	}
+	if weak != nil && shown != jobKey(weak.as) {
+		drop()
+		early = s.early(b, weak)
+	}
+	if weak != nil && s.send(ctx, b, weak, b.want, try, false, nil) == nil {
+		return sent(weak)
+	}
+	drop()
 	cmd := map[string]any{"name": "MoviesSearch", "movieIds": []int{b.Movie}}
 	if b.Engine == "sonarr" {
 		cmd = map[string]any{"name": "EpisodeSearch", "episodeIds": []int{b.Episode}}

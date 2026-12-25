@@ -664,7 +664,7 @@ func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, erro
 			}
 			return id, nil
 		}
-		if id == "" && time.Since(told) > 6*time.Second { // it can miss one while it is busy with others
+		if id == "" && time.Since(told) > 2500*time.Millisecond { // it can miss one while it is busy with others
 			s.toldJellyfin(ctx, x, strm, "Created")
 			told = time.Now()
 		}
