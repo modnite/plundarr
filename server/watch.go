@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -44,6 +45,7 @@ type readName struct {
 	season   int
 	episodes []int
 	pack     bool // more than one episode
+	whole    bool // a season
 	quality  foundQuality
 	score    int
 }
@@ -107,8 +109,18 @@ func (s *Server) watchOnce(ctx context.Context, e *Engine) error {
 		}
 		c, cancel := context.WithTimeout(ctx, time.Minute)
 		if x.pack {
-			ok, why, err := s.hand(c, x.f)
-			log.Printf("New: %s, offered to Sonarr: %v %s %v", x.f.Title, ok, strings.Join(why, ", "), err)
+			err := s.send(c, x.t, x.f, x.t.want, 1, true, nil)
+			if err != nil && !errors.Is(err, errTaken) {
+				if !errors.Is(err, errLeave) {
+					log.Printf("%s wasn't taken: %v", x.f.Title, err)
+				}
+				var ok bool
+				var why []string
+				ok, why, err = s.hand(c, x.f)
+				log.Printf("New: %s, offered to Sonarr: %v %s %v", x.f.Title, ok, strings.Join(why, ", "), err)
+			} else {
+				log.Printf("New: %s, sent: %v", x.f.Title, cmp.Or(err, errors.New("yes")))
+			}
 		} else if got, err := s.get(c, x.t, 1); err != nil {
 			log.Printf("error: new: %s, but it can't be looked for: %v", x.f.Title, err)
 		} else {
@@ -208,7 +220,7 @@ func (s *Server) spot(ctx context.Context, e *Engine) ([]spotted, error) {
 		f.as, f.engine, f.Quality, f.Score = f.Title, e.ID, r.quality, r.score
 		ids := []int{r.movie}
 		if !film {
-			ids = r.episodes
+			ids, f.eps, f.whole = r.episodes, r.episodes, r.whole
 		}
 		x := spotted{f: f, pack: r.pack}
 		wanted := false
@@ -245,11 +257,26 @@ func (s *Server) spot(ctx context.Context, e *Engine) ([]spotted, error) {
 			f.Rejections = append(f.Rejections, "Not monitored")
 		}
 		if x.pack {
-			// Sonarr weighs it as a whole.
 			if !wanted {
 				f.Rejections = append(f.Rejections, "Nothing in it is wanted")
 			}
-			f.Rejected = len(f.Rejections) > 0
+			if f.Rejected = len(f.Rejections) > 0; !f.Rejected {
+				all := &target{Engine: e.ID, Series: r.series, Season: r.season, want: x.t.want}
+				if !r.whole {
+					all.group = r.episodes
+				}
+				if err := s.aim(ctx, e, all); err != nil {
+					return nil, err
+				}
+				if all.off {
+					f.Rejections = append(f.Rejections, "Not everything in it is monitored")
+				}
+				if r.whole && all.early {
+					f.Rejections = append(f.Rejections, "Not every episode of the season has been on")
+				}
+				x.t = all
+				weigh(f, all, all.want)
+			}
 		} else {
 			weigh(f, x.t, x.t.want)
 		}
@@ -293,7 +320,7 @@ func (s *Server) readName(ctx context.Context, e *Engine, title string) (*readNa
 			r.season = x.Season
 			r.episodes = append(r.episodes, x.ID)
 		}
-		r.pack = i.FullSeason || len(p.Episodes) > 1
+		r.pack, r.whole = i.FullSeason || len(p.Episodes) > 1, i.FullSeason
 	}
 	w.mu.Lock()
 	w.read[e.ID+" "+title] = r
