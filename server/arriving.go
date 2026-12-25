@@ -195,7 +195,9 @@ func (s *Server) arrivingNews(ctx context.Context, engine string, media int) ([]
 		waiting := map[string]arrivingRecord{}
 		s.store.Read(func(d *data) {
 			for _, x := range d.Sent { // Radarr and Sonarr only look into SABnzbd every minute
-				waiting[x.ID] = arrivingRecord{DownloadID: x.ID}
+				if !x.Torrent {
+					waiting[x.ID] = arrivingRecord{DownloadID: x.ID}
+				}
 			}
 		})
 		for _, r := range queue.Records {
@@ -290,7 +292,7 @@ func (s *Server) arrivingTorrents(ctx context.Context, engine string, media int)
 		}
 		by := map[string][]arrivingRecord{}
 		var hashes []string
-		for _, r := range page.Records {
+		for _, r := range s.ownTorrents(ctx, id, page.Records) {
 			h := strings.ToLower(r.DownloadID)
 			if r.Protocol != "torrent" || h == "" || r.Movie == nil && r.Series == nil {
 				continue

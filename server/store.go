@@ -57,6 +57,7 @@ type data struct {
 	JellyfinKey string                 `json:"jellyfinKey,omitempty"` // for backups that run by themselves
 	BackupEvery string                 `json:"backupEvery,omitempty"` // day, week, month; empty = off
 	LastBackup  time.Time              `json:"lastBackup"`
+	Sharing     []string               `json:"sharing,omitempty"`  // torrents that are saved and still shared
 	Torrents    *TorrentClient         `json:"torrents,omitempty"` // for playing downloads before they finish
 	Arriving    map[string]Arriving    `json:"arriving,omitempty"` // by the token in the stand-in's address
 

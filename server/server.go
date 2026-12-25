@@ -52,6 +52,7 @@ type Server struct {
 	watcher *watcher
 	library *library
 	books   books
+	waits   sync.Map // when a torrent last had to wait for someone who is watching the file it replaces
 }
 
 // claim is the browser doing the first-time setup.

@@ -49,7 +49,9 @@ func main() {
 	go srv.backupLoop(ctx)
 	go srv.arrivingLoop(ctx)
 	go srv.newsLoop(ctx)
-	go srv.sentLoop(ctx)
+	go srv.sentLoop(ctx, "radarr")
+	go srv.sentLoop(ctx, "sonarr")
+	go srv.shareLoop(ctx)
 	go srv.watchLoop(ctx)
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := srv.engine(id); e != nil {
