@@ -1,9 +1,7 @@
 package main
 
 import (
-	"bytes"
 	"cmp"
-	"compress/gzip"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -28,10 +26,11 @@ import (
 // lets Radarr or Sonarr judge what comes back. The pick is handed to them, so their rules, history and imports stay in charge.
 
 const (
-	findWait = 4 * time.Second // who hasn't answered by then is left out
-	findLong = 9 * time.Second // while nothing suits
-	findKeep = 30 * time.Minute
-	findTry  = 4 // how many releases to offer before leaving it to Radarr or Sonarr
+	findWait  = 4 * time.Second // who hasn't answered by then is left out
+	findLong  = 9 * time.Second // while nothing suits
+	findKeep  = 30 * time.Minute
+	findTry   = 4               // how many releases to offer before leaving it to Radarr or Sonarr
+	findQuiet = 3 * time.Minute // how long nobody waits for an indexer that gave no answer
 )
 
 // target is what to look for: a movie, an episode, or a season when there is no episode.
@@ -41,6 +40,7 @@ type target struct {
 	Series  int    `json:"seriesId,omitempty"`
 	Season  int    `json:"seasonNumber,omitempty"`
 	Episode int    `json:"episodeId,omitempty"`
+	Own     bool   `json:"own,omitempty"` // sent and saved by Plundarr although that is switched off
 
 	title           string
 	year, number    int
@@ -53,6 +53,7 @@ type target struct {
 	haveRank        int
 	haveScore       int
 	episodes        map[int]bool
+	want            *rules
 	off, showOff    bool // not monitored
 	daily, anything bool // daily shows go by date, which only Sonarr knows how to ask for
 }
@@ -146,6 +147,7 @@ type finder struct {
 	known map[string]*found // by engine and guid
 	caps  map[string]caps
 	names map[string]cachedIndexers
+	quiet map[string]time.Time // when an indexer last gave no answer
 }
 
 type cachedIndexers struct {
@@ -159,7 +161,20 @@ type caps struct {
 }
 
 func newFinder() *finder {
-	return &finder{known: map[string]*found{}, caps: map[string]caps{}, names: map[string]cachedIndexers{}}
+	return &finder{known: map[string]*found{}, caps: map[string]caps{}, names: map[string]cachedIndexers{}, quiet: map[string]time.Time{}}
+}
+
+// hush remembers that an indexer doesn't answer. For a few minutes it is still asked, but nobody waits for it.
+func (f *finder) hush(name string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.quiet[name] = time.Now()
+}
+
+func (f *finder) hushed(name string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return time.Since(f.quiet[name]) < findQuiet
 }
 
 func (s *Server) indexers(ctx context.Context, e *Engine) ([]indexer, error) {
@@ -491,6 +506,7 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 	type batch struct {
 		list  []*found
 		first bool // the main question, not the extra one
+		quiet bool // nobody waits for this one
 	}
 	answers := make(chan batch, 2*len(list)+1)
 	asked, open, left := 0, 0, 0 // every indexer gives two answers, if need be an empty one
@@ -500,8 +516,11 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 			continue
 		}
 		asked++
-		open++
-		left += 2
+		quiet := s.finder.hushed(i.Name)
+		if !quiet {
+			open++
+			left += 2
+		}
 		put := func(q url.Values, first bool) {
 			var x struct {
 				Items []feedItem `xml:"channel>item"`
@@ -511,7 +530,10 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 				return // there was enough already
 			} else if err != nil {
 				log.Printf("%s gave nothing after %.1f s: %v", i.Name, time.Since(at).Seconds(), err)
-				answers <- batch{nil, first}
+				if time.Since(at) > 2*time.Second {
+					s.finder.hush(i.Name)
+				}
+				answers <- batch{nil, first, quiet}
 				return
 			}
 			var seeds int
@@ -526,20 +548,21 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 				}
 			}
 			s.judge(ctx, e, t, got)
-			answers <- batch{got, first}
+			answers <- batch{got, first, quiet}
 		}
 		go func() {
 			c := s.ask(soon, &i, near)
 			if c.at.IsZero() {
-				answers <- batch{nil, true}
-				answers <- batch{}
+				s.finder.hush(i.Name)
+				answers <- batch{nil, true, quiet}
+				answers <- batch{nil, false, quiet}
 				return
 			}
 			l := questions(t, &i, c)
 			if len(l) > 1 {
 				go put(l[1], false)
 			} else {
-				answers <- batch{}
+				answers <- batch{nil, false, quiet}
 			}
 			put(l[0], true)
 		}()
@@ -548,6 +571,7 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 	if wantErr != nil {
 		return nil, wantErr
 	}
+	t.want = want
 	all := []*found{}
 	seen := map[string]bool{}
 	good, late := false, time.After(findWait)
@@ -556,8 +580,10 @@ collect:
 	for left > 0 && (open > 0 || !good) {
 		select {
 		case b := <-answers:
-			left--
-			if b.first {
+			if !b.quiet {
+				left--
+			}
+			if b.first && !b.quiet {
 				open--
 			}
 			for _, f := range b.list {
@@ -978,11 +1004,7 @@ func (s *Server) pre(f *found) {
 	if err != nil || res.StatusCode != 200 {
 		return
 	}
-	var b bytes.Buffer
-	z := gzip.NewWriter(&b)
-	z.Write(raw)
-	z.Close()
-	s.news.again(f.as, b.Bytes())
+	s.news.again(f.as, zipped(raw))
 }
 
 func readTarget(q func(string) string) *target {
@@ -1028,12 +1050,25 @@ func (s *Server) postRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 4*time.Minute)
 	defer cancel()
+	// A pick is a pick: only a download client that is missing leads to Radarr or Sonarr.
+	if s.aim(ctx, s.engine(b.Engine), &b.target) == nil {
+		err := s.send(ctx, &b.target, f, nil, sendTries)
+		if err == nil {
+			reply(w, http.StatusOK, map[string]any{"title": f.Title})
+			return
+		}
+		if !errors.Is(err, errLeave) {
+			log.Printf("%s wasn't taken: %v", f.Title, err)
+			fail(w, http.StatusBadGateway, "It can't be downloaded: "+err.Error()+". Pick another one.")
+			return
+		}
+	}
 	go s.pre(f)
 	var ok bool
 	var why []string
 	var err error
 	if !f.unknown {
-		undo, aimed := func() {}, s.aim(ctx, s.engine(b.Engine), &b.target) == nil
+		undo, aimed := func() {}, b.title != ""
 		if aimed {
 			undo = s.watch(ctx, &b.target)
 		}
@@ -1094,8 +1129,17 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()
+	got, err := s.get(ctx, &b, 1)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	reply(w, http.StatusOK, got)
+}
+
+func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, error) {
 	at := time.Now()
-	l, err := s.find(ctx, &b, true)
+	l, err := s.find(ctx, b, true)
 	if err != nil {
 		log.Printf("Leaving the search to %s: %v", b.Engine, err)
 	}
@@ -1108,27 +1152,45 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 			}
 			break
 		}
+		if n > 0 && s.finder.hushed(f.Indexer) {
+			continue
+		}
 		looked := time.Since(at)
 		early := func() {}
 		if n == 0 {
+			early = s.early(b, f)
+		}
+		err := s.send(ctx, b, f, b.want, try)
+		if err == nil {
+			log.Printf("Sent %s: %.1f s to find it, %.1f s to send it", f.Title, looked.Seconds(), (time.Since(at) - looked).Seconds())
+			return map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name}, nil
+		}
+		if errors.Is(err, errTaken) {
+			early()
+			return map[string]any{"result": "queued"}, nil
+		}
+		if !errors.Is(err, errLeave) {
+			early()
+			log.Printf("%s wasn't taken: %v", f.Title, err)
+			continue
+		}
+		if n == 0 {
 			go s.pre(f)
-			early = s.early(&b, f)
 		}
 		var ok bool
 		var why []string
-		var err error
 		if f.unknown {
-			if err = s.insist(ctx, &b, f); err != nil {
+			if err = s.insist(ctx, b, f); err != nil {
 				log.Printf("%s wasn't taken: %v", f.Title, err)
 				early()
 				continue
 			}
 			ok = true
 		} else {
-			undo := s.watch(ctx, &b)
+			undo := s.watch(ctx, b)
 			start := time.Now().Add(-2 * time.Second)
 			ok, why, err = s.hand(ctx, f)
-			if ok && !s.grabbed(ctx, &b, start) {
+			if ok && !s.grabbed(ctx, b, start) {
 				ok, why = false, []string{errNotGrabbed.Error()}
 			}
 			if ok {
@@ -1149,13 +1211,11 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 				go s.pre(f)
 			}
 			log.Printf("Took %s: %.1f s to find it, %.1f s to hand it over", f.Title, looked.Seconds(), (time.Since(at) - looked).Seconds())
-			reply(w, http.StatusOK, map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name})
-			return
+			return map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name}, nil
 		}
 		log.Printf("%s wasn't taken: %s", f.Title, strings.Join(why, ", "))
 		if slices.ContainsFunc(why, func(x string) bool { return strings.Contains(x, "release in queue") }) {
-			reply(w, http.StatusOK, map[string]any{"result": "queued"})
-			return
+			return map[string]any{"result": "queued"}, nil
 		}
 	}
 	cmd := map[string]any{"name": "MoviesSearch", "movieIds": []int{b.Movie}}
@@ -1163,8 +1223,7 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 		cmd = map[string]any{"name": "EpisodeSearch", "episodeIds": []int{b.Episode}}
 	}
 	if err := s.arr(ctx, s.engine(b.Engine), "POST", "command", cmd, nil); err != nil {
-		fail(w, http.StatusBadGateway, err.Error())
-		return
+		return nil, err
 	}
-	reply(w, http.StatusOK, map[string]any{"result": "searching", "found": len(l), "why": why})
+	return map[string]any{"result": "searching", "found": len(l), "why": why}, nil
 }

@@ -727,6 +727,8 @@ func (p *newsPool) has(id string) error {
 // sabConf is what Plundarr takes from SABnzbd's own settings file.
 type sabConf struct {
 	incomplete string
+	complete   string
+	key        string
 	servers    []newsServer
 }
 
@@ -765,6 +767,12 @@ func readSab(raw string) sabConf {
 		}
 		if section == "misc" && k == "download_dir" {
 			c.incomplete = v
+		}
+		if section == "misc" && k == "complete_dir" && path.IsAbs(v) {
+			c.complete = v
+		}
+		if section == "misc" && k == "api_key" {
+			c.key = v
 		}
 		if section != "servers" || len(list) == 0 {
 			continue
@@ -908,6 +916,14 @@ func (u *usenet) look() {
 			}
 		}
 	}
+}
+
+func zipped(raw []byte) []byte {
+	var b bytes.Buffer
+	z := gzip.NewWriter(&b)
+	z.Write(raw)
+	z.Close()
+	return b.Bytes()
 }
 
 func unpackNzb(raw []byte) (*nzbDoc, error) {

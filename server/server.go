@@ -115,6 +115,9 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("GET /plundarr/v1/releases", s.keyOr(s.getReleases, RoleAdmin))
 	h("POST /plundarr/v1/releases", s.keyOr(s.postRelease, RoleAdmin))
 	h("POST /plundarr/v1/get", s.keyOr(s.postGet, RoleAdmin, RoleAdd))
+	h("GET /plundarr/v1/history", s.keyOr(s.getEvents, RoleAdmin))
+	h("GET /plundarr/v1/downloads", s.admin(s.getDownloads))
+	h("PUT /plundarr/v1/downloads", s.admin(s.saveDownloads))
 	h("GET /plundarr/v1/arriving", s.known(s.arrivingNow))
 	h("POST /plundarr/v1/arriving/play", s.known(s.playArriving))
 	h("GET /plundarr/v1/arriving/stream/{token}/{name}", s.streamArriving)
@@ -138,7 +141,7 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/setup/finish", s.admin(s.setupFinish))
 
 	for _, e := range engines {
-		s.mux.Handle("/"+e.ID+"/", s.guard(e, proxyFor(e)))
+		s.mux.Handle("/"+e.ID+"/", s.guard(e, s.withOwn(e, proxyFor(e))))
 	}
 	return s, nil
 }

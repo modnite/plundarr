@@ -22,11 +22,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.Request
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.ceil
 import kotlin.math.roundToInt
@@ -78,6 +81,14 @@ internal object PlundarrServer {
                 "version" in s && "needsSetup" in s
             }
         }.getOrDefault(false)
+    }
+
+    /** What Plundarr downloaded itself. A link that goes through it already has this in the server's own history. */
+    suspend fun history(c: ServerConfig, since: Instant): List<JsonElement> {
+        if (c.baseUrl.endsWith("/radarr") || c.baseUrl.endsWith("/sonarr")) return emptyList()
+        val root = root(c) ?: return emptyList()
+        val engine = if (c.service == ArrService.RADARR) "radarr" else "sonarr"
+        return try { (ArrHttp.getUrl(c, "$root/plundarr/v1/history?engine=$engine&date=$since".toHttpUrl()) as? JsonArray).orEmpty() } catch (e: ArrApiException) { emptyList() }
     }
 
     suspend fun list(c: ServerConfig, id: Int): List<Arriving> {
