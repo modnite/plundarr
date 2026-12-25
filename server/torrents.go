@@ -381,16 +381,16 @@ func (s *Server) saveTorrent(ctx context.Context, x Sent, content string) error 
 	if err != nil || !filepath.IsAbs(content) {
 		return errors.New("Plundarr can't reach qBittorrent's folder")
 	}
-	dir, video := "", content
+	dir, videos := "", []string{content}
 	if i.IsDir() {
 		dir = content
-		if video, err = onlyVideo(dir); err != nil {
+		if videos, err = videosIn(dir); err != nil {
 			return err
 		}
 	} else if !videoFile.MatchString(content) {
 		return errors.New("it isn't a video")
 	}
-	return s.shelve(ctx, x, dir, video)
+	return s.shelve(ctx, x, dir, videos)
 }
 
 // file puts a torrent in another category without moving its files.

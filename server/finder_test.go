@@ -57,14 +57,14 @@ func TestWeigh(t *testing.T) {
 	if say(&found{Quality: quality(9, 480), Size: gb}, target{}) || say(&found{Quality: quality(7, 1080), Size: 9 * gb}, target{}) || say(&found{Quality: quality(7, 1080), Size: gb / 10}, target{}) || say(&found{Quality: quality(7, 1080), Size: gb, Score: -5}, target{}) {
 		t.Error("unwanted quality, size or score is turned down")
 	}
-	if say(&found{Quality: quality(7, 1080), Size: gb, Score: 9}, target{have: true, haveRank: 7}) {
+	if say(&found{Quality: quality(7, 1080), Size: gb, Score: 9}, target{files: []hadFile{{1, 0}, {7, 0}}}) {
 		t.Error("a file that is good enough stays")
 	}
-	if !say(&found{Quality: quality(7, 1080), Size: gb}, target{have: true, haveRank: 1}) {
+	if !say(&found{Quality: quality(7, 1080), Size: gb}, target{files: []hadFile{{1, 0}}}) {
 		t.Error("a worse file is replaced")
 	}
 	want.upgrades = false
-	if say(&found{Quality: quality(7, 1080), Size: gb}, target{have: true, haveRank: 1}) {
+	if say(&found{Quality: quality(7, 1080), Size: gb}, target{files: []hadFile{{1, 0}}}) {
 		t.Error("no upgrades when they are off")
 	}
 }

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"os"
 	"path"
@@ -32,7 +31,7 @@ type oldFile struct {
 }
 
 // oldFile is the file a title has now. One that holds more than this title isn't Plundarr's to replace.
-func (s *Server) oldFile(ctx context.Context, e *Engine, kind, key string, title, id int) (*oldFile, error) {
+func (s *Server) oldFile(ctx context.Context, e *Engine, kind string, id int, mine func(int) bool, all ...shelfEpisode) (*oldFile, error) {
 	f := oldFile{kind: kind}
 	if err := s.arr(ctx, e, "GET", kind+"/"+strconv.Itoa(id), nil, &f); err != nil {
 		return nil, err
@@ -40,20 +39,8 @@ func (s *Server) oldFile(ctx context.Context, e *Engine, kind, key string, title
 	if f.ID != id || id == 0 || !path.IsAbs(f.Path) {
 		return nil, errors.New("the file it has now isn't clear")
 	}
-	if kind == "episodefile" {
-		var l []struct {
-			File int `json:"episodeFileId"`
-		}
-		if err := s.arr(ctx, e, "GET", fmt.Sprintf("episode?%s=%d", key, title), nil, &l); err != nil {
-			return nil, err
-		}
-		n := 0
-		for _, x := range l {
-			if x.File == id {
-				n++
-			}
-		}
-		if n != 1 {
+	for _, x := range all {
+		if x.File == id && !mine(x.ID) {
 			return nil, errors.New("the file it has now holds more episodes")
 		}
 	}
