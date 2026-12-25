@@ -65,3 +65,11 @@ input[type="number"]::-webkit-inner-spin-button,input[type="number"]::-webkit-ou
 .tabs{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:44px;margin:-4px 0 10px}
 .profile{display:grid;grid-template-columns:minmax(0,406fr) minmax(0,406fr);gap:40px;align-items:start}
 @media (max-width:900px){.profile{grid-template-columns:minmax(0,1fr)}}
+.hero0{min-height:100vh;box-sizing:border-box;padding:40px 80px;display:flex;align-items:center;background:linear-gradient(90deg,var(--bg) 15%,color-mix(in srgb,var(--bg) 73%,transparent) 45%,transparent 78%),url(/welcome.webp) 0 45%/max(125vw,125vh) no-repeat var(--bg)}
+.hero0>div{width:400px;max-width:100%}
+.wiz{display:grid;grid-template-columns:220px minmax(0,1fr);gap:74px;padding:30px 48px 36px 36px;min-height:100vh;box-sizing:border-box;align-items:start}
+.wiz>aside{position:sticky;top:30px}
+.wiz>main{padding-top:76px;min-height:min(684px,calc(100vh - 66px));box-sizing:border-box;display:flex;flex-direction:column}
+.wizfoot{display:flex;gap:10px;margin-top:auto;padding-top:28px}
+.linkrow{display:grid;grid-template-columns:110px minmax(0,1.6fr) minmax(0,1fr) 140px;gap:16px;align-items:center}
+@media (max-width:800px){.hero0{padding:40px 24px}.wiz{grid-template-columns:minmax(0,1fr);gap:0;padding:24px}.wiz>aside{position:static}.wiz ol{display:none}.wiz>main{padding-top:0}.linkrow{grid-template-columns:minmax(0,1fr)}}

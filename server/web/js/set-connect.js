@@ -92,14 +92,14 @@ export function mergeClients() {
   return out.sort((a, b) => a.c.priority - b.c.priority || (a.c.protocol < b.c.protocol ? 1 : -1));
 }
 export const tested = { clients: null, ix: {} };
-async function testClients(tell) {
+export async function testClients(tell) {
   const l = {};
   await Promise.all(both().map(async (s) => { const r = await arrs[s].post('downloadclient/testall', undefined, null, { timeout: 90000 }).catch((e) => (Array.isArray(e.body) ? e.body : [])); (r || []).forEach((x) => { l[s + x.id] = { ok: x.isValid !== false, why: ((x.validationFailures || [])[0] || {}).errorMessage }; }); }));
   tested.clients = l; tested.at = Date.now();
   if (tell) { const bad = Object.values(l).filter((x) => !x.ok).length; toast(bad ? 'A downloader didn’t pass its test' : 'All downloaders passed'); }
   draw();
 }
-function addDownloader() {
+export function addDownloader() {
   const a = both()[0], sch = use(a, 'downloadclient/schema', null, 6e5);
   dialog(() => ({
     title: 'Add a downloader', w: 560,
@@ -153,7 +153,7 @@ export function editDownloader(x, title) {
     };
   });
 }
-const resultOf = (x) => { if (!tested.clients) return null; const l = x.on.map((s) => tested.clients[s + x.at[s].id]).filter(Boolean); return l.find((y) => !y.ok) || l[0] || null; };
+export const resultOf = (x) => { if (!tested.clients) return null; const l = x.on.map((s) => tested.clients[s + x.at[s].id]).filter(Boolean); return l.find((y) => !y.ok) || l[0] || null; };
 const cc = changes();
 export const downloaders = {
   open() { if (!tested.clients || Date.now() - tested.at > 60000) testClients(); },
@@ -189,7 +189,7 @@ function folderMaps(maps) {
 
 // ======== indexers
 const cap = (s) => (s || '').replace(/^./, (x) => x.toUpperCase());
-const PRIV = { public: 'Public', semiPrivate: 'Semi-private', private: 'Private' };
+export const PRIV = { public: 'Public', semiPrivate: 'Semi-private', private: 'Private' };
 const kindOf = (x) => [cap(x.protocol), PRIV[x.privacy]].filter(Boolean).join(' · ');
 function usedFor(x) {
   const ids = []; const walk = (l) => (l || []).forEach((c) => { ids.push(c.id); walk(c.subCategories); }); walk(x.capabilities && x.capabilities.categories);

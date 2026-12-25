@@ -2,10 +2,12 @@
 import { hangUp } from './sync.js';
 import { draw, esc } from './ui.js';
 import { own } from './api.js';
-import { flex, t, inp, primary, outl, linkb, h1, loading } from './kit.js';
+import { big, inp, prose, t } from './kit.js';
 import { S } from './data.js';
 
-export const logo = (s) => `<img src="/icon.png" alt="" width="${s}" height="${s}" style="border-radius: ${Math.round(s * 0.24)}px; display: block; flex-shrink: 0">`;
+/** The first pages: words on the left over a quiet picture. */
+export const hero = (sub, body) => `<div class="hero0"><div>${t('Plundarr', 56, 400, 'var(--fg)', 'display: block; letter-spacing: -1.5px; line-height: 1.2')}<p style="margin: 6px 0 24px; font-size: 16.5px; line-height: 1.45; color: var(--lt)">${esc(sub)}</p>${body}</div></div>`;
+export const wrong = (s) => (s ? `<p role="alert" style="margin: 14px 0 0; font-size: 16px; line-height: 1.45; font-weight: 500; color: var(--bad)">${esc(s)}</p>` : '');
 const st = { on: false, user: '', pass: '', err: '', quick: null, setup: null };
 let wizard = null;
 
@@ -46,8 +48,7 @@ async function quick() {
 export function gate() {
   if (wizard) return wizard.view();
   if (!st.on) return null;
-  const shell = (inner) => `<div style="min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center"><div style="width: 380px; display: flex; flex-direction: column; gap: 18px"><div style="${flex} flex-direction: column; gap: 18px; margin-bottom: 10px">${logo(104)}${h1('Plundarr', 34)}</div>${inner}</div></div>`;
-  const err = st.err ? `<p role="alert" style="margin: 0; text-align: center; font-size: 14px; line-height: 21px; font-weight: 600; color: var(--acc)">${esc(st.err)}</p>` : '';
-  if (st.quick) return shell(`<p style="margin: 0; text-align: center; font-size: 15px; line-height: 23px; color: var(--sub)">In a Jellyfin or Plundarr app where you are signed in, open Quick Connect and type this code.</p><div style="padding: 18px 0; border-radius: 16px; background: var(--soft); text-align: center; font-size: 40px; font-weight: 700; letter-spacing: 0.12em">${esc(st.quick.code)}</div>${loading('Waiting for the code').replace('padding: 40px 0', 'padding: 4px 0')}${outl('', 'Use a password', { s: 52, f: () => { st.quick = null; } })}`);
-  return shell(`${inp('Username', st.user, (v) => { st.user = v; }, { auto: 'username', enter: send })}${inp('Password', st.pass, (v) => { st.pass = v; }, { pw: 1, auto: 'current-password', enter: send })}${err}${primary('', 'Sign in', { s: 52, f: send })}${outl('', 'Use Quick Connect', { s: 52, f: quick })}<p style="margin: 4px 0 0; text-align: center; font-size: 14px; line-height: 21px; color: var(--mut)">You stay signed in on this browser until you log out.</p>`);
+  const full = (g, s, o) => big(g, s, { ...o, x: 'width: 100%; margin-top: 12px' });
+  if (st.quick) return hero('In a Jellyfin or Plundarr app where you are signed in, open Quick Connect and type this code.', `<div style="padding: 4px 0 14px; font-size: 52px; font-weight: 500; letter-spacing: 0.12em">${esc(st.quick.code)}</div>${prose('Waiting for the code', 16, 'var(--mut)')}${full('keyb', 'Use a password', { f: () => { st.quick = null; } })}`);
+  return hero('Sign in with your Jellyfin name and password.', `${inp('Username', st.user, (v) => { st.user = v; }, { auto: 'username', enter: send })}<div style="height: 14px"></div>${inp('Password', st.pass, (v) => { st.pass = v; }, { pw: 1, auto: 'current-password', enter: send })}${wrong(st.err)}<div style="height: 8px"></div>${full('people', 'Sign in', { on: 1, f: send })}${full('phone', 'Use Quick Connect', { f: quick })}`);
 }
