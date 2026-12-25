@@ -1,34 +1,38 @@
-// First run, Settings, server editing, Copy from another device and Jellyfin sign-in.
+// First start, Settings, editing a server, copying from the phone, and signing in to Jellyfin.
 import qrcode from 'qrcode-generator';
 import { store, SERVICES, baseUrl, normServer } from './store.js';
-import { ArrClient } from './arr.js';
+import { ArrClient, sizedImageUrl } from './arr.js';
 import { publicInfo, quickConnectStart, quickConnectFinish, signIn, Jellyfin, APP_VERSION } from './jellyfin.js';
 import { tvAddress, newTicket, receiveFromPhone } from './sync.js';
 import { focus, preferred } from './nav.js';
-import { h, clear, button, dialog, panel, prow, pickPanel, confirmDialog, field, toggle, toast, spinner, icon } from './ui.js';
+import { h, clear, button, icon, panel, prow, prose, heading, seg, pickPanel, askPanel, field, toggle, toast, fit } from './ui.js';
 import { data } from './data.js';
 import { page } from './details.js';
+import { look, MODES, SIZES, POSTERS, ACCENTS, ownColour, inkOn } from './look.js';
 import { LANGUAGES, language } from './languages.js';
 import { prowlarrPage } from './prowlarr.js';
 
+/** What each server is for, in the order they are shown. */
+const KINDS = [['RADARR', 'Movies', 'film'], ['SONARR', 'Shows', 'tv'], ['JELLYFIN', 'Watching', 'play'], ['PROWLARR', 'Indexers', 'srv']];
+const nameOf = (svc) => (svc === 'JELLYFIN' ? 'Jellyfin' : SERVICES[svc].name);
+const hostOnly = (s) => String(s).replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/:\d+$/, '').trim();
+
 export function welcome(onDone) {
-  const el = h('div', { class: 'welcome scope' },
-    h('img', { class: 'logo', src: 'icon.png', alt: '' }),
-    h('h1', { text: 'Plundarr' }),
-    h('p', { class: 'soft', text: 'Your movies and shows from Radarr, Sonarr and Jellyfin, on this TV.' }),
-    h('div', { class: 'buttons center' },
-      button('Copy from another device', () => copyFromPhone(onDone), { kind: 'primary', icon: 'copy', autofocus: true }),
-      button('Enter by hand', () => editServers(onDone), { icon: 'servers' })),
-    h('p', { class: 'soft small', text: 'Copy from another device needs Plundarr set up on an Android phone on the same Wi-Fi.' }));
-  return el;
+  return h('div', { class: 'start scope' },
+    h('div', { class: 'back', style: 'background-image:url("start.webp")' }),
+    h('div', { class: 'hello' },
+      h('h1', { text: 'Plundarr' }),
+      h('p', { text: 'Your movies and shows from Radarr, Sonarr and Jellyfin, on this TV.' }),
+      button('Copy from my phone', () => copyFromPhone(onDone), { icon: 'copy', autofocus: true }),
+      button('Enter it by hand', () => byHand(onDone), { icon: 'set' }),
+      h('p', { class: 'hint', text: 'Copying is quickest. It needs Plundarr on an Android phone on the same Wi-Fi.' })));
 }
 
 function qrImage(text) {
   const qr = qrcode(0, 'M');
   qr.addData(text);
   qr.make();
-  const n = qr.getModuleCount();
-  const cell = Math.floor(440 / n);
+  const n = qr.getModuleCount(), cell = Math.max(1, Math.floor(624 / n));
   const c = document.createElement('canvas');
   c.width = c.height = cell * n;
   const g = c.getContext('2d');
@@ -39,275 +43,353 @@ function qrImage(text) {
   return h('div', { class: 'qr', dataset: { uri: text } }, c);
 }
 
-/** Shows the QR code and waits for the phone. Saves what arrives and calls [onDone]. */
+/** Shows the code and waits for the phone. Saves what arrives and calls [onDone]. */
 export function copyFromPhone(onDone) {
-  let cancelled = false;
-  dialog('Copy from another device', (close) => {
-    const body = h('div', { class: 'qrbody' });
-    const status = h('p', { class: 'soft center' });
-    const side = h('div', { class: 'qrside' },
-      h('ol', { class: 'steps' },
-        h('li', { text: 'Open Plundarr on your phone.' }),
-        h('li', { text: 'Go to Settings > Copy and back up, then Send.' }),
-        h('li', { text: 'Point the phone at this code.' })),
-      h('p', { class: 'soft small', text: 'The phone and the TV need to be on the same network. Your keys go straight from the phone to the TV.' }),
-      status,
-      h('div', { class: 'actions' }, button('Cancel', close, { autofocus: true })));
-    body.appendChild(spinner());
+  let gone = false;
+  page('', (el, close) => {
+    el._onClose = () => { gone = true; };
+    const status = h('p', { text: 'Waiting for your phone' });
+    const steps = ['Open Plundarr on your phone', 'Go to Settings, Copy and back up', 'Choose Send', 'Point the phone at this code'];
+    const side = h('div', { class: 'qrside' }, h('h1', { text: 'Copy from my phone' }), steps.map((s, i) => h('div', { class: 'step' }, h('b', { text: String(i + 1) }), s)), status, button('Cancel', close, { w: 320, autofocus: true }));
+    const code = h('div', { class: 'qr' });
+    el.appendChild(code); el.appendChild(side);
     tvAddress().then((ip) => {
-      if (cancelled) return;
-      clear(body);
-      if (!ip) {
-        body.appendChild(h('div', {}, h('p', { text: "This TV isn't on a local network. Connect it to Wi-Fi or Ethernet and try again." }),
-          h('div', { class: 'actions left' }, button('Close', close, { autofocus: true }))));
-        focus(preferred(body.closest('.scope')));
-        return;
-      }
+      if (gone) return;
+      if (!ip) { code.remove(); side.classList.add('alone'); status.textContent = "This TV isn't on a local network. Connect it to Wi-Fi or a cable and try again."; return; }
       const ticket = newTicket(ip);
-      body.appendChild(qrImage(ticket.uri));
-      body.appendChild(side);
-      status.textContent = 'Waiting for your phone…';
-      focus(preferred(body.closest('.scope')));
-      receiveFromPhone(ticket, (s) => { status.textContent = s; }, () => cancelled).then((got) => {
-        if (!got || cancelled) return;
+      el.replaceChild(qrImage(ticket.uri), code);
+      receiveFromPhone(ticket, (s) => { status.textContent = s; }, () => gone).then((got) => {
+        if (!got || gone) return;
         if (!got.servers.length && !got.jellyfin) { status.textContent = 'The phone had no servers set up.'; return; }
         if (got.servers.length) store.setServers(got.servers);
         if (got.jellyfin) store.setJellyfin(got.jellyfin);
         const what = got.servers.map((s) => SERVICES[s.service].name);
         if (got.jellyfin) what.push(got.jellyfin.token ? 'Jellyfin' : "Jellyfin's address (sign in under Settings)");
-        cancelled = true;
         close();
         toast('Copied ' + what.join(', ') + ' from your phone.');
         onDone();
       }, (e) => { status.textContent = 'Something went wrong: ' + e.message; });
     });
-    return body;
-  }, { wide: true, onClose: () => { cancelled = true; } });
+  });
 }
 
-/** Address, port, HTTPS, key and URL base: all three on first run, or just [only] from Settings. */
-export function editServers(onDone, only) {
-  page('form', (el, close) => {
-    const wrap = h('div', { class: 'formwrap' });
-    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
-    wrap.appendChild(h('h1', { text: only ? SERVICES[only].name : 'Servers' }));
-    wrap.appendChild(h('p', { class: 'soft', text: only ? 'The API key is under Settings > General in ' + SERVICES[only].name + '.' : 'Fill in the ones you use. The API key is under Settings > General in each app.' }));
-    const forms = {};
-    (only ? [only] : Object.keys(SERVICES)).forEach((svc) => {
-      const cur = store.server(svc) || {};
-      const f = {
-        host: field('Address or IP', cur.host || '', { placeholder: 'e.g. 192.168.1.20 or media.example.com' }),
-        port: field('Port', cur.port || SERVICES[svc].port, { type: 'number', cls: 'short' }),
-        https: toggle('HTTPS', !!cur.useHttps),
-        key: field('API key', cur.apiKey || '', { cls: 'long' }),
-        base: field('URL base', cur.urlBase || '', { placeholder: 'usually empty', cls: 'short' }),
-      };
-      forms[svc] = f;
-      wrap.appendChild(h('div', { class: 'fbox' },
-        only ? null : h('h3', { text: SERVICES[svc].name + (svc === 'PROWLARR' ? ' (optional)' : '') }),
-        h('div', { class: 'frow' }, f.host, f.port, f.https),
-        h('div', { class: 'frow' }, f.key, f.base)));
-    });
-    const status = h('p', { class: 'soft' });
+/** The boxes of one server. A path behind the address (a URL base) is typed with it. Gives { rows, read(): what is filled in, or null }. */
+function serverFields(svc, cur) {
+  cur = cur || {};
+  const film = svc === 'JELLYFIN';
+  const host = field('Address or IP', (cur.host || '') + (cur.host && cur.urlBase ? '/' + String(cur.urlBase).replace(/^\/+|\/+$/g, '') : ''), { placeholder: 'media.example.com or 192.168.1.20' });
+  const port = field('Port', cur.port || (film ? 8096 : SERVICES[svc].port), { type: 'number', w: 240 });
+  const https = toggle('Secure (HTTPS)', !!cur.useHttps), key = film ? null : field('API key', cur.apiKey || '', { type: 'password', help: 'In ' + nameOf(svc) + ', under Settings, General.' });
+  return {
+    rows: [host, h('div', { class: 'frow side2' }, port, https), key],
+    read() {
+      const address = hostOnly(host.value), typed = /:(\d+)(\/|$)/.exec(host.value.replace(/^https?:\/\//, ''));
+      if (!address) return null;
+      return { service: svc, host: address, port: Number(typed ? typed[1] : port.value) || (film ? 8096 : SERVICES[svc].port), useHttps: https.value || /^https:/.test(host.value), apiKey: key ? key.value.trim() : '', urlBase: host.value.trim().replace(/^https?:\/\//, '').replace(/^[^/]*\/?/, '').replace(/\/+$/, '') };
+    },
+  };
+}
+
+const jfAddress = (c) => ({ host: c.host, port: c.port, useHttps: c.useHttps, urlBase: c.urlBase });
+/** Resolves to { version }, or fails with words that can be shown. */
+const tryServer = (s) => (s.service === 'JELLYFIN' ? publicInfo(jfAddress(s)).then((i) => ({ version: i && i.Version })) : new ArrClient(normServer(s)).call('GET', 'system/status').then((r) => ({ version: r && r.version })));
+const shortVersion = (v) => String(v || '').split('.').slice(0, 2).join('.');
+
+/** All servers on one page: what they are for at the left, the boxes of the one the remote is on at the right. */
+export function byHand(onDone) {
+  page('byhand', (el, close) => {
+    el.appendChild(h('h1', { text: 'Enter it by hand' }));
+    el.appendChild(h('p', { class: 'lead', text: 'Fill in the ones you use. Press OK on a box to type.' }));
+    const list = h('div', { class: 'slist', dataset: { group: 'menu' } }), pane = h('div', { class: 'pane' }), said = h('div', { class: 'said' }), forms = {};
+    KINDS.forEach(([svc]) => { forms[svc] = serverFields(svc, svc === 'JELLYFIN' ? store.jellyfin : store.server(svc)); });
+    let open = '';
     const save = button('Test and save', () => {
-      const list = Object.keys(forms).map((svc) => {
-        const f = forms[svc];
-        if (!f.host.value.trim()) return null;
-        return normServer({ service: svc, host: f.host.value.replace(/^https?:\/\//, '').replace(/\/.*$/, ''), port: f.port.value, useHttps: f.https.value || /^https:/.test(f.host.value), apiKey: f.key.value, urlBase: f.base.value });
-      }).filter(Boolean);
-      if (only && !list.length) { status.textContent = 'Fill in the address.'; return; }
-      if (!only && !list.some((s) => s.service !== 'PROWLARR')) { status.textContent = 'Fill in Radarr or Sonarr (or both).'; return; }
-      status.textContent = 'Checking…';
-      Promise.all(list.map((s) => new ArrClient(s).call('GET', 'system/status').then(() => null, (e) => SERVICES[s.service].name + ' at ' + baseUrl(s) + ': ' + e.message))).then((errs) => {
-        errs = errs.filter(Boolean);
-        if (errs.length) { status.textContent = errs.join('  '); return; }
-        store.setServers(only ? store.servers.concat(list) : list);
+      const all = KINDS.map(([svc]) => forms[svc].read()).filter(Boolean), arrs = all.filter((s) => s.service !== 'JELLYFIN'), jf = all.filter((s) => s.service === 'JELLYFIN')[0];
+      if (!arrs.some((s) => s.service !== 'PROWLARR')) { tell('Fill in Movies or Shows, or both.', true); return; }
+      tell('Checking');
+      Promise.all(all.map((s) => tryServer(s).then(() => null, (e) => ({ svc: s.service, text: nameOf(s.service) + ' at ' + baseUrl(s) + ': ' + e.message })))).then((bad) => {
+        bad = bad.filter(Boolean);
+        if (bad.length) { show(bad[0].svc); tell(bad.map((b) => b.text).join('  '), true); return; }
+        const old = store.jellyfin, same = jf && old && old.token && baseUrl(old) === baseUrl(jf);
+        store.setServers(arrs);
+        if (jf && !same) store.setJellyfin(Object.assign({}, old, jfAddress(jf), { token: '', userId: null, userName: null }));
         close();
-        toast('Saved.');
+        toast('Saved');
         onDone();
+        if (jf && !same) jellyfinSignIn(onDone);
       });
-    }, { kind: 'primary', icon: 'check' });
-    // Radarr or Sonarr has to stay, so the last of the two can be changed but not removed.
-    const others = store.servers.filter((s) => s.service !== only);
-    const canRemove = only && store.server(only) && others.some((s) => s.service !== 'PROWLARR');
-    wrap.appendChild(h('div', { class: 'actions left' }, save, button('Cancel', close),
-      canRemove ? button('Remove', () => confirmDialog('Remove ' + SERVICES[only].name + '?', 'This TV forgets its address and key. Nothing changes on the server.', 'Remove', () => { store.setServers(others); close(); onDone(); })) : null));
-    wrap.appendChild(status);
-  });
-}
-
-/** Jellyfin: Quick Connect (code shown on the TV), password, or an API key. */
-export function jellyfinSetup(onDone) {
-  page('form', (el, close) => {
-    const cur = store.jellyfin || {};
-    const wrap = h('div', { class: 'formwrap' });
-    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
-    wrap.appendChild(h('h1', { text: 'Jellyfin' }));
-    wrap.appendChild(h('p', { class: 'soft', text: 'Sign in to watch your movies and shows right here on the TV.' }));
-    const host = field('Address or IP', cur.host || '');
-    const port = field('Port', cur.port || 8096, { type: 'number', cls: 'short' });
-    const https = toggle('HTTPS', !!cur.useHttps);
-    const base = field('URL base', cur.urlBase || '', { cls: 'short' });
-    wrap.appendChild(h('div', { class: 'fbox' }, h('div', { class: 'frow' }, host, port, https, base)));
-    const status = h('p', { class: 'soft' });
-    const cfg = () => ({
-      host: host.value.replace(/^https?:\/\//, '').replace(/\/.*$/, '').trim(),
-      port: Number(port.value) || 8096, useHttps: https.value || /^https:/.test(host.value), urlBase: base.value,
-      playbackEnabled: cur.playbackEnabled !== false, maxBitrate: cur.maxBitrate, skipBackSec: cur.skipBackSec, skipForwardSec: cur.skipForwardSec, audioLanguage: cur.audioLanguage, autoSubtitles: cur.autoSubtitles, subtitleLanguage: cur.subtitleLanguage, downloadSubtitles: cur.downloadSubtitles, autoSkip: cur.autoSkip,
-    });
-    const done = (signed) => {
-      store.setJellyfin(signed);
-      close();
-      toast('Signed in to Jellyfin' + (signed.userName ? ' as ' + signed.userName : '') + '.');
-      onDone();
+    }, { icon: 'check' });
+    const tell = (text, bad) => { clear(said).appendChild(h('span', { class: bad ? 'bad' : '', text })); };
+    const show = (svc) => {
+      if (open === svc) return;
+      open = svc;
+      KINDS.forEach(([s], i) => list.children[i].classList.toggle('on', s === svc));
+      clear(pane); clear(said);
+      forms[svc].rows.concat([said, h('div', { class: 'buttons' }, save, button('Cancel', close))]).forEach((x) => { if (x) pane.appendChild(x); });
     };
-    let qcCancelled = false;
-    el._onClose = () => { qcCancelled = true; };
-    const qc = button('Sign in with a code', () => {
-      const c = cfg();
-      if (!c.host) { status.textContent = 'Fill in the address first.'; return; }
-      status.textContent = 'Asking Jellyfin for a code…';
-      publicInfo(c).then((pi) => {
-        c.serverName = pi && pi.ServerName;
-        return quickConnectStart(c);
-      }).then((r) => {
-        clear(status).appendChild(h('span', null, 'On your phone or computer, open Jellyfin, go to your profile, choose Quick Connect and enter ', h('b', { class: 'code', text: r.code })));
-        return quickConnectFinish(c, r.secret, 5 * 60000, () => qcCancelled);
-      }).then((signed) => {
-        if (signed) done(signed);
-        else if (!qcCancelled) status.textContent = 'The code ran out. Try again.';
-      }, (e) => { status.textContent = e.message; });
-    }, { kind: 'primary', autofocus: true });
-    const pw = button('Sign in with a password', () => {
-      const c = cfg();
-      if (!c.host) { status.textContent = 'Fill in the address first.'; return; }
-      dialog('Jellyfin password', (closeD) => {
-        const user = field('User name', cur.userName || '');
-        const pass = field('Password', '', { type: 'password' });
-        const msg = h('p', { class: 'soft' });
-        return h('div', { class: 'stack' }, user, pass, msg, h('div', { class: 'actions' },
-          button('Sign in', () => {
-            msg.textContent = 'Signing in…';
-            signIn(c, user.value.trim(), pass.value).then((signed) => { closeD(); done(signed); }, (e) => { msg.textContent = e.status === 401 ? 'Wrong user name or password.' : e.message; });
-          }, { kind: 'primary' }),
-          button('Cancel', closeD)));
-      });
+    KINDS.forEach(([svc, text, glyph], i) => {
+      const r = prow(text, () => focus(forms[svc].rows[0]), { icon: glyph, sub: nameOf(svc), autofocus: !i });
+      r.addEventListener('focus', () => show(svc));
+      list.appendChild(r);
     });
-    const key = button('Use an API key', () => {
-      const c = cfg();
-      if (!c.host) { status.textContent = 'Fill in the address first.'; return; }
-      dialog('Jellyfin API key', (closeD) => {
-        const k = field('API key (Dashboard > API Keys)', '', { cls: 'long' });
-        const msg = h('p', { class: 'soft' });
-        return h('div', { class: 'stack' }, k, msg, h('div', { class: 'actions' },
-          button('Save', () => {
-            const signed = Object.assign({}, c, { auth: 'API_KEY', token: k.value.trim(), userId: null, userName: null });
-            new Jellyfin(signed).check().then(() => { closeD(); done(signed); }, (e) => { msg.textContent = e.message; });
-          }, { kind: 'primary' }),
-          button('Cancel', closeD)));
-      });
-    });
-    wrap.appendChild(h('div', { class: 'actions left' }, qc, pw, key, button('Cancel', close)));
-    wrap.appendChild(status);
+    el.appendChild(list); el.appendChild(pane);
+    show('RADARR');
   });
 }
 
-const RATES = [null, 40000000, 20000000, 10000000, 4000000];
+/** One server in the panel at the side. [svc] may be JELLYFIN: then signing in follows. */
+export function editServer(onDone, svc) {
+  const jf = svc === 'JELLYFIN', cur = jf ? store.jellyfin : store.server(svc), f = serverFields(svc, cur), said = h('div', { class: 'said' });
+  const others = store.servers.filter((s) => s.service !== svc);
+  // Radarr or Sonarr has to stay, so the last of the two can be changed but not removed.
+  const canRemove = !jf && cur && (svc === 'PROWLARR' || others.some((s) => s.service !== 'PROWLARR'));
+  const tell = (text, kind) => { clear(said); if (kind === 'good') said.appendChild(icon('check', 40, 2)); said.appendChild(h('span', { class: kind || '', text })); };
+  panel(KINDS.filter((k) => k[0] === svc)[0][1], (box, p) => {
+    f.rows.forEach((r) => { if (r) box.appendChild(r); });
+    box.appendChild(said);
+    p.foot(button(jf ? 'Sign in' : 'Test and save', () => {
+      const s = f.read();
+      if (!s) { tell('Fill in the address.', 'bad'); return; }
+      tell('Checking');
+      tryServer(s).then((r) => {
+        if (jf) { const next = Object.assign({}, cur, jfAddress(s), { token: '', userId: null, userName: null }); if (!cur || !cur.token) store.setJellyfin(next); p.close(); jellyfinSignIn(onDone, next); return; }
+        store.setServers(others.concat(normServer(s)));
+        tell('Connected to ' + nameOf(svc) + (r.version ? ' ' + shortVersion(r.version) : ''), 'good');
+        toast('Saved');
+        setTimeout(() => { p.close(); onDone(); }, 700);
+      }, (e) => tell(e.message, 'bad'));
+    }, { icon: 'check' }), canRemove ? button('Remove', () => askPanel('Remove ' + nameOf(svc) + '?', { text: 'This TV forgets its address and key. Nothing changes on the server.', yes: 'Remove', icon: 'bin', no: 'Keep it', safe: true, go: () => { store.setServers(others); p.close(); onDone(); } }), { icon: 'bin' }) : button('Cancel', p.close));
+  });
+}
+
+/** Signs in to Jellyfin; asks for its address first when there is none. */
+export function jellyfinSetup(onDone) { if (store.jellyfin && store.jellyfin.host) jellyfinSignIn(onDone); else editServer(onDone, 'JELLYFIN'); }
+
+/** With a code, a password or an API key, on a page of its own. The sign-in there was stays until the new one works. */
+function jellyfinSignIn(onDone, to) {
+  page('', (el, close) => {
+    const cfg = Object.assign({}, to || store.jellyfin), box = h('div', { class: 'form' });
+    let turn = 0;   // a code that is still being waited for stops counting once another way is chosen
+    el.appendChild(box);
+    el._onClose = () => { turn++; };
+    const done = (signed) => { store.setJellyfin(signed); close(); toast('Signed in to Jellyfin' + (signed.userName ? ' as ' + signed.userName : '')); onDone(); };
+    const start = () => { turn++; clear(box).appendChild(h('h1', { text: 'Sign in to Jellyfin' })); return turn; };
+    const row = function () { const r = h('div', { class: 'buttons' }, Array.prototype.slice.call(arguments)); box.appendChild(r); return r; };
+    const elsewhere = () => button('Change the address', () => { close(); editServer(onDone, 'JELLYFIN'); }, { icon: 'srv' });
+
+    const withCode = () => {
+      const me = start();
+      const lead = h('p', { class: 'lead', text: 'On your phone or computer, open Jellyfin, go to your profile, choose Quick Connect and enter this code.' }), code = h('div', { class: 'code', text: ' ' }), note = h('p', { class: 'small', text: 'Asking Jellyfin for a code' });
+      [lead, code, note].forEach((x) => box.appendChild(x));
+      const buttons = row(button('Use a password', withPassword, { icon: 'people', w: 420, autofocus: true }), button('Cancel', close, { w: 280 }));
+      focus(preferred(el));
+      publicInfo(cfg).then((i) => { cfg.serverName = i && i.ServerName; return quickConnectStart(cfg); }).then((r) => {
+        if (me !== turn) return null;
+        code.textContent = r.code.length === 6 ? r.code.slice(0, 3) + ' ' + r.code.slice(3) : r.code;
+        note.textContent = 'The TV signs in by itself after that';
+        return quickConnectFinish(cfg, r.secret, 5 * 60000, () => me !== turn);
+      }).then((signed) => {
+        if (me !== turn) return;
+        if (signed) done(signed);
+        else { note.textContent = 'The code ran out.'; buttons.insertBefore(button('New code', withCode, { icon: 'restart' }), buttons.firstChild); }
+      }, (e) => {
+        if (me !== turn) return;
+        lead.textContent = "Can't get a code from " + cfg.host + '.'; code.remove(); note.textContent = e.message;
+        buttons.insertBefore(elsewhere(), buttons.lastChild);
+      });
+    };
+    const ask = (fields, help, yes, go, others) => {
+      start();
+      box.classList.add('narrow');
+      const said = h('div', { class: 'said' });
+      fields.concat([said]).forEach((x) => box.appendChild(x));
+      row.apply(null, [button(yes, () => { clear(said).appendChild(h('span', { text: 'Signing in' })); go().then(done, (e) => { clear(said).appendChild(h('span', { class: 'bad', text: e.status === 401 ? 'Wrong name, password or key.' : e.message })); }); }, { icon: 'check' })].concat(others));
+      focus(fields[0]);
+    };
+    const withPassword = () => {
+      const user = field('Username', cfg.userName || ''), pass = field('Password', '', { type: 'password', placeholder: 'Press OK to type', help: 'Used once to sign in. Plundarr never keeps your password.' });
+      ask([user, pass], '', 'Sign in', () => signIn(cfg, user.value.trim(), pass.value), [button('Use a code', withCode, { icon: 'srv' }), button('Use an API key', withKey)]);
+    };
+    const withKey = () => {
+      const key = field('API key', '', { type: 'password', placeholder: 'Press OK to type', help: 'In Jellyfin, under Dashboard, API Keys.' });
+      ask([key], '', 'Sign in', () => { const signed = Object.assign({}, cfg, { auth: 'API_KEY', token: key.value.trim(), userId: null, userName: null }); return new Jellyfin(signed).check().then(() => signed); }, [button('Use a password', withPassword, { icon: 'people' }), button('Cancel', close)]);
+    };
+    withCode();
+  });
+}
+
+// ---------- Settings ----------
+
+const RATES = [[null, 'Original', 'Best picture'], [40000000, '40 Mbps', 'Good for 4K'], [20000000, '20 Mbps', 'Good for 4K on slower Wi-Fi'], [10000000, '10 Mbps', 'Good for 1080p'], [6000000, '6 Mbps', 'A little softer'], [3000000, '3 Mbps', 'For a slow connection']];
 const rateName = (r) => (r ? r / 1e6 + ' Mbps' : 'Original');
-let prowlarrLine = '';   // "14 indexers · 1 failing", once Prowlarr has answered
+const seen = {};   // how each server answered last: { text, bad }
 
 /**
- * Settings: the list on the left, what the row in focus holds on the right. [state] keeps the open page
- * between redraws; [onChanged] runs after a change that the rest of the app should follow.
+ * Settings: the pages at the left, what the one under the remote holds at the right. [onChanged] runs after a change that
+ * the rest of the app should follow.
  */
-export function settingsPage(state, onChanged) {
-  const el = h('div', { class: 'settings' });
-  const list = h('div', { class: 'sleft', dataset: { group: 'menu' } });
-  const pane = h('div', { class: 'spane', dataset: { marginY: '110', group: 'menu' } });
-  const j = store.jellyfin, signedIn = !!(j && j.token);
-  const setJf = (change) => { store.setJellyfin(Object.assign({}, store.jellyfin, change)); onChanged(); };
-  const serverRow = (glyph, cls, title, sub, onClick) => {
-    const r = prow(title, onClick, { sub, go: true });
-    r.classList.add('server');
-    r.insertBefore(h('span', { class: 'tile ' + cls }, icon(glyph)), r.firstChild);
-    pane.appendChild(r);
-    return r;
-  };
-  const arr = (svc, what, glyph, error) => serverRow(glyph, '', SERVICES[svc].name,
-    what + ' · ' + (!store.server(svc) ? 'Not set up' : error ? "Can't connect" : 'Connected'), () => editServers(onChanged, svc));
-  const servers = () => {
-    arr('RADARR', 'Movies', 'film', data.movieError);
-    arr('SONARR', 'Shows', 'tv', data.showError);
-    serverRow('screen', 'jf', 'Jellyfin', signedIn ? 'Signed in · Change server or sign out' : j ? 'Not signed in · ' + j.host : 'Not set up', () => {
-      if (!signedIn) { jellyfinSetup(onChanged); return; }
-      panel('Jellyfin', (box, p) => {
-        box.appendChild(h('p', { class: 'pnote', text: 'Signed in' + (j.userName ? ' as ' + j.userName : '') + ' · ' + j.host }));
-        box.appendChild(prow('Change server', () => { p.close(); jellyfinSetup(onChanged); }, { icon: 'servers' }));
-        box.appendChild(prow('Sign out of Jellyfin', () => { p.close(); confirmDialog('Sign out of Jellyfin?', 'Movies and shows stay; playing them here needs a new sign-in.', 'Sign out', () => {
-          new Jellyfin(j).signOut();
-          setJf({ token: '', userId: null, userName: null });
-        }); }, { icon: 'logout', last: true }));
-      });
-    });
-    const cfg = store.server('PROWLARR');
-    const row = serverRow('indexers', 'pw', 'Prowlarr', cfg ? prowlarrLine || 'Indexers' : 'Not set up', () => (cfg ? prowlarrPage(() => editServers(onChanged, 'PROWLARR')) : editServers(onChanged, 'PROWLARR')));
-    row.classList.add('last');
-    if (cfg) indexerLine(cfg).then((t) => { prowlarrLine = t; const l = row.querySelector('.psubl'); if (l) l.textContent = t; });
-  };
-  const playback = () => {
-    if (!signedIn) { pane.appendChild(h('p', { class: 'pnote', text: 'Sign in to Jellyfin under Servers to play movies and shows here.' })); return; }
-    const sub = language(j.subtitleLanguage) || language('eng'), audio = language(j.audioLanguage);
-    const langs = LANGUAGES.map((l) => [l.code, l.name]);
-    const row = (label, onClick, o) => pane.appendChild(prow(label, onClick, o));
-    row('Quality', () => pickPanel('Quality', RATES.map((x) => [x, rateName(x)]), j.maxBitrate || null, (v) => setJf({ maxBitrate: v })), { value: rateName(j.maxBitrate) });
-    row('Audio', () => pickPanel('Audio', [['', 'As in the file']].concat(langs), audio ? audio.code : '', (v) => setJf({ audioLanguage: v }), 'Used when a video has it. Commentary tracks are skipped.'), { value: audio ? audio.name : 'As in the file' });
-    row('Subtitles', () => pickPanel('Subtitles', [['', 'Off']].concat(langs), j.autoSubtitles ? sub.code : '', (v) => setJf(v ? { autoSubtitles: true, subtitleLanguage: v } : { autoSubtitles: false }),
-      'Turned on when a video has them. When off, lines spoken in another language are still subtitled.'), { value: j.autoSubtitles ? sub.name : 'Off' });
-    row('Download missing subtitles', () => setJf({ downloadSubtitles: !j.downloadSubtitles }), { on: j.downloadSubtitles });
-    row('Auto skip', () => setJf({ autoSkip: !j.autoSkip }), { on: j.autoSkip });
-    const secs = (label, key, all) => { const now = store.jellyfin[key]; row(label, () => pickPanel(label, (all.indexOf(now) < 0 ? all.concat(now) : all).sort((a, b) => a - b).map((n) => [n, n + ' seconds']), now, (v) => setJf({ [key]: v })), { value: now + ' seconds' }); };
-    secs('Skip back', 'skipBackSec', [5, 10, 15, 20, 30]);
-    secs('Skip forward', 'skipForwardSec', [10, 15, 30, 45, 60, 90]);
-    // An API key belongs to nobody: say whose watched list and resume points to use.
-    if (j.auth === 'API_KEY') row('Watch as', () => new Jellyfin(j).get('Users').then((l) => pickPanel('Watch as', (l || []).map((u) => [u.Id, u.Name]), store.jellyfin.userId, (v) => setJf({ userId: v, userName: (l.find((u) => u.Id === v) || {}).Name || null })), (e) => toast(e.message)), { value: j.userName || 'The first administrator' });
-    row('Play on this TV', () => setJf({ playbackEnabled: !j.playbackEnabled }), { on: j.playbackEnabled });
-  };
-  const note = (text) => { pane.appendChild(h('p', { text })); };
+export function settingsPage(view, onChanged) {
+  const list = h('div', { class: 'slist', dataset: { group: 'menu' } }), inner = h('div', { class: 'spin' }), pane = h('div', { class: 'spane', dataset: { marginY: '110', group: 'menu' } }, inner);
+  let at = 0, timer = 0, testing = false;
+  view.appendChild(list); view.appendChild(pane);
+  const setJf = (change) => { store.setJellyfin(Object.assign({}, store.jellyfin, change)); onChanged(); draw(); };
+  const changed = () => { Object.keys(seen).forEach((k) => delete seen[k]); onChanged(); draw(); };
+  const row = (text, go, o) => inner.appendChild(prow(text, go, o));
 
-  const pages = [
-    ['Servers', servers],
-    ['Playback', playback],
-    ['Copy between devices', () => note('Shows a code to scan with Plundarr on your phone. Its servers and Jellyfin sign-in are copied to this TV.'), () => copyFromPhone(onChanged)],
-    ['Log out', () => note('Removes every server and sign-in from this TV.'), () => confirmDialog('Log out?', 'This removes every server, key and sign-in from this TV.', 'Log out', () => {
-      if (signedIn) new Jellyfin(j).signOut();
-      store.logout();
-    })],
-  ];
-  const open = (i) => {
-    state.page = i;
-    Array.prototype.forEach.call(list.children, (r, n) => { r.classList.toggle('selected', n === i); });
-    clear(pane); pane.scrollTop = 0;
-    pane.appendChild(h('h2', { text: pages[i][0] }));
-    pages[i][1]();
-    const first = pane.querySelector('.f'); if (first) first.classList.add('selected');
+  // ---- Servers
+  const check = (svc) => {
+    if (svc === 'JELLYFIN') {
+      const j = store.jellyfin;
+      return !j || !j.host ? { text: 'Not set up' } : !j.token ? { text: 'Sign in to turn it on' }
+        : new Jellyfin(j).check().then(() => ({ text: j.userName ? 'Signed in as ' + j.userName : 'Signed in' }), (e) => (e.status === 401 ? { text: 'Signed out', bad: true } : { text: "Can't reach it", bad: true }));
+    }
+    const s = store.server(svc);
+    if (!s) return { text: svc === 'PROWLARR' ? 'Optional' : 'Not set up' };
+    return (svc === 'PROWLARR' ? indexerLine(s) : tryServer(s).then(() => ({ text: 'Connected' }))).catch(() => ({ text: "Can't reach it", bad: true }));
   };
-  pages.forEach(([title, , onClick], i) => {
-    const r = h('div', { class: 'srow f', tabindex: '-1' }, h('span', { text: title }));
-    r.addEventListener('focus', () => { if (state.page !== i) open(i); });
-    r.addEventListener('click', () => { if (onClick) onClick(); else { const f = pane.querySelector('.f'); if (f) focus(f); } });
+  const testAll = (again) => {
+    if (testing) return Promise.resolve();
+    testing = true;
+    return Promise.all(KINDS.map(([svc]) => (seen[svc] && !again ? null : Promise.resolve(check(svc)).then((r) => { seen[svc] = r; if (at === 0) draw(); })))).then(() => { testing = false; });
+  };
+  const servers = () => {
+    KINDS.forEach(([svc, text, glyph]) => {
+      const s = seen[svc] || { text: 'Checking' };
+      row(text, () => {
+        if (svc === 'JELLYFIN' && store.jellyfin && store.jellyfin.token) jellyfinPanel();
+        else if (svc === 'JELLYFIN') jellyfinSetup(changed);
+        else if (svc === 'PROWLARR' && store.server(svc)) prowlarrPage(() => editServer(changed, svc));
+        else editServer(changed, svc);
+      }, { icon: glyph, sub: nameOf(svc) + ' · ' + s.text, bad: s.bad, go: true });
+    });
+    inner.appendChild(h('div', { class: 'buttons' },
+      button('Test all', () => { KINDS.forEach(([svc]) => delete seen[svc]); draw(); testAll(true).then(() => { const bad = KINDS.filter(([k]) => seen[k] && seen[k].bad).length; toast(bad ? bad + (bad === 1 ? ' needs a look' : ' need a look') : 'Everything answers'); }); }, { icon: 'restart', w: 300 }),
+      button('Copy from my phone', () => copyFromPhone(changed), { icon: 'copy', w: 460 })));
+    testAll();
+  };
+  const jellyfinPanel = () => panel('Watching', (box, p) => {
+    const j = store.jellyfin;
+    box.appendChild(prose('Connected to ' + (j.serverName || j.host) + (j.userName ? ', signed in as ' + j.userName : '') + '.'));
+    const line = (text, sub, go, value) => box.appendChild(prow(text, go, { sub, value, go: true, cls: 'tall' }));
+    // An API key belongs to nobody: say whose watched list to use. Signed in as somebody, another person signs in.
+    line('Watch as', 'Whose place in each title is kept', () => {
+      if (j.auth !== 'API_KEY') { p.close(); jellyfinSignIn(changed); return; }
+      new Jellyfin(j).get('Users').then((l) => pickPanel('Who is watching?', (l || []).map((u) => [u.Id, u.Name]), j.userId, (v) => { setJf({ userId: v, userName: (l.filter((u) => u.Id === v)[0] || {}).Name || null }); p.draw(); }, "Plundarr keeps this person's place in every movie and show."), (e) => toast(e.message));
+    }, j.userName || 'Choose');
+    line('Playback', 'Quality, subtitles, skipping', () => { p.close(); open(1); focus(inner.querySelector('.f')); });
+    line('Change server', 'Address and sign-in', () => { p.close(); editServer(changed, 'JELLYFIN'); });
+    line('Sign out of Jellyfin', 'Movies and shows stay', () => askPanel('Sign out of Jellyfin?', { text: 'Movies and shows stay in the list. Playing them here needs a new sign-in.', yes: 'Sign out', icon: 'out', no: 'Stay signed in', safe: true, go: () => {
+      new Jellyfin(j).signOut();
+      p.close();
+      store.setJellyfin(Object.assign({}, j, { token: '', userId: null, userName: null }));
+      changed();
+    } }));
+  });
+
+  // ---- Playback
+  const playback = () => {
+    const j = store.jellyfin;
+    if (!j || !j.token) { inner.appendChild(prose('Sign in to Jellyfin to play movies and shows here.')); inner.appendChild(h('div', { class: 'buttons' }, button('Sign in to Jellyfin', () => jellyfinSetup(changed), { icon: 'play' }))); return; }
+    const langs = LANGUAGES.map((l) => [l.code, l.name]), sub = language(j.subtitleLanguage) || language('eng'), audio = language(j.audioLanguage);
+    row('Play on this TV', () => setJf({ playbackEnabled: !j.playbackEnabled }), { on: j.playbackEnabled });
+    row('Streaming quality', () => pickPanel('Streaming quality', RATES, j.maxBitrate || null, (v) => setJf({ maxBitrate: v })), { value: rateName(j.maxBitrate), go: true });
+    row('Audio language', () => pickPanel('Audio language', [['', 'As in the file']].concat(langs), audio ? audio.code : '', (v) => setJf({ audioLanguage: v }), 'Used when a video has it. Commentary tracks are skipped.'), { value: audio ? audio.name : 'As in the file', go: true });
+    row('Subtitles', () => pickPanel('Subtitles', [['', 'Off']].concat(langs), j.autoSubtitles ? sub.code : '', (v) => setJf(v ? { autoSubtitles: true, subtitleLanguage: v } : { autoSubtitles: false }), 'Turned on when a video has them. When off, lines spoken in another language are still subtitled.'), { value: j.autoSubtitles ? sub.name + ', on by themselves' : 'Off', go: true });
+    row('Download missing subtitles', () => setJf({ downloadSubtitles: !j.downloadSubtitles }), { on: j.downloadSubtitles });
+    row('Auto skip intros and credits', () => setJf({ autoSkip: !j.autoSkip }), { on: j.autoSkip, value: 'Shows only' });
+    const secs = (text, key) => { const now = j[key], all = [5, 10, 15, 20, 30]; row(text, () => pickPanel(text, (all.indexOf(now) < 0 ? all.concat(now).sort((a, b) => a - b) : all).map((n) => [n, n + ' seconds']), now, (v) => setJf({ [key]: v })), { value: now + ' seconds', go: true }); };
+    secs('Skip back', 'skipBackSec');
+    secs('Skip forward', 'skipForwardSec');
+  };
+
+  // ---- Appearance
+  const setLook = (change) => { look.set(change); draw(); };
+  const picture = () => { const all = (data.movies || []).concat(data.shows || []); return all.filter((x) => x.fanart && !x.missing)[0] || all.filter((x) => x.fanart)[0]; };
+  const appearance = () => {
+    const now = look.all, m = picture(), title = h('h2', { text: m ? m.title : 'Plundarr' });
+    inner.appendChild(h('div', { class: 'sample' + (m ? '' : ' bare'), style: m ? 'background-image:url("' + sizedImageUrl(m.fanart, 1280) + '")' : null }, h('div', { class: 'shade' }), h('h3', { text: 'Text size' }), title, seg(SIZES, now.text, (v) => setLook({ text: v }))));
+    row('Manage buttons', () => setLook({ manage: !now.manage }), { cls: 'card2', sub: 'Turn off to leave only the watching buttons', value: now.manage ? 'Shown' : 'Hidden' });
+    inner.appendChild(heading('Theme')); inner.appendChild(seg(MODES, now.mode, (v) => setLook({ mode: v })));
+    inner.appendChild(heading('Accent colour'));
+    inner.appendChild(h('div', { class: 'dots' }, ACCENTS.map(([id, text, colour]) => {
+      const c = colour || ownColour(now.hue, now.shade), on = id === now.accent;
+      const s = h('div', { class: 'swatch f' + (on ? ' on' : ''), tabindex: '-1' }, h('span', { style: 'background:' + c + ';color:' + inkOn(c) }, on ? icon('check', 44, 2.4) : null), text);
+      s.addEventListener('click', () => (id === 'CUSTOM' ? ownPanel() : setLook({ accent: id })));
+      return s;
+    })));
+    inner.appendChild(heading('Posters')); inner.appendChild(seg(POSTERS, now.posters, (v) => { setLook({ posters: v }); onChanged(); }));
+    inner.appendChild(heading('About')); inner.appendChild(prose('Plundarr ' + APP_VERSION + ' for Samsung TVs. It plays through your own Jellyfin.'));
+    fit(title, 0.5);
+  };
+  const ownPanel = () => {
+    let hue = look.all.hue, shade = look.all.shade;
+    panel('Your own colour', (box, p) => {
+      const patch = h('span'), bars = [];
+      const paint = () => { patch.style.background = ownColour(hue, shade); bars.forEach((f) => f()); };
+      box.appendChild(h('div', { class: 'owncol' }, patch, h('div', null, h('h3', { text: 'Dune: Part Two' }), h('p', { class: 'accent', text: 'On disk' }))));
+      const slide = (text, stops, where, step) => {
+        const knob = h('i'), track = h('div', null, knob), s = h('div', { class: 'slide f', tabindex: '-1' }, track);
+        box.appendChild(heading(text)); box.appendChild(s);
+        bars.push(() => { track.style.background = 'linear-gradient(90deg,' + stops().join(',') + ')'; knob.style.left = (where() * 100).toFixed(1) + '%'; });
+        s._step = (d) => { step(d); paint(); };
+      };
+      slide('Colour', () => [0, 60, 120, 180, 240, 300, 360].map((x) => ownColour(x, 0.5)), () => hue / 360, (d) => { hue = Math.max(0, Math.min(360, hue + d * 5)); });
+      slide('Shade', () => [0, 0.25, 0.5, 0.75, 1].map((x) => ownColour(hue, x)), () => shade, (d) => { shade = Math.max(0, Math.min(1, Math.round((shade + d * 0.05) * 100) / 100)); });
+      box.querySelector('.accent').style.color = 'inherit';
+      paint();
+      p.foot(button('Use it', () => { p.close(); setLook({ accent: 'CUSTOM', hue, shade }); }, { icon: 'check' }), button('Cancel', p.close));
+    });
+  };
+
+  // ---- Copy and back up, Log out
+  const copying = () => {
+    row('Copy from my phone', () => copyFromPhone(changed), { icon: 'copy', sub: 'Shows a code to scan with Plundarr on the phone', go: true });
+    row('Enter it by hand', () => byHand(changed), { icon: 'set', sub: 'Addresses and keys', go: true });
+  };
+  const askOut = () => askPanel('Log out?', { text: 'This TV forgets every server, key and sign-in. Nothing changes on the servers.', yes: 'Log out', icon: 'out', no: 'Stay signed in', safe: true, go: () => {
+    if (store.jellyfin && store.jellyfin.token) new Jellyfin(store.jellyfin).signOut();
+    Object.keys(seen).forEach((k) => delete seen[k]);
+    store.logout();
+  } });
+  const leaving = () => { inner.appendChild(prose('This TV forgets every server, key and sign-in. Nothing changes on the servers.')); inner.appendChild(h('div', { class: 'buttons' }, button('Log out', askOut, { icon: 'out' }))); };
+
+  const pages = [['Servers', servers], ['Playback', playback], ['Appearance', appearance], ['Copy and back up', copying], ['Log out', leaving]];
+  /** Fills the page again; the remote stays on the same thing in it. */
+  const draw = () => {
+    const a = document.activeElement, i = inner.contains(a) ? Array.prototype.indexOf.call(inner.querySelectorAll('.f'), a) : -1;
+    clear(inner);
+    pages[at][1]();
+    const all = inner.querySelectorAll('.f');
+    if (i >= 0 && all.length) focus(all[Math.min(i, all.length - 1)]);
+  };
+  const open = (i) => {
+    clearTimeout(timer);
+    at = i;
+    Array.prototype.forEach.call(list.children, (r, n) => r.classList.toggle('on', n === i));
+    pane._last = null; pane._gscrollTop = null; pane.scrollTop = 0;
+    draw();
+  };
+  pages.forEach(([title], i) => {
+    const r = h('div', { class: 'srow f', tabindex: '-1' }, h('span', { class: 'label', text: title, dataset: { t: title } }));
+    // The page follows the remote, a moment later, so running down the list stays light.
+    r.addEventListener('focus', () => { clearTimeout(timer); if (at !== i) timer = setTimeout(() => open(i), 140); });
+    r.addEventListener('blur', () => clearTimeout(timer));
+    r.addEventListener('click', () => { if (at !== i) open(i); if (pages[i][1] === leaving) askOut(); else { const f = inner.querySelector('.f'); if (f) focus(f); } });
     list.appendChild(r);
   });
-  el.appendChild(list); el.appendChild(pane);
-  el.appendChild(h('div', { class: 'sversion', text: 'Version ' + APP_VERSION }));
-  open(state.page || 0);
-  return el;
+  list.children[0].classList.add('on');
+  return {
+    draw,
+    enter: () => list.children[at],
+    back: () => { if (!inner.contains(document.activeElement)) return false; focus(list.children[at]); return true; },
+  };
 }
 
-/** "14 indexers · 1 failing" */
+/** "14 indexers", or how many are failing. */
 function indexerLine(cfg) {
   const c = new ArrClient(cfg);
   return Promise.all([c.call('GET', 'indexer'), c.call('GET', 'indexerstatus').catch(() => [])]).then(([list, status]) => {
-    const bad = (status || []).filter((s) => s.disabledTill && Date.parse(s.disabledTill) > Date.now()).length;
-    return (list || []).length + ' indexers' + (bad ? ' · ' + bad + ' failing' : '');
-  }, () => "Can't connect");
+    const bad = (status || []).filter((s) => s.disabledTill && Date.parse(s.disabledTill) > Date.now()).length, n = (list || []).length;
+    return bad ? { text: bad + (bad === 1 ? ' is failing' : ' are failing'), bad: true } : { text: n + (n === 1 ? ' indexer' : ' indexers') };
+  });
 }

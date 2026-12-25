@@ -61,7 +61,7 @@ export function reveal(el) {
       if (p.dataset.snapTop !== undefined) {
         // Rows of a library: the row in focus sits at the top of the list.
         const row = el.closest('[data-row]');
-        if (row && p.contains(row)) glide(p, 'scrollTop', !row.previousElementSibling ? 0 : row.getBoundingClientRect().top - pr.top + p.scrollTop - Number(p.dataset.snapTop || 0));
+        if (row && p.contains(row)) glide(p, 'scrollTop', !row.previousElementSibling || row.dataset.atTop !== undefined ? 0 : row.getBoundingClientRect().top - pr.top + p.scrollTop - Number(p.dataset.snapTop || 0));
       } else {
         const m = Number(p.dataset.marginY || 80);
         const at = aim(p, 'scrollTop');
@@ -157,35 +157,34 @@ export function move(dir) {
 }
 
 /**
- * Fast path for library rows ([data-row] inside a snapTop list): looks only at this row (Left/Right) or
- * the next rows (Up/Down) instead of measuring every poster on the page, which got slow with a big
- * library. Returns null to fall back to the full search (e.g. Left from the first poster to the menu).
+ * Fast path for library rows ([data-line] inside a snapTop list): looks only at this line (Left/Right) or the next ones
+ * (Up/Down) instead of measuring every poster on the page, which got slow with a big library. A heading with its buttons
+ * at the far side is passed by, unless the remote is under (or over) one of them, or nothing comes after it. Returns
+ * null to fall back to the full search.
  */
 function nearby(cur, dir) {
-  const row = cur.closest && cur.closest('[data-row]');
-  if (!row || !row.parentElement || !row.parentElement.closest('[data-snap-top]') || cur.closest('[data-group]')) return null;
-  const c = cur.getBoundingClientRect();
-  const cx = (c.left + c.right) / 2;
+  const line = cur.closest && cur.closest('[data-line]'), box = line && line.closest('[data-snap-top], [data-lines]');
+  if (!box) return null;
+  const usable = (l) => Array.prototype.filter.call(l.querySelectorAll('.f'), (el) => !el.classList.contains('disabled'));
   if (dir === 'left' || dir === 'right') {
-    const list = Array.prototype.filter.call(row.querySelectorAll('.f'), (el) => !el.classList.contains('disabled'));
-    const i = list.indexOf(cur);
-    return list[dir === 'left' ? i - 1 : i + 1] || null;
+    const list = usable(line);
+    return list[list.indexOf(cur) + (dir === 'left' ? -1 : 1)] || cur;
   }
-  let next = dir === 'up' ? row.previousElementSibling : row.nextElementSibling;
-  for (let tries = 0; next && tries < 4; tries++) {
-    const opts = Array.prototype.filter.call(next.querySelectorAll('.f'), (el) => !el.classList.contains('disabled'));
-    if (opts.length) {
-      let best = null, bestD = Infinity;
-      opts.forEach((el) => {
-        const r = el.getBoundingClientRect();
-        const d = Math.abs((r.left + r.right) / 2 - cx);
-        if (d < bestD) { bestD = d; best = el; }
-      });
-      return best;
-    }
-    next = dir === 'up' ? next.previousElementSibling : next.nextElementSibling;
+  const c = cur.getBoundingClientRect(), cx = (c.left + c.right) / 2;
+  const lines = box.querySelectorAll('[data-line]'), step = dir === 'up' ? -1 : 1;
+  let passed = null;
+  for (let i = Array.prototype.indexOf.call(lines, line) + step, tries = 0; lines[i] && tries < 6; i += step, tries++) {
+    let best = null, bestD = Infinity, inLine = false;
+    usable(lines[i]).forEach((el) => {
+      const r = el.getBoundingClientRect(), d = Math.abs((r.left + r.right) / 2 - cx);
+      if (r.right > c.left && r.left < c.right) inLine = true;
+      if (d < bestD) { bestD = d; best = el; }
+    });
+    if (!best) continue;
+    if (inLine || !lines[i].classList.contains('headrow')) return best;
+    passed = passed || best;
   }
-  return null;
+  return passed;
 }
 
 export function preferred(scope) {
@@ -197,6 +196,6 @@ document.addEventListener('focusin', (e) => {
   if (g) g._last = e.target;
   // The white behind a poster or an episode takes in its title too, so it is drawn by the card around it.
   Array.prototype.forEach.call(document.querySelectorAll('.lit'), (c) => c.classList.remove('lit'));
-  const card = e.target.closest && e.target.matches('.poster, .epthumb') && e.target.closest('.card, .epcard');
+  const card = e.target.closest && e.target.matches('.poster, .shot') && e.target.closest('.card');
   if (card) card.classList.add('lit');
 });
