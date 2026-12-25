@@ -171,6 +171,9 @@ class JellyfinClient(val config: JellyfinConfig) {
     internal suspend fun post(path: String, body: JsonElement?, query: Map<String, String> = emptyMap()): JsonElement =
         call(Request.Builder().url(url(path, query)).post((body?.toString() ?: "").toRequestBody(JSON_TYPE)))
 
+    internal suspend fun postText(path: String, text: String): JsonElement =
+        call(Request.Builder().url(url(path)).post(text.toRequestBody("text/plain; charset=utf-8".toMediaType())))
+
     internal suspend fun delete(path: String, query: Map<String, String> = emptyMap()): JsonElement = call(Request.Builder().url(url(path, query)).delete())
 
     /** Marks a movie, an episode or a whole show (all of its episodes) as watched, or not. */

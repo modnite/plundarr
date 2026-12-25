@@ -159,6 +159,8 @@ data class JfPlayback(
     val fileName: String? = null,
     /** The file's size in bytes, when Jellyfin knows it. */
     val sizeBytes: Long? = null,
+    /** Frames per second of the video, when Jellyfin knows it. */
+    val frameRate: Float? = null,
 )
 
 /**
@@ -247,8 +249,13 @@ suspend fun JellyfinClient.playbackInfo(
         transcodeReasons = if (method == "Transcode") transcodingUrl?.let(::reasonsFrom).orEmpty() else emptyList(),
         fileName = (source.str("Path") ?: source.str("Name"))?.substringAfterLast('/')?.substringAfterLast('\\'),
         sizeBytes = source.long("Size"),
+        frameRate = streams.firstOrNull { it.str("Type") == "Video" }
+            ?.let { it.double("RealFrameRate") ?: it.double("AverageFrameRate") }?.toFloat(),
     )
 }
+
+/** Puts a short playback report in Jellyfin's own log folder, so choppy playback on a TV can be looked into later. */
+suspend fun JellyfinClient.sendPlaybackReport(text: String) = postText("ClientLog/Document", text)
 
 private fun parseStreams(streams: List<JsonObject>, type: String): List<JfMediaStream> =
     streams.filter { it.str("Type") == type }.mapNotNull { s ->

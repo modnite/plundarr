@@ -27,6 +27,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import dev.arrhub.tv.isTv
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.text.Cue
@@ -368,8 +369,12 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         player.setMediaItem(media, startTicks / TICKS_PER_MS)
         player.prepare()
         if (castSub != null) scope.launch { delay(2_500); applyCastSubtitleStyle(castContext) }
-        player.playWhenReady = playWhenReady && !(sync.inGroup && syncWaitingReady)
         player.setPlaybackSpeed(speed)
+        // The video loads while the TV switches; it starts once the picture is back. A group doesn't wait for one screen.
+        val thisLoad = loadStartedAt
+        if (!casting && !sync.inGroup) FrameRate.match(activity, p.frameRate)
+        if (loadStartedAt != thisLoad) return // something else was opened meanwhile
+        player.playWhenReady = playWhenReady && !(sync.inGroup && syncWaitingReady)
     }
 
     /** A Chromecast fetches the video itself and can't be told to trust a home certificate, so it gets the plain address. */
@@ -1326,7 +1331,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val p = playback ?: return
         val at = if (finished) item?.runTimeTicks ?: ticks() else ticks()
         val wasLocal = local
+        val notes = playbackNotes(p)
         reportScope.launch {
+            if (notes != null) runCatching { c.sendPlaybackReport(notes) }
             withContext(NonCancellable) {
                 val saved = if (wasLocal) Offline.savePosition(p.itemId, at) else null
                 val ok = runCatching { c.reportStopped(p, at) }.isSuccess
@@ -1334,6 +1341,23 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             }
             refreshAfterWatching()
         }
+    }
+
+    /** On a TV: how smoothly the video ran, for the report in Jellyfin's log folder. Nothing for a quick look. */
+    private fun playbackNotes(p: JfPlayback): String? {
+        val player = exo?.takeIf { !casting && activity.isTv() } ?: return null
+        val n = player.videoDecoderCounters ?: return null
+        n.ensureUpdated()
+        val shown = n.renderedOutputBufferCount
+        if (shown < 1_000) return null
+        val f = player.videoFormat
+        return buildString {
+            appendLine("Plundarr playback report")
+            appendLine("item: ${p.itemId}, ${p.playMethod}")
+            appendLine("video: ${f?.sampleMimeType} ${f?.codecs} ${f?.width}x${f?.height}, ${p.frameRate} fps")
+            appendLine("screen: ${FrameRate.describe(activity)}")
+            appendLine("frames shown: $shown, dropped: ${n.droppedBufferCount}, longest run dropped: ${n.maxConsecutiveDroppedBufferCount}, skipped: ${n.skippedOutputBufferCount}")
+        }.also { Log.i(TAG, it) }
     }
 
     fun reportPausedNow() {
