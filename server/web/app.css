@@ -60,7 +60,8 @@ input[type="number"]::-webkit-inner-spin-button,input[type="number"]::-webkit-ou
 .glassy button{backdrop-filter:blur(26px) saturate(1.5)}
 .setpage{display:grid;grid-template-columns:218px minmax(0,852px);gap:46px;align-items:start;padding:18px 48px 48px 36px}
 .setpage>main{padding-top:8px}
-@media (max-width:1000px){.setpage{gap:26px;padding-right:24px}}
+.narrow .setpage{gap:26px}
+.narrow .qg{grid-template-columns:minmax(0,1.15fr) minmax(0,.75fr)!important}
 .savebar{position:sticky;bottom:18px;z-index:2;background:var(--sg);backdrop-filter:blur(34px) saturate(1.4)}
 .tabs{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:44px;margin:-4px 0 10px}
 .profile{display:grid;grid-template-columns:minmax(0,406fr) minmax(0,406fr);gap:40px;align-items:start}

@@ -46,7 +46,7 @@ export const searchPage = {
   view: () => {
     const two2 = (r = '') => `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 50px">${side('movie', r)}${side('show', '')}</div>`, some = [...(st.movie || []), ...(st.show || [])];
     if (sel) return bulkBar(sel.size, [], { right: bb('plus', sel.size ? `Add ${sel.size} ${sel.size === 1 ? 'title' : 'titles'}` : 'Add', { on: 1, dis: !sel.size, f: () => addMany([...sel.values()], again) }), done: () => { sel = null; }, all: () => ['movie', 'show'].forEach((k) => (st[k] || []).slice(0, 40).forEach((x) => { if (!x.id) sel.set(x.key, x); })), none: () => sel.clear(), hint: 'Choose titles to add' }) + `<main style="padding: 0 48px 48px">${two2()}</main>`;
-    if (!st.q) return page(empty('Find a movie or show', 'Type a name in the box at the top. A TMDB, IMDb or TVDB number works too, like tmdb:603.', '', 'search'));
+    if (!st.q) return page(empty('Find a movie or show', 'Type a name at the top. A TMDB, IMDb or TVDB number works too.', '', 'search'));
     if (st.movie && st.show && !st.err.movie && !st.err.show && !titlesOf('movie').length && !titlesOf('show').length) return page(empty('No movie or show by that name', 'Check the spelling, or try fewer words.', bb('refresh', 'Search again', { f: () => { st.q = ''; run(); } }), 'search'));
     return page(two2(can('add') && some.some((x) => !x.id) ? selectButton(() => { sel = new Map(); }) : ''));
   },

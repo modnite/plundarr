@@ -56,7 +56,7 @@ function draftOf(e) {
   return state.draft;
 }
 const sides = (d) => (d.diff ? [state.side] : d.on.filter((s) => d.at[s]));
-const changed = () => { const d = state.draft; return !!d && (d.fresh || JSON.stringify([d.at, d.name, d.on]) !== d.was); };
+const changed = () => { const d = state.draft; return !!d && (JSON.stringify([d.at, d.name, d.on]) !== d.was); };
 
 function setAllowed(d, key, v) {
   sides(d).forEach((s) => {
@@ -138,7 +138,7 @@ async function newProfile() {
   const at = {}; for (const s of both()) at[s] = await arrs[s].get('qualityprofile/schema');
   if (at.radarr && at.sonarr) at.sonarr = carry(at.radarr, at.sonarr);
   Object.values(at).forEach((p) => { p.name = ''; if (!p.items.some((x) => x.allowed)) p.items.forEach((x) => { if (/1080p/.test(nameOf(x)) && !/Remux/.test(nameOf(x))) { x.allowed = true; (x.items || []).forEach((q) => { q.allowed = true; }); } }); p.cutoff = idOf(allowed(p)[0]); p.upgradeAllowed = true; });
-  state.side = ''; state.draft = { key: ' new', at, name: '', on: both(), fresh: true, diff: false, was: '' };
+  state.side = ''; state.draft = { key: ' new', at, name: '', on: both(), fresh: true, diff: false, was: JSON.stringify([at, '', both()]) };
   location.hash = P1 + '%20new';
 }
 async function removeProfile(e) {
@@ -150,7 +150,7 @@ async function removeProfile(e) {
 const byUse = (a, b) => b.used.reduce((n, x) => n + x[1], 0) - a.used.reduce((n, x) => n + x[1], 0);
 function profilesView() {
   const w = waiting(...both().map((s) => use(s, 'qualityprofile', null, 60000))), all = w ? [] : profiles().sort(byUse);
-  return top('', bb('plus', 'New profile', { f: newProfile })) + (w || (all.length ? table('minmax(0, 260fr) minmax(0, 210fr) minmax(0, 200fr) 180px', ['Name', 'Used for', 'Upgrades', ''], all.map((x) => {
+  return top('', bb('plus', 'New profile', { f: newProfile })) + (w || (all.length ? table('minmax(0, 260fr) minmax(0, 210fr) minmax(150px, 200fr) minmax(70px, 180fr)', ['Name', 'Used for', 'Upgrades', ''], all.map((x) => {
     const p = x.at[x.on[0]], diff = x.on.length > 1 && differences(x).length > 0, n = x.used.filter((y) => y[1]);
     const row = [x.name, [`<span title="${esc(n.map(([s, k]) => plural(k, s === MOVIES ? 'movie' : 'show')).join(', '))}" style="font-size: 15.5px; color: var(--lt)">${forKinds(n.map((y) => y[0]))}</span>`], p.upgradeAllowed ? 'Until ' + cutName(p) : 'Off', [`<span style="display: flex; gap: 8px; margin-left: auto">${diff ? bb('', 'Compare', { l: `Compare ${x.name} in Radarr and Sonarr`, f: () => compare(x) }) : ''}${bb('', 'Edit', { l: 'Edit ' + x.name, h: P1 + encodeURIComponent(x.name) })}</span>`]];
     row.key = x.name; return row;

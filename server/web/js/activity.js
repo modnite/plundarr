@@ -7,6 +7,7 @@ import { page, waitingNow } from './shell.js';
 import { selectButton, bulkBar, bulkRoom } from './bulk.js';
 import { playArriving, copyName } from './details.js';
 import { remoteView, remoteOpen, remoteClose } from './remote.js';
+import { zoom } from './prefs.js';
 
 const TABS = { '': 'Queue', calendar: 'Calendar', history: 'History', blocklist: 'Blocklist', remote: 'TV remote' };
 /** A page of Activity: its parts as words, and its buttons on the right. */
@@ -83,7 +84,7 @@ function queue() {
   if (!l.length) return act('', right, problems(S.queueErr) + (S.queueLoaded ? empty('Nothing is downloading', 'Searches and downloads show up here.', '', 'download') : loading()));
   const bad = l.filter((q) => q.attention), [down, add, wait] = GROUPS.map((g) => l.filter(g[1])), list = (s, g, f, x) => (g.length ? lab(s, '', x || 'margin: 20px 0 6px') + g.map(f).join('') : '');
   const side = list('Downloading', down, coming, 'margin: 0 0 10px');
-  return act('', right, problems(S.queueErr) + (bad.length ? `<div style="display: grid; grid-template-columns: minmax(0, 520fr) minmax(0, ${side ? 545 : 520}fr); gap: 20px 40px; align-items: start"><div style="display: grid; gap: 20px">${(side ? bad : bad.filter((x, i) => i % 2 === 0)).map(trouble).join('')}</div><div${side ? '' : ' style="display: grid; gap: 20px"'}>${side || bad.filter((x, i) => i % 2).map(trouble).join('')}</div></div>` : down.length > 1 ? lab('Downloading', '', 'margin: 0 0 10px') + `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px">${down.map(coming).join('')}</div>` : side) + list(GROUPS[1][0], add, waitingRow) + list('Waiting', wait, waitingRow));
+  return act('', right, problems(S.queueErr) + (bad.length ? `<div class="qg" style="display: grid; grid-template-columns: minmax(0, 520fr) minmax(0, ${side ? 545 : 520}fr); gap: 20px 40px; align-items: start"><div style="display: grid; gap: 20px">${(side ? bad : bad.filter((x, i) => i % 2 === 0)).map(trouble).join('')}</div><div${side ? '' : ' style="display: grid; gap: 20px"'}>${side || bad.filter((x, i) => i % 2).map(trouble).join('')}</div></div>` : down.length > 1 ? lab('Downloading', '', 'margin: 0 0 10px') + `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 40px">${down.map(coming).join('')}</div>` : side) + list(GROUPS[1][0], add, waitingRow) + list('Waiting', wait, waitingRow));
 }
 
 // ---- manual import
@@ -152,7 +153,7 @@ function calendar() {
   const errs = {}, now = dayStart(Date.now()).getTime();
   if (m.error) errs.radarr = m.error; if (e.error) errs.sonarr = e.error;
   const dayD = (l, i) => { const d = plus(from, i), today = d.getTime() === now, first = i === 0 || d.getDate() === 1; return `<section style="min-width: 0"><div style="${flex} align-items: baseline; gap: 8px; height: 36px">${t(d.getDate(), 25, 400)}${t(today ? 'Today' : DAYS[d.getDay()] + (cal.week && first ? ', ' + date(d).split(' ')[1] : ''), 15, today ? 600 : 400, today ? 'var(--fg)' : 'var(--lt)')}</div>${l.sort((a, b) => a.at - b.at).map((x) => B(`${wide(x.img, x.name, 'display: block; width: 100%; aspect-ratio: 148 / 84; border-radius: 12px')}${cut(x.name, 16, 500, 'inherit', 'margin-top: 7px')}${cut(x.done ? 'On disk' : x.note, 14.5, 400, 'var(--mut)', 'margin-top: 1px')}`, 'display: block; width: 100%; margin-bottom: 14px; text-align: left; border-radius: 12px', { h: x.h, tip: x.tip, l: `${x.name}, ${x.tip || x.note}` })).join('')}</section>`; };
-  return act('calendar', val(cal.kind, [['', 'Everything'], ['movie', 'Movies'], ['show', 'Shows']], (v) => { cal.kind = v; }, { l: 'Show', w: 220 }) + bb('back', 'Earlier', { f: () => { cal.week--; } }) + bb('', 'This week', { dis: !cal.week, f: () => { cal.week = 0; } }) + bb('', 'Later', { after: 'right', f: () => { cal.week++; } }),
+  return act('calendar', val(cal.kind, [['', 'Everything'], ['movie', 'Movies'], ['show', 'Shows']], (v) => { cal.kind = v; }, { l: 'Show', w: 220 }) + bb('back', 'Earlier', { f: () => { cal.week--; } }) + (cal.week || innerWidth / zoom() >= 1160 ? bb('', 'This week', { dis: !cal.week, f: () => { cal.week = 0; } }) : '') + bb('', 'Later', { after: 'right', f: () => { cal.week++; } }),
     problems(errs) + `<div style="display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 10px">${days.map(dayD).join('')}</div>` + (m.busy || e.busy || days.some((x) => x.length) ? '' : t('Nothing comes out in these days.', 16, 400, 'var(--mut)', 'display: block; margin-top: 30px; text-align: center')));
 }
 const seasonName = (n) => (n === 0 ? 'Special' : 'Season ' + n);
