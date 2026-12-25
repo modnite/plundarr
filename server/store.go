@@ -59,6 +59,10 @@ type data struct {
 	LastBackup  time.Time              `json:"lastBackup"`
 	Torrents    *TorrentClient         `json:"torrents,omitempty"` // for playing downloads before they finish
 	Arriving    map[string]Arriving    `json:"arriving,omitempty"` // by the token in the stand-in's address
+
+	LeaveDownloads bool            `json:"leaveDownloads,omitempty"` // Radarr and Sonarr send and save everything themselves
+	Sent           map[string]Sent `json:"sent,omitempty"`           // what Plundarr sent, by SABnzbd's id
+	Events         []Event         `json:"events,omitempty"`         // oldest first
 }
 
 type Store struct {

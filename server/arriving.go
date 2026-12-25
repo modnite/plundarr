@@ -185,7 +185,19 @@ func (s *Server) arrivingNews(ctx context.Context, engine string, media int) ([]
 		if err := s.arr(ctx, e, "GET", "queue?pageSize="+strconv.Itoa(importListed)+"&protocol=usenet", nil, &queue); err != nil {
 			return nil, err
 		}
+		// What Plundarr sent itself is in its own history.
+		if raw, err := json.Marshal(s.events(ctx, id, time.Now().Add(-6*time.Hour))); err == nil {
+			var own []arrivingRecord
+			json.Unmarshal(raw, &own)
+			past.Records = append(own, past.Records...)
+			slices.SortStableFunc(past.Records, func(a, b arrivingRecord) int { return b.Date.Compare(a.Date) })
+		}
 		waiting := map[string]arrivingRecord{}
+		s.store.Read(func(d *data) {
+			for _, x := range d.Sent { // Radarr and Sonarr only look into SABnzbd every minute
+				waiting[x.ID] = arrivingRecord{DownloadID: x.ID}
+			}
+		})
 		for _, r := range queue.Records {
 			if r.Protocol == "usenet" {
 				waiting[r.DownloadID] = r
@@ -652,7 +664,7 @@ func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, erro
 			}
 			return id, nil
 		}
-		if id == "" && time.Since(told) > 6*time.Second { // it can miss one while it is busy with others
+		if id == "" && time.Since(told) > 2500*time.Millisecond { // it can miss one while it is busy with others
 			s.toldJellyfin(ctx, x, strm, "Created")
 			told = time.Now()
 		}
@@ -951,6 +963,11 @@ func (s *Server) tidyArriving(ctx context.Context) {
 		return
 	}
 	queued := map[string]bool{}
+	s.store.Read(func(d *data) {
+		for id := range d.Sent {
+			queued[strings.ToLower(id)] = true
+		}
+	})
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := s.engine(id); e != nil && e.Addr() != "" {
 			var page struct{ Records []arrivingRecord }

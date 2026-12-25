@@ -115,6 +115,9 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("GET /plundarr/v1/releases", s.keyOr(s.getReleases, RoleAdmin))
 	h("POST /plundarr/v1/releases", s.keyOr(s.postRelease, RoleAdmin))
 	h("POST /plundarr/v1/get", s.keyOr(s.postGet, RoleAdmin, RoleAdd))
+	h("GET /plundarr/v1/history", s.keyOr(s.getEvents, RoleAdmin))
+	h("GET /plundarr/v1/downloads", s.admin(s.getDownloads))
+	h("PUT /plundarr/v1/downloads", s.admin(s.saveDownloads))
 	h("GET /plundarr/v1/arriving", s.known(s.arrivingNow))
 	h("POST /plundarr/v1/arriving/play", s.known(s.playArriving))
 	h("GET /plundarr/v1/arriving/stream/{token}/{name}", s.streamArriving)
@@ -138,7 +141,7 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/setup/finish", s.admin(s.setupFinish))
 
 	for _, e := range engines {
-		s.mux.Handle("/"+e.ID+"/", s.guard(e, proxyFor(e)))
+		s.mux.Handle("/"+e.ID+"/", s.guard(e, s.withOwn(e, proxyFor(e))))
 	}
 	return s, nil
 }
@@ -300,7 +303,18 @@ func (s *Server) arr(ctx context.Context, e *Engine, method, p string, body, out
 	if e == nil || e.Addr() == "" {
 		return errors.New("that server isn't linked")
 	}
-	return s.call(ctx, e.Name, method, e.Addr()+"/api/"+e.API+"/"+p, map[string]string{"X-Api-Key": e.APIKey()}, body, out)
+	for try := 1; ; try++ {
+		err := s.call(ctx, e.Name, method, e.Addr()+"/api/"+e.API+"/"+p, map[string]string{"X-Api-Key": e.APIKey()}, body, out)
+		// Its database can be busy for a moment. Nothing was done then, so it can be asked again.
+		if err == nil || try == 5 || !strings.Contains(err.Error(), "database is locked") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
 }
 
 type statusError struct {

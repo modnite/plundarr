@@ -71,6 +71,7 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 **Usenet, with SABnzbd.** Plundarr reads the film straight from your Usenet provider while SABnzbd downloads it, so it starts within seconds and you can skip anywhere at once. Give Plundarr SABnzbd's settings folder at `/engines/sabnzbd`, read-only. It takes the provider's address and login from there, so there is nothing to sign in to, and it notices when you change them.
 
 - Leave connections free for it: SABnzbd's and Plundarr's (`PLUNDARR_USENET_CONNECTIONS`) together have to stay under what your provider allows. SABnzbd is often just as fast with 20.
+- Plundarr then also sends Usenet downloads to SABnzbd itself and puts them in your library as soon as they finish, with the names from your Radarr or Sonarr settings. Releases with missing parts are skipped first. Anything out of the ordinary (replacing a file, several videos, a name without a release group) is still left to Radarr and Sonarr, and so are torrents. Settings > Downloaders > Save Usenet downloads hands all of it back to them.
 - Compressed releases, mostly old ones, can't play before they are unpacked. The button says to wait for the download.
 - Password-protected releases work when the password came with the release.
 

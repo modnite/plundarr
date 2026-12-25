@@ -31,6 +31,7 @@ import dev.arrhub.api.str
 import dev.arrhub.auth.ArrService
 import dev.arrhub.auth.ServerConfig
 import dev.arrhub.jellyfin.JellyfinConfig
+import dev.arrhub.jellyfin.PlundarrServer
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.sync.Mutex
@@ -125,8 +126,8 @@ object Notifier {
         if (last == null) { prefs.setLastSeen(key, Instant.now()); return }   // first run: no backlog
         val include = if (service == ArrService.RADARR) mapOf("includeMovie" to "true")
         else mapOf("includeSeries" to "true", "includeEpisode" to "true")
-        val records = ArrHttp.get(cfg, "history/since", mapOf("date" to last.toString()) + include)
-            .let { (it as? JsonArray)?.mapNotNull { r -> r as? JsonObject }.orEmpty() }
+        val records = (ArrHttp.get(cfg, "history/since", mapOf("date" to last.toString()) + include) as? JsonArray).orEmpty().plus(PlundarrServer.history(cfg, last))
+            .mapNotNull { r -> r as? JsonObject }
             .mapNotNull { r -> r.str("date")?.let { d -> runCatching { Instant.parse(d) }.getOrNull() }?.let { it to r } }
             .filter { (at, _) -> at.isAfter(last) }
             .sortedBy { it.first }

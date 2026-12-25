@@ -62,6 +62,7 @@ header #find~:not(button){display:none!important}
 .rels>[role="row"]{grid-template-columns:130px 84px 70px 116px minmax(0,1fr) 80px 118px!important}
 .rels>[role="row"]>[role]:first-child{grid-column:1/-1}
 .rels>.row{padding:10px 0}
+.roomy{display:none}
 .rels>[role="row"]:first-child>:first-child{display:none}
 .eps>[role="row"]>:nth-last-child(3),.eps>[role="row"]>:nth-last-child(4){display:none!important}
 }
