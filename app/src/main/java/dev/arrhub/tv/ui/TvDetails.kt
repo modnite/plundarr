@@ -315,7 +315,7 @@ fun TvDetails(
     when (sheet) {
         TvSheet.CAST -> CastSheet(people, if (isShow) listOfNotNull(listOfNotNull(metaLine(item, facts).ifBlank { null }, facts.studioOrNetwork?.takeIf { it.isNotBlank() }).joinToString(" \u00B7 "), about) else emptyList(), close)
         TvSheet.RELEASES -> dev.arrhub.ui.ReleaseChooser(client, item, show, season, close)
-        TvSheet.FILES -> dev.arrhub.ui.MediaFilesDialog(client, item, close)
+        TvSheet.FILES -> dev.arrhub.ui.MediaFilesDialog(client, item, season, close)
         // An episode there is nothing to play of: look for it instead.
         TvSheet.EPISODE -> episode?.let { e -> AppSheet(close, listOfNotNull(e.number?.toString(), e.title).joinToString(". ")) { s ->
             val now = arriving.episode(e.sonarr?.id)

@@ -299,7 +299,7 @@ fun SlimRow(
     selected: Boolean = false,
     /** Room beside the words, for a list whose current row is filled. */
     inset: Dp = 0.dp,
-    picture: (@Composable () -> Unit)? = null,
+    picture: (@Composable () -> Unit)? = null, tvHeight: Dp = 0.dp,
     size: TextUnit = 17.sp,
     subSize: TextUnit = 14.5.sp,
     /** TV: the name a little heavier, for a list to pick from. */
@@ -310,7 +310,7 @@ fun SlimRow(
     val cs = MaterialTheme.colorScheme
     if (LocalIsTv.current) {
         Row(
-            modifier.fillMaxWidth().heightIn(min = if (picture != null) 88.dp else if (height > 0.dp) height else if (sub != null) 66.dp else 52.dp)
+            modifier.fillMaxWidth().heightIn(min = if (tvHeight > 0.dp) tvHeight else if (picture != null) 88.dp else if (height > 0.dp) height else if (sub != null) 66.dp else 52.dp)
                 .let { if (onClick != null && enabled) it.tvRowTap(onClick = onClick) else it }.padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
@@ -383,7 +383,7 @@ fun Stepper(value: String, onLess: () -> Unit, onMore: () -> Unit, less: Boolean
 @Composable
 fun PickSheet(title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, details: List<String?> = emptyList(), note: String? = null, onPick: (Int) -> Unit) =
     AppSheet(onDismiss, title, foot = if (LocalIsTv.current) null else ({ sheet -> SideButton("Cancel", { sheet.close {} }) })) { sheet ->
-        PickRows(options, selected, details, if (LocalIsTv.current) sheet.start else null) { i -> sheet.close { onPick(i) } }
+        PickRows(options, selected, details, if (LocalIsTv.current) sheet.start else null, if (LocalIsTv.current && options.size < 9 && details.none { it != null }) 54.dp else 0.dp) { i -> sheet.close { onPick(i) } }
         if (note != null) Prose(note, Modifier.padding(top = 10.dp), 15.sp)
     }
 

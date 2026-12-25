@@ -87,7 +87,7 @@ fun DeleteMediaDialog(client: ArrClient, items: List<MediaItem>, onDismiss: () -
  * can be deleted; the item stays in the library (and will show as missing).
  */
 @Composable
-fun MediaFilesDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit) {
+fun MediaFilesDialog(client: ArrClient, item: MediaItem, /** The season on the page: its files come first. */ first: Int? = null, onDismiss: () -> Unit) {
     val loader = rememberLoader(client, item.id) { client.mediaFiles(item) }
     var confirm by remember { mutableStateOf<Pair<String, List<MediaFile>>?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -123,7 +123,7 @@ fun MediaFilesDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit) 
             is Load.Failed -> { Prose(st.message, Modifier.padding(bottom = 12.dp)); ActionButton("Try again", Glyph.Refresh, loader.reload) }
             is Load.Ok -> if (st.value.isEmpty()) Prose("Nothing is on the disk.") else {
                 val movie = st.value.all { it.season == null }
-                st.value.groupBy { it.season }.forEach { (season, list) ->
+                st.value.groupBy { it.season }.entries.sortedBy { it.key != first }.forEach { (season, list) ->
                     if (season != null && tv) SlimRow(
                         "All of " + seasonName(season).replaceFirstChar { it.lowercase() }, { asked = (if (season == 0) "The specials" else "Season $season") to list }, enabled = !busy, height = 64.dp,
                         sub = plural(list.size, "file") + " · " + formatBytesPublic(list.sumOf { it.size }), trailing = { Icon(Glyph.Trash, "Delete", Modifier.size(20.dp)) },

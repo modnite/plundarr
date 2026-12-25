@@ -174,14 +174,25 @@ fun ReleaseChooser(client: ArrClient, item: MediaItem, show: ShowEpisodes?, star
             if (now == null) show.seasons.keys.forEach { n -> SlimRow(seasonName(n), { season = n }, height = 52.dp, chevron = true) }
             else {
                 val rows = show.seasons.getValue(now)
-                val other = @Composable { if (show.seasons.size > 1) SlimRow("Another season", { season = null }, height = 60.dp, chevron = true) }
-                SlimRow("All of ${seasonName(now)}", { pick = ReleaseTarget.Season(id, now) to "${item.title}, ${seasonName(now)}" }, height = 60.dp, chevron = true, sub = rows.count { it.missing }.let { if (it == 0) rows.onDiskText() else "$it of ${rows.size} missing" })
-                rows.sortedBy { !it.missing }.forEach { e ->
-                    val ep = e.sonarr ?: return@forEach
-                    SlimRow("${e.number}. ${e.title}", { pick = ReleaseTarget.Episode(ep.id) to "${item.title}, ${ep.label}" }, sub = e.line, height = 60.dp, chevron = true)
+                val other = @Composable { if (show.seasons.size > 1) SlimRow("Another season", { season = null }, sub = otherSeasons(show.seasons.keys.filter { it != now }), height = if (tv) 66.dp else 60.dp, chevron = true) }
+                SlimRow("All of ${seasonName(now).replaceFirstChar { it.lowercase() }}", { pick = ReleaseTarget.Season(id, now) to "${item.title}, ${seasonName(now)}" }, height = if (tv) 66.dp else 60.dp, chevron = true, sub = rows.count { it.missing }.let { if (it == 0) rows.onDiskText() else "$it of ${rows.size} missing" })
+                @Composable fun line(e: EpisodeRow) {
+                    val ep = e.sonarr ?: return
+                    SlimRow("${e.number}. ${e.title}", { pick = ReleaseTarget.Episode(ep.id) to "${item.title}, ${ep.label}" }, sub = e.line, height = if (tv) 66.dp else 60.dp, chevron = true)
                 }
+                val (missing, have) = rows.partition { it.missing }
+                missing.forEach { line(it) }
                 other()
+                // For a better copy of what is already there.
+                if (have.any { it.sonarr != null }) SlimHeading("Already on the disk or still to come", if (tv) Modifier.padding(start = 14.dp) else Modifier)
+                have.forEach { line(it) }
             }
         }
     }
+}
+
+/** "1, 3 or specials"; many are counted. */
+private fun otherSeasons(n: List<Int>): String {
+    val names = n.filter { it > 0 }.sorted().let { l -> if (l.size > 6) listOf("${l.first()} to ${l.last()}") else l.map { "$it" } } + (if (0 in n) listOf("specials") else emptyList())
+    return if (names.size < 2) names.joinToString().replaceFirstChar { it.uppercase() } else names.dropLast(1).joinToString(", ") + " or " + names.last()
 }

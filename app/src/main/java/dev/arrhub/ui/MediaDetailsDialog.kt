@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.graphics.compositeOver
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -103,7 +104,7 @@ class DetailsRequest(
     val item: MediaItem,
     val onDismiss: () -> Unit,
     val action: Pair<String, () -> Unit>?,
-    val onFiles: (() -> Unit)?,
+    val onFiles: ((season: Int?) -> Unit)?,
     val onDelete: (() -> Unit)?,
     /** Where Back goes, in words. Null: the library. */
     val back: String? = null,
@@ -126,7 +127,7 @@ fun MediaDetailsDialog(
     onDismiss: () -> Unit,
     action: Pair<String, () -> Unit>? = null,
     /** Library items only: open the files list / remove from the library. */
-    onFiles: (() -> Unit)? = null,
+    onFiles: ((season: Int?) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
     back: String? = null,
 ) {
@@ -151,10 +152,11 @@ fun LibraryTitlePage(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, 
     RefreshOnQueueChange(client.service, fresh)
     val now = (fresh.state as? Load.Ok)?.value ?: item
     var files by remember(item.id) { mutableStateOf(false) }
+    var filesOf by remember(item.id) { mutableStateOf<Int?>(null) }
     var removing by remember(item.id) { mutableStateOf(false) }
     val say = rememberSay()
-    MediaDetailsDialog(client, now, onDismiss, onFiles = { files = true }, onDelete = { removing = true }, back = back)
-    if (files) MediaFilesDialog(client, now, onDismiss = { files = false; fresh.refresh() })
+    MediaDetailsDialog(client, now, onDismiss, onFiles = { files = true; filesOf = it }, onDelete = { removing = true }, back = back)
+    if (files) MediaFilesDialog(client, now, filesOf, onDismiss = { files = false; fresh.refresh() })
     if (removing) DeleteMediaDialog(client, listOf(now), onDismiss = { removing = false }, onDeleted = { ok, _ ->
         removing = false
         if (ok > 0) { say("Removed ${now.title}"); onRemoved(); onDismiss() } else say("Couldn't remove ${now.title}")
@@ -331,7 +333,7 @@ fun DetailsPage(r: DetailsRequest) {
                     if (manage != null && (main || !(isShow || item.missing))) PanelItem("Releases", Glyph.ListView) { sheet = DetailsSheet.RELEASES } else null,
                     if (manage != null) PanelItem("Quality", Glyph.Film, onClick = manage.quality) else null,
                     if (watched != null && playable == null) PanelItem("Watched", Glyph.Eye, onClick = watched) else null,
-                    r.onFiles?.takeIf { fileCount(item, service) > 0 }?.let { PanelItem("Files", Glyph.Folder, onClick = it) },
+                    r.onFiles?.takeIf { fileCount(item, service) > 0 }?.let { PanelItem("Files", Glyph.Folder, onClick = { it(season) }) },
                     if (people.isNotEmpty()) PanelItem("Actors", Glyph.People) { sheet = DetailsSheet.CAST } else null,
                     r.onDelete?.let { PanelItem("Remove", Glyph.Trash, onClick = it) },
                 ))
@@ -471,9 +473,9 @@ internal fun CastSheet(people: List<CastMember>, about: List<String> = emptyList
     about.forEachIndexed { i, it -> Prose(it, Modifier.padding(bottom = if (i == about.lastIndex) 14.dp else 6.dp), 15.5.sp, if (i == 0 && about.size > 1) cs.onSurfaceVariant else cs.subText) }
     people.forEach { c ->
         SlimRow(
-            c.name, null, if (tv) Modifier.tvFocusable().padding(horizontal = 9.dp) else Modifier, sub = c.character?.takeIf { it.isNotBlank() }, height = 64.dp,
+            c.name, null, if (tv) Modifier.tvFocusable() else Modifier, sub = c.character?.takeIf { it.isNotBlank() }, height = 64.dp, tvHeight = 68.dp,
             picture = {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(if (tv) 46.dp else 48.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.14f).let { if (tv) it.compositeOver(cs.surfaceContainerHigh) else it }), contentAlignment = Alignment.Center) {
                     if (c.photoUrl != null) AsyncImage(c.photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
                     else SlimText(c.name.split(" ").filter { it.isNotBlank() }.let { w -> listOfNotNull(w.firstOrNull(), w.lastOrNull()?.takeIf { w.size > 1 }) }.joinToString("") { it.take(1).uppercase() }, 16.sp, FontWeight.Medium)
                 }

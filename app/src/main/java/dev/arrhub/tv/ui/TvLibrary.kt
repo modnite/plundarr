@@ -148,13 +148,13 @@ fun TvLibrary(
         MessagePage(
             if (failed.unreachable) "Can't reach your $what" else "${service.displayName} didn't open the library",
             if (failed.unreachable) "Check that the TV is online, or the address in Settings, Servers." else failed.message,
-            glyph = Glyph.Servers,
-        ) { MainButton("Try again", loader.reload, icon = Glyph.Restart); dev.arrhub.ui.SideButton("Servers", onServers, icon = Glyph.Settings) }
+            Modifier.padding(top = 72.dp), glyph = Glyph.Servers,
+        ) { MainButton("Try again", loader.reload, Modifier.width(180.dp), icon = Glyph.Restart); dev.arrhub.ui.SideButton("Servers", onServers, Modifier.width(160.dp), icon = Glyph.Settings) }
         return
     }
     LoadContent(loader) { all ->
         if (all.isEmpty()) {
-            MessagePage("Nothing here yet", "Search for a ${if (movies) "movie" else "show"} you like and press Add.", glyph = if (movies) Glyph.Film else Glyph.Tv) { MainButton("Search", onSearch, icon = Glyph.Search) }
+            MessagePage("Nothing here yet", "Search for a ${if (movies) "movie" else "show"} you like and press Add.", Modifier.padding(top = 72.dp), glyph = if (movies) Glyph.Film else Glyph.Tv) { MainButton("Search", onSearch, icon = Glyph.Search) }
             return@LoadContent
         }
         val ctx = LocalContext.current

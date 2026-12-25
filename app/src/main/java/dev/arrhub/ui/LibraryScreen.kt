@@ -154,7 +154,7 @@ fun LibraryScreen(
     val picks = remember(client) { Picks() }
     val selecting = picks.on
     var deleting by remember(client) { mutableStateOf<List<MediaItem>?>(null) }
-    var filesFor by remember(client) { mutableStateOf<MediaItem?>(null) }
+    var filesFor by remember(client) { mutableStateOf<Pair<MediaItem, Int?>?>(null) }
     val say = rememberSay()
     val all = (loader.state as? Load.Ok<List<MediaItem>>)?.value.orEmpty()
     val lowItems = remember(all) { if (movies) all.filter { it.lowQuality != null } else emptyList() }
@@ -338,9 +338,9 @@ fun LibraryScreen(
     open?.let { asked ->
         // The library's newest copy, so the page follows what happens while it is open.
         val item = remember(all, asked) { all.firstOrNull { it.id == asked.id } } ?: asked
-        MediaDetailsDialog(client = client, item = item, onDismiss = { open = null }, onFiles = { filesFor = item }, onDelete = { deleting = listOf(item) })
+        MediaDetailsDialog(client = client, item = item, onDismiss = { open = null }, onFiles = { filesFor = item to it }, onDelete = { deleting = listOf(item) })
     }
-    filesFor?.let { item -> MediaFilesDialog(client, item, onDismiss = { filesFor = null; loader.reload() }) }
+    filesFor?.let { (item, season) -> MediaFilesDialog(client, item, season, onDismiss = { filesFor = null; loader.reload() }) }
     deleting?.let { list ->
         DeleteMediaDialog(
             client, list, onDismiss = { deleting = null },
