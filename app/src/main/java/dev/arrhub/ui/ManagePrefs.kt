@@ -12,6 +12,7 @@ object ManageButtons {
     private val state = MutableStateFlow<Boolean?>(null)
     private fun prefs(ctx: Context) = ctx.applicationContext.getSharedPreferences("look", Context.MODE_PRIVATE)
     fun flow(ctx: Context): MutableStateFlow<Boolean?> { if (state.value == null) state.value = prefs(ctx).getBoolean("manage", true); return state }
+    fun reload(ctx: Context) { state.value = prefs(ctx).getBoolean("manage", true) }
     fun set(ctx: Context, on: Boolean) { prefs(ctx).edit().putBoolean("manage", on).apply(); state.value = on }
 }
 

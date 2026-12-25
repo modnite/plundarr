@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.graphics.vector.ImageVector
+import dev.arrhub.api.facts
 import dev.arrhub.api.ArrClient
 import dev.arrhub.auth.ArrService
 import dev.arrhub.auth.CredentialStore
@@ -119,8 +120,9 @@ fun AppRoot(store: CredentialStore) {
                 onTab = { tab = it },
                 onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
                 offline = offlineUser != null,
-                settings = {
+                settings = { sample ->
                     SettingsScreen(
+                        sample = sample,
                         store = store, configs = current, jellyfin = jellyfin,
                         onBack = { tab = Tab.LIBRARY }, onLoggedOut = { homeState.removeState("home"); overlay = Overlay.NONE; tab = Tab.LIBRARY },
                     )
@@ -129,6 +131,16 @@ fun AppRoot(store: CredentialStore) {
             )
         } }
     }
+    // Once for each sign-in the server turned away; after that it stays under Settings, Servers.
+    val rejected = rememberSignedOut(jellyfin)
+    var told by rememberSaveable { mutableStateOf<Int?>(null) }
+    if (rejected && current?.isNotEmpty() == true && overlay == Overlay.NONE && told != jellyfin?.token.hashCode()) AppSheet(
+        { told = jellyfin?.token.hashCode() }, "Jellyfin signed you out",
+        foot = { sheet ->
+            MainButton("Sign in", { sheet.close { PendingSettings.jellyfin.value = true; tab = Tab.SETTINGS } }, icon = Glyph.People)
+            SideButton("Later", { sheet.close {} })
+        },
+    ) { Prose("Sign in again to keep watching. Everything else still works.") }
     }
     }
     }
@@ -143,7 +155,7 @@ private fun Home(
     onOpenRemote: (() -> Unit)? = null,
     /** This device can keep downloads (a phone signed in to Jellyfin as a user): Activity gets its Downloads tab. */
     offline: Boolean = false,
-    settings: @Composable () -> Unit,
+    settings: @Composable (sample: dev.arrhub.api.MediaItem?) -> Unit,
     details: DetailsHost,
 ) {
     val available = ArrService.entries.filter { it in configs && it != ArrService.PROWLARR }
@@ -189,20 +201,21 @@ private fun Home(
     val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     // And for the bar with what can be done to the picked things (BulkBar), on whichever page that is.
     val bulkBars = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val pages = remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // A movie's page has the screen to itself; a show's keeps the bar.
-    val barShown = !typing && bulkBars.intValue == 0 && details.current.let { it == null || it.client.service == ArrService.SONARR && it.item.inLibrary }
+    val barShown = !typing && bulkBars.intValue == 0 && pages.intValue == 0 && details.current.let { it == null || it.client.service == ArrService.SONARR && it.item.inLibrary }
 
     val under = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val navSpace = if (barShown) PhoneBarHeight - 6.dp + under else if (bulkBars.intValue > 0) 176.dp + under else if (typing) 0.dp else under
     // Pages opened inside Settings and Activity hide what is above them; a tap on their place in the bar goes back to its start.
     var again by remember { androidx.compose.runtime.mutableIntStateOf(0) }
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalBulkBars provides bulkBars, LocalNavSpace provides navSpace) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalBulkBars provides bulkBars, LocalNavSpace provides navSpace, LocalPages provides pages) {
     Box(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars)) {
     if (searching) tabStates.SaveableStateProvider("search") { SearchScreen(clientList) { c -> ((if (c === radarrClient) radarrLib else sonarrLib)?.state as? Load.Ok)?.value } }
     else when (tab) {
-        Tab.SETTINGS -> androidx.compose.runtime.key(again) { tabStates.SaveableStateProvider("settings$again") { settings() } }
+        Tab.SETTINGS -> androidx.compose.runtime.key(again) { tabStates.SaveableStateProvider("settings$again") { settings(remember(library.state) { (library.state as? Load.Ok)?.value?.firstOrNull { it.facts().fanartUrl != null } }) } }
         Tab.QUEUE, Tab.CALENDAR, Tab.DOWNLOADS -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
             // While picking, the page's own header says how many instead.
             if (bulkBars.intValue == 0) ScreenHeader("Activity", null) {
@@ -284,4 +297,6 @@ object PendingSettings {
     val downloads = kotlinx.coroutines.flow.MutableStateFlow(false)
     /** Set by "See the download" on a title's page: open the queue. */
     val queue = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Set by "Jellyfin signed you out": open its page in Settings. */
+    val jellyfin = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

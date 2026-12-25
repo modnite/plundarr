@@ -3,6 +3,9 @@ package dev.arrhub.ui
 import dev.arrhub.tv.tvFocusRing
 import dev.arrhub.tv.tvOwnRing
 import dev.arrhub.tv.tvTextInput
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.animation.animateColorAsState
@@ -171,7 +174,7 @@ fun AppSwitch(
     if (!dev.arrhub.tv.LocalIsTv.current || onCheckedChange == null) {
         SwitchTrack(
             checked, enabled,
-            modifier.let { if (dev.arrhub.tv.LocalIsTv.current) it else it.minimumInteractiveComponentSize() }.let { m ->
+            modifier.let { if (onCheckedChange == null || dev.arrhub.tv.LocalIsTv.current) it else it.minimumInteractiveComponentSize() }.let { m ->
                 if (onCheckedChange == null) m else m.toggleable(
                     value = checked, enabled = enabled, role = androidx.compose.ui.semantics.Role.Switch,
                     interactionSource = null, indication = null, onValueChange = onCheckedChange,
@@ -341,4 +344,51 @@ fun FullPage(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             }
         }
     }
+}
+
+/** One field of a form: its name above it, [help] under it, and for a [secret] the word that shows or hides it. */
+@Composable
+fun Field(
+    label: String?, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, placeholder: String? = null, help: String? = null, bad: Boolean = false,
+    secret: Boolean = false, type: androidx.compose.ui.text.input.KeyboardType = androidx.compose.ui.text.input.KeyboardType.Text,
+    last: Boolean = false, below: Dp = 14.dp, enabled: Boolean = true,
+) {
+    val cs = MaterialTheme.colorScheme
+    val source = remember { MutableInteractionSource() }
+    var shown by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val plain = type != androidx.compose.ui.text.input.KeyboardType.Text
+    androidx.compose.foundation.layout.Column(modifier.padding(bottom = below)) {
+        AppField(
+            value = value, onValueChange = onChange, label = label?.let { { Text(it) } }, placeholder = placeholder?.let { { Text(it) } }, isError = bad, enabled = enabled,
+            visualTransformation = if (secret && !shown) androidx.compose.ui.text.input.PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
+            keyboardOptions = dev.arrhub.tv.tvKeyboard(
+                KeyboardOptions(
+                    keyboardType = if (secret) androidx.compose.ui.text.input.KeyboardType.Password else type,
+                    imeAction = if (last) androidx.compose.ui.text.input.ImeAction.Done else androidx.compose.ui.text.input.ImeAction.Next,
+                    autoCorrectEnabled = if (secret || plain) false else null,
+                ),
+            ),
+            trailingIcon = if (secret) ({ WordButton(if (shown) "Hide" else "Show") { shown = !shown } }) else null,
+            modifier = Modifier.fillMaxWidth().tvTextInput(source), interactionSource = source,
+        )
+        if (help != null) Prose(help, Modifier.padding(top = 6.dp), 14.sp, if (bad) cs.error else cs.onSurfaceVariant)
+    }
+}
+
+/** Port and "Secure (HTTPS)" side by side, the same on every server's page. */
+@Composable
+fun PortAndHttps(port: String, onPort: (String) -> Unit, https: Boolean, onHttps: (Boolean) -> Unit, bad: Boolean = false) = Row(horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+    Field("Port", port, onPort, Modifier.width(120.dp), bad = bad, type = androidx.compose.ui.text.input.KeyboardType.Number)
+    androidx.compose.foundation.layout.Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        SlimText("Secure (HTTPS)", 15.sp, FontWeight.Medium, MaterialTheme.colorScheme.soft, fit = true)
+        Box(Modifier.height(50.dp).semantics { contentDescription = "Secure (HTTPS)" }, contentAlignment = Alignment.CenterStart) { AppSwitch(https, onHttps) }
+    }
+}
+
+/** A line with a tick: "Connected to Radarr 5.14". */
+@Composable
+fun TickLine(text: String, modifier: Modifier = Modifier, bad: Boolean = false) = Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    val ink = if (bad) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+    Icon(if (bad) Glyph.Warning else Glyph.Check, null, Modifier.size(22.dp), tint = ink)
+    SlimText(text, 16.5.sp, FontWeight.Medium, ink, Modifier.fitWidth(0.75f, orWrap = true), maxLines = 3)
 }

@@ -19,6 +19,11 @@ import dev.arrhub.ui.LocalIsDark
 import dev.arrhub.ui.ThemePrefs
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        dev.arrhub.ui.TextSize.apply(this, newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.init(this)

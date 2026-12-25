@@ -1,5 +1,11 @@
 package dev.arrhub.auth
 
+import dev.arrhub.ui.label
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+
 import dev.arrhub.ui.TextButton
 
 import dev.arrhub.tv.tvTextInput
@@ -118,6 +124,11 @@ fun SetupScreen(
         )
     }
 
+    if (!dev.arrhub.tv.LocalIsTv.current) {
+        PhoneSetup(vm, state, jellyfin, { showJellyfin = true }, onDone, serverBusy, serverError, ::scanServer) { copyFromPhone = true }
+        return
+    }
+
     // The mockup's layout: one segmented switch for the four servers, the chosen one's fields under it,
     // the main button, and Copy / Restore at the bottom. No cards.
     val tabs = ArrService.entries.filter { it.isLibrary } + listOf<ArrService?>(null) + ArrService.entries.filter { !it.isLibrary }
@@ -192,9 +203,9 @@ fun SetupScreen(
     }
 }
 
-/** Settings > Servers > Radarr, Sonarr or Prowlarr: that server's own page. Saving touches only this server. */
+/** Settings > Servers > Movies, Shows or Indexers: that server's own page. Saving touches only this server. */
 @Composable
-fun ServerPage(store: CredentialStore, service: ArrService, onDone: () -> Unit, onBack: () -> Unit) {
+fun ServerPage(store: CredentialStore, service: ArrService, onDone: () -> Unit, onBack: () -> Unit, back: String = "Servers") {
     val vm: SetupViewModel = viewModel(key = "servers", factory = object : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T = SetupViewModel(store) as T
@@ -203,23 +214,138 @@ fun ServerPage(store: CredentialStore, service: ArrService, onDone: () -> Unit, 
     // What is saved, each time the page opens; edits in progress survive turning the phone.
     var loaded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) { if (!loaded) { vm.load(service); loaded = true } }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        dev.arrhub.ui.BackHeader(service.displayName, onBack)
-        Column(
-            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).navigationBarsPadding()
-                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            ServiceForm(
-                form = state.forms.getValue(service),
-                onEdit = { change -> vm.edit(service, change) },
-                onHost = { vm.onHostChanged(service, it) },
-                onPort = { vm.onPortChanged(service, it) },
-                onHttps = { vm.onHttpsChanged(service, it) },
-                onTest = { vm.test(service) },
+    val form = state.forms.getValue(service)
+    ServerForm(vm, service, back, onBack) {
+        val busy = state.saving || form.test == TestState.Running
+        if (state.offerSaveAnyway) {
+            dev.arrhub.ui.MainButton(if (busy) "Testing…" else "Test again", { vm.saveOne(service, onDone, false) }, icon = dev.arrhub.ui.Glyph.Restart, enabled = !busy)
+            dev.arrhub.ui.SideButton("Save anyway", { vm.saveOne(service, onDone, true) }, enabled = !busy)
+        } else {
+            dev.arrhub.ui.MainButton(if (state.saving) "Testing…" else "Save", { vm.saveOne(service, onDone, false) }, icon = dev.arrhub.ui.Glyph.Check, enabled = !busy)
+            if (form.enabled) dev.arrhub.ui.SideButton("Test", { vm.test(service) }, icon = dev.arrhub.ui.Glyph.Restart, enabled = !busy)
+        }
+    }
+}
+
+/** The address, port and key of one server, with a switch at the top for whether it is used here at all. */
+@Composable
+private fun ServerForm(vm: SetupViewModel, service: ArrService, back: String, onBack: () -> Unit, foot: @Composable () -> Unit) {
+    val state by vm.state.collectAsState()
+    val form = state.forms.getValue(service)
+    val name = service.displayName
+    dev.arrhub.ui.SettingsFrame(
+        service.label(), onBack, sub = "Your $name server", backTo = back, foot = foot,
+        actions = { Box(Modifier.semantics { contentDescription = "Use $name" }) { dev.arrhub.ui.AppSwitch(form.enabled, { on -> vm.edit(service) { it.copy(enabled = on, expanded = on) } }) } },
+    ) {
+        if (!form.enabled) {
+            dev.arrhub.ui.Prose("$name is switched off. Turn it on at the top to use it here.")
+            state.error?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+            return@SettingsFrame
+        }
+        val missing = form.showErrors
+        dev.arrhub.ui.Field(
+            "Public address or IP", form.host, { vm.onHostChanged(service, it) }, placeholder = "${if (service == ArrService.RADARR) "movies" else if (service == ArrService.SONARR) "shows" else "indexers"}.example.com",
+            type = KeyboardType.Uri, bad = form.hostStatus == FieldStatus.ERROR, help = if (form.hostStatus == FieldStatus.ERROR) (if (form.host.isBlank()) "The address is needed." else form.hostError) else null,
+        )
+        dev.arrhub.ui.PortAndHttps(form.port, { vm.onPortChanged(service, it) }, form.useHttps, { vm.onHttpsChanged(service, it) }, bad = form.portStatus == FieldStatus.ERROR)
+        if (!form.useHttps && form.host.isNotBlank()) dev.arrhub.ui.Prose("Without HTTPS your API key is sent unencrypted over the internet.", Modifier.offset(y = (-4).dp).padding(bottom = 10.dp), 14.5.sp)
+        dev.arrhub.ui.Field(
+            "API key", form.apiKey, { v -> vm.edit(service) { it.copy(apiKey = v.trim()) } }, secret = true, placeholder = "Paste it here",
+            bad = form.apiKeyLooksOdd || missing && form.apiKeyError != null,
+            help = when {
+                form.apiKeyLooksOdd -> "Keys are 32 letters and numbers. Check for a missing character."
+                missing && form.apiKeyError != null -> "The API key is needed. It is in $name, under Settings, General."
+                else -> "In $name, under Settings, General."
+            },
+        )
+        dev.arrhub.ui.Field(
+            "URL base", form.urlBase, { v -> vm.edit(service) { it.copy(urlBase = v.trim()) } }, placeholder = "Empty", type = KeyboardType.Uri, last = true,
+            bad = form.urlBaseStatus == FieldStatus.ERROR, help = "Leave empty unless you set one in $name.",
+        )
+        when (val test = form.test) {
+            is TestState.Ok -> dev.arrhub.ui.TickLine("Connected to ${test.status.instanceName.ifBlank { test.status.appName }} ${test.status.version}", Modifier.padding(top = 4.dp))
+            is TestState.Failed -> {
+                val white = MaterialTheme.colorScheme.onSurface
+                Text(
+                    androidx.compose.ui.text.buildAnnotatedString {
+                        pushStyle(androidx.compose.ui.text.SpanStyle(color = white, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                        append(test.message.trimEnd('.') + ".")
+                        pop()
+                        if (form.isValid) append(" The server may just be offline. You can save these details and it will connect later.")
+                    },
+                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.5.sp), color = MaterialTheme.colorScheme.subText,
+                )
+            }
+            TestState.Running -> dev.arrhub.ui.Prose("Testing…", size = 15.sp)
+            TestState.Idle -> Unit
+        }
+        state.notice?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 8.dp), 15.sp) }
+    }
+}
+
+/** The first screen on a phone: the servers with how each is doing, then Test and save, or bring the setup from elsewhere. */
+@Composable
+private fun PhoneSetup(
+    vm: SetupViewModel, state: SetupUiState, jellyfin: dev.arrhub.jellyfin.JellyfinConfig?, onJellyfin: () -> Unit, onDone: () -> Unit,
+    serverBusy: Boolean, serverError: String?, onServer: () -> Unit, onCopy: () -> Unit,
+) {
+    var page by rememberSaveable { mutableStateOf<ArrService?>(null) }
+    page?.let { service ->
+        val leave = { page = null }
+        androidx.activity.compose.BackHandler { leave() }
+        val form = state.forms.getValue(service)
+        ServerForm(vm, service, "Back", leave) {
+            dev.arrhub.ui.MainButton("Done", { if (form.enabled && form.host.isNotBlank()) vm.test(service); leave() }, icon = dev.arrhub.ui.Glyph.Check)
+            if (form.enabled) dev.arrhub.ui.SideButton("Test", { vm.test(service) }, icon = dev.arrhub.ui.Glyph.Restart, enabled = form.test != TestState.Running)
+        }
+        return
+    }
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        androidx.compose.foundation.Image(
+            androidx.compose.ui.res.painterResource(dev.arrhub.R.drawable.welcome), null, Modifier.fillMaxWidth().height(360.dp),
+            contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+        )
+        Box(Modifier.fillMaxWidth().height(361.dp).background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to cs.background.copy(alpha = 0.25f), 0.3f to cs.background.copy(alpha = 0f), 1f to cs.background)))
+        Column(Modifier.fillMaxWidth().readableWidth().padding(start = 20.dp, end = 20.dp, top = 196.dp).navigationBarsPadding().padding(bottom = 12.dp)) {
+            dev.arrhub.ui.SlimText("Plundarr", 42.sp, androidx.compose.ui.text.font.FontWeight.Normal)
+            dev.arrhub.ui.Prose("Your movies and shows, in one place. Connect the servers you use, and you stay signed in until you log out.", Modifier.padding(top = 6.dp, bottom = 8.dp), 16.sp)
+            @Composable fun line(title: String, glyph: androidx.compose.ui.graphics.vector.ImageVector, sub: String, bad: Boolean, open: () -> Unit) =
+                dev.arrhub.ui.SlimRow(title, open, glyph = glyph, sub = sub, subColor = if (bad) cs.error else androidx.compose.ui.graphics.Color.Unspecified, chevron = true, height = 63.dp, size = 18.sp, subSize = 15.sp)
+            @Composable fun server(service: ArrService, glyph: androidx.compose.ui.graphics.vector.ImageVector) {
+                val f = state.forms.getValue(service)
+                val blank = f.host.isBlank() && f.apiKey.isBlank()
+                line(service.label(), glyph, service.displayName + " · " + when {
+                    blank -> if (service.isLibrary) "Not set up" else "Optional"
+                    !f.enabled -> "Not used"
+                    f.test is TestState.Ok -> "Connected"
+                    f.test == TestState.Running -> "Checking…"
+                    f.test is TestState.Failed -> if (f.isValid) "No answer" else "Something is missing"
+                    else -> "Not tested yet"
+                }, !blank && f.enabled && f.test is TestState.Failed) {
+                    if (blank && !f.enabled) vm.edit(service) { it.copy(enabled = true) }
+                    page = service
+                }
+            }
+            server(ArrService.RADARR, dev.arrhub.ui.Glyph.Film)
+            server(ArrService.SONARR, dev.arrhub.ui.Glyph.Tv)
+            line("Watching", dev.arrhub.ui.Glyph.Play, "Jellyfin · " + when { jellyfin == null -> "Optional"; !jellyfin.isReady -> "Sign in to turn it on"; else -> "Connected" }, false, onJellyfin)
+            server(ArrService.PROWLARR, dev.arrhub.ui.Glyph.Servers)
+            (serverError ?: state.error)?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 6.dp), 15.sp, cs.error) }
+            if (serverError == null && state.error == null) state.notice?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 6.dp), 15.sp) }
+            dev.arrhub.ui.MainButton(
+                if (state.saving) "Testing…" else if (state.offerSaveAnyway) "Test again" else "Test and save", { vm.save(onDone, false) }, Modifier.fillMaxWidth().padding(top = 16.dp).height(56.dp),
+                icon = dev.arrhub.ui.Glyph.Check, enabled = !state.saving, height = 56.dp,
             )
-            state.notice?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = dev.arrhub.ui.LocalAccent.current) }
-            SaveServers(state, if (state.forms.getValue(service).enabled) "Test and save" else "Save") { force -> vm.saveOne(service, onDone, force) }
+            if (state.offerSaveAnyway) dev.arrhub.ui.SideButton("Save anyway", { vm.save(onDone, true) }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !state.saving)
+            dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp), gap = 10.dp) {
+                dev.arrhub.ui.SideButton("Copy from a device", onCopy, icon = dev.arrhub.ui.Glyph.Devices, height = 53.dp)
+                dev.arrhub.ui.SideButton(if (serverBusy) "Connecting…" else "Plundarr Server", onServer, icon = dev.arrhub.ui.Glyph.Servers, enabled = !serverBusy, height = 53.dp)
+            }
+            RestoreFromBackup(vm::applyRestore) { start, error ->
+                Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) { dev.arrhub.ui.WordButton("Restore a backup", start) }
+                if (error != null) dev.arrhub.ui.Prose(error, size = 15.sp, color = cs.error)
+            }
         }
     }
 }

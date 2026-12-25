@@ -23,7 +23,7 @@ enum class Accent(val label: String, val seed: Color) {
     CORAL("Coral", Color(0xFFFF7A59)),
     ROSE("Rose", Color(0xFFF2557A)),
     DYNAMIC("Wallpaper", Color(0xFF8E8E9A)),
-    CUSTOM("Your choice", Color(0xFF8E8E9A)),
+    CUSTOM("Your own", Color(0xFF8E8E9A)),
 }
 
 /**
@@ -74,5 +74,30 @@ object ThemePrefs {
         ctx?.getSharedPreferences(FILE, Context.MODE_PRIVATE)?.edit()
             ?.putString("mode", a.mode.name)?.putString("accent", a.accent.name)
             ?.putFloat("customHue", a.customHue)?.putFloat("customShade", a.customShade)?.apply()
+    }
+}
+
+/** "Text size" in Settings: Normal, Large or Extra large, on top of the phone's own font size. */
+enum class TextSize(val label: String, val scale: Float) {
+    NORMAL("Normal", 1f), LARGE("Large", 1.15f), EXTRA("Extra large", 1.3f);
+
+    companion object {
+        private const val KEY = "textSize"
+        private fun prefs(ctx: Context) = ctx.getSharedPreferences("plundarr_appearance", Context.MODE_PRIVATE)
+        fun load(ctx: Context): TextSize = entries.getOrElse(prefs(ctx).getInt(KEY, 0)) { NORMAL }
+
+        /** Saves it and draws the screen again in the new size. */
+        fun set(activity: android.app.Activity, size: TextSize) {
+            prefs(activity).edit().putInt(KEY, size.ordinal).commit()
+            activity.recreate()
+        }
+
+        /** Call from attachBaseContext: every window of the activity, sheets included, then uses the size. */
+        fun apply(activity: android.view.ContextThemeWrapper, base: Context) {
+            val size = load(base)
+            if (size == NORMAL) return
+            val system = base.resources.configuration.fontScale.takeIf { it > 0f } ?: 1f
+            activity.applyOverrideConfiguration(android.content.res.Configuration().apply { fontScale = (system * size.scale).coerceAtMost(maxOf(system, 1.7f)) })
+        }
     }
 }

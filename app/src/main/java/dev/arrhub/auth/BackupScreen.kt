@@ -1,5 +1,7 @@
 package dev.arrhub.auth
 
+import dev.arrhub.ui.label
+
 import kotlinx.coroutines.flow.first
 import dev.arrhub.ui.softTap
 import dev.arrhub.ui.TextButton
@@ -93,65 +95,33 @@ fun BackupScreen(store: CredentialStore, onBack: () -> Unit) {
         }
     }
 
-    // The mockup: switch lines for what goes in the file, the passphrase, then Save and Restore at the bottom.
-    Column(Modifier.fillMaxSize().imePadding()) {
-        dev.arrhub.ui.BackHeader("Save backup", onBack)
-        Column(
-            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(top = 8.dp),
-        ) {
-            dev.arrhub.ui.SectionLabel("Choose what to back up", Modifier.padding(bottom = 4.dp))
-            if (saved.isEmpty() && jellyfin == null) Text("No servers are set up yet.", modifier = Modifier.padding(vertical = 12.dp))
-            ArrService.entries.filter { it in saved }.forEach { svc ->
-                Line(svc.displayName, null, svc in selected) { on -> selected = if (on) selected + svc else selected - svc }
-            }
-            if (jellyfin != null) Line("Jellyfin", null, includeJellyfin) { includeJellyfin = it }
-            Line("App settings", "Theme, accent, layout, notifications", includeSettings) { includeSettings = it }
-            Line(
-                if (jellyfinChosen) "Include API keys and Jellyfin sign-in" else "Include API keys",
-                if (includeKeys) "Restoring signs you straight back in" else "Only addresses are saved; you re-enter keys when restoring",
-                includeKeys,
-            ) { includeKeys = it }
-            Line(
-                "Protect with a passphrase",
-                if (protect) "Can't be recovered if forgotten" else "No passphrase: restoring is one tap",
-                protect, divider = false,
-            ) { protect = it }
-            if (!protect && includeKeys) Text(
-                "Your API keys will be readable by anyone who gets this file, such as through a shared Drive " +
-                    "folder or email. With a key, someone can control your Radarr and Sonarr" +
-                    (if (jellyfinChosen) ", and your Jellyfin server and players. " else ". ") +
-                    "Store it somewhere private, or turn off \"Include API keys\".",
-                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(top = 4.dp),
+    dev.arrhub.ui.SettingsFrame(
+        "Save a backup", onBack, backTo = "Copy and back up",
+        foot = {
+            dev.arrhub.ui.MainButton(if (busy) "Saving…" else "Save backup", { createFile.launch("plundarr-backup-${LocalDate.now()}.json") }, icon = dev.arrhub.ui.Glyph.Folder, enabled = canBackup)
+        },
+    ) {
+        @Composable fun line(title: String, sub: String?, checked: Boolean, onChange: (Boolean) -> Unit) = dev.arrhub.ui.SlimSwitchRow(title, checked, onChange, sub = sub, height = 52.dp)
+        dev.arrhub.ui.SlimHeading("What goes in it", top = 0.dp)
+        ArrService.entries.filter { it in saved }.forEach { svc ->
+            line(svc.label(), svc.displayName, svc in selected) { on -> selected = if (on) selected + svc else selected - svc }
+        }
+        if (jellyfin != null) line("Watching", "Jellyfin", includeJellyfin) { includeJellyfin = it }
+        line("App settings", "Theme, layout, notifications", includeSettings) { includeSettings = it }
+        line("Keys and sign-in", if (includeKeys) "Restoring signs you straight back in" else "Only the addresses are saved", includeKeys) { includeKeys = it }
+        line("Protect with a passphrase", null, protect) { protect = it }
+        if (!protect && includeKeys) dev.arrhub.ui.Prose(
+            "Anyone who gets this file can read your keys, and with them control your servers. Keep it somewhere private, or leave out Keys and sign-in.",
+            Modifier.padding(top = 4.dp), 15.sp, MaterialTheme.colorScheme.error,
+        )
+        if (protect) {
+            dev.arrhub.ui.Field("Passphrase", pass, { pass = it }, Modifier.padding(top = 6.dp), secret = true, below = 10.dp, bad = pass.isNotEmpty() && pass.length < BackupCodec.MIN_PASSPHRASE, help = passError?.takeIf { pass.length < BackupCodec.MIN_PASSPHRASE })
+            dev.arrhub.ui.Field(
+                "Again", confirm, { confirm = it }, secret = true, last = true, below = 0.dp, bad = passError != null && pass.length >= BackupCodec.MIN_PASSPHRASE,
+                help = passError?.takeIf { pass.length >= BackupCodec.MIN_PASSPHRASE } ?: "It can't be recovered if you forget it.",
             )
-            if (protect) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = pass, onValueChange = { pass = it }, label = { Text("Passphrase") },
-                    placeholder = { Text("Enter it twice to confirm") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-                if (pass.isNotEmpty()) run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = confirm, onValueChange = { confirm = it },
-                    placeholder = { Text("Again, to confirm") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    isError = passError != null, supportingText = passError?.let { e -> { Text(e) } },
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-            }
-            message?.let { Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp)) }
-            Spacer(Modifier.height(24.dp))
         }
-        Column(
-            Modifier.fillMaxWidth().readableWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Button(
-                onClick = { createFile.launch("plundarr-backup-${LocalDate.now()}.json") },
-                enabled = canBackup, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel(if (busy) "Saving…" else "Save backup") }
-        }
+        message?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 14.dp), 15.5.sp) }
     }
 }
 
@@ -165,45 +135,50 @@ fun CopyBackupPage(store: CredentialStore, onBack: (() -> Unit)?, onSaveBackup: 
     var copying by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
 
-    dev.arrhub.ui.SlimHeading("Another device", top = if (isTv) 0.dp else 8.dp, bottom = if (isTv) 4.dp else 12.dp)
+    @Composable fun line(title: String, glyph: androidx.compose.ui.graphics.vector.ImageVector, sub: String, bad: Boolean = false, onClick: () -> Unit) = dev.arrhub.ui.SlimRow(
+        title, onClick, glyph = glyph, sub = sub, chevron = true, height = if (isTv) 0.dp else 70.dp, size = 18.sp, subSize = 15.sp, subColor = if (bad) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
+    )
+    dev.arrhub.ui.SlimHeading("Another device", top = 0.dp)
     // Sending scans the other device's code, so it needs a camera: phones only.
-    if (!isTv) dev.arrhub.ui.SlimRow("Send", { sending = true }, glyph = dev.arrhub.ui.Glyph.Backup, sub = "Scan the code on a phone or TV", chevron = true)
-    dev.arrhub.ui.SlimRow("Copy here", { copying = true }, glyph = dev.arrhub.ui.Glyph.Devices, sub = "Bring the setup from another device", chevron = true, divider = !isTv)
+    if (!isTv) line("Send", dev.arrhub.ui.Glyph.Devices, "Scan the code on a phone or TV") { sending = true }
+    line("Copy here", dev.arrhub.ui.Glyph.Download, "Bring the setup from another device") { copying = true }
     if (!isTv) {
         var connecting by remember { mutableStateOf(false) }
-        dev.arrhub.ui.SlimRow(
-            "Plundarr Server",
-            {
-                if (!connecting) QrSync.scanServer(context, { message = it }) { ticket ->
-                    connecting = true
-                    scope.launch {
-                        message = try { QrSync.moveTo(context, store, ticket) } catch (e: BackupException) { e.message }
-                        connecting = false
-                    }
+        line("Plundarr Server", dev.arrhub.ui.Glyph.Servers, if (connecting) "Connecting…" else "Scan the code from Add a device") {
+            if (!connecting) QrSync.scanServer(context, { message = it }) { ticket ->
+                connecting = true
+                scope.launch {
+                    message = try { QrSync.moveTo(context, store, ticket) } catch (e: BackupException) { e.message }
+                    connecting = false
                 }
-            },
-            glyph = dev.arrhub.ui.Glyph.Servers, sub = if (connecting) "Connecting…" else "Scan the code from Add a device", chevron = true, divider = false,
-        )
+            }
+        }
     }
-    dev.arrhub.ui.SlimHeading("Backup file", top = 26.dp, bottom = if (isTv) 4.dp else 12.dp)
-    dev.arrhub.ui.SlimRow("Save backup", onSaveBackup, glyph = dev.arrhub.ui.Glyph.Download, sub = "Choose what to include", chevron = true)
+    dev.arrhub.ui.SlimHeading("Backup file", top = 22.dp)
+    line("Save a backup", dev.arrhub.ui.Glyph.Folder, "Choose what goes in it", onClick = onSaveBackup)
     // Restoring here saves straight away what the file holds (servers without a key wait in Servers).
     RestoreFromBackup(onRestored = { c -> scope.launch { message = "Restored " + storeContents(store, c, replace = false) } }) { start, error ->
-        dev.arrhub.ui.SlimRow(
-            "Restore from backup", start, glyph = dev.arrhub.ui.Glyph.Restart, sub = error ?: "Pick a saved file", chevron = true, divider = false,
-            subColor = if (error != null) MaterialTheme.colorScheme.error else androidx.compose.ui.graphics.Color.Unspecified,
-        )
+        line("Restore a backup", dev.arrhub.ui.Glyph.Restart, error ?: "Pick a saved file", error != null, start)
     }
-    message?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp), color = dev.arrhub.ui.LocalAccent.current, modifier = Modifier.padding(top = 20.dp)) }
+    message?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 14.dp), 15.5.sp) }
 
     if (sending) SendPage { sending = false }
-    if (copying) CopyFromDeviceDialog(
+    if (copying) CopyHere(store, { copying = false }) { message = it }
+}
+
+/** Shows this device's code and saves what the other device sends; [onResult] gets the words for what came. */
+@Composable
+fun CopyHere(store: CredentialStore, onDismiss: () -> Unit, onResult: (String) -> Unit) {
+    val context = LocalContext.current
+    // Outlives the page with the code, which closes as soon as something arrives.
+    val scope = remember { kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.Main) }
+    CopyFromDeviceDialog(
         onReceived = { c ->
-            copying = false
+            onDismiss()
             c.settings?.let { AppSettings.apply(context, it) }
-            scope.launch { message = "Copied " + storeContents(store, c, replace = true) }
+            scope.launch { onResult("Copied " + storeContents(store, c, replace = true)) }
         },
-        onDismiss = { copying = false },
+        onDismiss = onDismiss,
     )
 }
 
@@ -222,25 +197,6 @@ internal suspend fun storeContents(store: CredentialStore, contents: BackupConte
     val noKey = contents.servers.filter { it.apiKey.isBlank() }.map { it.service.displayName }
     val got = ready.map { it.service.displayName } + listOfNotNull(contents.jellyfin?.takeIf { it.isReady }?.let { "Jellyfin" }, contents.settings?.let { "app settings" })
     return got.joinToString(", ").ifEmpty { "nothing" } + "." + (if (noKey.isNotEmpty()) " Add the API key for ${noKey.joinToString(" and ")} in Servers." else "")
-}
-
-/** A switch line with an optional grey detail under the name, and a hairline. */
-@Composable
-private fun Line(title: String, detail: String?, checked: Boolean, divider: Boolean = true, onChange: (Boolean) -> Unit) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 51.dp).softTap(Modifier.toggleable(value = checked, role = androidx.compose.ui.semantics.Role.Switch, onValueChange = onChange))
-                .padding(vertical = if (detail != null) 10.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
-                if (detail != null) Text(detail, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            dev.arrhub.ui.AppSwitch(checked = checked, onCheckedChange = null)
-        }
-        if (divider) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-    }
 }
 
 /**
@@ -263,6 +219,7 @@ fun RestoreFromBackup(onRestored: (BackupContents) -> Unit, trigger: @Composable
     }
     val scope = rememberCoroutineScope()
     var fileBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var fileName by remember { mutableStateOf("This backup") }
     var pass by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
@@ -290,6 +247,9 @@ fun RestoreFromBackup(onRestored: (BackupContents) -> Unit, trigger: @Composable
 
     val openFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri == null) return@rememberLauncherForActivityResult
+        fileName = runCatching {
+            context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null }
+        }.getOrNull()?.removeSuffix(".json") ?: "This backup"
         restoreFrom { context.contentResolver.openInputStream(uri)!!.use { it.readBytes() } }
     }
 
@@ -314,29 +274,24 @@ fun RestoreFromBackup(onRestored: (BackupContents) -> Unit, trigger: @Composable
     trigger(::startRestore, error.takeIf { fileBytes == null })
 
     fileBytes?.let { bytes ->
-        AlertDialog(
-            onDismissRequest = { if (!busy) { fileBytes = null; pass = ""; error = null } },
-            title = { Text("Enter backup passphrase") },
-            text = {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = pass, onValueChange = { pass = it; error = null }, label = { Text("Passphrase") },
-                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
-                    isError = error != null, supportingText = { error?.let { Text(it) } },
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password)), modifier = Modifier.tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-            },
-            confirmButton = {
-                TextButton(enabled = !busy && pass.isNotEmpty(), onClick = {
+        val close = { fileBytes = null; pass = ""; error = null }
+        dev.arrhub.ui.AppSheet(
+            { if (!busy) close() }, "Open the backup",
+            foot = { sheet ->
+                dev.arrhub.ui.MainButton(if (busy) "Opening…" else "Restore", {
                     busy = true
                     scope.launch {
                         runCatching { withContext(Dispatchers.Default) { BackupCodec.decode(bytes, pass.toCharArray()) } }
-                            .onSuccess { restored(it); fileBytes = null; pass = "" }
+                            .onSuccess { found -> sheet.close { restored(found) } }
                             .onFailure { error = it.message ?: "Couldn't restore." }
                         busy = false
                     }
-                }, contentPadding = TextButtonPadding) { ButtonLabel(if (busy) "Decrypting…" else "Restore") }
+                }, icon = dev.arrhub.ui.Glyph.Restart, enabled = !busy && pass.isNotEmpty())
+                dev.arrhub.ui.SideButton("Cancel", { sheet.close {} }, enabled = !busy)
             },
-            dismissButton = { TextButton(enabled = !busy, onClick = { fileBytes = null; pass = ""; error = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-        )
+        ) {
+            dev.arrhub.ui.Prose("$fileName is protected.", Modifier.padding(bottom = 12.dp), 16.sp)
+            dev.arrhub.ui.Field("Passphrase", pass, { pass = it; error = null }, secret = true, last = true, below = 0.dp, bad = error != null, help = error)
+        }
     }
 }

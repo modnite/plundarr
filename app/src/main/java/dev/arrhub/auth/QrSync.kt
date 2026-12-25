@@ -536,19 +536,21 @@ fun CopyFromDeviceDialog(onReceived: (BackupContents) -> Unit, onDismiss: () -> 
                         onClick = onDismiss, contentPadding = dev.arrhub.ui.ButtonPadding, modifier = Modifier.padding(top = 12.dp).width(180.dp).height(48.dp).focusRequester(cancel),
                     ) { ButtonLabel("Cancel") }
                 }
-            } else Column(Modifier.fillMaxSize()) {
-                dev.arrhub.ui.BackHeader("Copy from another device", onDismiss)
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                ) {
-                    Box(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 10.dp), contentAlignment = Alignment.Center) { code() }
-                    steps()
+            } else dev.arrhub.ui.SlimPage("Copy from a device", onDismiss, foot = { dev.arrhub.ui.SideButton("Cancel", onDismiss) }) {
+                Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 26.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    val t = ticket
+                    if (t != null) QrCode(t.uri(), Modifier, 176.dp) else Box(Modifier.size(220.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer))
+                    val words = error ?: status ?: if (ticket == null) "Getting ready…" else "Waiting for the other phone"
+                    if (error != null) dev.arrhub.ui.Prose(words, Modifier.padding(top = 22.dp), color = cs.error, align = androidx.compose.ui.text.style.TextAlign.Center)
+                    else dev.arrhub.ui.SlimText(words, 18.sp, androidx.compose.ui.text.font.FontWeight.Medium, modifier = Modifier.padding(top = 22.dp), fit = true)
                 }
-                dev.arrhub.ui.OutlinedButton(
-                    onClick = onDismiss, contentPadding = dev.arrhub.ui.ButtonPadding,
-                    modifier = Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp).fillMaxWidth().height(48.dp),
-                ) { ButtonLabel("Cancel") }
+                listOf("Open Plundarr where it already works", "Go to Settings, Copy and back up", "Choose Send, and scan this code").forEachIndexed { i, step ->
+                    Row(Modifier.heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        dev.arrhub.ui.SlimText("${i + 1}", 22.sp, androidx.compose.ui.text.font.FontWeight.Medium, cs.onSurfaceVariant, Modifier.width(26.dp))
+                        dev.arrhub.ui.SlimText(step, 16.5.sp, androidx.compose.ui.text.font.FontWeight.Normal, fit = true)
+                    }
+                }
+                dev.arrhub.ui.Prose("Both need to be on the same Wi-Fi. This replaces the servers on this phone.", Modifier.padding(top = 12.dp), 14.5.sp)
             }
         }
     }
@@ -597,39 +599,32 @@ fun SendPage(onDismiss: () -> Unit) {
             .addOnFailureListener { status = "The scanner couldn't start. Google Play services may still be downloading it; try again in a minute." }
     }
 
-    // A viewfinder that opens the scanner, and what happens.
+    // The scanner is Google's own and opens by itself; behind it, what to point at and how it went.
+    LaunchedEffect(Unit) { scan() }
     dev.arrhub.ui.FullPage(onDismiss) {
         val cs = MaterialTheme.colorScheme
-        run {
-            Column(Modifier.fillMaxSize()) {
-                dev.arrhub.ui.BackHeader("Send", onDismiss)
-                Column(Modifier.padding(horizontal = 20.dp).padding(top = 8.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                    Box(
-                        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(24.dp)).background(Color(0xFF050507))
-                            .clickable(enabled = !busy, onClickLabel = "Scan") { scan() },
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Canvas(Modifier.fillMaxSize(0.66f)) {
-                            val len = size.width * 0.2f; val w = 3.dp.toPx(); val r = w / 2
-                            val stroke = androidx.compose.ui.graphics.drawscope.Stroke(width = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
-                            fun corner(x: Float, y: Float, dx: Float, dy: Float) {
-                                val p = androidx.compose.ui.graphics.Path().apply { moveTo(x + dx * len, y + r * dy); lineTo(x + r * dx, y + r * dy); lineTo(x + r * dx, y + dy * len) }
-                                drawPath(p, Color.White, style = stroke)
-                            }
-                            corner(0f, 0f, 1f, 1f); corner(size.width, 0f, -1f, 1f)
-                            corner(0f, size.height, 1f, -1f); corner(size.width, size.height, -1f, -1f)
-                        }
-                        if (busy) androidx.compose.material3.CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp)
-                        else Text("Tap to scan", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp))
-                    }
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Scan the code on the new phone or TV", style = MaterialTheme.typography.titleLarge.copy(fontSize = 22.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold, lineHeight = 26.sp))
-                        Text(
-                            status ?: "It shows under Copy and back up, Copy here, or Copy from another device when it is new. This phone sends its servers, Jellyfin and settings. The other device signs in to Jellyfin itself.",
-                            style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp), color = cs.onSurfaceVariant,
-                        )
-                    }
+        Column(
+            Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(cs.surfaceContainerHigh, cs.background)))
+                .statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+        ) {
+            Row(Modifier.padding(top = 14.dp)) { dev.arrhub.ui.BackButton("Back", onDismiss) }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+                dev.arrhub.ui.SlimText("Scan the code on the new phone or TV", 17.5.sp, androidx.compose.ui.text.font.FontWeight.Medium, modifier = Modifier.padding(top = 26.dp), fit = true)
+                Box(
+                    Modifier.padding(top = 64.dp).size(260.dp).clip(RoundedCornerShape(28.dp)).background(cs.onSurface.copy(alpha = 0.08f))
+                        .clickable(enabled = !busy, onClickLabel = "Scan") { scan() },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (busy) androidx.compose.material3.CircularProgressIndicator(color = cs.onSurface, strokeWidth = 2.dp)
+                    else androidx.compose.material3.Icon(dev.arrhub.ui.Glyph.Qr, null, Modifier.size(120.dp), tint = cs.onSurface.copy(alpha = 0.7f))
                 }
+                if (status == null) {
+                    dev.arrhub.ui.SlimText("Point this phone at the code", 17.sp, androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 40.dp), fit = true)
+                    dev.arrhub.ui.SlimText("It connects by itself", 15.5.sp, androidx.compose.ui.text.font.FontWeight.Normal, cs.onSurfaceVariant, Modifier.padding(top = 4.dp), fit = true)
+                } else dev.arrhub.ui.Prose(status!!, Modifier.padding(top = 36.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+            dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(vertical = 12.dp), gap = 10.dp) {
+                dev.arrhub.ui.SideButton(if (status?.startsWith("Sent") == true) "Scan another" else "Open the scanner", { scan() }, icon = dev.arrhub.ui.Glyph.Qr, enabled = !busy)
             }
         }
     }

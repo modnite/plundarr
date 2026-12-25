@@ -8,19 +8,19 @@ import java.time.Instant
 
 /** Every kind of alert Plundarr can send. Each is its own Android notification channel and its own switch in Settings. */
 enum class NotifyKind(val channelId: String, val title: String, val description: String, val defaultOn: Boolean, val important: Boolean = false) {
-    GRABBED("grabbed", "Release grabbed", "A release was sent to your download client", false),
+    GRABBED("grabbed", "Download started", "A release was sent to your download client", false),
     IMPORTED("imported", "Download finished", "A movie or episode finished downloading and was imported", true),
-    READY_JELLYFIN("jellyfin_ready", "Ready to watch on Jellyfin", "A finished download shows up in your Jellyfin library", true),
+    READY_JELLYFIN("jellyfin_ready", "Ready to watch", "A finished download shows up in your Jellyfin library", true),
     DOWNLOAD_FAILED("download_failed", "Download failed", "The download client reported a failed download", true, important = true),
     NEEDS_ATTENTION("needs_attention", "Needs attention", "Import blocked, waiting on you, or a queue warning", true, important = true),
-    UPCOMING("upcoming", "Releasing today", "Once a day: what's airing or releasing today", false),
-    APP_UPDATE("app_update", "Plundarr updates", "Once a day: a new version of Plundarr is out", true),
+    UPCOMING("upcoming", "Coming out today", "Once a day: what's airing or releasing today", false),
+    APP_UPDATE("app_update", "New version of Plundarr", "Once a day: a new version of Plundarr is out", true),
 
     // Server health: shown under their own heading in Settings, starting at UNREACHABLE.
-    UNREACHABLE("unreachable", "Server unreachable", "Radarr or Sonarr couldn't be reached for a while, and when it's back", true, important = true),
+    UNREACHABLE("unreachable", "A server can't be reached", "Radarr or Sonarr couldn't be reached for a while, and when it's back", true, important = true),
     HEALTH_INDEXERS("health_indexers", "Indexer problems", "An indexer is failing or unavailable in Radarr, Sonarr or Prowlarr", true, important = true),
     HEALTH_DOWNLOAD_CLIENT("health_download_client", "Download client problems", "Radarr or Sonarr can't reach or use the download client", true, important = true),
-    HEALTH_DISK("health_disk", "Disk space and folders", "A media folder is missing or nearly full", true, important = true),
+    HEALTH_DISK("health_disk", "Disk nearly full", "A media folder is missing or nearly full", true, important = true),
     HEALTH_UPDATE("health_update", "Server updates", "A new version of Radarr, Sonarr or Prowlarr is available", false),
     HEALTH_OTHER("health_other", "Other server warnings", "Anything else on the server's System > Status page", false),
 }

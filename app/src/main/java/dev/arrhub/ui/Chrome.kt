@@ -109,8 +109,7 @@ fun ScreenHeader(title: String, onBack: (() -> Unit)?, back: String = "Back", su
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp)) {
         if (onBack != null) Row(Modifier.fillMaxWidth().heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            BackButton(back, onBack, Modifier.weight(1f, fill = false))
-            Spacer(Modifier.weight(0.001f).fillMaxWidth())
+            Box(Modifier.weight(1f)) { BackButton(back, onBack) }
             actions()
         }
         Row(Modifier.fillMaxWidth().heightIn(min = 42.dp).padding(top = if (onBack != null) 10.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

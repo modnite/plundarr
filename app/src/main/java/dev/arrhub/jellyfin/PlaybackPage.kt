@@ -40,6 +40,13 @@ private val SKIPS = (5..30 step 5).toList()
 
 private enum class Pick { QUALITY, AUDIO, SUBTITLES, SKIPS, GESTURES }
 
+/** "Original quality", for the end of the row in Settings. */
+fun playbackSummary(config: JellyfinConfig?): String? = when {
+    config?.isReady != true -> null
+    !config.playbackEnabled -> "Off"
+    else -> (QUALITIES.firstOrNull { it.first == config.maxBitrate }?.second ?: "Original") + if (config.maxBitrate == null) " quality" else ""
+}
+
 /** Settings > Playback: everything about watching in Plundarr. Changes save straight away. */
 @Composable
 fun PlaybackPage(config: JellyfinConfig?, onBack: (() -> Unit)?, onSignIn: () -> Unit) = SettingsFrame("Playback", onBack) {
@@ -56,6 +63,39 @@ fun PlaybackPage(config: JellyfinConfig?, onBack: (() -> Unit)?, onSignIn: () ->
     val scope = rememberCoroutineScope()
     val save: (JellyfinConfig) -> Unit = { scope.launch { AppGraph.jellyfinStore.save(it) } }
     var pick by remember { mutableStateOf<Pick?>(null) }
+
+    val done = { pick = null }
+    if (!tv) {
+        val on = config.playbackEnabled
+        @Composable fun flip(title: String, checked: Boolean, sub: String? = null, enabled: Boolean = on, set: (Boolean) -> JellyfinConfig) =
+            SlimSwitchRow(title, checked, { save(set(it)) }, sub = sub, height = if (sub != null) 58.dp else 49.dp, size = 16.5.sp, enabled = enabled)
+        @Composable fun choose(title: String, value: String, what: Pick) = SlimRow(title, { pick = what }, value = value, chevron = true, height = 49.dp, size = 16.5.sp, enabled = on)
+        flip("Play in Plundarr", on, enabled = true) { config.copy(playbackEnabled = it) }
+        choose("Streaming quality", QUALITIES.firstOrNull { it.first == config.maxBitrate }?.second ?: "Original", Pick.QUALITY)
+        choose("Audio language", if (config.audioLanguage.isBlank()) "As in the file" else SubtitleLanguages.byCode(config.audioLanguage).name, Pick.AUDIO)
+        choose("Subtitles", SubtitleLanguages.byCode(config.subtitleLanguage).name, Pick.SUBTITLES)
+        flip("Turn subtitles on by themselves", config.autoSubtitles) { config.copy(autoSubtitles = it) }
+        flip("Download missing subtitles", config.downloadSubtitles && config.autoSubtitles, enabled = on && config.autoSubtitles) { config.copy(downloadSubtitles = it) }
+        flip("Auto skip intros and credits", config.autoSkip, "Shows only") { config.copy(autoSkip = it) }
+        flip("Keep playing in the background", config.backgroundPlay) { config.copy(backgroundPlay = it) }
+        flip("Swipe to seek", config.swipeSeek, "Left and right") { config.copy(swipeSeek = it) }
+        flip("Swipe for brightness and volume", config.swipeBrightnessVolume, "Up and down") { config.copy(swipeBrightnessVolume = it) }
+        @Composable fun step(title: String, now: Int, set: (Int) -> JellyfinConfig) = SlimRow(title, null, height = 52.dp, size = 16.5.sp, enabled = on, trailing = {
+            dev.arrhub.ui.Stepper("$now s", { save(set((now - 5).coerceAtLeast(5))) }, { save(set((now + 5).coerceAtMost(30))) }, on && now > 5, on && now < 30, title)
+        })
+        step("Skip back", config.skipBackSec) { config.copy(skipBackSec = it) }
+        step("Skip forward", config.skipForwardSec) { config.copy(skipForwardSec = it) }
+        when (pick) {
+            Pick.QUALITY -> PickSheet("Streaming quality", QUALITIES.map { it.second }, QUALITIES.indexOfFirst { it.first == config.maxBitrate }, done, QUALITIES.map { it.third }) { save(config.copy(maxBitrate = QUALITIES[it].first)) }
+            Pick.AUDIO -> PickSheet(
+                "Audio language", listOf("As in the file") + SubtitleLanguages.all.map { it.name },
+                if (config.audioLanguage.isBlank()) 0 else 1 + SubtitleLanguages.all.indexOf(SubtitleLanguages.byCode(config.audioLanguage)), done,
+            ) { save(config.copy(audioLanguage = if (it == 0) "" else SubtitleLanguages.all[it - 1].code)) }
+            Pick.SUBTITLES -> PickSheet("Subtitles", SubtitleLanguages.all.map { it.name }, SubtitleLanguages.all.indexOf(SubtitleLanguages.byCode(config.subtitleLanguage)), done) { save(config.copy(subtitleLanguage = SubtitleLanguages.all[it].code)) }
+            else -> Unit
+        }
+        return@SettingsFrame
+    }
 
     SlimSwitchRow("Play in Plundarr", config.playbackEnabled, { save(config.copy(playbackEnabled = it)) }, glyph = Glyph.Jellyfin, divider = config.playbackEnabled)
     if (!config.playbackEnabled) return@SettingsFrame
@@ -85,7 +125,6 @@ fun PlaybackPage(config: JellyfinConfig?, onBack: (() -> Unit)?, onSignIn: () ->
         value = listOf(config.swipeSeek, config.swipeBrightnessVolume).count { it }.let { if (it == 0) "Off" else "$it on" },
     )
 
-    val done = { pick = null }
     when (pick) {
         Pick.QUALITY -> PickSheet("Streaming quality", QUALITIES.map { it.second }, QUALITIES.indexOfFirst { it.first == config.maxBitrate }, done, QUALITIES.map { it.third }) { save(config.copy(maxBitrate = QUALITIES[it].first)) }
         Pick.AUDIO -> PickSheet(

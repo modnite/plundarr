@@ -91,7 +91,7 @@ fun SlimText(
     fit: Boolean = false,
 ) = Text(
     text, modifier = if (fit) modifier.fitWidth() else modifier, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
-    style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, fontWeight = weight, lineHeight = size * 1.25f, letterSpacing = 0.sp),
+    style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, fontWeight = weight, lineHeight = size * 1.25f, letterSpacing = if (size.value >= 26f) size * -0.017f else 0.sp),
     color = color,
 )
 
@@ -356,6 +356,20 @@ fun SlimSwitchRow(
     trailing = { AppSwitch(checked, null, enabled = enabled) },
 )
 
+/** A number between a minus and a plus: "− 10 s +". */
+@Composable
+fun Stepper(value: String, onLess: () -> Unit, onMore: () -> Unit, less: Boolean = true, more: Boolean = true, what: String = "") = Row(verticalAlignment = Alignment.CenterVertically) {
+    val cs = MaterialTheme.colorScheme
+    @Composable fun key(glyph: ImageVector, name: String, on: Boolean, press: () -> Unit) = Box(
+        Modifier.size(44.dp, 40.dp).graphicsLayer { alpha = if (on) 1f else 0.4f }.glass(RoundedCornerShape(12.dp)).clickable(enabled = on, role = Role.Button, onClick = press)
+            .semantics { contentDescription = "$what $name" },
+        contentAlignment = Alignment.Center,
+    ) { Icon(glyph, null, Modifier.size(18.dp), tint = cs.onSurface) }
+    key(Glyph.Minus, "less", less, onLess)
+    Box(Modifier.widthIn(min = 56.dp), contentAlignment = Alignment.Center) { SlimText(value, 16.5.sp, FontWeight.Medium) }
+    key(Glyph.Plus, "more", more, onMore)
+}
+
 /** A short list to pick one from: the current one is white with a tick. */
 @Composable
 fun PickSheet(title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, details: List<String?> = emptyList(), note: String? = null, onPick: (Int) -> Unit) =
@@ -505,6 +519,7 @@ fun SlimPage(
     title: String, onBack: () -> Unit, back: String = "Back", sub: String? = null, modifier: Modifier = Modifier, scroll: Boolean = true,
     action: (@Composable () -> Unit)? = null, foot: (@Composable () -> Unit)? = null, content: @Composable ColumnScope.() -> Unit,
 ) = Column(modifier.fillMaxSize()) {
+    WithoutBar()
     ScreenHeader(title, onBack, back, sub) { action?.invoke() }
     Column(
         Modifier.weight(1f).fillMaxWidth().readableWidth().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
@@ -513,6 +528,15 @@ fun SlimPage(
     )
     if (foot != null) ButtonRow(Modifier.readableWidth().padding(horizontal = 20.dp).padding(bottom = 12.dp + LocalNavSpace.current).then(if (LocalNavSpace.current == 0.dp) Modifier.navigationBarsPadding() else Modifier).imePadding(), gap = 10.dp) { foot() }
 }
+
+/** A page opened from another one has the screen to itself: while this is shown the bottom bar is gone. */
+@Composable
+fun WithoutBar() {
+    val pages = LocalPages.current ?: return
+    androidx.compose.runtime.DisposableEffect(pages) { pages.intValue++; onDispose { pages.intValue-- } }
+}
+
+val LocalPages = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.MutableIntState?> { null }
 
 /** What the bottom bar covers of the page under it, for the end of anything that scrolls. 0 where there is no bar. */
 val LocalNavSpace = androidx.compose.runtime.compositionLocalOf { 0.dp }
