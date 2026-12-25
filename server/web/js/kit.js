@@ -138,5 +138,3 @@ export const table = (tpl, head, rowsIn, o = {}) => {
 export const loading = (s = 'Loading') => `<div class="wait" style="padding: 40px 0; text-align: center; font-size: 17px; color: var(--mut)">${esc(s)}</div>`;
 /** Nothing to show: what that means and what to do about it. */
 export const empty = (s, sub = '', r = '', g = '') => `<div style="padding: ${g ? 118 : 56}px 0 40px; display: flex; flex-direction: column; align-items: center; text-align: center">${g ? ic(g, 60, '', '', 1.2) : ''}<h2 style="margin: ${g ? 18 : 0}px 0 0; font-size: ${g ? 28 : 21}px; font-weight: ${g ? 400 : 500}">${esc(s)}</h2>${sub ? `<span style="max-width: 640px; margin-top: 6px; font-size: ${g ? 17.5 : 16}px; line-height: 1.4; color: var(--lt)">${esc(sub)}</span>` : ''}${r ? `<div style="${flex} gap: 12px; margin-top: 24px">${r}</div>` : ''}</div>`;
-// TMP
-export const backT = (a, f) => backB(a, f), tile = (g) => ic(g), chip = (s) => t(s, 14, 500), key = (s) => t(s, 14, 500), play = (s) => ic('play', s), pause = (s) => ic('pause', s);
