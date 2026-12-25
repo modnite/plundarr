@@ -275,6 +275,24 @@ func TestAddAndGet(t *testing.T) {
 	}
 }
 
+func TestAskAgainWhenLocked(t *testing.T) {
+	n := 0
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n++; n < 3 {
+			w.WriteHeader(500)
+			io.WriteString(w, `{"message":"database is locked"}`)
+			return
+		}
+		io.WriteString(w, `{"id":3}`)
+	}))
+	defer h.Close()
+	_, s := newArrWorld(t)
+	var got struct{ ID int }
+	if err := s.arr(context.Background(), &Engine{ID: "radarr", Name: "Radarr", API: "v3", URL: h.URL, Key: realKey}, "GET", "movie/3", nil, &got); err != nil || got.ID != 3 || n != 3 {
+		t.Error(err, got, n)
+	}
+}
+
 func TestLeaveToRadarr(t *testing.T) {
 	for name, change := range map[string]func(a *arrWorld){
 		"a file already": func(a *arrWorld) { a.have = true },

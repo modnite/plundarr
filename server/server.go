@@ -303,7 +303,18 @@ func (s *Server) arr(ctx context.Context, e *Engine, method, p string, body, out
 	if e == nil || e.Addr() == "" {
 		return errors.New("that server isn't linked")
 	}
-	return s.call(ctx, e.Name, method, e.Addr()+"/api/"+e.API+"/"+p, map[string]string{"X-Api-Key": e.APIKey()}, body, out)
+	for try := 1; ; try++ {
+		err := s.call(ctx, e.Name, method, e.Addr()+"/api/"+e.API+"/"+p, map[string]string{"X-Api-Key": e.APIKey()}, body, out)
+		// Its database can be busy for a moment. Nothing was done then, so it can be asked again.
+		if err == nil || try == 5 || !strings.Contains(err.Error(), "database is locked") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(300 * time.Millisecond):
+		}
+	}
 }
 
 type statusError struct {
