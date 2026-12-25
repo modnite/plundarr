@@ -35,6 +35,7 @@ internal fun searchWords(answer: JsonElement, name: String): String {
     fun text(k: String) = (o?.get(k) as? JsonPrimitive)?.contentOrNull
     return when {
         text("result") == "grabbed" -> "$name: downloading" + (text("quality")?.takeIf { it.isNotBlank() }?.let { " $it" } ?: "")
+        text("result") == "queued" -> "$name is already downloading"
         ((o?.get("found") as? JsonPrimitive)?.intOrNull ?: 0) > 0 -> "No release of $name fits your quality settings"
         else -> "Nothing found for $name yet"
     }

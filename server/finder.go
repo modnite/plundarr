@@ -29,6 +29,7 @@ import (
 
 const (
 	findWait = 4 * time.Second // who hasn't answered by then is left out
+	findLong = 9 * time.Second // while nothing suits
 	findKeep = 30 * time.Minute
 	findTry  = 4 // how many releases to offer before leaving it to Radarr or Sonarr
 )
@@ -43,6 +44,7 @@ type target struct {
 
 	title           string
 	year, number    int
+	called          string // the episode
 	imdb            string
 	tvdb, tmdb      int
 	runtime         int // minutes, of everything together
@@ -51,6 +53,7 @@ type target struct {
 	haveRank        int
 	haveScore       int
 	episodes        map[int]bool
+	off, showOff    bool // not monitored
 	daily, anything bool // daily shows go by date, which only Sonarr knows how to ask for
 }
 
@@ -188,6 +191,7 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 			Runtime int    `json:"runtime"`
 			Profile int    `json:"qualityProfileId"`
 			HasFile bool   `json:"hasFile"`
+			On      bool   `json:"monitored"`
 			File    struct {
 				Quality foundQuality `json:"quality"`
 				Score   int          `json:"customFormatScore"`
@@ -198,15 +202,18 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		}
 		t.title, t.year, t.imdb, t.tmdb, t.runtime, t.profile = m.Title, m.Year, m.IMDb, m.TMDb, m.Runtime, m.Profile
 		t.have, t.haveRank, t.haveScore = m.HasFile, m.File.Quality.Quality.ID, m.File.Score
+		t.off = !m.On
 		return nil
 	}
 	type episode struct {
-		ID      int  `json:"id"`
-		Series  int  `json:"seriesId"`
-		Season  int  `json:"seasonNumber"`
-		Number  int  `json:"episodeNumber"`
-		HasFile bool `json:"hasFile"`
-		Runtime int  `json:"runtime"`
+		ID      int    `json:"id"`
+		Series  int    `json:"seriesId"`
+		Season  int    `json:"seasonNumber"`
+		Number  int    `json:"episodeNumber"`
+		Title   string `json:"title"`
+		HasFile bool   `json:"hasFile"`
+		On      bool   `json:"monitored"`
+		Runtime int    `json:"runtime"`
 		File    struct {
 			Quality foundQuality `json:"quality"`
 			Score   int          `json:"customFormatScore"`
@@ -218,8 +225,9 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		if err := s.arr(ctx, e, "GET", "episode/"+strconv.Itoa(t.Episode), nil, &one); err != nil {
 			return err
 		}
-		t.Series, t.Season, t.number = one.Series, one.Season, one.Number
+		t.Series, t.Season, t.number, t.called = one.Series, one.Season, one.Number, one.Title
 		t.have, t.haveRank, t.haveScore = one.HasFile, one.File.Quality.Quality.ID, one.File.Score
+		t.off = !one.On
 		list = []episode{one}
 	} else if err := s.arr(ctx, e, "GET", fmt.Sprintf("episode?seriesId=%d&seasonNumber=%d", t.Series, t.Season), nil, &list); err != nil {
 		return err
@@ -229,6 +237,7 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		Year    int    `json:"year"`
 		TVDb    int    `json:"tvdbId"`
 		Type    string `json:"seriesType"`
+		On      bool   `json:"monitored"`
 		Runtime int    `json:"runtime"`
 		Profile int    `json:"qualityProfileId"`
 	}
@@ -236,6 +245,7 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		return err
 	}
 	t.title, t.year, t.tvdb, t.profile, t.daily = show.Title, show.Year, show.TVDb, show.Profile, show.Type == "daily"
+	t.showOff = !show.On
 	t.episodes = map[int]bool{}
 	for _, x := range list {
 		t.episodes[x.ID] = true
@@ -476,14 +486,14 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 	var ready sync.WaitGroup
 	ready.Go(func() { want, wantErr = s.rules(ctx, e, t.profile) })
 
-	soon, cancel := context.WithTimeout(ctx, findWait)
+	soon, cancel := context.WithTimeout(ctx, findLong)
 	defer cancel()
 	type batch struct {
 		list  []*found
 		first bool // the main question, not the extra one
 	}
 	answers := make(chan batch, 2*len(list)+1)
-	asked, open := 0, 0
+	asked, open, left := 0, 0, 0 // every indexer gives two answers, if need be an empty one
 	for _, i := range list {
 		near, far, ok := s.through(&i)
 		if !ok {
@@ -491,6 +501,7 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 		}
 		asked++
 		open++
+		left += 2
 		put := func(q url.Values, first bool) {
 			var x struct {
 				Items []feedItem `xml:"channel>item"`
@@ -521,11 +532,14 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 			c := s.ask(soon, &i, near)
 			if c.at.IsZero() {
 				answers <- batch{nil, true}
+				answers <- batch{}
 				return
 			}
 			l := questions(t, &i, c)
 			if len(l) > 1 {
 				go put(l[1], false)
+			} else {
+				answers <- batch{}
 			}
 			put(l[0], true)
 		}()
@@ -536,12 +550,13 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 	}
 	all := []*found{}
 	seen := map[string]bool{}
-	good, late := false, soon.Done()
+	good, late := false, time.After(findWait)
 	var enough <-chan time.Time
 collect:
-	for asked > 0 && (open > 0 || !good) {
+	for left > 0 && (open > 0 || !good) {
 		select {
 		case b := <-answers:
+			left--
 			if b.first {
 				open--
 			}
@@ -564,6 +579,11 @@ collect:
 		case <-enough:
 			break collect
 		case <-late:
+			if good {
+				break collect
+			}
+			late = nil // an indexer that takes its time is still faster than Radarr or Sonarr starting over
+		case <-soon.Done():
 			break collect
 		}
 	}
@@ -826,6 +846,118 @@ func (s *Server) hand(ctx context.Context, f *found) (bool, []string, error) {
 	return one.Approved, one.Rejections, nil
 }
 
+// grabbed says whether something was really sent to the download client since then. Radarr and Sonarr also approve a release
+// that they can't fetch a moment later, and only their history tells.
+func (s *Server) grabbed(ctx context.Context, t *target, since time.Time) bool {
+	p := fmt.Sprintf("history/movie?movieId=%d&eventType=grabbed", t.Movie)
+	if t.Engine == "sonarr" {
+		p = fmt.Sprintf("history/series?seriesId=%d&seasonNumber=%d&eventType=grabbed", t.Series, t.Season)
+	}
+	var l []struct {
+		Date    time.Time `json:"date"`
+		Episode int       `json:"episodeId"`
+	}
+	if err := s.arr(ctx, s.engine(t.Engine), "GET", p, nil, &l); err != nil {
+		return true // no reason to doubt it
+	}
+	for _, h := range l {
+		if (t.Episode == 0 || h.Episode == t.Episode) && h.Date.After(since) {
+			return true
+		}
+	}
+	return false
+}
+
+var errNotGrabbed = errors.New("it was accepted, but the download couldn't be fetched from the indexer")
+
+// watch monitors a movie or episode for as long as the hand-over takes: Radarr and Sonarr refuse anything else, also when
+// someone asked for it. The returned function puts everything back.
+func (s *Server) watch(ctx context.Context, t *target) (undo func()) {
+	type flag struct {
+		path, key string
+		id        int
+	}
+	var l []flag
+	switch {
+	case t.Movie != 0 && t.off:
+		l = append(l, flag{"movie/editor", "movieIds", t.Movie})
+	case t.Episode != 0:
+		if t.showOff {
+			l = append(l, flag{"series/editor", "seriesIds", t.Series})
+		}
+		if t.off {
+			l = append(l, flag{"episode/monitor", "episodeIds", t.Episode})
+		}
+	}
+	set := func(ctx context.Context, f flag, on bool) error {
+		return s.arr(ctx, s.engine(t.Engine), "PUT", f.path, map[string]any{f.key: []int{f.id}, "monitored": on}, nil)
+	}
+	var done []flag
+	for _, f := range l {
+		done = append(done, f) // also after an error: it may have worked
+		if err := set(ctx, f, true); err != nil {
+			log.Printf("Can't monitor %s for a moment: %v", t.title, err)
+			break
+		}
+	}
+	return func() {
+		for _, f := range done {
+			var err error
+			for try := range 3 {
+				time.Sleep(time.Duration(try) * time.Second)
+				c, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+				err = set(c, f, false)
+				cancel()
+				if err == nil {
+					break
+				}
+			}
+			if err != nil {
+				log.Printf("error: %s is still monitored: %v", t.title, err)
+			}
+		}
+	}
+}
+
+// early adds a title to Jellyfin while its release is still being handed over. It returns what takes that back.
+func (s *Server) early(t *target, f *found) (undo func()) {
+	if f.Protocol != "usenet" || t.have || !s.news.on() || !s.canArrive() || s.jellyKey().Token == "" {
+		return func() {}
+	}
+	it := &arrivingItem{Engine: t.Engine, MediaID: cmp.Or(t.Movie, t.Series), Title: t.title, Year: t.year, tmdb: t.tmdb, tvdb: t.tvdb, news: jobKey(f.as), file: qbFile{Name: "video.mkv"}}
+	if t.Engine == "sonarr" {
+		it.Episode = &arrivingEpisode{ID: t.Episode, Season: t.Season, Episode: t.number, Title: t.called}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	done := make(chan struct{})
+	go func() {
+		defer cancel()
+		id, err := s.standIn(ctx, it)
+		close(done)
+		if err != nil {
+			return // it is tried again once the download is in the queue
+		}
+		for ctx.Err() == nil {
+			if j := s.news.job(it.news); j != nil {
+				select {
+				case <-j.done:
+				case <-ctx.Done():
+				}
+				if j.ready() && len(j.videos) == 1 {
+					s.inspect(ctx, id)
+				}
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+	}()
+	return func() {
+		cancel()
+		<-done
+		s.dropEarly(it)
+	}
+}
+
 // pre opens a Usenet release while it is still being handed over, so that it can play sooner.
 func (s *Server) pre(f *found) {
 	if f.Protocol != "usenet" || !s.news.on() || !s.canArrive() {
@@ -901,7 +1033,16 @@ func (s *Server) postRelease(w http.ResponseWriter, r *http.Request) {
 	var why []string
 	var err error
 	if !f.unknown {
+		undo, aimed := func() {}, s.aim(ctx, s.engine(b.Engine), &b.target) == nil
+		if aimed {
+			undo = s.watch(ctx, &b.target)
+		}
+		start := time.Now().Add(-2 * time.Second)
 		ok, why, err = s.hand(ctx, f)
+		undo()
+		if ok && aimed && !s.grabbed(ctx, &b.target, start) {
+			err = errNotGrabbed
+		}
 	}
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
@@ -968,8 +1109,10 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		looked := time.Since(at)
+		early := func() {}
 		if n == 0 {
 			go s.pre(f)
+			early = s.early(&b, f)
 		}
 		var ok bool
 		var why []string
@@ -977,11 +1120,25 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 		if f.unknown {
 			if err = s.insist(ctx, &b, f); err != nil {
 				log.Printf("%s wasn't taken: %v", f.Title, err)
+				early()
 				continue
 			}
 			ok = true
 		} else {
+			undo := s.watch(ctx, &b)
+			start := time.Now().Add(-2 * time.Second)
 			ok, why, err = s.hand(ctx, f)
+			if ok && !s.grabbed(ctx, &b, start) {
+				ok, why = false, []string{errNotGrabbed.Error()}
+			}
+			if ok {
+				go undo()
+			} else {
+				undo()
+			}
+		}
+		if !ok {
+			early()
 		}
 		if err != nil {
 			log.Printf("error: can't hand over %s: %v", f.Title, err)
@@ -996,6 +1153,10 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		log.Printf("%s wasn't taken: %s", f.Title, strings.Join(why, ", "))
+		if slices.ContainsFunc(why, func(x string) bool { return strings.Contains(x, "release in queue") }) {
+			reply(w, http.StatusOK, map[string]any{"result": "queued"})
+			return
+		}
 	}
 	cmd := map[string]any{"name": "MoviesSearch", "movieIds": []int{b.Movie}}
 	if b.Engine == "sonarr" {

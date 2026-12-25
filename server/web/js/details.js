@@ -250,11 +250,12 @@ const ageText = (r) => { const h = r.ageHours || (r.age || 0) * 24; return h < 1
 async function findReleases([kind, id, n], again) {
   const k = kind + id + (n || '');
   if (!again && rel.key === k && rel.list && Date.now() - rel.at < 600000) return;
-  Object.assign(rel, { key: k, list: null, error: null, busy: true, indexer: '', quality: '', done: new Set() }); draw();
+  Object.assign(rel, { key: k, list: null, error: null, busy: true, slow: !!again, indexer: '', quality: '', done: new Set() }); draw();
   try {
     // Plundarr's own search takes a few seconds. "Search again" has Radarr or Sonarr look, which can find a little more.
     const what = kind === 'movie' ? { engine: 'radarr', movieId: id } : kind === 'season' ? { engine: 'sonarr', seriesId: id, seasonNumber: n } : { engine: 'sonarr', episodeId: id };
     let l = again ? [] : await own.get('releases', what, { timeout: 60000 }).then((r) => r.items, () => []);
+    if (!l.length && !rel.slow && rel.key === k) { rel.slow = true; draw(); }
     if (!l.length) l = kind === 'movie' ? await radarr.get('release', { movieId: id }, { timeout: 300000 }) : await sonarr.get('release', kind === 'season' ? { seriesId: id, seasonNumber: n } : { episodeId: id }, { timeout: 300000 });
     if (rel.key === k) { rel.list = l || []; rel.at = Date.now(); }
   } catch (e) { if (rel.key === k) rel.error = e; }
@@ -265,18 +266,18 @@ export const releasesPage = {
   view: ([kind, id, n]) => {
     const film = kind === 'movie', it = film ? itemOf('movie', id) : null, whole = kind === 'season', ep = film || whole ? null : use('sonarr', 'episode/' + id, null, 300000).data, sh = whole ? itemOf('show', id) : ep && itemOf('show', ep.seriesId);
     const name = it ? it.title : ep ? `${sh ? sh.title : ''} ${epCode(ep.seasonNumber, ep.episodeNumber)}` : whole && sh ? `${sh.title}, ${seasonName(Number(n)).toLowerCase()}` : 'Choose a release', bar2 = topbar(backT(name, film ? '#/movie/' + id : sh ? '#/show/' + sh.id : '#/shows'));
-    if (rel.busy) return bar2 + `<div style="padding-top: 120px">${loading('Asking every indexer. This can take a minute.')}</div>`;
+    if (rel.busy) return bar2 + `<div style="padding-top: 120px">${loading('Asking every indexer.' + (rel.slow ? ' This can take a minute.' : ''))}</div>`;
     if (rel.error) return bar2 + empty('The search didn’t work', rel.error.message, outl(ic('refresh', 18), 'Search again', { f: () => findReleases([kind, id, n], true) }));
     const all = rel.list || [], src = [...new Set(all.map((r) => r.indexer))].sort(), quals = [...new Set(all.map((r) => r.quality.quality.name))];
     const w = (r) => (r.releaseWeight == null ? 1e9 : r.releaseWeight), by = { score: (a, b) => (a.rejected ? 1 : 0) - (b.rejected ? 1 : 0) || w(a) - w(b), size: (a, b) => b.size - a.size, age: (a, b) => (a.ageHours || 0) - (b.ageHours || 0) }[rel.sort];
     const l = all.filter((r) => (!rel.indexer || r.indexer === rel.indexer) && (!rel.quality || r.quality.quality.name === rel.quality)).sort(by);
-    const grab = async (r) => { const body = { guid: r.guid, indexerId: r.indexerId }; if (r.rejected && film) body.movieId = Number(id); if (r.rejected && !film && ep) { body.episodeId = ep.id; } if (r.rejected && whole) { body.seriesId = Number(id); body.seasonNumber = Number(n); } if (r.quick) await own.post('releases', { engine: film ? 'radarr' : 'sonarr', guid: r.guid, ...(film ? { movieId: Number(id) } : whole ? { seriesId: Number(id), seasonNumber: Number(n) } : { episodeId: Number(id) }) }, { timeout: 240000 }); else await (film ? radarr : sonarr).post('release', body); rel.done.add(r.guid); toast('Grabbed. It shows up in Activity.', ['Activity', () => { location.hash = '#/activity'; }]); setTimeout(loadQueue, 3000); };
+    const grab = async (r) => { const body = { guid: r.guid, indexerId: r.indexerId }; if (r.rejected && film) body.movieId = Number(id); if (r.rejected && !film && ep) { body.episodeId = ep.id; } if (r.rejected && whole) { body.seriesId = Number(id); body.seasonNumber = Number(n); } if (r.quick) await own.post('releases', { engine: film ? 'radarr' : 'sonarr', guid: r.guid, ...(film ? { movieId: Number(id) } : whole ? { seriesId: Number(id), seasonNumber: Number(n) } : { episodeId: Number(id) }) }, null, { timeout: 240000 }); else await (film ? radarr : sonarr).post('release', body); rel.done.add(r.guid); toast('Grabbed. It shows up in Activity.', ['Activity', () => { location.hash = '#/activity'; }]); setTimeout(loadQueue, 3000); };
     const head = (s, k) => [s, rel.sort === k, () => { rel.sort = k; }];
     return bar2 + `<div style="padding: 0 48px 48px"><div style="${flex} gap: 14px; height: 52px; margin-bottom: 6px">${t(plural(l.length, 'release') + ' found', 15, 600)}${grow}${all.length ? val(rel.indexer, [['', 'All indexers'], ...src.map((x) => [x, cleanIndexer(x)])], (v) => { rel.indexer = v; }, { l: 'Indexer' }) + val(rel.quality, [['', 'Any quality'], ...quals.map((x) => [x, x])], (v) => { rel.quality = v; }, { l: 'Quality' }) : ''}${outl(ic('refresh', 18), 'Search again', { s: 40, p: 16, f: () => { findReleases([kind, id, n], true); } })}</div>${!all.length ? empty('Nothing found', 'None of your indexers has it right now.') : table('minmax(0, 4fr) 130px 84px 70px 116px 110px 80px 118px', ['Release', 'Quality', head('Size', 'size'), head('Score', 'score'), 'Source', 'Indexer', head('Age', 'age'), ''], l.map((r) => {
       const why = (r.rejections || []).map((x) => (x && x.reason) || x), cells = [[`<span style="display: flex; flex-direction: column; gap: 3px; min-width: 0">${r.infoUrl ? `<a href="${esc(r.infoUrl)}" target="_blank" rel="noreferrer noopener" class="cut" title="${esc(r.title)}" style="display: block; font-size: 14px; line-height: 18px; font-weight: 600; white-space: nowrap; text-decoration: none; color: ${r.rejected ? 'var(--mut)' : 'var(--fg)'}">${esc(r.title)}</a>` : cut(r.title, 14, 600, r.rejected ? 'var(--mut)' : 'var(--fg)')}${why.length ? cut(why.join(' · '), 13, 500, 'var(--acc)') : ''}</span>`], r.quality.quality.name, bytes(r.size), String(r.customFormatScore || 0).replace('-', '−'), r.protocol === 'torrent' ? 'Torrent · ' + (r.seeders == null ? '?' : r.seeders) : 'Usenet', cleanIndexer(r.indexer), ageText(r),
         [`<span style="margin-left: auto">${rel.done.has(r.guid) ? t('Grabbed', 14, 600, 'var(--acc)') : small(r.rejected ? 'Grab anyway' : 'Grab', { p: r.rejected ? 12 : 20, f: () => grab(r) })}</span>`]];
       cells.key = r.guid;
       return cells;
-    }), { rh: 62 })}</div>`;
+    }), { rh: 62, cls: 'rels' })}</div>`;
   },
 };

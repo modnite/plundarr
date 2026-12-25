@@ -45,6 +45,7 @@ export async function findNow(client, what, name) {
   const r = await own(client, 'POST', 'get', { json: asked(what) });
   if (!r) { await (what.movieId ? client.searchNow({ id: what.movieId }) : client.searchEpisodes([what.episodeId])); return 'Searching for ' + name; }
   if (r.result === 'grabbed') return name + ': downloading' + (r.quality ? ' ' + r.quality : '');
+  if (r.result === 'queued') return name + ' is already downloading';
   return r.found ? 'No release of ' + name + ' fits your quality settings' : 'Nothing found for ' + name + ' yet';
 }
 

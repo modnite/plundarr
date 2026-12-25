@@ -282,8 +282,9 @@ export const playingNow = () => S.sessions.find((x) => x.NowPlayingItem && !(x.P
 /** Finds one movie or episode and starts it. Plundarr looks itself, and leaves it to Radarr or Sonarr when nothing suits. */
 export async function searchOne(what, name) {
   toast('Searching for ' + name);
-  const r = await own.post('get', what, { timeout: 90000 });
+  const r = await own.post('get', what, null, { timeout: 90000 });
   if (r.result === 'grabbed') toast(`${name}: downloading${r.quality ? ' ' + r.quality : ''}`);
+  else if (r.result === 'queued') toast(`${name} is already downloading`);
   else toast(r.found ? `No release of ${name} fits your quality settings` : `Nothing found for ${name} yet`);
   loadArriving(true); setTimeout(loadQueue, 1500);
 }

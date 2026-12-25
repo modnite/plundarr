@@ -1,8 +1,14 @@
 package main
 
 import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"testing"
+	"time"
 )
 
 func quality(id, height int) (q foundQuality) {
@@ -102,5 +108,46 @@ func TestRename(t *testing.T) {
 	show := &target{Engine: "sonarr", title: "Grey's Anatomy"}
 	if n := rename("Greys.Anatomie.S02E03.720p", show, 0); n != "Greys.Anatomy.S02E03.720p" {
 		t.Error(n)
+	}
+}
+
+func TestWatch(t *testing.T) {
+	var got []string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, r.Method+" "+r.URL.Path+" "+string(b))
+		w.Write([]byte("[]"))
+	}))
+	defer up.Close()
+	s := &Server{engines: []*Engine{{ID: "sonarr", API: "v3", URL: up.URL}, {ID: "radarr", API: "v3", URL: up.URL}}, client: up.Client(), slow: up.Client()}
+	s.watch(context.Background(), &target{Engine: "radarr", Movie: 4})()
+	s.watch(context.Background(), &target{Engine: "sonarr", Series: 5, Season: 1, showOff: true})()
+	if len(got) != 0 {
+		t.Fatalf("nothing had to change, but: %q", got)
+	}
+	undo := s.watch(context.Background(), &target{Engine: "sonarr", Series: 5, Episode: 6, off: true, showOff: true})
+	on := []string{`PUT /api/v3/series/editor {"monitored":true,"seriesIds":[5]}`, `PUT /api/v3/episode/monitor {"episodeIds":[6],"monitored":true}`}
+	if !slices.Equal(got, on) {
+		t.Fatalf("on: %q", got)
+	}
+	got = nil
+	undo()
+	off := []string{`PUT /api/v3/series/editor {"monitored":false,"seriesIds":[5]}`, `PUT /api/v3/episode/monitor {"episodeIds":[6],"monitored":false}`}
+	if !slices.Equal(got, off) {
+		t.Fatalf("off: %q", got)
+	}
+}
+
+func TestGrabbed(t *testing.T) {
+	now := time.Now().UTC()
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `[{"date":%q,"episodeId":6},{"date":%q,"episodeId":7}]`, now.Format(time.RFC3339), now.Add(-time.Hour).Format(time.RFC3339))
+	}))
+	defer up.Close()
+	s := &Server{engines: []*Engine{{ID: "sonarr", API: "v3", URL: up.URL}}, client: up.Client(), slow: up.Client()}
+	for ep, want := range map[int]bool{6: true, 7: false, 8: false} {
+		if got := s.grabbed(context.Background(), &target{Engine: "sonarr", Series: 5, Season: 1, Episode: ep}, now.Add(-5*time.Second)); got != want {
+			t.Errorf("episode %d: %v", ep, got)
+		}
 	}
 }

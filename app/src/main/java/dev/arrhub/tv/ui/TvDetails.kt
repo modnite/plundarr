@@ -127,7 +127,7 @@ fun TvDetails(
     val toast = dev.arrhub.ui.rememberSay()
     val here = remember { booleanArrayOf(true) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { here[0] = false } }
-    val tell: (String) -> Unit = { if (here[0]) scope.launch { snackbar.showSnackbar(it) } else toast(it) }
+    val tell: (String) -> Unit = { if (here[0]) scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } else toast(it) }
     val cast = rememberLoader(client, item.id ?: item.title) { client.cast(item) }
     val people = (cast.state as? Load.Ok)?.value.orEmpty()
 

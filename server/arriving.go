@@ -545,21 +545,52 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 // standIn puts a download in Jellyfin's library before it is complete, and returns Jellyfin's id for it.
 func (s *Server) standIn(ctx context.Context, it *arrivingItem) (string, error) {
 	// Written twice, Jellyfin takes it for a changed file and forgets what it knew of it. So the second one waits.
-	one, _ := s.adding.LoadOrStore(it.Hash+"/"+strconv.Itoa(it.File), new(sync.Mutex))
+	one, _ := s.adding.LoadOrStore(it.strm(), new(sync.Mutex))
 	one.(*sync.Mutex).Lock()
 	defer one.(*sync.Mutex).Unlock()
-	there := ""
+	there, adopt := "", ""
 	s.store.Read(func(d *data) {
-		for _, old := range d.Arriving {
-			if old.Hash == it.Hash && old.File == it.File && old.Strm == it.strm() {
+		for k, old := range d.Arriving {
+			if old.File != it.File || old.Strm != it.strm() {
+				continue
+			}
+			if old.Hash == it.Hash {
 				there = old.Item
+			} else if old.Hash == "" && old.News == it.news { // added before the download client had it
+				there, adopt = old.Item, k
 			}
 		}
 	})
+	if adopt != "" {
+		if err := s.store.Change(func(d *data) {
+			if a, ok := d.Arriving[adopt]; ok {
+				a.Hash = it.Hash
+				d.Arriving[adopt] = a
+			}
+		}); err != nil {
+			return "", err
+		}
+	}
 	if _, err := os.Stat(it.strm()); err == nil && there != "" {
 		return there, nil
 	}
 	return s.addStandIn(ctx, it)
+}
+
+// dropEarly takes back a stand-in for a release that wasn't taken.
+func (s *Server) dropEarly(it *arrivingItem) {
+	gone := false
+	s.store.Change(func(d *data) {
+		for k, a := range d.Arriving {
+			if a.Hash == "" && a.News == it.news && a.Strm == it.strm() {
+				gone = true
+				delete(d.Arriving, k)
+			}
+		}
+	})
+	if gone && removeStrm(it.strm()) == nil {
+		s.toldJellyfin(context.Background(), s.jellyKey(), it.strm(), "Deleted")
+	}
 }
 
 func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, error) {
@@ -605,6 +636,7 @@ func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, erro
 	s.brief.Store(token, time.Now())
 	x, began, found := s.jellyKey(), time.Now(), time.Time{}
 	s.toldJellyfin(ctx, x, strm, "Created")
+	told := began
 	for end := time.Now().Add(25 * time.Second); time.Now().Before(end); {
 		id, added := s.jellyfinItem(ctx, x, strm)
 		if id != "" && !added && found.IsZero() {
@@ -619,6 +651,10 @@ func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, erro
 				log.Printf("Jellyfin took %.1f s to add %s", took.Seconds(), it.Title)
 			}
 			return id, nil
+		}
+		if id == "" && time.Since(told) > 6*time.Second { // it can miss one while it is busy with others
+			s.toldJellyfin(ctx, x, strm, "Created")
+			told = time.Now()
 		}
 		select {
 		case <-ctx.Done():

@@ -58,5 +58,9 @@ header #find~:not(button){display:none!important}
 .withpanel{grid-template-columns:minmax(0,1fr) minmax(300px,36vw)!important;gap:28px!important}
 .eps>[role="row"]{grid-template-columns:24px minmax(0,1fr) 90px 128px!important}
 .eps.picking>[role="row"]{grid-template-columns:28px 24px minmax(0,1fr) 90px 0!important}
+.rels>[role="row"]{grid-template-columns:130px 84px 70px 116px minmax(0,1fr) 80px 118px!important}
+.rels>[role="row"]>[role]:first-child{grid-column:1/-1}
+.rels>.row{padding:10px 0}
+.rels>[role="row"]:first-child>:first-child{display:none}
 .eps>[role="row"]>:nth-last-child(3),.eps>[role="row"]>:nth-last-child(4){display:none!important}
 }
