@@ -1,7 +1,8 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.background
-import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,14 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -52,7 +46,7 @@ private data class Agenda(val entries: List<dev.arrhub.api.CalendarEntry>, val u
 
 /** Two-week agenda starting today, movies and shows together, with arrows to move a week at a time. */
 @Composable
-fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClient, dev.arrhub.api.MediaItem) -> Unit)? = null) {
+fun CalendarScreen(clients: List<ArrClient>, place: TvActivityPlace? = null, onOpen: ((ArrClient, dev.arrhub.api.MediaItem) -> Unit)? = null) {
     // Tapping a row opens its title: here, or where [onOpen] shows it (the TV).
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     val say = rememberSay()
@@ -66,10 +60,11 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClie
         }
     }
     title?.let { (client, item) -> LibraryTitlePage(client, item, { title = null }, back = "Calendar") }
-    var startEpochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
+    val own = rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
+    var startEpochDay by place?.start ?: own
     val start = LocalDate.ofEpochDay(startEpochDay)
     val end = start.plusDays(13)
-    val loader = rememberLoader(clients, startEpochDay, refresh) {
+    val loader = rememberLoader(clients, startEpochDay) {
         kotlinx.coroutines.coroutineScope {
             val asked = clients.map { c -> c to async { runCatching { c.calendar(start, end) } } }.map { (c, d) -> c to d.await() }
             // Nothing answered: say so. One of two answered: show it, and name the other.
@@ -82,13 +77,13 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClie
     }
 
     if (dev.arrhub.tv.LocalIsTv.current) {
-        TvCalendar(loader, if (start == LocalDate.now()) "Coming up" else "Coming up · ${start.format(rangeFormat)} – ${end.format(rangeFormat)}", open) { startEpochDay += it }
+        TvCalendar(loader, place, open)
         return
     }
     Column {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             ActionButton("Earlier", dev.arrhub.ui.Glyph.Back, { startEpochDay -= 7 })
-            androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { SlimText("${start.format(shortRange)} to ${end.format(shortRange)}", 16.sp, FontWeight.Medium, fit = true) }
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { SlimText(weeksFrom(startEpochDay), 16.sp, FontWeight.Medium, fit = true) }
             ActionButton("Later", null, { startEpochDay += 7 }, after = dev.arrhub.ui.Glyph.ChevronRight)
         }
         LoadContent(loader) { agenda ->
@@ -102,6 +97,9 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClie
 }
 
 private val shortRange = DateTimeFormatter.ofPattern("d MMM")
+
+/** "25 Dec to 7 Jan": the two weeks from a day. */
+internal fun weeksFrom(day: Long) = LocalDate.ofEpochDay(day).let { "${it.format(shortRange)} to ${it.plusDays(13).format(shortRange)}" }
 
 /** One thing that comes out: the day at the left, then what it is, over its picture. */
 @Composable
@@ -128,40 +126,42 @@ private fun DayCard(e: dev.arrhub.api.CalendarEntry, onClick: () -> Unit) {
     }
 }
 
-/** The calendar on a TV: its label with the two week arrows, then a row for each day something is due. */
+/** What comes out, on a TV: two cards across, each with its day at the left and its picture at the right. */
 @Composable
-private fun TvCalendar(loader: Loader<Agenda>, label: String, open: (dev.arrhub.api.CalendarEntry) -> Unit, move: (Long) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 9.dp).height(33.dp), verticalAlignment = Alignment.CenterVertically) {
-            dev.arrhub.tv.ui.TvLabel(label, Modifier.weight(1f))
-            listOf(Triple(dev.arrhub.ui.Glyph.Back, "Previous week", -7L), Triple(dev.arrhub.ui.Glyph.ChevronRight, "Next week", 7L)).forEach { (icon, name, days) ->
-                dev.arrhub.tv.ui.FocusBox({ move(days) }, Modifier.padding(start = 6.dp), androidx.compose.foundation.shape.RoundedCornerShape(8.dp)) { focused ->
-                    androidx.compose.foundation.layout.Box(Modifier.size(33.dp).background(if (focused) androidx.compose.ui.graphics.Color.Transparent else cs.surfaceContainerHigh, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { Icon(icon, name, Modifier.size(16.5.dp)) }
-                }
-            }
-        }
-        LoadContent(loader) { agenda ->
-            if (agenda.entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", dev.arrhub.ui.Glyph.Calendar)
-            else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 36.dp)) {
-                items(agenda.unreachable) { UnreachableLabel(it, 0L, Modifier.padding(vertical = 4.dp)) }
-                items(agenda.entries) { e ->
-                    Row(Modifier.fillMaxWidth().clickable { open(e) }.height(66.5.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SlimText("${e.date.format(weekdayFormat)} ${e.date.dayOfMonth}", 15.sp, FontWeight.Medium, cs.onSurfaceVariant, modifier = Modifier.width(56.dp), fit = true)
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.5.dp)) {
-                            SlimText(e.title, 15.sp, FontWeight.SemiBold)
-                            SlimText(dueText(e), 12.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true)
-                        }
-                    }
-                    androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 9.dp), thickness = 1.dp, color = cs.outlineVariant)
-                }
-            }
+private fun TvCalendar(loader: Loader<Agenda>, place: TvActivityPlace?, open: (dev.arrhub.api.CalendarEntry) -> Unit) = LoadContent(loader) { agenda ->
+    if (agenda.entries.isEmpty()) MessagePage("Nothing due", "Nothing you follow comes out in these two weeks.", Modifier.fillMaxSize().padding(bottom = 60.dp), dev.arrhub.ui.Glyph.Calendar, scroll = false)
+    else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+        androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 40.dp),
+        horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(agenda.unreachable.size, span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) { UnreachableLabel(agenda.unreachable[it], 0L) }
+        items(agenda.entries.size) { i ->
+            val e = agenda.entries[i]
+            val key = "${e.service}:${e.titleId}:${e.date}:${e.detail}"
+            val back = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
+            androidx.compose.runtime.LaunchedEffect(Unit) { if (place != null && place.opened == key) { place.opened = null; repeat(2) { kotlinx.coroutines.delay(60); runCatching { back.requestFocus() } } } }
+            TvDayCard(e, Modifier.focusRequester(back)) { place?.opened = key; open(e) }
         }
     }
 }
 
-/** "S02E08 · Today 9:00 PM", or "Downloaded" once it is there. */
-private fun dueText(e: dev.arrhub.api.CalendarEntry): String {
-    val time = e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)?.let { if (e.date == LocalDate.now()) "Today $it" else it }
-    return listOfNotNull(e.detail.ifBlank { null }, if (e.hasFile) "Downloaded" else time).joinToString(" · ")
+@Composable
+private fun TvDayCard(e: dev.arrhub.api.CalendarEntry, modifier: Modifier, onClick: () -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(20.dp)
+    dev.arrhub.tv.ui.FocusBox(onClick, modifier.fillMaxWidth().height(174.dp), shape, plain = true) { focused ->
+        val ink = if (focused) androidx.compose.ui.graphics.Color(0xFF0A0A0A) else MaterialTheme.colorScheme.onSurface
+        Row(Modifier.fillMaxSize().then(if (focused) Modifier.background(dev.arrhub.tv.tvHighlight(MaterialTheme.colorScheme)) else Modifier.glass(shape))) {
+            Column(Modifier.weight(1f).fillMaxHeight().padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 18.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SlimText("${e.date.dayOfMonth}", 34.sp, FontWeight.Normal, ink, Modifier.alignByBaseline())
+                    SlimText(if (e.date == LocalDate.now()) "Today" else e.date.format(weekdayFormat), 16.sp, FontWeight.Medium, ink, Modifier.alignByBaseline())
+                }
+                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
+                SlidingName(e.title, 21.sp, color = ink, weight = FontWeight.Medium, run = focused)
+                val time = if (e.hasFile) "On disk" else e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)
+                SlimText(listOfNotNull(e.words ?: e.detail.ifBlank { null }, time).joinToString(" · "), 15.5.sp, FontWeight.Normal, if (focused) androidx.compose.ui.graphics.Color(0xFF444444) else MaterialTheme.colorScheme.subText, Modifier.padding(top = 2.dp), fit = true)
+            }
+            coil3.compose.AsyncImage(e.picture, null, Modifier.width(216.dp).fillMaxHeight(), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.3f))
+        }
+    }
 }

@@ -80,52 +80,6 @@ fun HeaderIconButton(icon: ImageVector, description: String, onClick: () -> Unit
 fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) =
     ScreenHeader(title, onBack) { actions() }
 
-/** Search field with a leading search icon and a clear button. */
-@Composable
-fun PillSearchField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    placeholder: String,
-    modifier: Modifier = Modifier,
-    onSearch: (() -> Unit)? = null,
-    /** Shown at the end while the field is empty, e.g. a mic button. */
-    trailing: (@Composable () -> Unit)? = null,
-) {
-    val cs = MaterialTheme.colorScheme
-    val interaction = remember { MutableInteractionSource() }
-    // On a TV the field turns white under the remote like everything else; phones keep the plain look.
-    val focused by interaction.collectIsFocusedAsState()
-    val tv = dev.arrhub.tv.LocalIsTv.current
-    BasicTextField(
-        interactionSource = interaction,
-        value = value, onValueChange = onValueChange, singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
-        cursorBrush = SolidColor(cs.primary),
-        keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(imeAction = if (onSearch != null) ImeAction.Search else ImeAction.Done)),
-        keyboardActions = KeyboardActions(onSearch = { onSearch?.invoke() }),
-        modifier = modifier.fillMaxWidth().height(if (tv) 40.dp else 52.dp).tvTextInput(interaction),
-        decorationBox = { inner ->
-            Row(
-                Modifier.fillMaxSize().then(if (tv) Modifier.tvOwnRing().tvFlat({ focused }) else Modifier)
-                    .clip(androidx.compose.foundation.shape.RoundedCornerShape(if (tv) 10.dp else 12.dp)).background(if (tv) cs.surfaceVariant else cs.surfaceContainer)
-                    .padding(start = 16.dp, end = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(dev.arrhub.ui.Glyph.Search, null, Modifier.size(22.dp), tint = cs.onSurfaceVariant)
-                Spacer(Modifier.width(12.dp))
-                Box(Modifier.weight(1f)) {
-                    if (value.isEmpty()) Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = cs.onSurfaceVariant, maxLines = 1)
-                    inner()
-                }
-                if (value.isNotEmpty()) {
-                    IconButton(onClick = { onValueChange("") }) { Icon(dev.arrhub.ui.Glyph.Close, "Clear", tint = cs.onSurfaceVariant) }
-                } else if (trailing != null) trailing()
-                else Spacer(Modifier.width(12.dp))
-            }
-        },
-    )
-}
-
 /** The TV focus outline for custom tabs that otherwise draw no indication; null (no change) on phones. */
 @Composable
 private fun tvFocusOrNull(): androidx.compose.foundation.Indication? =
@@ -150,16 +104,14 @@ fun SwitchMark(checked: Boolean) = SwitchTrack(checked, enabled = true)
 private fun SwitchTrack(checked: Boolean, enabled: Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val accent = LocalAccent.current
-    // The TV draws everything at three quarters of the phone's size.
-    val k = if (dev.arrhub.tv.LocalIsTv.current) 0.75f else 1f
-    val x by animateDpAsState((if (checked) 22.dp else 4.dp) * k, label = "knob")
+    val x by animateDpAsState((if (checked) 22.dp else 4.dp), label = "knob")
     val fade = if (enabled) 1f else 0.4f
     val light = cs.background.luminance() > 0.5f
     val on = if (light && accent == Color.White) cs.primary else accent
     val off = if (light) Color(0x33000000) else Color(0x2EFFFFFF)
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(46.dp * k, 28.dp * k).background(if (checked) on.copy(alpha = fade) else off, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
-            Box(Modifier.offset(x = x, y = 4.dp * k).size(20.dp * k).background(if (checked) onColorFor(on) else if (light) Color.White else Color(0xFFC8C8CC).copy(alpha = fade), CircleShape))
+        Box(Modifier.size(46.dp, 28.dp).background(if (checked) on.copy(alpha = fade) else off, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
+            Box(Modifier.offset(x = x, y = 4.dp).size(20.dp).background(if (checked) onColorFor(on) else if (light) Color.White else Color(0xFFC8C8CC).copy(alpha = fade), CircleShape))
         }
     }
 }

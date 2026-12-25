@@ -25,6 +25,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import dev.arrhub.tv.LocalIsTv
+import dev.arrhub.tv.tvPicture
 import dev.arrhub.tv.tvOwnRing
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -101,17 +102,21 @@ class SheetScope internal constructor(val close: (then: () -> Unit) -> Unit) {
     val start = androidx.compose.ui.focus.FocusRequester()
 }
 
-/** True inside a TV side panel, whose rows need no lines between them. */
-private val LocalInPanel = androidx.compose.runtime.staticCompositionLocalOf { false }
+/** TV: where the remote starts in a sheet, for the button that should have it. */
+internal val LocalSheetStart = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.ui.focus.FocusRequester?> { null }
 
 /**
- * The TV's version of a sheet: a panel along the right edge over the dimmed page (440 px of the 1280 px
- * mockup). Back closes it. The remote starts on the current choice, or on the first row.
+ * The TV's version of a sheet: a panel of the same glass floating at the right, over the dimmed page, as high as what is in
+ * it. Back closes it. The remote starts on the current choice, or on the first row.
  */
 @Composable
-private fun TvSidePanel(onDismiss: () -> Unit, title: String?, trailing: (@Composable () -> Unit)?, content: @Composable ColumnScope.(SheetScope) -> Unit) {
+private fun TvSidePanel(
+    onDismiss: () -> Unit, title: String?, trailing: (@Composable () -> Unit)?, sub: String?, picture: Any?, width: Dp,
+    foot: (@Composable (SheetScope) -> Unit)?, content: @Composable ColumnScope.(SheetScope) -> Unit,
+) {
     val cs = MaterialTheme.colorScheme
     val sheet = remember { SheetScope { then -> onDismiss(); then() } }
+    val page = rememberSoftPage()
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onDismiss,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
@@ -129,16 +134,19 @@ private fun TvSidePanel(onDismiss: () -> Unit, title: String?, trailing: (@Compo
                 if (runCatching { sheet.start.requestFocus() }.isSuccess || runCatching { group.requestFocus() }.isSuccess) return@LaunchedEffect
             }
         }
-        Row(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.55f)), horizontalArrangement = Arrangement.End) {
-            Row(Modifier.width(344.dp).fillMaxHeight().background(cs.surfaceContainer)) {
-                androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface, LocalInPanel provides true) {
-                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 30.dp, bottom = 27.dp).focusRequester(group).focusGroup()) {
-                        if (title != null) Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 10.dp).heightIn(min = 33.dp), verticalAlignment = Alignment.CenterVertically) {
-                            SlimText(title, 23.sp, FontWeight.Bold, modifier = Modifier.weight(1f))
-                            trailing?.invoke()
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.5f)).padding(horizontal = 16.dp, vertical = 16.dp), contentAlignment = Alignment.CenterEnd) {
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides cs.onSurface, LocalSheetStart provides sheet.start, LocalGlassArt provides null) {
+                Column(Modifier.width(width).sheetGround(RoundedCornerShape(26.dp), page, floating = true).padding(horizontal = 18.dp, vertical = 22.dp).focusRequester(group).focusGroup()) {
+                    if (title != null) Row(Modifier.fillMaxWidth().padding(start = if (picture != null) 6.dp else 14.dp, end = 14.dp, bottom = if (picture != null) 14.dp else 10.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        if (picture != null) coil3.compose.AsyncImage(picture, null, Modifier.size(54.dp, 81.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceVariant), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            SlimText(title, if (picture != null) 23.sp else 24.sp, FontWeight.Medium, modifier = Modifier.fitWidth(0.62f, orWrap = true), maxLines = 2)
+                            if (sub != null) SlimText(sub, 15.5.sp, FontWeight.Normal, cs.soft, fit = true)
                         }
-                        content(sheet)
+                        trailing?.invoke()
                     }
+                    Column(Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState())) { content(sheet) }
+                    if (foot != null) ButtonRow(Modifier.fillMaxWidth().padding(top = 16.dp), gap = 10.dp) { foot(sheet) }
                 }
             }
         }
@@ -205,14 +213,11 @@ fun AppSheet(
     sub: String? = null,
     picture: Any? = null,
     foot: (@Composable (SheetScope) -> Unit)? = null,
+    tvWidth: Dp = 410.dp,
     content: @Composable ColumnScope.(SheetScope) -> Unit,
 ) {
     if (LocalIsTv.current) {
-        TvSidePanel(onDismiss, title, trailing) { sheet ->
-            if (sub != null) SlimText(sub, 14.sp, FontWeight.Normal, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(start = 14.dp, bottom = 8.dp), fit = true)
-            content(sheet)
-            if (foot != null) ButtonRow(Modifier.padding(top = 14.dp)) { foot(sheet) }
-        }
+        TvSidePanel(onDismiss, title, trailing, sub, picture, tvWidth, foot, content)
         return
     }
     val cs = MaterialTheme.colorScheme
@@ -260,8 +265,8 @@ internal fun SheetBody(
 
 /** The text of a sheet or a page. */
 @Composable
-fun Prose(text: String, modifier: Modifier = Modifier, size: TextUnit = 16.5.sp, color: Color = MaterialTheme.colorScheme.subText, align: androidx.compose.ui.text.style.TextAlign? = null) =
-    Text(text, modifier, color = color, textAlign = align, style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.5f))
+fun Prose(text: String, modifier: Modifier = Modifier, size: TextUnit = 16.5.sp, color: Color = MaterialTheme.colorScheme.subText, align: androidx.compose.ui.text.style.TextAlign? = null, maxLines: Int = Int.MAX_VALUE) =
+    Text(text, maxLines = maxLines, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = if (LocalSheetStart.current != null) modifier.padding(horizontal = 14.dp) else modifier, color = color, textAlign = align, style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, lineHeight = size * 1.5f))
 
 /** The heading of a group inside sheets and pages. */
 @Composable
@@ -293,27 +298,26 @@ fun SlimRow(
     picture: (@Composable () -> Unit)? = null,
     size: TextUnit = 17.sp,
     subSize: TextUnit = 14.5.sp,
+    /** TV: the name a little heavier, for a list to pick from. */
+    strong: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
 ) {
     val cs = MaterialTheme.colorScheme
     if (LocalIsTv.current) {
-        // The TV mockup's row: a plain glyph and larger text; a line under it on pages, none in the side panel.
-        Column(modifier.fillMaxWidth()) {
-            Row(
-                Modifier.fillMaxWidth().heightIn(min = (if (sub != null || height >= 64.dp) 50.dp else 44.dp))
-                    .let { if (onClick != null && enabled) it.tvRowTap(onClick = onClick) else it }.padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (glyph != null) Icon(glyph, null, Modifier.size(18.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurfaceVariant else glyphColor)
-                Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SlimText(title, 16.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant, fit = true)
-                    if (sub != null) SlimText(sub, 13.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, Modifier.fitWidth(0.68f, orWrap = true), maxLines = 2)
-                }
-                if (value != null) SlimText(value, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.widthIn(max = 190.dp), fit = true)
-                if (trailing != null) trailing()
-                if (chevron) Icon(Glyph.ChevronRight, null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
+        Row(
+            modifier.fillMaxWidth().heightIn(min = if (picture != null) 88.dp else if (height > 0.dp) height else if (sub != null) 66.dp else 52.dp)
+                .let { if (onClick != null && enabled) it.tvRowTap(onClick = onClick) else it }.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            if (picture != null) Box(Modifier.tvPicture(9.dp)) { picture() }
+            else if (glyph != null) Icon(glyph, null, Modifier.size(22.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurface else glyphColor)
+            Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                SlimText(title, 18.sp, if (strong || sub != null || picture != null) FontWeight.Medium else FontWeight.Normal, if (enabled) Color.Unspecified else cs.onSurfaceVariant, fit = true)
+                if (sub != null) SlimText(sub, 15.sp, FontWeight.Normal, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, Modifier.fitWidth(0.72f, orWrap = true), maxLines = 2)
             }
-            if (divider && !LocalInPanel.current) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+            if (value != null) SlimText(value, 15.5.sp, FontWeight.Normal, cs.onSurfaceVariant, Modifier.widthIn(max = 230.dp), fit = true)
+            if (trailing != null) trailing()
+            if (chevron) Icon(Glyph.ChevronRight, null, Modifier.size(16.dp), tint = cs.faint)
         }
         return
     }
@@ -373,7 +377,7 @@ fun Stepper(value: String, onLess: () -> Unit, onMore: () -> Unit, less: Boolean
 /** A short list to pick one from: the current one is white with a tick. */
 @Composable
 fun PickSheet(title: String, options: List<String>, selected: Int, onDismiss: () -> Unit, details: List<String?> = emptyList(), note: String? = null, onPick: (Int) -> Unit) =
-    AppSheet(onDismiss, title, foot = { sheet -> SideButton("Cancel", { sheet.close {} }) }) { sheet ->
+    AppSheet(onDismiss, title, foot = if (LocalIsTv.current) null else ({ sheet -> SideButton("Cancel", { sheet.close {} }) })) { sheet ->
         PickRows(options, selected, details, if (LocalIsTv.current) sheet.start else null) { i -> sheet.close { onPick(i) } }
         if (note != null) Prose(note, Modifier.padding(top = 10.dp), 15.sp)
     }
@@ -386,7 +390,7 @@ fun PickRows(options: List<String>, selected: Int, details: List<String?> = empt
         val sub = details.getOrNull(i)
         SlimRow(
             o, onClick = { onPick(i) }, modifier = (if (i == selected && start != null) Modifier.focusRequester(start) else Modifier).semantics { this.selected = i == selected },
-            sub = sub, height = if (height > 0.dp) height else if (sub != null) 60.dp else 48.dp, divider = false, inset = 14.dp, selected = i == selected && !tv,
+            sub = sub, height = if (height > 0.dp) height else if (sub != null) 60.dp else 48.dp, divider = false, inset = 14.dp, selected = i == selected && !tv, strong = true,
             trailing = { if (i == selected) Icon(Glyph.Check, "Selected", Modifier.size(20.dp), tint = if (tv) MaterialTheme.colorScheme.onSurface else onColorFor(LocalAccent.current)) },
         )
     }
@@ -410,7 +414,7 @@ fun ActionButton(
     primary: Boolean = false, enabled: Boolean = true, danger: Boolean = false, after: ImageVector? = null, pad: Dp = 14.dp, height: Dp = 42.dp,
 ) {
     if (LocalIsTv.current) {
-        dev.arrhub.tv.ui.TvButton(label, onClick, modifier, icon = icon, color = if (danger) MaterialTheme.colorScheme.error else null, primary = primary, enabled = enabled)
+        dev.arrhub.tv.ui.TvButton(label, onClick, modifier, icon = icon, enabled = enabled, after = after)
         return
     }
     GlassButton(label, onClick, modifier, icon, primary, enabled, height, ButtonCorner, 15.sp, 17.dp, 7.dp, pad, after)
@@ -425,16 +429,21 @@ internal fun GlassButton(
     val cs = MaterialTheme.colorScheme
     val fill = LocalAccent.current.let { if (it == Color.White && cs.background.luminance() > 0.5f) cs.primary else it }
     val shape = RoundedCornerShape(corner)
+    // On a TV white is the remote, and the word gets bolder with it.
+    val tv = LocalIsTv.current
+    var on by remember { androidx.compose.runtime.mutableStateOf(false) }
     Row(
         modifier.height(height).graphicsLayer { alpha = if (enabled) 1f else 0.4f }
             .then(if (white) Modifier.clip(shape).background(fill) else Modifier.glass(shape))
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick).padding(horizontal = pad),
+            .then(if (tv && enabled) Modifier.onFocusChanged { on = it.isFocused }.tvRowTap(corner, onClick = onClick) else Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick))
+            .padding(horizontal = pad),
         horizontalArrangement = Arrangement.spacedBy(gap, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically,
     ) {
         val ink = if (white) onColorFor(fill) else cs.onSurface
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides ink) {
             if (icon != null) Icon(icon, null, Modifier.size(iconSize))
-            if (label.isNotEmpty()) ButtonLabel(label, Modifier.weight(1f, fill = false), style = slimLabel(fontSize, if (white) FontWeight.SemiBold else FontWeight.Medium))
+            if (tv && label.isNotEmpty()) dev.arrhub.tv.ui.SteadyLabel(label, fontSize, on, modifier = Modifier.weight(1f, fill = false))
+            else if (label.isNotEmpty()) ButtonLabel(label, Modifier.weight(1f, fill = false), style = slimLabel(fontSize, if (white) FontWeight.SemiBold else FontWeight.Medium))
             if (after != null) Icon(after, null, Modifier.size(15.dp))
         }
     }
@@ -443,45 +452,21 @@ internal fun GlassButton(
 /** One of a few choices: white when chosen; on a TV, where white means the remote, a lighter grey and a tick. */
 @Composable
 fun SlimChip(label: String, selected: Boolean, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
     if (!LocalIsTv.current) { ActionButton(label, null, onClick, Modifier.semantics { this.selected = selected }, primary = selected); return }
-    Surface(
-        onClick = onClick, shape = RoundedCornerShape(10.dp), color = if (!selected) cs.surfaceVariant else cs.surfaceContainerHighest,
-        contentColor = cs.onSurface, modifier = Modifier.height(40.dp).semantics { this.selected = selected },
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            if (selected) Icon(Glyph.Check, null, Modifier.size(16.dp))
-            SlimText(label, 14.sp, if (selected) FontWeight.Bold else FontWeight.Medium, fit = true)
-        }
-    }
+    ActionButton(label, if (selected) Glyph.Check else null, onClick, Modifier.semantics { this.selected = selected })
 }
 
 /** The main action of a page or a question: white, 54 high (58 for Play). Grey on a TV, where white is the remote. */
 @Composable
 fun MainButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, iconSize: Dp = 20.dp, enabled: Boolean = true, height: Dp = 54.dp) =
-    if (LocalIsTv.current) TvPageButton(label, onClick, modifier, icon, enabled)
+    if (LocalIsTv.current) dev.arrhub.tv.ui.TvButton(label, onClick, modifier, icon, height = 54.dp, enabled = enabled)
     else GlassButton(label, onClick, modifier, icon, true, enabled, height, 16.dp, if (height > 56.dp) 18.sp else 16.5.sp, iconSize, 10.dp, 12.dp)
 
 /** The glass button beside or under the main one, as high as it. */
 @Composable
 fun SideButton(label: String, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, enabled: Boolean = true, height: Dp = 54.dp) =
-    if (LocalIsTv.current) TvPageButton(label, onClick, modifier, icon, enabled)
+    if (LocalIsTv.current) dev.arrhub.tv.ui.TvButton(label, onClick, modifier, icon, height = 54.dp, enabled = enabled)
     else GlassButton(label, onClick, modifier, icon, false, enabled, height, 16.dp, if (height < 54.dp) 15.5.sp else 16.5.sp, 20.dp, if (height < 54.dp) 7.dp else 8.dp, if (height < 54.dp) 6.dp else 10.dp)
-
-@Composable
-private fun TvPageButton(label: String, onClick: () -> Unit, modifier: Modifier, icon: ImageVector?, enabled: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    val alpha = if (enabled) 1f else 0.4f
-    Surface(
-        onClick = onClick, enabled = enabled, shape = RoundedCornerShape(10.dp), modifier = modifier.height(44.dp),
-        color = cs.surfaceVariant.copy(alpha = alpha), contentColor = cs.onSurface.copy(alpha = alpha),
-    ) {
-        Row(Modifier.padding(horizontal = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
-            if (icon != null) Icon(icon, null, Modifier.size(18.dp))
-            ButtonLabel(label, style = slimLabel(14.sp, FontWeight.SemiBold))
-        }
-    }
-}
 
 /** One action of a [GlassPanel]: an icon over its word. */
 class PanelItem(val label: String, val icon: ImageVector, val enabled: Boolean = true, val onClick: () -> Unit)
@@ -491,12 +476,12 @@ class PanelItem(val label: String, val icon: ImageVector, val enabled: Boolean =
  * across; a last line that isn't full keeps the same width per action.
  */
 @Composable
-fun GlassPanel(items: List<PanelItem>, modifier: Modifier = Modifier, columns: Int = 4, cell: Dp = 62.dp, plain: Boolean = false) {
+fun GlassPanel(items: List<PanelItem>, modifier: Modifier = Modifier, columns: Int = 4, cell: Dp = 62.dp, plain: Boolean = false, pad: Dp = 6.dp, icon: Dp = 23.dp, fontSize: TextUnit = 13.5.sp) {
     val shape = RoundedCornerShape(20.dp)
-    Column(modifier.fillMaxWidth().then(if (plain) Modifier else Modifier.glass(shape).padding(6.dp))) {
+    Column(modifier.fillMaxWidth().then(if (plain) Modifier else Modifier.glass(shape).padding(pad))) {
         CapText(1.18f) { items.chunked(columns).forEach { line ->
             Row(Modifier.fillMaxWidth()) {
-                line.forEach { PanelCell(it, Modifier.weight(1f), cell) }
+                line.forEach { PanelCell(it, Modifier.weight(1f), cell, icon, fontSize) }
                 repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
             }
         } }
@@ -506,7 +491,7 @@ fun GlassPanel(items: List<PanelItem>, modifier: Modifier = Modifier, columns: I
 @Composable
 fun PanelCell(item: PanelItem, modifier: Modifier = Modifier, height: Dp = 62.dp, icon: Dp = 23.dp, fontSize: TextUnit = 13.5.sp) = Column(
     modifier.height(height).graphicsLayer { alpha = if (item.enabled) 1f else 0.4f }.clip(RoundedCornerShape(14.dp))
-        .clickable(enabled = item.enabled, role = Role.Button, onClick = item.onClick).padding(horizontal = 2.dp),
+        .then(if (LocalIsTv.current && item.enabled) Modifier.tvRowTap(onClick = item.onClick) else Modifier.clickable(enabled = item.enabled, role = Role.Button, onClick = item.onClick)).padding(horizontal = 2.dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically),
 ) {
     Icon(item.icon, null, Modifier.size(icon))
@@ -573,8 +558,9 @@ fun MessagePage(title: String, text: String, modifier: Modifier = Modifier, glyp
     modifier.fillMaxWidth().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = 20.dp, vertical = 24.dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
 ) {
-    if (glyph != null) Icon(glyph, null, Modifier.padding(bottom = 18.dp).size(54.dp))
-    SlimText(title, 24.sp, FontWeight.Medium, fit = true)
-    Prose(text, Modifier.widthIn(max = 300.dp).padding(top = 8.dp, bottom = 24.dp), align = androidx.compose.ui.text.style.TextAlign.Center)
-    if (buttons != null) ButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), gap = 10.dp) { buttons() }
+    val tv = LocalIsTv.current
+    if (glyph != null) Icon(glyph, null, Modifier.padding(bottom = 18.dp).size(if (tv) 60.dp else 54.dp))
+    SlimText(title, if (tv) 30.sp else 24.sp, if (tv) FontWeight.Normal else FontWeight.Medium, fit = true)
+    Prose(text, Modifier.widthIn(max = if (tv) 620.dp else 300.dp).padding(top = 8.dp, bottom = 24.dp), if (tv) 18.sp else 16.5.sp, align = androidx.compose.ui.text.style.TextAlign.Center)
+    if (buttons != null) { if (tv) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() } else ButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), gap = 10.dp) { buttons() } }
 }

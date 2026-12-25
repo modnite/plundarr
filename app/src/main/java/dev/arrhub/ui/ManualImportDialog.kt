@@ -1,42 +1,20 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.focus.focusRequester
 import dev.arrhub.tv.tvTextInput
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Warning
-import dev.arrhub.ui.AlertDialog
-import dev.arrhub.ui.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import dev.arrhub.ui.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,20 +25,15 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.background
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.text.font.FontWeight
 import dev.arrhub.api.qualities
 import dev.arrhub.api.ArrClient
-import dev.arrhub.api.EpisodeRef
 import dev.arrhub.api.ImportCandidate
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.QueueEntry
@@ -132,115 +105,171 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
         Unit
     }
     var ask by remember { mutableStateOf<ImportAsk?>(null) }
-    if (!dev.arrhub.tv.LocalIsTv.current) FullPage({ if (!busy) onDismiss() }) {
-        SlimPage("Import by hand", { if (!busy) onDismiss() }, "Activity", sub = if (entries.size > 1) "${entries.size} downloads" else null, foot = {
-            MainButton(if (busy) "Importing…" else if (files.size > 1) "Import ${plural(ready.size, "file")}" else "Import", send, icon = Glyph.Import, enabled = !busy && ready.isNotEmpty())
-            SideButton("Cancel", onDismiss, enabled = !busy)
-        }) {
-            when {
-                loading -> { ProgressBar(Modifier.fillMaxWidth().padding(vertical = 14.dp)); Prose("Looking through the download.") }
-                files.isEmpty() -> Prose((failures + "There is no video to import in ${if (entries.size == 1) "this download" else "these downloads"}.").joinToString("\n"))
-                else -> {
-                    failures.forEach { Prose(it, Modifier.padding(bottom = 8.dp), 15.sp, MaterialTheme.colorScheme.error) }
-                    if (files.size > 1) SlimSwitchRow("Every file that has a match", ready.size == matchedCount && matchedCount > 0, { on -> files.indices.forEach { checked[it] = on && files[it].matched } }, sub = "$matchedCount of ${files.size} files")
-                    files.indices.forEach { i ->
-                        if (i > 0) androidx.compose.foundation.layout.Spacer(Modifier.height(22.dp))
-                        ImportFile(client.service, entries[owner[i]], files[i], checked.getOrElse(i) { false }, { checked[i] = it }) { what -> editing = i; ask = what }
-                    }
-                    error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
-                    SlimHeading("When importing", bottom = 8.dp)
-                    SegmentedSwitch(listOf("Let ${client.service.displayName} decide", "Move", "Copy"), ImportMode.entries.indexOf(mode), { mode = ImportMode.entries[it] }, fontSize = 15.sp)
-                }
-            }
-        }
-        editing?.let { i ->
-            val done = { editing = null; ask = null }
-            val picked = { f: ImportCandidate -> files[i] = f; checked[i] = f.matched; done() }
-            when (ask) {
-                ImportAsk.QUALITY -> QualityPicker(client, files[i], done, picked)
-                ImportAsk.TITLE -> TitlePicker(client, files[i], done, picked)
-                ImportAsk.EPISODE -> EpisodePages(client, files[i].seriesId ?: 0, files[i].seriesTitle.orEmpty(), files[i], done, picked)
-                null -> {}
-            }
-        }
-    } else FullPage({ if (!busy) onDismiss() }) {
-        run {
-            // The mockup's page: back header, a soft card per file with its match as plain rows,
-            // "When importing" as a segmented switch, then Import and Cancel at the bottom.
-            // A TV keeps its wider margins, and puts the two buttons side by side to leave the height to the files.
-            val isTv = dev.arrhub.tv.LocalIsTv.current
-            Column(Modifier.fillMaxSize().padding(horizontal = if (isTv) 28.dp else 0.dp)) {
-                BackHeader(if (entries.size == 1) "Import by hand" else "Import by hand · ${entries.size} downloads", { if (!busy) onDismiss() })
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when {
-                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                        files.isEmpty() -> EmptyBox(
-                            (failures + "The server found no importable files in ${if (entries.size == 1) "this download" else "these downloads"}.").joinToString("\n"),
-                        )
-                        else -> LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (files.size > 1) item {
-                                val allOn = ready.size == matchedCount && matchedCount > 0
-                                SwitchLine("All matched files ($matchedCount of ${files.size})", allOn, { on ->
-                                    files.indices.forEach { checked[it] = on && files[it].matched }
-                                })
-                            }
-                            failures.forEach { f ->
-                                item { Text(f, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                            }
-                            entries.forEachIndexed { idx, e ->
-                                val mine = files.indices.filter { owner[it] == idx }
-                                if (mine.isEmpty()) return@forEachIndexed
-                                if (entries.size > 1) item(key = "h${e.id}") {
-                                    Column(Modifier.padding(top = 8.dp)) {
-                                        Text(e.title, style = MaterialTheme.typography.titleSmall)
-                                        Text(e.releaseName, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    }
-                                }
-                                mine.forEach { i ->
-                                    item(key = "f$i") {
-                                        CandidateCard(
-                                            client.service, files[i], checked.getOrElse(i) { false },
-                                            selectable = files.size > 1,
-                                            onCheck = { checked[i] = it },
-                                            onEdit = { editing = i },
-                                        )
-                                    }
-                                }
-                            }
-                            item {
-                                SectionLabel("When importing", Modifier.padding(top = 8.dp, bottom = 4.dp))
-                                SegmentedSwitch(ImportMode.entries.map { it.label }, ImportMode.entries.indexOf(mode), { mode = ImportMode.entries[it] })
-                            }
+    if (!dev.arrhub.tv.LocalIsTv.current) {
+        FullPage({ if (!busy) onDismiss() }) {
+            SlimPage("Import by hand", { if (!busy) onDismiss() }, "Activity", sub = if (entries.size > 1) "${entries.size} downloads" else null, foot = {
+                MainButton(if (busy) "Importing…" else if (files.size > 1) "Import ${plural(ready.size, "file")}" else "Import", send, icon = Glyph.Import, enabled = !busy && ready.isNotEmpty())
+                SideButton("Cancel", onDismiss, enabled = !busy)
+            }) {
+                when {
+                    loading -> { ProgressBar(Modifier.fillMaxWidth().padding(vertical = 14.dp)); Prose("Looking through the download.") }
+                    files.isEmpty() -> Prose((failures + "There is no video to import in ${if (entries.size == 1) "this download" else "these downloads"}.").joinToString("\n"))
+                    else -> {
+                        failures.forEach { Prose(it, Modifier.padding(bottom = 8.dp), 15.sp, MaterialTheme.colorScheme.error) }
+                        if (files.size > 1) SlimSwitchRow("Every file that has a match", ready.size == matchedCount && matchedCount > 0, { on -> files.indices.forEach { checked[it] = on && files[it].matched } }, sub = "$matchedCount of ${files.size} files")
+                        files.indices.forEach { i ->
+                            if (i > 0) androidx.compose.foundation.layout.Spacer(Modifier.height(22.dp))
+                            ImportFile(client.service, entries[owner[i]], files[i], checked.getOrElse(i) { false }, { checked[i] = it }) { what -> editing = i; ask = what }
                         }
+                        error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+                        SlimHeading("When importing", bottom = 8.dp)
+                        SegmentedSwitch(listOf("Let ${client.service.displayName} decide", "Move", "Copy"), ImportMode.entries.indexOf(mode), { mode = ImportMode.entries[it] }, fontSize = 15.sp)
                     }
                 }
-                Column(
-                    Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
-                    val wide = if (isTv) Modifier.width(240.dp) else Modifier.fillMaxWidth()
-                    val buttons: @Composable () -> Unit = {
-                        Button(
-                            modifier = wide.height(if (isTv) 48.dp else 52.dp),
-                            enabled = !busy && ready.isNotEmpty(),
-                            onClick = send, contentPadding = ButtonPadding,
-                        ) { ButtonLabel(if (busy) "Importing…" else if (files.size > 1) "Import ${ready.size} file${if (ready.size == 1) "" else "s"}" else "Import") }
-                        OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = wide.height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Cancel") }
-                    }
-                    if (isTv) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() } else buttons()
+            }
+            editing?.let { i ->
+                val done = { editing = null; ask = null }
+                val picked = { f: ImportCandidate -> files[i] = f; checked[i] = f.matched; done() }
+                when (ask) {
+                    ImportAsk.QUALITY -> QualityPicker(client, files[i], done, picked)
+                    ImportAsk.TITLE -> TitlePicker(client, files[i], done, picked)
+                    ImportAsk.EPISODE -> EpisodePages(client, files[i].seriesId ?: 0, files[i].seriesTitle.orEmpty(), files[i], done, picked)
+                    null -> {}
+                }
+            }
+        }
+        return
+    }
+    // A TV has one panel at a time: this one, or the list for the line that was picked.
+    var how by remember { mutableStateOf(false) }
+    val service = client.service.displayName
+    val i = editing
+    if (i != null) {
+        val done = { editing = null; ask = null }
+        val picked = { f: ImportCandidate -> files[i] = f; checked[i] = f.matched; done() }
+        when (ask) {
+            ImportAsk.QUALITY -> QualityPicker(client, files[i], done, picked)
+            ImportAsk.TITLE -> TvTitlePicker(client, files[i], done, picked)
+            ImportAsk.EPISODE -> TvEpisodePicker(client, files[i].seriesId ?: 0, files[i], done, picked)
+            null -> {}
+        }
+        return
+    }
+    if (how) {
+        PickSheet("When importing", listOf("$service decides", "Move the file", "Copy the file"), ImportMode.entries.indexOf(mode), { how = false }) { mode = ImportMode.entries[it] }
+        return
+    }
+    AppSheet({ if (!busy) onDismiss() }, "Import by hand", foot = { sheet ->
+        MainButton(
+            if (busy) "Importing…" else if (files.size > 1) "Import ${plural(ready.size, "file")}" else "Import", send, Modifier.focusRequester(sheet.start), icon = Glyph.Import, enabled = !busy && ready.isNotEmpty(),
+        )
+        SideButton("Cancel", onDismiss, enabled = !busy)
+    }) { sheet ->
+        LaunchedEffect(loading) { if (!loading) repeat(2) { delay(60); runCatching { sheet.start.requestFocus() } } }
+        when {
+            loading -> { ProgressBar(Modifier.fillMaxWidth().padding(14.dp)); Prose("Looking through the download.") }
+            files.isEmpty() -> Prose((failures + "There is no video to import in ${if (entries.size == 1) "this download" else "these downloads"}.").joinToString("\n"))
+            else -> {
+                failures.forEach { Prose(it, Modifier.padding(bottom = 8.dp), 15.sp, MaterialTheme.colorScheme.error) }
+                if (files.size > 1) SlimSwitchRow("Every file that has a match", ready.size == matchedCount && matchedCount > 0, { on -> files.indices.forEach { checked[it] = on && files[it].matched } }, sub = "$matchedCount of ${files.size}")
+                files.indices.forEach { n ->
+                    TvImportFile(client.service, entries[owner[n]], files[n], files.size > 1, checked.getOrElse(n) { false }, { checked[n] = it }) { what -> editing = n; ask = what }
+                }
+                SlimRow("When importing", { how = true }, value = when (mode) { ImportMode.AUTO -> "$service decides"; ImportMode.MOVE -> "Move the file"; ImportMode.COPY -> "Copy the file" }, height = 46.dp, chevron = true)
+                error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+            }
+        }
+    }
+}
+
+/** One file on a TV: a picture of what it seems to be, its name, and each part of the guess to change. */
+@Composable
+private fun TvImportFile(service: ArrService, e: QueueEntry, f: ImportCandidate, several: Boolean, on: Boolean, onCheck: (Boolean) -> Unit, change: (ImportAsk) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val movie = service == ArrService.RADARR
+    val name = if (movie) f.movieTitle else f.seriesTitle
+    if (!several) {
+        dev.arrhub.tv.ui.BakedImage(e.fanartUrl ?: e.posterUrl, 374.dp, 80.dp, 16.dp)
+        Prose(if (f.matched) "Plundarr's best guess is below. Press OK on a line to change it." else "Plundarr isn't sure what this is. Press OK on a line to choose.", Modifier.padding(top = 10.dp))
+    }
+    SlimText(f.relativePath.substringAfterLast('/').substringAfterLast('\\') + " · " + formatBytes(f.size), 14.sp, FontWeight.Normal, cs.onSurfaceVariant, Modifier.padding(start = 14.dp, end = 14.dp, top = if (several) 14.dp else 4.dp, bottom = 4.dp))
+    f.rejections.forEach { Prose(it, Modifier.padding(bottom = 4.dp), 14.5.sp, cs.error) }
+    val episodes = f.episodes.joinToString(", ") { "${it.number}" + if (it.title.isNotBlank()) ". ${it.title}" else "" }
+    val season = f.episodes.map { it.season }.distinct().joinToString(", ")
+    listOfNotNull(
+        Triple(if (movie) "Movie" else "Show", name ?: "Choose", ImportAsk.TITLE),
+        if (movie || name == null) null else Triple("Episode", if (episodes.isEmpty()) "Choose" else "Season $season, $episodes", ImportAsk.EPISODE),
+        Triple("Quality", f.qualityName ?: "Choose", ImportAsk.QUALITY),
+    ).forEach { (k, v, what) -> SlimRow(k, { change(what) }, value = v, height = 46.dp, chevron = true) }
+    if (several) SlimSwitchRow("Import this file", on && f.matched, { if (f.matched) onCheck(it) }, enabled = f.matched, height = 46.dp)
+}
+
+/** Which movie or show a file is, on a TV: the one it has now first, and a button to find another by name. */
+@Composable
+private fun TvTitlePicker(client: ArrClient, current: ImportCandidate, onDismiss: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
+    val library = rememberLoader(client) { client.library() }
+    var query by remember { mutableStateOf("") }
+    var typing by remember { mutableStateOf(false) }
+    var show by remember { mutableStateOf<MediaItem?>(null) }
+    val movie = client.service == ArrService.RADARR
+    show?.let { s -> TvEpisodePicker(client, s.id ?: 0, current.copy(seriesTitle = s.title), { show = null }, onPicked); return }
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val keys = remember { dev.arrhub.tv.TvTyping() }
+    AppSheet(onDismiss, if (movie) "Which movie is this?" else "Which show is this?", foot = if (typing) null else ({ _ -> SideButton("Type a name", { typing = true }, icon = Glyph.Search) })) { sheet ->
+        val all = (library.state as? Load.Ok)?.value
+        LaunchedEffect(all != null) { if (all != null) repeat(2) { delay(60); runCatching { sheet.start.requestFocus() } } }
+        if (typing) {
+            AppField(query, { query = it }, Modifier.fillMaxWidth().padding(bottom = 10.dp).tvTextInput(source, control = keys), placeholder = { Text("Part of the name") }, interactionSource = source)
+            LaunchedEffect(Unit) { delay(60); keys.start() }
+        }
+        LoadContent(library) { list ->
+            val now = if (movie) current.movieId else current.seriesId
+            val shown = remember(list, query) { list.filter { query.isBlank() || it.title.contains(query.trim(), true) }.sortedBy { it.id != now } }
+            LazyColumn(Modifier.heightIn(max = 352.dp)) {
+                items(shown, key = { it.id ?: it.title.hashCode() }) { m ->
+                    SlimRow(
+                        m.title, { if (movie) onPicked(current.copy(movieId = m.id, movieTitle = m.title)) else show = m }, if (m === shown.first() && !typing) Modifier.focusRequester(sheet.start) else Modifier,
+                        sub = m.year?.takeIf { it > 0 }?.toString(), picture = { dev.arrhub.tv.ui.BakedImage(m.posterUrl, 48.dp, 72.dp, 9.dp) }, trailing = { if (m.id == now) Icon(Glyph.Check, "Selected", Modifier.size(20.dp)) },
+                    )
                 }
             }
         }
     }
+}
 
-    if (dev.arrhub.tv.LocalIsTv.current) editing?.let { i ->
-        MatchPicker(
-            client = client,
-            current = files[i],
-            onDismiss = { editing = null },
-            onPicked = { updated -> files[i] = updated; checked[i] = updated.matched; editing = null },
+/** Which episode a file is, on a TV. OK ticks one; a file that holds several can have more. */
+@Composable
+private fun TvEpisodePicker(client: ArrClient, id: Int, current: ImportCandidate, onBack: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
+    val episodes = rememberLoader(client, id) { client.episodes(id) }
+    val picked = remember { mutableStateListOf<Int>().apply { if (current.seriesId == id) addAll(current.episodes.map { it.id }) } }
+    var touched by remember { mutableStateOf(false) }
+    val all = (episodes.state as? Load.Ok)?.value.orEmpty()
+    val eps = all.filter { it.id in picked }
+    val seasons = all.map { it.season }.distinct().sorted()
+    var season by remember(all) { mutableStateOf(eps.firstOrNull()?.season ?: current.seasonNumber?.takeIf { it in seasons } ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()) }
+    AppSheet(onBack, "Which episode?", foot = { _ ->
+        MainButton(
+            if (eps.isEmpty()) "Choose an episode" else if (eps.size == 1) "Use episode ${eps[0].number}" else "Use ${eps.size} episodes",
+            { onPicked(current.copy(seriesId = id, seasonNumber = eps.firstOrNull()?.season, episodes = eps)) }, icon = Glyph.Check, enabled = eps.isNotEmpty(),
         )
+    }) { sheet ->
+        LaunchedEffect(all.isNotEmpty()) { if (all.isNotEmpty()) repeat(2) { delay(60); runCatching { sheet.start.requestFocus() } } }
+        if (seasons.size > 1) TextTabs(seasons.map(::seasonName), seasons.indexOf(season).coerceAtLeast(0), { season = seasons[it] }, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp), size = 17.sp, gap = 22.dp)
+        LoadContent(episodes) { list ->
+            val shown = list.filter { it.season == season }
+            val first = shown.indexOfFirst { it.id in picked }.coerceAtLeast(0)
+            val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (first - 3).coerceAtLeast(0))
+            LazyColumn(Modifier.heightIn(max = 320.dp), state) {
+                items(shown.size, key = { shown[it].id }) { n ->
+                    val ep = shown[n]
+                    val on = ep.id in picked
+                    SlimRow(
+                        "${ep.number}. ${ep.title}", { if (on) picked -= ep.id else { if (!touched) picked.clear(); picked += ep.id }; touched = true }, if (n == first && !touched) Modifier.focusRequester(sheet.start) else Modifier,
+                        height = 50.dp, strong = true, value = if (ep.hasFile) "On disk" else null, trailing = { if (on) Icon(Glyph.Check, "Selected", Modifier.size(20.dp)) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -357,136 +386,4 @@ private fun QualityPicker(client: ArrClient, current: ImportCandidate, onDismiss
             }
         }
     }
-}
-
-@Composable
-private fun CandidateCard(service: ArrService, f: ImportCandidate, checked: Boolean, selectable: Boolean, onCheck: (Boolean) -> Unit, onEdit: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // The file in a soft card: label, name, size and quality.
-        Column(
-            Modifier.fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(cs.surfaceContainer).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text("File", style = MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant)
-            Text(f.relativePath, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp), maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(listOfNotNull(formatBytes(f.size), f.releaseGroup).joinToString(" · "), style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
-        }
-        // What it matched, as rows; tap one to change the match.
-        SectionLabel("Match", Modifier.padding(top = 8.dp))
-        val rows = buildList {
-            when (service) {
-                ArrService.RADARR -> add("Movie" to (f.movieTitle ?: "Not matched"))
-                ArrService.SONARR -> {
-                    add("Series" to (f.seriesTitle ?: "Not matched"))
-                    if (f.seriesTitle != null) {
-                        add("Season" to (f.episodes.map { it.season }.distinct().joinToString(", ").ifEmpty { "–" }))
-                        add("Episode" to (if (f.episodes.isEmpty()) "No episode" else f.episodes.joinToString(", ") { "${it.number}" + (if (it.title.isNotBlank()) " · ${it.title}" else "") }))
-                    }
-                }
-                ArrService.PROWLARR -> Unit
-            }
-            f.qualityName?.let { add("Quality" to it) }
-        }
-        Column {
-            rows.forEachIndexed { i, (k, v) ->
-                Row(
-                    Modifier.fillMaxWidth().height(56.dp).softTap(Modifier.clickable(onClick = onEdit)).padding(horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    Text(k, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
-                    Text(
-                        v, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        color = if (v == "Not matched" || v == "No episode") cs.error else cs.onSurfaceVariant,
-                        textAlign = androidx.compose.ui.text.style.TextAlign.End, modifier = Modifier.weight(1f),
-                    )
-                }
-                if (i < rows.lastIndex) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-            }
-        }
-        f.rejections.forEach {
-            Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error)
-        }
-        if (selectable) SwitchLine("Import this file", checked && f.matched, { if (f.matched) onCheck(it) })
-    }
-}
-
-/** Pick the movie (Radarr) or series + episodes (Sonarr) a file belongs to. */
-@Composable
-private fun MatchPicker(client: ArrClient, current: ImportCandidate, onDismiss: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
-    val library = rememberLoader(client) { client.library() }
-    var query by remember { mutableStateOf("") }
-    var series by remember { mutableStateOf<MediaItem?>(null) }
-
-    if (client.service == ArrService.SONARR && series != null) {
-        EpisodePicker(client, series!!, current, onBack = { series = null }, onPicked = onPicked)
-        return
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (client.service == ArrService.RADARR) "Which movie?" else "Which series?") },
-        text = {
-            Column {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(query, { query = it }, singleLine = true, placeholder = { Text("Filter") }, modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), keyboardOptions = dev.arrhub.tv.tvKeyboard(), interactionSource = tvSrc) }
-                Box(Modifier.heightIn(max = 380.dp)) {
-                    LoadContent(library) { all ->
-                        val shown = all.filter { query.isBlank() || it.title.contains(query, true) }.take(200)
-                        LazyColumn {
-                            items(shown, key = { it.id ?: it.title.hashCode() }) { m ->
-                                Text(
-                                    titleWithYear(m.title, m.year),
-                                    Modifier.fillMaxWidth().softTap(Modifier.clickable {
-                                        if (client.service == ArrService.RADARR) {
-                                            onPicked(current.copy(movieId = m.id, movieTitle = m.title))
-                                        } else {
-                                            series = m
-                                        }
-                                    }).padding(vertical = 10.dp),
-                                )
-                                HorizontalDivider()
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-    )
-}
-
-@Composable
-private fun EpisodePicker(client: ArrClient, series: MediaItem, current: ImportCandidate, onBack: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
-    val sid = series.id ?: return
-    val episodes = rememberLoader(client, sid) { client.episodes(sid) }
-    val picked = remember { mutableStateListOf<Int>().apply { if (current.seriesId == sid) addAll(current.episodes.map { it.id }) } }
-
-    AlertDialog(
-        onDismissRequest = onBack,
-        title = { Text(series.title) },
-        text = {
-            Box(Modifier.heightIn(max = 420.dp)) {
-                LoadContent(episodes) { all ->
-                    LazyColumn {
-                        items(all, key = { it.id }) { ep: EpisodeRef ->
-                            CheckRow(ep.label + if (ep.hasFile) " (has file)" else "", ep.id in picked) { on ->
-                                if (on) picked += ep.id else picked -= ep.id
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = picked.isNotEmpty(),
-                onClick = {
-                    @Suppress("UNCHECKED_CAST") val all = (episodes.state as? Load.Ok<List<EpisodeRef>>)?.value.orEmpty()
-                    val eps = all.filter { it.id in picked }
-                    onPicked(current.copy(seriesId = sid, seriesTitle = series.title, seasonNumber = eps.firstOrNull()?.season, episodes = eps))
-                }, contentPadding = TextButtonPadding) { ButtonLabel("Use ${picked.size} episode${if (picked.size == 1) "" else "s"}") }
-        },
-        dismissButton = { TextButton(onClick = onBack, contentPadding = TextButtonPadding) { ButtonLabel("Back") } },
-    )
 }

@@ -157,7 +157,7 @@ fun rememberSoftPage(): ImageBitmap? {
 
 /** The ground of a sheet: the softened page, darkened, under the sheet's glass. */
 @Composable
-fun Modifier.sheetGround(shape: Shape, page: ImageBitmap?): Modifier {
+fun Modifier.sheetGround(shape: Shape, page: ImageBitmap?, floating: Boolean = false): Modifier {
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
     val dark = cs.background.luminance() < 0.5f
     val self = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -166,8 +166,10 @@ fun Modifier.sheetGround(shape: Shape, page: ImageBitmap?): Modifier {
         val me = self[0]
         if (page != null && me != null && me.isAttached) {
             // A sheet rests in the bottom right corner of the window, so the page is laid out from there: that holds while it slides in too.
-            val root = generateSequence(me) { it.parentLayoutCoordinates }.last().size
-            drawImage(page, dstOffset = IntOffset(size.width.toInt() - root.width, size.height.toInt() - root.height), dstSize = root, colorFilter = dimmed, filterQuality = FilterQuality.Low, alpha = if (dark) 0.6f else 1f)
+            val top = generateSequence(me) { it.parentLayoutCoordinates }.last()
+            val root = top.size
+            val at = if (floating) top.localPositionOf(me, Offset.Zero) else null
+            drawImage(page, dstOffset = if (at != null) IntOffset(-at.x.toInt(), -at.y.toInt()) else IntOffset(size.width.toInt() - root.width, size.height.toInt() - root.height), dstSize = root, colorFilter = dimmed, filterQuality = FilterQuality.Low, alpha = if (dark) 0.6f else 1f)
         }
         drawRect(cs.sheetGlass)
     }

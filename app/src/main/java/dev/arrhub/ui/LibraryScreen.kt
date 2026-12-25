@@ -90,7 +90,7 @@ enum class LibShow(val label: String, val button: String = label) {
 }
 
 /** Movies open on everything with the one you're in the middle of on top; shows on what you're watching. Kept between launches. */
-private class ShowPrefs(ctx: Context, private val service: ArrService) {
+internal class ShowPrefs(ctx: Context, private val service: ArrService) {
     private val prefs = ctx.getSharedPreferences("library_layout", Context.MODE_PRIVATE)
     fun load() = runCatching { LibShow.valueOf(prefs.getString("show_${service.name}", null)!!) }.getOrDefault(if (service == ArrService.RADARR) LibShow.ALL else LibShow.HOME)
         // Cam copies come and go; opening on an empty list of them would look broken.

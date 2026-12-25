@@ -1,5 +1,19 @@
 package dev.arrhub.tv.ui
 
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.arrhub.ui.glass
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.key.key
+import dev.arrhub.ui.GlassPanel
+import dev.arrhub.ui.PanelItem
+import dev.arrhub.ui.Prose
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -73,7 +87,6 @@ import dev.arrhub.ui.EpisodeRow
 import dev.arrhub.ui.pickKey
 import dev.arrhub.ui.Glyph
 import dev.arrhub.ui.Load
-import dev.arrhub.ui.LocalAccent
 import dev.arrhub.ui.PickSheet
 import dev.arrhub.ui.ShowEpisodes
 import dev.arrhub.ui.SlimBar
@@ -83,7 +96,6 @@ import dev.arrhub.ui.SlimText
 import dev.arrhub.ui.castLine
 import dev.arrhub.ui.fileFact
 import dev.arrhub.ui.metaLine
-import dev.arrhub.ui.onDiskText
 import dev.arrhub.ui.rememberLoader
 import dev.arrhub.ui.rememberShowEpisodes
 import dev.arrhub.ui.seasonName
@@ -106,6 +118,8 @@ fun TvDetails(
     jellyfinSignedIn: Boolean = false,
     /** The title was taken out of the library. */
     onRemoved: () -> Unit = {},
+    /** Opens the queue, for a title on its way. */
+    onQueue: () -> Unit = {},
 ) {
     val facts = remember(item) { item.facts() }
     val cs = MaterialTheme.colorScheme
@@ -183,108 +197,106 @@ fun TvDetails(
         else -> null
     }
 
-    val studio = facts.studioOrNetwork?.takeIf { it.isNotBlank() }
-    val big = if (isShow) 40.dp else 48.dp
-    /** Play (or what stands in for it) and Start over. */
+    val about = item.overview?.ifBlank { null } ?: "No summary available."
+    val light = if (cs.background.luminance() < 0.5f) Color(0xFFE2E2E6) else cs.subText
+    val height = if (isShow) 52.dp else 56.dp
+    /** Play (or what stands in for it), then what goes with watching it. */
     val mainButtons: @Composable () -> Unit = {
         val main = Modifier.focusRequester(first)
+        val looking = isShow && jf != null && nextUp.state is Load.Loading
+        val signIn = matches == null && !(radarr != null && item.missing)
         when {
-            !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, main, icon = Glyph.Plus, primary = true, height = big)
-            !item.inLibrary -> TvButton("Added", {}, main, icon = Glyph.Check, height = big)
-            coming != null && canPlayNow -> TvButton("Play now${coming.code}", { arriving.play(coming) }, main, icon = Glyph.Play, primary = true, height = big)
-            // Not a button yet: the remote starts on the one below it.
-            coming != null -> Box(Modifier.height(big).background(cs.surfaceVariant, RoundedCornerShape(10.dp)).padding(horizontal = 22.dp), contentAlignment = Alignment.Center) {
-                SlimText(if (arriving.starting) "Starting" else coming.whyNot, if (isShow) 15.sp else 16.5.sp, FontWeight.SemiBold, cs.onSurfaceVariant)
+            !item.inLibrary && !added -> TvButton("Add to ${service.displayName}", { adding = true }, main, icon = Glyph.Download, primary = true, height = height)
+            !item.inLibrary -> TvButton("Added", {}, main, icon = Glyph.Check, height = height)
+            coming != null -> {
+                // Not ready yet: the remote starts on the button beside it.
+                TvButton(if (arriving.starting) "Starting" else if (coming.ready) "Play now" + coming.episode?.let { ", episode ${it.episode}" }.orEmpty() else coming.whyNot, { arriving.play(coming) }, if (canPlayNow) main else Modifier, icon = Glyph.Play, primary = true, height = height, enabled = canPlayNow)
+                TvButton("See the download", onQueue, Modifier.onFocusChanged { waiting[1] = it.isFocused }.then(if (canPlayNow) Modifier else main), icon = Glyph.Activity, height = height)
             }
             playable != null -> TvButton(
                 when {
-                    isShow -> (if (playable.canResume) "Resume " else "Play ") + (playable.episodeLabel ?: "next")
+                    isShow -> (if (playable.canResume) "Resume" else "Play") + (playable.episode?.let { " episode $it" } ?: "")
                     playable.canResume -> "Resume from ${clock(playable.positionTicks)}"
                     else -> if (playable.played) "Play again" else "Play"
                 },
-                { playJellyfin(ctx, playable, resume = isShow || playable.canResume) }, main, icon = Glyph.Play, primary = true, height = big,
+                { playJellyfin(ctx, playable, resume = isShow || playable.canResume) }, main, icon = Glyph.Play, primary = true, height = height,
             )
-            isShow && jf != null && nextUp.state is Load.Loading -> TvButton("Loading", {}, main, height = big)
+            looking -> TvButton("Loading", {}, main, height = height)
             // Jellyfin isn't connected on this device: offer the setup.
-            matches == null && !(radarr != null && item.missing) -> TvButton(if (jellyfinSignedIn) "Jellyfin settings" else "Sign in to Jellyfin", onSetupJellyfin, main, height = big)
-            else -> TvButton(if (searching) "Searching" else "Search", search, main, icon = Glyph.Search, primary = true, height = big)
+            signIn -> TvButton(if (jellyfinSignedIn) "Jellyfin settings" else "Sign in to Jellyfin", onSetupJellyfin, main, height = height)
+            else -> {
+                TvButton(if (searching) "Searching" else "Search", search, main, icon = Glyph.Search, primary = true, height = height)
+                if (manage != null) TvButton("Choose a release", { sheet = TvSheet.RELEASES }, icon = Glyph.ListView, height = height)
+            }
         }
-        if (playable != null && playable.canResume) TvButton("Start over", { playJellyfin(ctx, playable, resume = false) }, icon = Glyph.Restart, height = big)
+        if (low != null) TvButton(if (upgrading) "Looking for a better copy" else "Look for a better copy", upgrade, icon = Glyph.Upgrade, height = height, enabled = !upgrading)
+        if (playable != null && playable.canResume) TvButton("Start over", { playJellyfin(ctx, playable, resume = false) }, icon = Glyph.Restart, height = height)
+        if (playable != null) manage?.watched?.let { TvButton("Watched", it, icon = Glyph.Eye, height = height) }
+        if (manage == null && people.isNotEmpty()) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People, height = height)
     }
     /** Search is already the main button when there is nothing to play. */
     val searchIsMain = playable == null && coming == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
-    /** Everything else you can do with this title, all on the page. */
-    val sideButtons: @Composable () -> Unit = {
-        if (item.inLibrary && item.id != null) {
-            TvButton(if (monitored) "Monitored" else "Monitor", setMonitored, Modifier.onFocusChanged { waiting[1] = it.isFocused }.then(if (coming != null && !canPlayNow) Modifier.focusRequester(first) else Modifier), icon = if (monitored) Glyph.Check else Glyph.Bookmark)
-            if (!searchIsMain) TvButton(if (searching) "Searching" else "Search", search, icon = Glyph.Search)
-            if (radarr != null && !item.missing) TvButton(if (upgrading) "Searching" else "Upgrade", upgrade, icon = Glyph.Upgrade)
-        }
-        if (people.isNotEmpty()) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People)
-    }
-    /** Marking it as watched sits with Play on a movie, and with the other actions on a show. */
-    val watchedButton: @Composable (Dp) -> Unit = { height ->
-        manage?.watched?.let { TvButton("Watched", it, icon = Glyph.Eye, height = height) }
-    }
-    /** The row under that: looking after the title itself. Nothing is behind a menu. */
-    val careButtons: @Composable () -> Unit = {
-        if (manage != null) {
-            TvButton("Quality", manage.quality, icon = Glyph.Film)
-            TvButton("Releases", { sheet = TvSheet.RELEASES }, icon = Glyph.Download)
-            if (dev.arrhub.ui.fileCount(item, service) > 0) TvButton("Files", { sheet = TvSheet.FILES }, icon = Glyph.Folder)
-            TvButton("Remove", manage.remove, icon = Glyph.Trash)
-        }
-    }
+    /** Looking after the title itself. Settings has a switch that hides these. */
+    val care = if (manage == null || !dev.arrhub.ui.rememberManageShown()) emptyList() else listOfNotNull(
+        PanelItem(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, onClick = setMonitored),
+        if (!searchIsMain) PanelItem(if (searching) "Searching" else "Search", Glyph.Search, onClick = search) else null,
+        if (radarr != null && !item.missing && low == null) PanelItem(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, onClick = upgrade) else null,
+        if (!searchIsMain) PanelItem("Releases", Glyph.ListView) { sheet = TvSheet.RELEASES } else null,
+        PanelItem("Quality", Glyph.Film, onClick = manage.quality),
+        if (playable == null) manage.watched?.let { PanelItem("Watched", Glyph.Eye, onClick = it) } else null,
+        if (dev.arrhub.ui.fileCount(item, service) > 0) PanelItem("Files", Glyph.Folder) { sheet = TvSheet.FILES } else null,
+        if (people.isNotEmpty() || isShow) PanelItem(if (people.isNotEmpty()) "Actors" else "About", Glyph.People) { sheet = TvSheet.CAST } else null,
+        PanelItem("Remove", Glyph.Trash, onClick = manage.remove),
+    )
     val buttonRow = Modifier.onFocusChanged { buttonsFocused = it.hasFocus }.onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched[0] = false; false }
+    // A show's episodes have a page of their own; its top shows on the show's page, and moving down onto it opens it.
+    var inside by androidx.compose.runtime.saveable.rememberSaveable(item.id) { mutableStateOf(false) }
+    val leave = { inside = false; inEpisodes[0] = false; buttonsFocused = false }
+    val wasInside = remember { booleanArrayOf(inside) }
+    LaunchedEffect(inside) { if (!inside && wasInside[0]) { delay(60); runCatching { first.requestFocus() } }; wasInside[0] = inside; if (inside) inEpisodes[0] = true }
 
-    Box(Modifier.fillMaxSize()) {
-        if (!isShow) Row(Modifier.fillMaxSize().padding(horizontal = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
-            BakedImage(item.posterUrl, 255.dp, 382.5.dp, 12.dp, item.title)
-            Spacer(Modifier.width(46.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.5.dp)) {
-                BigTitle(item.title, 40.sp, 46.sp)
-                SlimText(metaLine(item, facts), 16.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    if (coming != null) TvDotLine(coming.words + " · " + dev.arrhub.api.formatBytes(coming.size), true) else status?.let { (words, good) -> TvDotLine(listOfNotNull(words, fileFact(item, service)?.first).joinToString(" · "), good) }
-                    studio?.let { SlimText(it, 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.weight(1f, fill = false)) }
-                }
-                Text(
-                    item.overview?.ifBlank { null } ?: "No summary available.",
-                    Modifier.padding(top = 4.dp, bottom = 8.dp).widthIn(max = 520.dp),
-                    style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, lineHeight = 23.5.sp), color = cs.subText,
-                    maxLines = 4, overflow = TextOverflow.Ellipsis,
-                )
-                Column(buttonRow) {
-                    Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons(); watchedButton(big) }
-                    (coming?.progress ?: playable?.progress?.takeIf { playable.canResume })?.let { SlimBar(it, Modifier.padding(top = 11.dp).width(216.dp)) }
-                    noPlay?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 11.dp)) }
-                    Row(Modifier.padding(top = 19.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { sideButtons() }
-                    if (manage != null) Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { careButtons() }
-                }
-            }
-        } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 28.dp, bottom = 36.dp)) {
-            Row(Modifier.padding(start = TvDims.edge, end = 20.dp).heightIn(min = 217.dp), verticalAlignment = Alignment.CenterVertically) {
-                BakedImage(item.posterUrl, 145.dp, 217.dp, 9.dp, item.title)
-                Spacer(Modifier.width(30.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                    BigTitle(item.title, 36.sp, 40.5.sp)
-                    SlimText(listOfNotNull(metaLine(item, facts).ifBlank { null }, studio).joinToString(" · "), 15.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                    SlimText(listOfNotNull(status?.first, coming?.words, noPlay.takeIf { coming == null && dev.arrhub.ui.Percents.of[service]?.get(item.id) == null }).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
-                    Column(buttonRow.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
-                        if (manage != null) Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { watchedButton(40.dp); careButtons() }
+    Box(Modifier.fillMaxSize().background(cs.background)) {
+        if (inside && show != null && season != null) EpisodesPage(client, item.title, show, season, playable, matches, arriving, facts.fanartUrl, { episode = it; sheet = TvSheet.EPISODE }, leave) { pickedSeason = it }
+        else TvArt(facts.fanartUrl ?: item.posterUrl, if (isShow) ArtFade.SHOW else ArtFade.TITLE) {
+            Box(Modifier.fillMaxSize()) {
+                if (!isShow) Column(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = if (care.isEmpty()) 150.dp else 64.dp).then(buttonRow)) {
+                    dev.arrhub.ui.BigTitle(item.title, Modifier.width(620.dp).padding(bottom = 3.dp), 48f)
+                    val wide = Modifier.width(620.dp).padding(top = 4.dp)
+                    metaLine(item, facts).takeIf { it.isNotEmpty() }?.let { SlimText(it, 16.5.sp, FontWeight.Normal, light, wide, fit = true) }
+                    val words = if (coming != null) coming.words else listOfNotNull(status?.first, fileFact(item, service)?.first).joinToString(" \u00B7 ")
+                    if (words.isNotEmpty()) SlimText(words, 16.5.sp, FontWeight.Medium, modifier = wide, fit = true)
+                    if (coming != null) SlimBar(coming.progress, Modifier.padding(top = 10.dp).width(440.dp), 6.dp)
+                    val notes = listOfNotNull(noPlay)
+                    Prose(
+                        if (coming != null) "You can start watching while the rest arrives. It is ready in a few seconds." else about,
+                        Modifier.width(440.dp).padding(top = 10.dp), 16.5.sp, light, maxLines = if (notes.isEmpty()) 4 else 3,
+                    )
+                    notes.forEach { SlimText(it, 16.5.sp, FontWeight.Medium, modifier = wide.padding(top = 5.dp), fit = true) }
+                    Row(Modifier.padding(top = 17.dp).fitWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { mainButtons() }
+                } else Column(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 40.dp).then(buttonRow)) {
+                    dev.arrhub.ui.BigTitle(item.title, Modifier.width(620.dp), 44f)
+                    val next = when {
+                        coming != null -> coming.words
+                        playable != null -> "Next: " + listOfNotNull(playable.episode?.let { "episode $it" }, playable.name.ifBlank { null }).joinToString(", ")
+                        dev.arrhub.ui.Percents.of[service]?.get(item.id) == null -> noPlay
+                        else -> null
                     }
+                    SlimText(listOfNotNull(status?.first, next).joinToString(" \u00B7 "), 16.5.sp, FontWeight.Normal, light, Modifier.padding(top = 4.dp, bottom = 16.dp), fit = true)
+                    Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) { mainButtons() }
+                    if (care.isNotEmpty()) GlassPanel(care, Modifier.padding(top = 14.dp), columns = care.size, cell = 66.dp, pad = 6.dp, icon = 23.dp, fontSize = 14.5.sp)
+                    else Prose(about, Modifier.width(520.dp).padding(top = 14.dp), 15.5.sp, light, maxLines = 3)
                 }
+                if (!isShow && care.isNotEmpty()) Column(Modifier.align(Alignment.BottomStart).padding(start = TvDims.edge, end = TvDims.edge, bottom = 26.dp).then(buttonRow)) {
+                    SlimText("Manage", 15.5.sp, FontWeight.Medium, light, Modifier.padding(bottom = 9.dp))
+                    GlassPanel(care, columns = care.size, cell = 76.dp, pad = 8.dp, icon = 25.dp, fontSize = 15.sp)
+                }
+                if (show != null) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(540.dp - 300.dp)) { EpisodesTop(show, season, playable, matches, facts.fanartUrl, show.reload) { inside = true } }
             }
-            if (show != null) Episodes(client, show, season, playable, matches, Modifier.padding(top = 16.dp).onFocusChanged { if (it.hasFocus) inEpisodes[0] = true }, arriving, { episode = it; sheet = TvSheet.EPISODE }) { pickedSeason = it }
-            Text(
-                item.overview?.ifBlank { null } ?: "No summary available.",
-                Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 16.dp).widthIn(max = 620.dp),
-                style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.5.sp), color = cs.subText,
-                maxLines = 5, overflow = TextOverflow.Ellipsis,
-            )
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 27.dp).widthIn(max = 560.dp))
+        // Over the picture, clear of every button.
+        SnackbarHost(snackbar, Modifier.align(Alignment.TopEnd).padding(top = 28.dp, end = TvDims.edge)) {
+            Box(Modifier.background(if (cs.background.luminance() < 0.5f) Color(0xF22C2C2F) else Color(0xF2FFFFFF), RoundedCornerShape(16.dp)).padding(horizontal = 20.dp, vertical = 14.dp).widthIn(max = 420.dp)) { SlimText(it.visuals.message, 16.sp, FontWeight.Medium, maxLines = 4) }
+        }
     }
 
     // The main button can change once Jellyfin answers (Loading, then Play), which drops focus with the old
@@ -301,7 +313,7 @@ fun TvDetails(
 
     val close = { sheet = null }
     when (sheet) {
-        TvSheet.CAST -> CastSheet(people, close)
+        TvSheet.CAST -> CastSheet(people, if (isShow) listOfNotNull(listOfNotNull(metaLine(item, facts).ifBlank { null }, facts.studioOrNetwork?.takeIf { it.isNotBlank() }).joinToString(" \u00B7 "), about) else emptyList(), close)
         TvSheet.RELEASES -> dev.arrhub.ui.ReleaseChooser(client, item, show, season, close)
         TvSheet.FILES -> dev.arrhub.ui.MediaFilesDialog(client, item, close)
         // An episode there is nothing to play of: look for it instead.
@@ -325,65 +337,97 @@ fun TvDetails(
     }
 }
 
+/** The seasons as words and the first few episodes from where you are. Moving down onto it opens [EpisodesPage]. */
 @Composable
-private fun BigTitle(text: String, size: TextUnit, line: TextUnit) = Text(
-    text, maxLines = 2, overflow = TextOverflow.Ellipsis,
-    style = MaterialTheme.typography.displaySmall.copy(fontSize = size, lineHeight = line, fontWeight = FontWeight.Bold, letterSpacing = (-0.02).em),
-)
-
-@Composable
-private fun TvDotLine(text: String, good: Boolean) = Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.5.dp)) {
-    Box(Modifier.size(6.dp).background(if (good) LocalAccent.current else MaterialTheme.colorScheme.onSurfaceVariant, CircleShape))
-    SlimText(text, 15.sp, FontWeight.SemiBold)
-}
-
-/** The seasons as words, how much of the current one is on disk, and its episodes; the row opens at the one you are on. */
-@Composable
-private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, modifier: Modifier, arriving: dev.arrhub.jellyfin.ArrivingTitle, onNothingToPlay: (EpisodeRow) -> Unit, onSeason: (Int) -> Unit) {
+private fun EpisodesTop(show: ShowEpisodes, season: Int?, next: JfItem?, matches: JellyfinMatches?, picture: String?, onRetry: () -> Unit, onEnter: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val ctx = LocalContext.current
     if (season == null) {
-        Column(modifier.padding(horizontal = TvDims.edge), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            SlimText(
-                when { show.loading -> "Loading episodes"; show.error != null -> "Couldn't load episodes: ${show.error}"; else -> "No episodes listed yet." },
-                13.5.sp, FontWeight.SemiBold, if (show.error != null && !show.loading) cs.error else cs.onSurfaceVariant, maxLines = 3,
-            )
-            if (show.error != null && !show.loading) TvButton("Try again", show.reload, height = 36.dp)
+        Column(Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            SlimText(when { show.loading -> "Loading episodes"; show.error != null -> "Couldn't load the episodes: ${show.error}"; else -> "No episodes listed yet." }, 17.sp, FontWeight.Medium, maxLines = 3)
+            if (show.error != null && !show.loading) TvButton("Try again", onRetry, icon = Glyph.Restart)
         }
         return
     }
     val rows = show.seasons.getValue(season)
+    val numbers = show.seasons.keys.toList()
+    Column(Modifier.onFocusChanged { if (it.isFocused) onEnter() }.focusable().padding(horizontal = TvDims.edge)) {
+        Row(Modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically) {
+            val at = numbers.indexOf(season)
+            Row(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                numbers.drop((at - 2).coerceIn(0, (numbers.size - 6).coerceAtLeast(0))).take(6).forEach { n -> SlimText(seasonName(n), 17.sp, if (n == season) FontWeight.SemiBold else FontWeight.Medium, if (n == season) cs.onSurface else cs.onSurfaceVariant) }
+            }
+            Row(Modifier.height(40.dp).glass(RoundedCornerShape(13.dp)).padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                androidx.compose.material3.Icon(Glyph.Check, null, Modifier.size(17.dp))
+                SlimText("Select", 15.5.sp, FontWeight.SemiBold)
+            }
+        }
+        val at = rows.indexOfFirst { next != null && it.jf?.id == next.id }
+        Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(14.6.dp)) {
+            rows.drop((at - 2).coerceIn(0, (rows.size - 4).coerceAtLeast(0))).take(4).forEach { e ->
+                Column(Modifier.width(205.dp)) {
+                    Box {
+                        EpisodePicture(e, matches, 205.dp, 115.dp, 14.dp, picture)
+                        e.jf?.takeIf { it.canResume }?.progress?.let { SlimBar(it, Modifier.align(Alignment.BottomCenter).padding(horizontal = 10.dp, vertical = 8.dp), 4.dp) }
+                    }
+                    SlimText(e.name, 17.sp, FontWeight.Medium, modifier = Modifier.padding(top = 9.dp), fit = true)
+                    SlimText(e.jf?.leftText ?: e.line, 15.sp, FontWeight.Normal, if (e.missing || e.jf?.canResume == true) cs.onSurface else cs.onSurfaceVariant, fit = true)
+                }
+            }
+        }
+    }
+}
+
+private val EpisodeRow.name get() = listOfNotNull(number?.toString(), title).joinToString(". ")
+
+/** An episode that isn't there yet has the show's picture, dimmed. */
+@Composable
+private fun EpisodePicture(e: EpisodeRow, matches: JellyfinMatches?, w: Dp, h: Dp, corner: Dp, show: String?) {
+    val own = e.jf?.takeIf { it.hasPrimary }?.let { matches?.client?.imageUrl(it.id, 400) }
+    Box(if (own == null) Modifier.graphicsLayer { alpha = 0.45f } else Modifier) { BakedImage(own ?: show, w, h, corner, e.number?.toString().orEmpty()) }
+}
+
+/** Every episode of a season, one to a line, with what it is about beside the one the remote is on. Back, or up past the top, returns to the show. */
+@Composable
+private fun EpisodesPage(
+    client: ArrClient, title: String, show: ShowEpisodes, season: Int, next: JfItem?, matches: JellyfinMatches?, arriving: dev.arrhub.jellyfin.ArrivingTitle, picture: String?,
+    onNothingToPlay: (EpisodeRow) -> Unit, onLeave: () -> Unit, onSeason: (Int) -> Unit,
+) {
+    BackHandler(onBack = onLeave)
+    val cs = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    val rows = show.seasons.getValue(season)
+    val numbers = show.seasons.keys.toList()
     // Another season starts afresh.
     val picks = remember(season) { dev.arrhub.ui.Picks() }
-    val firstCard = remember { FocusRequester() }
+    val start = remember { FocusRequester() }
+    val tab = remember { FocusRequester() }
     if (picks.on) dev.arrhub.ui.EpisodeBulk(client, rows, picks, matches, false, show.reload)
-    Column(modifier) {
-        val numbers = show.seasons.keys.toList()
-        // The words carry 12dp of their own on both sides, for the highlight.
-        if (picks.on) dev.arrhub.ui.TvBulkRow(picks, Modifier.padding(start = TvDims.edge))
-        else Row(Modifier.fillMaxWidth().padding(start = TvDims.edge - 12.dp, end = TvDims.edge), verticalAlignment = Alignment.CenterVertically) {
-            Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-            LazyRow(
-                Modifier.weight(1f, fill = false), state = rememberLazyListState(initialFirstVisibleItemIndex = (numbers.indexOf(season) - 2).coerceAtLeast(0)),
+    val at = remember(season, next?.id) { rows.indexOfFirst { next != null && it.jf?.id == next.id }.coerceAtLeast(0) }
+    val list = remember(season) { androidx.compose.foundation.lazy.LazyListState((at - 2).coerceAtLeast(0)) }
+    var landed by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { repeat(3) { delay(if (it == 0) 40 else 200); if (!landed) runCatching { start.requestFocus() } } }
+    Column(Modifier.fillMaxSize()) {
+        if (picks.on) dev.arrhub.ui.TvBulkRow(picks, Modifier.padding(start = TvDims.edge, end = TvDims.edge, top = 24.dp, bottom = 23.dp))
+        else {
+            Row(
+                Modifier.fillMaxWidth().padding(start = TvDims.edge, end = TvDims.edge, top = 30.dp).onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown && it.key == androidx.compose.ui.input.key.Key.DirectionUp) { onLeave(); true } else false },
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                items(numbers.size, key = { numbers[it] }) { i -> TvTab(seasonName(numbers[i]), numbers[i] == season, { onSeason(numbers[i]) }) }
+                SlimText(title, 28.sp, FontWeight.Normal, modifier = Modifier.weight(1f).padding(end = 20.dp), fit = true)
+                dev.arrhub.ui.TvSelectButton(picks) { start.requestFocus() }
             }
-            SlimText(rows.onDiskText(), 15.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(start = 12.dp))
+            // The words carry 14dp of their own on both sides, for the highlight.
+            LazyRow(
+                Modifier.padding(top = 3.dp).focusProperties { @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class) run { enter = { tab } } }.focusGroup(),
+                state = rememberLazyListState((numbers.indexOf(season) - 3).coerceAtLeast(0)), contentPadding = PaddingValues(horizontal = TvDims.edge - 14.dp),
+            ) {
+                items(numbers.size, key = { numbers[it] }) { i -> TvTab(seasonName(numbers[i]), numbers[i] == season, { onSeason(numbers[i]) }, if (numbers[i] == season) Modifier.focusRequester(tab) else Modifier, size = 18.sp) }
             }
-            dev.arrhub.ui.TvSelectButton(picks) { firstCard.requestFocus() }
         }
-        androidx.compose.runtime.key(season, next?.id) {
-            val at = rows.indexOfFirst { next != null && it.jf?.id == next.id }
-            val list = rememberLazyListState(initialFirstVisibleItemIndex = (at - 1).coerceAtLeast(0))
-            LazyRow(
-                state = list, contentPadding = PaddingValues(start = TvDims.edge, end = TvDims.edge, top = 16.dp, bottom = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(18.dp),
-            ) {
-                itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { i, e ->
-                    val first by remember(list) { androidx.compose.runtime.derivedStateOf { list.firstVisibleItemIndex } }
-                    EpisodeCard(e, matches, picks, arriving.episode(e.sonarr?.id), if (i == first) Modifier.focusRequester(firstCard) else Modifier) {
-                        if (picks.on) picks.toggle(e.pickKey) else if (e.jf != null) playJellyfin(ctx, e.jf, resume = true) else if (e.sonarr != null) onNothingToPlay(e)
-                    }
+        LazyColumn(Modifier.fillMaxSize(), state = list, contentPadding = PaddingValues(start = 41.dp, end = 41.dp, top = 5.dp, bottom = 30.dp)) {
+            itemsIndexed(rows, key = { i, e -> e.sonarr?.id ?: e.jf?.id ?: i }) { i, e ->
+                EpisodeLine(e, matches, picks, picture, arriving.episode(e.sonarr?.id), (if (i == at) Modifier.focusRequester(start) else Modifier).onFocusChanged { if (it.isFocused) landed = true }) {
+                    if (picks.on) picks.toggle(e.pickKey) else if (e.jf != null) playJellyfin(ctx, e.jf, resume = true) else if (e.sonarr != null) onNothingToPlay(e)
                 }
             }
         }
@@ -391,19 +435,25 @@ private fun Episodes(client: ArrClient, show: ShowEpisodes, season: Int?, next: 
 }
 
 @Composable
-private fun EpisodeCard(e: EpisodeRow, matches: JellyfinMatches?, picks: dev.arrhub.ui.Picks, coming: dev.arrhub.jellyfin.Arriving?, modifier: Modifier, onClick: () -> Unit) {
+private fun EpisodeLine(e: EpisodeRow, matches: JellyfinMatches?, picks: dev.arrhub.ui.Picks, picture: String?, coming: dev.arrhub.jellyfin.Arriving?, modifier: Modifier, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val w = 198.dp
-    FocusBox(onClick, modifier.width(w), shape = RoundedCornerShape(14.dp), clipContent = false, outset = TvDims.card) { Column {
-        Box(Modifier.width(w).height(111.dp)) {
-            val jf = e.jf
-            BakedImage(if (jf != null && jf.hasPrimary) matches?.client?.imageUrl(jf.id, 300) else null, w, 111.dp, 9.dp, e.number?.toString().orEmpty(), big = true)
-            dev.arrhub.ui.TvPickMark(picks, e.pickKey)
+    val fill = dev.arrhub.tv.tvHighlight(cs)
+    val dark = fill.luminance() > 0.5f
+    FocusBox(onClick, modifier.fillMaxWidth().height(82.dp), shape = RoundedCornerShape(16.dp), clipContent = false, plain = true) { focused ->
+        val ink = if (!focused) cs.onSurface else if (dark) Color(0xFF0A0A0A) else Color.White
+        val quiet = if (!focused) cs.onSurfaceVariant else if (dark) Color(0xFF444444) else Color(0xFFD2D2D6)
+        Row(Modifier.fillMaxSize().then(if (focused) Modifier.background(fill, RoundedCornerShape(16.dp)) else Modifier).padding(horizontal = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.clip(RoundedCornerShape(10.dp))) {
+                EpisodePicture(e, matches, 122.dp, 68.dp, if (focused) 0.dp else 10.dp, picture)
+                (e.jf?.progress?.takeIf { e.jf.canResume } ?: coming?.progress)?.let { SlimBar(it, Modifier.align(Alignment.BottomCenter).padding(horizontal = 7.dp, vertical = 6.dp).width(108.dp), 4.dp) }
+            }
+            val words = e.jf?.overview?.takeIf { focused && !picks.on && it.isNotBlank() }
+            Column(Modifier.padding(start = 18.dp).then(if (words != null) Modifier.width(300.dp) else Modifier.weight(1f)), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                dev.arrhub.ui.SlidingName(e.name, 19.sp, color = ink, weight = FontWeight.Medium, run = focused)
+                SlimText(e.jf?.leftText ?: coming?.words ?: e.line, 15.5.sp, FontWeight.Normal, if (!focused && (e.missing || e.jf?.canResume == true)) cs.onSurface else quiet, fit = true)
+            }
+            if (words != null) Text(words, Modifier.weight(1f).padding(start = 18.dp, end = 13.dp), color = if (dark) Color(0xFF333333) else Color.White, maxLines = 3, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.5.sp, lineHeight = 21.sp))
+            if (picks.on) dev.arrhub.ui.TvTick(e.pickKey in picks, Modifier.padding(end = 7.dp), onPicture = false, inverse = focused && dark)
         }
-        Spacer(Modifier.height(11.dp))
-        SlimText(listOfNotNull(e.number?.toString(), e.title).joinToString(". "), 14.5.sp, FontWeight.SemiBold)
-        Spacer(Modifier.height(3.dp))
-        SlimText(e.jf?.leftText ?: coming?.words ?: e.line, 12.5.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
-        e.jf?.takeIf { it.canResume }?.progress?.let { SlimBar(it, Modifier.padding(top = 6.dp)) }
-    } }
+    }
 }

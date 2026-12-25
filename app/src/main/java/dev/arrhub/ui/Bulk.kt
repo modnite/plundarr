@@ -144,40 +144,46 @@ fun TvSelectButton(picks: Picks, toFirst: () -> Unit = {}) {
 }
 
 /**
- * The TV's row of buttons while picking: how many, Done, All (or None), then what can be done. Back goes up here
- * first, and out of picking from here.
+ * The TV's head of a page while picking: how many, All, None and Done, and under that a panel with what can be done.
+ * Back goes up here first, and out of picking from here.
  */
 @Composable
 fun TvBulkRow(picks: Picks, modifier: Modifier = Modifier) {
     val done = remember { FocusRequester() }
     var here by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler { if (here || runCatching { done.requestFocus() }.isFailure) picks.stop() }
-    Row(modifier.onFocusChanged { here = it.hasFocus }, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        SlimText(if (picks.count == 0) "Press OK on each one" else "${picks.count} selected", 18.sp, FontWeight.Bold, modifier = Modifier.padding(end = 6.dp).widthIn(min = 105.dp))
-        TvButton("Done", { picks.stop() }, Modifier.focusRequester(done))
-        TvButton(if (picks.all) "None" else "All", { if (picks.all) picks.pickNone() else picks.pickAll() })
-        picks.actions.forEach { a ->
-            TvButton(a.label, a.run, color = if (a.danger) MaterialTheme.colorScheme.error else null, enabled = a.enabled && picks.count > 0)
+    Column(modifier.onFocusChanged { here = it.hasFocus }, verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            SlimText(if (picks.count == 0) "Press OK on each one" else "${picks.count} chosen", 26.sp, FontWeight.Medium, modifier = Modifier.weight(1f), fit = true)
+            val only = picks.actions.singleOrNull()
+            // One thing to do with them: its button is right here.
+            if (only != null) TvButton(only.label, only.run, icon = only.glyph, height = 46.dp, enabled = only.enabled && picks.count > 0)
+            else {
+                TvButton("All", { picks.pickAll() })
+                TvButton("None", { picks.pickNone() })
+            }
+            TvButton("Done", { picks.stop() }, Modifier.focusRequester(done), icon = Glyph.Check)
         }
+        if (picks.actions.size > 1) GlassPanel(
+            picks.actions.map { a -> PanelItem(a.label, a.glyph, a.enabled && picks.count > 0, a.run) },
+            columns = picks.actions.size, cell = 58.dp, pad = 5.dp, icon = 21.dp, fontSize = 14.5.sp,
+        )
     }
 }
 
-/** The tick box, and a light tint, over a TV poster or episode picture while picking. */
+/** The tick in the corner of a TV poster or episode picture while picking. */
 @Composable
 fun TvPickMark(picks: Picks, key: Any?) {
     if (!picks.on || key == null) return
-    val on = key in picks
-    Box(Modifier.fillMaxSize().then(if (on) Modifier.background(Color.White.copy(alpha = 0.28f), RoundedCornerShape(9.dp)) else Modifier)) { TvTick(on, Modifier.padding(6.dp)) }
+    Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.TopEnd) { TvTick(key in picks) }
 }
 
 @Composable
-fun TvTick(on: Boolean, modifier: Modifier = Modifier) {
-    val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(7.dp)
+fun TvTick(on: Boolean, modifier: Modifier = Modifier, onPicture: Boolean = true, inverse: Boolean = false) {
     Box(
-        modifier.size(24.dp).background(if (on) cs.primary else Color(0xBF0B0B10), shape).border(2.dp, if (on) cs.primary else Color(0xFFF4F4F6), shape),
+        modifier.size(if (onPicture) 32.dp else 34.dp).background(if (inverse) (if (on) Color(0xFF0A0A0A) else Color(0x24000000)) else if (on) Color.White else if (onPicture) Color(0xAA000000) else Color(0x24FFFFFF), androidx.compose.foundation.shape.CircleShape),
         contentAlignment = Alignment.Center,
-    ) { if (on) Icon(Glyph.Check, "Selected", Modifier.size(17.dp), tint = cs.onPrimary) }
+    ) { if (on) Icon(Glyph.Check, "Selected", Modifier.size(20.dp), tint = if (inverse) Color.White else Color(0xFF0A0A0A)) }
 }
 
 private fun CoroutineScope.attempt(say: (String) -> Unit, op: suspend () -> Unit) = launch {
@@ -193,28 +199,19 @@ internal fun rememberSay(): (String) -> Unit {
 /** "Search for 24 movies?" and the like: one question, one thing to do. */
 @Composable
 internal fun Ask(title: String, text: String, yes: String, danger: Boolean = false, icon: ImageVector? = null, no: String = if (danger) "Keep" else "Cancel", onDismiss: () -> Unit, onYes: () -> Unit) {
-    if (dev.arrhub.tv.LocalIsTv.current) {
-        AlertDialog(
-            onDismissRequest = onDismiss,
-            title = { Text(title) },
-            text = { Text(text) },
-            confirmButton = { TextButton(danger = danger, onClick = { onDismiss(); onYes() }, contentPadding = TextButtonPadding) { if (danger) DangerLabel(yes) else ButtonLabel(yes) } },
-            dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-            startOnConfirm = !danger,
-        )
-        return
-    }
     AppSheet(onDismiss, title, foot = { sheet -> AskButtons(yes, danger, icon, no, { sheet.close {} }) { sheet.close(onYes) } }) { Prose(text) }
 }
 
 /** The two buttons of a question. The white one never deletes: there it is the one that keeps things, and it comes first. */
 @Composable
 internal fun AskButtons(yes: String, danger: Boolean = false, icon: ImageVector? = null, no: String = if (danger) "Keep" else "Cancel", onNo: () -> Unit, enabled: Boolean = true, onYes: () -> Unit) {
+    // On a TV the remote starts on the first of the two.
+    val first = LocalSheetStart.current?.let { Modifier.focusRequester(it) } ?: Modifier
     if (danger) {
-        MainButton(no, onNo)
+        MainButton(no, onNo, first)
         SideButton(yes, onYes, icon = icon ?: Glyph.Trash, enabled = enabled)
     } else {
-        MainButton(yes, onYes, icon = icon, enabled = enabled)
+        MainButton(yes, onYes, first, icon = icon, enabled = enabled)
         SideButton(no, onNo)
     }
 }
@@ -262,13 +259,12 @@ fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMat
         scope.attempt(say) { say(radarr.upgradeAll(list)) }
         done()
     }
-    val tv = dev.arrhub.tv.LocalIsTv.current
     val low = client is RadarrClient && items.isNotEmpty() && items.all { it.lowQuality != null }
     val quality: () -> Unit = { opening.attempt(say) { choices = client.qualityProfiles() to client.rootFolders(); ask = BulkAsk.QUALITY } }
     val watched: (() -> Unit)? = if (seen.isNotEmpty()) ({ ask = BulkAsk.WATCHED }) else null
     val actions = listOfNotNull(
-        if (low && tv) null else BulkAction(Glyph.Search, "Search") { if (items.size > if (tv) 10 else 1) ask = BulkAsk.SEARCH else search() },
-        if (low || !tv && client is RadarrClient) BulkAction(Glyph.Upgrade, "Upgrade", low) { upgrade(client as RadarrClient) } else null,
+        BulkAction(Glyph.Search, "Search") { if (items.size > 1) ask = BulkAsk.SEARCH else search() },
+        if (client is RadarrClient) BulkAction(Glyph.Upgrade, "Upgrade", low) { upgrade(client as RadarrClient) } else null,
         BulkAction(Glyph.BookmarkFilled, "Monitor") { ask = BulkAsk.MONITOR },
         BulkAction(Glyph.Film, "Quality", run = quality),
         if (matches != null) BulkAction(Glyph.Eye, "Watched", watched != null) { watched?.invoke() } else null,
@@ -284,33 +280,25 @@ fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMat
         BulkAsk.QUALITY -> choices?.let { (profiles, folders) ->
             val same = items.map { it.raw.int("qualityProfileId") }.distinct().singleOrNull()
             fun setQuality(p: QualityProfile) = edit("Changed the quality of $word") { client.editTitles(items, qualityProfileId = p.id) }
-            if (tv) AppSheet(close, "Quality") { sheet ->
-                PickRows(profiles.map { it.name }, profiles.indexOfFirst { it.id == same }, start = sheet.start) { i -> sheet.close { setQuality(profiles[i]) } }
-                if (folders.size > 1) {
-                    SlimHeading("Move to another folder", Modifier.padding(start = 14.dp))
-                    folders.forEach { f -> SlimRow(f.path, { sheet.close { moveTo = f } }, inset = 14.dp) }
-                }
-            } else {
-                // On a phone both are chosen first, then saved.
-                val now = items.map { it.raw.str("rootFolderPath")?.trimEnd('/') }.distinct().singleOrNull()
-                var profile by remember { mutableStateOf(profiles.firstOrNull { it.id == same }) }
-                var folder by remember { mutableStateOf(folders.firstOrNull { it.path.trimEnd('/') == now }) }
-                AppSheet(close, if (folders.size > 1) "Quality and folder" else "Quality", foot = { sheet ->
-                    MainButton("Save", {
-                        sheet.close {
-                            val p = profile; val f = folder
-                            if (p != null && p.id != same) setQuality(p)
-                            if (f != null && f.path.trimEnd('/') != now) moveTo = f
-                        }
-                    }, icon = Glyph.Check)
-                    SideButton("Cancel", { sheet.close {} })
-                }) {
-                    SlimHeading("How good should the copy be?", top = 0.dp)
-                    PickRows(profiles.map { it.name }, profiles.indexOf(profile)) { profile = profiles[it] }
-                    if (folders.size > 1) {
-                        SlimHeading("Folder")
-                        PickRows(folders.map { it.path }, folders.indexOf(folder)) { folder = folders[it] }
+    // Both are chosen first, then saved.
+            val now = items.map { it.raw.str("rootFolderPath")?.trimEnd('/') }.distinct().singleOrNull()
+            var profile by remember { mutableStateOf(profiles.firstOrNull { it.id == same }) }
+            var folder by remember { mutableStateOf(folders.firstOrNull { it.path.trimEnd('/') == now }) }
+            AppSheet(close, if (folders.size > 1) "Quality and folder" else "Quality", foot = { sheet ->
+                MainButton("Save", {
+                    sheet.close {
+                        val p = profile; val f = folder
+                        if (p != null && p.id != same) setQuality(p)
+                        if (f != null && f.path.trimEnd('/') != now) moveTo = f
                     }
+                }, icon = Glyph.Check)
+                SideButton("Cancel", { sheet.close {} })
+            }) {
+                SlimHeading("How good should the copy be?", top = 0.dp)
+                PickRows(profiles.map { it.name }, profiles.indexOf(profile)) { profile = profiles[it] }
+                if (folders.size > 1) {
+                    SlimHeading("Folder")
+                    PickRows(folders.map { it.path }, folders.indexOf(folder)) { folder = folders[it] }
                 }
             }
         }
@@ -341,7 +329,6 @@ private fun markWatched(matches: JellyfinMatches?, ids: List<String>, played: Bo
 /** A sheet with a few things to do, each with its icon. */
 @Composable
 internal fun DoSheet(title: String, options: List<Pair<ImageVector, String>>, onDismiss: () -> Unit, sub: String? = null, text: String? = null, onPick: (Int) -> Unit) {
-    if (dev.arrhub.tv.LocalIsTv.current) { PickSheet(title, options.map { it.second }, -1, onDismiss, onPick = onPick); return }
     AppSheet(onDismiss, title, sub = sub, foot = { sheet -> SideButton("Cancel", { sheet.close {} }) }) { sheet ->
         if (text != null) Prose(text, Modifier.padding(bottom = 10.dp), 16.sp)
         options.forEachIndexed { i, (glyph, label) -> SlimRow(label, { sheet.close { onPick(i) } }, glyph = glyph, height = 56.dp) }

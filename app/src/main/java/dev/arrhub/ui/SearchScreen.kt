@@ -1,6 +1,5 @@
 package dev.arrhub.ui
 
-import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.Arrangement
@@ -8,7 +7,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,26 +14,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import dev.arrhub.api.int
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Search
-import dev.arrhub.ui.AlertDialog
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -49,29 +35,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.arrhub.api.AddOptions
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.RadarrClient
 import dev.arrhub.api.addWithCollection
 import dev.arrhub.api.obj
 import dev.arrhub.api.str
 import dev.arrhub.api.MediaItem
-import dev.arrhub.api.QualityProfile
-import dev.arrhub.api.RootFolder
 import dev.arrhub.tv.PendingSearch
 import dev.arrhub.tv.SearchRequest
 import dev.arrhub.tv.VoiceListeningDialog
 import dev.arrhub.tv.rememberVoiceInput
-import dev.arrhub.api.facts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.text.font.FontWeight
 import kotlinx.coroutines.launch
 
@@ -239,8 +217,7 @@ fun AddTitleDialog(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, on
         subtitle = listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), if (radarr != null) "Movie" else "Show", item.raw.obj("statistics")?.int("totalEpisodeCount")?.takeIf { it > 0 }?.let { plural(it, "episode") }).joinToString(" · "),
         picture = item.posterUrl,
         extra = if (radarr != null && collectionTitle != null) {
-            { if (dev.arrhub.tv.LocalIsTv.current) dev.arrhub.ui.SwitchLine("Also add the rest of $collectionTitle", withCollection, { withCollection = it })
-                else SlimSwitchRow("Add the rest of ${collectionTitle.collectionName()} too", withCollection, { withCollection = it }, sub = "The other movies in this collection", inset = 14.dp) }
+            { SlimSwitchRow("Add the rest of ${collectionTitle.collectionName()} too", withCollection, { withCollection = it }, sub = "The other movies in this collection", inset = 14.dp) }
         } else null,
         onDismiss = onDismiss,
         onConfirm = { opts ->

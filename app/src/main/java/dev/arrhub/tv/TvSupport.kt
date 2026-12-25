@@ -75,7 +75,7 @@ class TvRingCount {
 val LocalTvRingCount = staticCompositionLocalOf { TvRingCount() }
 
 /** The corner of every button, row and field on a TV. */
-val TvCorner = 10.dp
+val TvCorner = 14.dp
 
 /**
  * Keeps a picture's own colours while the item it sits in is highlighted: the highlight turns text and icons
@@ -336,6 +336,9 @@ object PendingSearch {
 fun tvKeyboard(base: androidx.compose.foundation.text.KeyboardOptions = androidx.compose.foundation.text.KeyboardOptions.Default): androidx.compose.foundation.text.KeyboardOptions =
     if (LocalIsTv.current) base.copy(showKeyboardOnFocus = false) else base
 
+/** Opens a field's keyboard from somewhere else on the page (see [tvTextInput]). */
+class TvTyping { var start: () -> Unit = {} }
+
 /**
  * Text fields on a TV: the remote can pass over a field without opening the keyboard. Pass the field's
  * interactionSource as [source] so the field shows its normal focused look while the wrapper has focus. The field shows a
@@ -346,9 +349,10 @@ fun tvKeyboard(base: androidx.compose.foundation.text.KeyboardOptions = androidx
  * starts an input session, which Compose does on focus. So the field itself mustn't take focus until asked.
  */
 @OptIn(ExperimentalLayoutApi::class)
-fun Modifier.tvTextInput(source: MutableInteractionSource? = null): Modifier = composed {
+fun Modifier.tvTextInput(source: MutableInteractionSource? = null, press: ((type: () -> Unit) -> Unit)? = null, control: TvTyping? = null): Modifier = composed {
     if (!LocalIsTv.current) return@composed this
     var editing by remember { mutableStateOf(false) }
+    if (control != null) androidx.compose.runtime.SideEffect { control.start = { editing = true } }
     val outer = remember { FocusRequester() }
     val inner = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
@@ -396,7 +400,7 @@ fun Modifier.tvTextInput(source: MutableInteractionSource? = null): Modifier = c
         // size, label and helper text excluded), so no extra ring. Without it, the generic TV ring.
         // The field's own outline is the ring then: keep the page ring off it.
         .then(if (source != null) Modifier.tvOwnRing() else Modifier)
-        .clickable(source ?: remember { MutableInteractionSource() }, indication = if (source != null) null else LocalIndication.current) { editing = true }
+        .clickable(source ?: remember { MutableInteractionSource() }, indication = if (source != null) null else LocalIndication.current) { if (press != null) press { editing = true } else editing = true }
         // Applies to the text field's own focus target below: only focusable while editing.
         .focusProperties { canFocus = editing }
         .focusRequester(inner)

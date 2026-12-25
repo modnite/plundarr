@@ -116,24 +116,14 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
 @Composable
 fun VoiceListeningDialog(voice: VoiceInput) {
     if (!voice.listening) return
-    if (!LocalIsTv.current) {
-        dev.arrhub.ui.AppSheet(voice.cancel, "Say a movie or show name", foot = { sheet -> dev.arrhub.ui.SideButton("Cancel", { sheet.close {} }) }) {
-            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
-                androidx.compose.foundation.layout.Box(
-                    Modifier.size(104.dp).background(dev.arrhub.ui.LocalAccent.current, androidx.compose.foundation.shape.CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center,
-                ) { Icon(dev.arrhub.ui.Glyph.Mic, null, Modifier.size(46.dp), tint = dev.arrhub.ui.onColorFor(dev.arrhub.ui.LocalAccent.current)) }
-                dev.arrhub.ui.SlimText(if (voice.partial.isBlank()) "Listening" else "“${voice.partial}”", 21.sp, androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 18.dp), fit = true)
-            }
+    val tv = LocalIsTv.current
+    val accent = dev.arrhub.ui.LocalAccent.current
+    dev.arrhub.ui.AppSheet(voice.cancel, "Say a movie or show name", foot = { sheet -> dev.arrhub.ui.SideButton("Cancel", { sheet.close {} }) }) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(vertical = if (tv) 50.dp else 12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            androidx.compose.foundation.layout.Box(
+                Modifier.size(if (tv) 130.dp else 104.dp).background(if (tv) androidx.compose.ui.graphics.Color(0x24FFFFFF) else accent, androidx.compose.foundation.shape.CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) { Icon(dev.arrhub.ui.Glyph.Mic, null, Modifier.size(if (tv) 58.dp else 46.dp), tint = if (tv) MaterialTheme.colorScheme.onSurface else dev.arrhub.ui.onColorFor(accent)) }
+            dev.arrhub.ui.SlimText(if (voice.partial.isBlank()) "Listening" else "\u201C${voice.partial}\u201D", if (tv) 23.sp else 21.sp, androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = if (tv) 26.dp else 18.dp), fit = true)
         }
-        return
     }
-    AlertDialog(
-        onDismissRequest = voice.cancel,
-        icon = { Icon(Icons.Filled.Mic, null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text("Listening") },
-        text = { Text(voice.partial.ifBlank { "Say a movie or show name" }) },
-        confirmButton = {
-            TextButton(onClick = voice.cancel, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") }
-        },
-    )
 }

@@ -464,9 +464,11 @@ private fun Manage(items: List<PanelItem>) {
 }
 
 @Composable
-internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppSheet(onDismiss, "Actors", foot = if (dev.arrhub.tv.LocalIsTv.current) null else ({ sheet -> MainButton("Close", { sheet.close {} }) })) { _ ->
+internal fun CastSheet(people: List<CastMember>, about: List<String> = emptyList(), onDismiss: () -> Unit) = AppSheet(onDismiss, if (people.isEmpty()) "About" else "Actors", foot = if (dev.arrhub.tv.LocalIsTv.current) null else ({ sheet -> MainButton("Close", { sheet.close {} }) })) { _ ->
     val cs = MaterialTheme.colorScheme
     val tv = dev.arrhub.tv.LocalIsTv.current
+    // A show's TV page has no room for its summary, so it is here, above who is in it.
+    about.forEachIndexed { i, it -> Prose(it, Modifier.padding(bottom = if (i == about.lastIndex) 14.dp else 6.dp), 15.5.sp, if (i == 0 && about.size > 1) cs.onSurfaceVariant else cs.subText) }
     people.forEach { c ->
         SlimRow(
             c.name, null, if (tv) Modifier.tvFocusable().padding(horizontal = 9.dp) else Modifier, sub = c.character?.takeIf { it.isNotBlank() }, height = 64.dp,

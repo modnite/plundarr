@@ -268,7 +268,7 @@ val ActivityIcon: ImageVector get() = dev.arrhub.ui.Glyph.Activity
 /** The heading of a group: "Downloading", "This week", "Theme". */
 @Composable
 fun SectionLabel(text: String, modifier: Modifier = Modifier) = SlimText(
-    text, 14.5.sp, FontWeight.Medium, if (dev.arrhub.tv.LocalIsTv.current) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.soft, modifier, fit = true,
+    text, 14.5.sp, FontWeight.Medium, MaterialTheme.colorScheme.soft, modifier, fit = true,
 )
 
 /** The same row as [SlimRow], for pages that keep their own edges. */
