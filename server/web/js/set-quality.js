@@ -1,13 +1,15 @@
 // Settings, Quality: profiles, custom formats and file sizes. Radarr and Sonarr each have their own; here they are one list by name.
 import { esc, on, draw, toast, close, plural } from './ui.js';
-import { ic, flex, grow, t, B, outl, primary, small, icb, inp, pick, cols, line, sw, seg, two, table, dialog, cancel, ask, menu, rows, linkb } from './kit.js';
+import { t, B, bb, outl, primary, inp, pick, cols, line, sw, words, val, two, go, table, dialog, cancel, ask, menu, rows, backB, empty } from './kit.js';
 import { arrs, use, stale } from './api.js';
 import { S } from './data.js';
 import { replace } from './shell.js';
-import { head, gap, para, add, more, both, clone, waiting, fieldsForm } from './set-kit.js';
+import { head, gap, bad, more, both, clone, waiting, fieldsForm, saveBar, leaving } from './set-kit.js';
 
 const MOVIES = 'radarr', SHOWS = 'sonarr', KIND = { radarr: 'Movies', sonarr: 'Shows' };
-const tabs = (v) => seg([['', 'Profiles', '#/settings/quality'], ['formats', 'Custom formats', '#/settings/quality/formats'], ['sizes', 'File sizes', '#/settings/quality/sizes']], v, (k) => replace('#/settings/quality' + (k ? '/' + k : '')), { x: 'width: 420px; margin-bottom: 20px' });
+/** The three parts of the page, with the buttons of the open one. */
+const top = (v, right = '') => head('Quality') + `<div class="tabs">${words([['', 'Profiles'], ['formats', 'Custom formats'], ['sizes', 'File sizes']], v, (k) => replace('#/settings/quality' + (k ? '/' + k : '')), { l: 'Quality', x: 'flex: 1' })}${right}</div>`;
+const forKinds = (l) => (l.length > 1 ? 'Movies and shows' : l[0] === SHOWS ? 'Shows' : l[0] ? 'Movies' : 'Not used');
 
 // ======== profiles
 /** Sonarr calls Radarr's "Remux-1080p" "Bluray-1080p Remux". */
@@ -18,7 +20,8 @@ const subs = (it) => (it.quality ? [] : (it.items || []).map((x) => norm(x.quali
 const best = (p) => [...p.items].reverse();
 const allowed = (p) => best(p).filter((x) => x.allowed);
 const cutName = (p) => { const x = p.items.find((y) => idOf(y) === p.cutoff) || p.items.find((y) => (y.items || []).some((q) => q.quality && q.quality.id === p.cutoff)); return x ? nameOf(x) : ''; };
-const state = { sel: '', side: '', draft: null, adv: false };
+const state = { side: '', draft: null, adv: false };
+const P1 = '#/settings/quality/profile/';
 
 export function profiles() {
   const l = new Map();
@@ -28,7 +31,6 @@ export function profiles() {
   (S.shows || []).forEach((x) => { n.sonarr[x.raw.qualityProfileId] = (n.sonarr[x.raw.qualityProfileId] || 0) + 1; });
   return [...l.values()].map((e) => ({ ...e, on: Object.keys(e.at), used: Object.keys(e.at).map((s) => [s, n[s][e.at[s].id] || 0]) }));
 }
-const usedText = (e) => { const p = e.used.filter((x) => x[1]).map(([s, n]) => plural(n, s === MOVIES ? 'movie' : 'show')); return p.join(' · ') || 'Not used'; };
 /** Where the two copies of a profile disagree: [[what, Radarr, Sonarr]]. Only what both servers know counts. */
 export function differences(e) {
   const a = e.at.radarr, b = e.at.sonarr, out = [];
@@ -92,25 +94,6 @@ function group(d, key, other) {
   });
 }
 
-// ---- dragging a row by its handle
-let drag = null;
-document.addEventListener('pointerdown', (e) => {
-  const g = e.target.closest && e.target.closest('[data-grip]');
-  if (!g || !state.draft) return;
-  e.preventDefault();
-  drag = { key: g.getAttribute('data-grip'), id: e.pointerId }; draw();
-});
-document.addEventListener('pointermove', (e) => {
-  if (!drag || e.pointerId !== drag.id) return;
-  const rowsEl = [...document.querySelectorAll('[data-q]')], over = rowsEl.find((r) => { const b = r.getBoundingClientRect(); return e.clientY >= b.top && e.clientY < b.bottom; });
-  if (!over) return;
-  const k = over.getAttribute('data-q');
-  if (k === drag.key) return;
-  const from = rowsEl.findIndex((r) => r.getAttribute('data-q') === drag.key), to = rowsEl.indexOf(over), b = over.getBoundingClientRect(), half = b.top + b.height / 2;
-  if (from < to ? e.clientY > half : e.clientY < half) { moveTo(state.draft, drag.key, k, from < to); draw(); }
-});
-['pointerup', 'pointercancel'].forEach((k) => document.addEventListener(k, () => { if (drag) { drag = null; draw(); } }));
-
 async function saveProfile() {
   const d = state.draft, name = d.name.trim();
   if (!name) throw new Error('Give the profile a name.');
@@ -123,8 +106,7 @@ async function saveProfile() {
     } else if (d.at[s] && d.at[s].id) { await arrs[s].del('qualityprofile/' + d.at[s].id); delete d.at[s]; }
   }
   await stale(...both().map((s) => s + '/qualityprofile'));
-  state.sel = name; state.draft = null;
-  toast('Saved');
+  state.draft = null;
 }
 /** Makes [s]'s copy of a profile say what [from] says, as far as [s] knows the same qualities. */
 function carry(from, to) {
@@ -147,46 +129,54 @@ function carry(from, to) {
 export function compare(e) {
   const l = differences(e), fix = async (from, to) => { await arrs[to].put('qualityprofile/' + e.at[to].id, carry(e.at[from], e.at[to])); await stale(to + '/qualityprofile'); state.draft = null; close(); toast(`${e.name} is now the same for movies and shows`); };
   dialog(() => ({
-    title: 'Radarr and Sonarr disagree', w: 680, sub: `The profile ${e.name} is set up differently in each. Pick which one to use. Nothing changes until you do.`,
-    body: `<div class="scroll" style="max-height: 420px">${table('minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr)', [e.name, 'Radarr', 'Sonarr'], l.map(([n, a, b]) => [[t(n, 15, 600)], a, b]))}</div>`,
-    foot: outl('', 'Keep both as they are', { f: () => close() }) + grow + outl('', 'Use Sonarr for both', { f: () => fix(SHOWS, MOVIES) }) + primary('', 'Use Radarr for both', { f: () => fix(MOVIES, SHOWS) }),
+    title: 'Radarr and Sonarr disagree', w: 580, sub: `The profile ${e.name} is set up differently in each. Pick which one to use. Nothing changes until you do.`,
+    body: table('minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 1fr)', ['', 'Radarr', 'Sonarr'], l, { rh: 46 }) + `<div class="foot" style="padding: 0">${primary('film', 'Use Radarr for both', { f: () => fix(MOVIES, SHOWS) })}${outl('tv', 'Use Sonarr for both', { f: () => fix(SHOWS, MOVIES) })}</div>`,
+    foot: outl('', 'Keep both as they are', { f: () => close() }),
   }));
 }
 async function newProfile() {
   const at = {}; for (const s of both()) at[s] = await arrs[s].get('qualityprofile/schema');
   if (at.radarr && at.sonarr) at.sonarr = carry(at.radarr, at.sonarr);
   Object.values(at).forEach((p) => { p.name = ''; if (!p.items.some((x) => x.allowed)) p.items.forEach((x) => { if (/1080p/.test(nameOf(x)) && !/Remux/.test(nameOf(x))) { x.allowed = true; (x.items || []).forEach((q) => { q.allowed = true; }); } }); p.cutoff = idOf(allowed(p)[0]); p.upgradeAllowed = true; });
-  state.sel = ' new'; state.side = ''; state.draft = { key: ' new', at, name: '', on: both(), fresh: true, diff: false, was: '' };
+  state.side = ''; state.draft = { key: ' new', at, name: '', on: both(), fresh: true, diff: false, was: '' };
+  location.hash = P1 + '%20new';
 }
 async function removeProfile(e) {
   if (e.used.some((x) => x[1])) { toast('Give its movies and shows another profile first.'); return; }
-  if (!await ask(`Delete ${e.name}?`, 'It is removed from Radarr and Sonarr.', 'Delete')) return;
+  if (!await ask(`Delete ${e.name}?`, 'It is removed from Radarr and Sonarr.', ['trash', 'Delete'], { keep: 'Keep it' })) return;
   for (const s of e.on) await arrs[s].del('qualityprofile/' + e.at[s].id);
-  state.sel = ''; state.draft = null; await stale(...both().map((s) => s + '/qualityprofile'));
+  state.draft = null; await stale(...both().map((s) => s + '/qualityprofile')); replace('#/settings/quality');
 }
-const select = async (name) => { if (changed() && state.draft.key !== name && !await ask('Leave without saving?', `Your changes to ${state.draft.name || 'the new profile'} are lost.`, 'Leave')) return; state.sel = name; state.side = ''; state.draft = null; state.adv = false; };
-const profB = (n, s, isOn, f) => B(two(n, s), `width: 100%; ${flex} height: 68px; padding: 0 16px; border-radius: 16px; text-align: left; ${isOn ? 'background: var(--soft)' : ''}`, { f, a: isOn ? ' aria-current="true"' : '' });
+const byUse = (a, b) => b.used.reduce((n, x) => n + x[1], 0) - a.used.reduce((n, x) => n + x[1], 0);
 function profilesView() {
-  const load = both().map((s) => use(s, 'qualityprofile', null, 60000)), w = waiting(...load), top = head('Quality', '', primary('', 'Save changes', { s: 40, p: 18, dis: !changed(), f: saveProfile })) + tabs('');
-  if (w) return top + w;
-  const all = profiles().sort((a, b) => b.used.reduce((n, x) => n + x[1], 0) - a.used.reduce((n, x) => n + x[1], 0)), fresh = state.sel === ' new' && state.draft && state.draft.fresh;
-  const e = fresh ? null : all.find((x) => x.name === state.sel) || all[0];
-  if (!e && !fresh) return top + para('No profiles yet.');
-  const d = fresh ? state.draft : draftOf(e), at = sides(d), p = d.at[at[0]], list = best(p).filter((x) => nameOf(x) !== 'Unknown' || x.allowed), num = (f) => ({ v: p[f], set: (v) => setAll(d, f, v == null ? 0 : v) });
-  const lang = d.at.radarr && at.includes(MOVIES) ? (use(MOVIES, 'language', null, 36e5).data || []) : [];
-  const rowMenu = (x, i) => (ev, el) => menu(el, 270, () => rows([
-    i > 0 && ['up', 'Move up', () => moveTo(d, nameOf(x), nameOf(list[i - 1]), false)], i < list.length - 1 && ['down', 'Move down', () => moveTo(d, nameOf(x), nameOf(list[i + 1]), true)],
-    x.quality || !x.items ? null : ['lists', 'Split into separate rows', () => ungroup(d, nameOf(x))], i > 0 && ['link', 'As good as the one above', () => group(d, nameOf(x), nameOf(list[i - 1]))]]), { align: 'right' });
-  return top + `<div style="display: grid; grid-template-columns: 250px minmax(0, 1fr); gap: 40px"><div>${all.map((x) => profB(x.name, usedText(x), !fresh && x === e, () => select(x.name))).join('')}${fresh ? profB(d.name || 'New profile', 'Not saved yet', true) : ''}<div style="padding: 8px 16px">${add('New profile', async () => { if (changed() && !await ask('Leave without saving?', `Your changes to ${state.draft.name || 'the new profile'} are lost.`, 'Leave')) return; await newProfile(); })}</div></div><div data-key="p-${esc(d.key)}">`
-    + (d.diff ? `<div style="${flex} gap: 14px; margin-bottom: 18px">${seg([[MOVIES, 'Movies'], [SHOWS, 'Shows']], state.side, (v) => { state.side = v; }, { x: 'width: 190px' })}${t('Set up differently for each', 14, 500, 'var(--mut)')}${grow}${small('Compare', { f: () => compare(e) })}</div>` : '')
-    + cols(2, inp('Name', d.name, (v) => { d.name = v; }, { live: true }) + pick('Used for', d.on.length > 1 ? 'both' : d.on[0], [...(both().length > 1 ? [['both', 'Movies and shows']] : []), ...both().map((s) => [s, KIND[s]])], async (v) => { const on2 = v === 'both' ? both() : [v]; for (const s of on2) if (!d.at[s]) d.at[s] = { ...carry(p, await arrs[s].get('qualityprofile/schema')), name: d.name }; d.on = on2; }, { dis: d.diff }))
-    + line(null, 'Upgrade when a better copy appears', '', sw(p.upgradeAllowed, 'Upgrade when a better copy appears', (v) => setAll(d, 'upgradeAllowed', v)), { min: 60 }) + gap(14)
-    + cols(3, pick('Stop upgrading at', cutName(p), allowed(p).map((x) => [nameOf(x), nameOf(x)]), (v) => setCut(d, v), { dis: !p.upgradeAllowed }) + inp('Lowest score allowed', num('minFormatScore').v, num('minFormatScore').set, { num: true, live: true }) + inp('Stop at score', num('cutoffFormatScore').v, num('cutoffFormatScore').set, { num: true, live: true }))
-    + `<div style="${flex} margin: 22px 0 4px">${t('Allowed, best first', 14, 600, 'var(--mut)')}${grow}${t('Drag to change the order', 13, 500, 'var(--mut)')}</div>`
-    + list.map((x, i) => { const n = nameOf(x), s = subs(x); return `<div data-key="q-${esc(n)}" data-q="${esc(n)}" class="row${drag && drag.key === n ? ' drag' : ''}" style="${flex} gap: 14px; height: 40px; contain-intrinsic-size: auto 41px; ${i === list.length - 1 ? '' : 'border-bottom: 1px solid var(--line)'}"><span aria-hidden="true" data-grip="${esc(n)}" style="color: var(--mut); ${flex} height: 40px">${ic('grip', 18)}</span>${t(n, 15, x.allowed ? 600 : 500, x.allowed ? 'var(--fg)' : 'var(--mut)')}${s.length ? t(s.join(', '), 13, 500, 'var(--mut)') : ''}${grow}<span class="hov2">${icb('more', `Move ${n}`, { s: 32, g: 18, f: rowMenu(x, i) })}</span>${sw(x.allowed, n, (v) => setAllowed(d, n, v))}</div>`; }).join('')
-    + `<div style="${flex} padding-top: 14px">${more('Advanced', state.adv, () => { state.adv = !state.adv; })}</div>`
-    + (state.adv ? cols(2, (lang.length ? pick('Movie language', p.language ? p.language.id : -1, lang.map((x) => [x.id, x.name]), (v) => { d.at.radarr.language = lang.find((x) => x.id === v); }) : '') + inp('Smallest score step for an upgrade', p.minUpgradeFormatScore, (v) => setAll(d, 'minUpgradeFormatScore', v == null ? 1 : v), { num: true, live: true })) + (fresh ? '' : `<div style="padding-top: 18px">${outl(ic('trash', 18), 'Delete profile', { f: () => removeProfile(e) })}</div>`) : '') + '</div></div>';
+  const w = waiting(...both().map((s) => use(s, 'qualityprofile', null, 60000))), all = w ? [] : profiles().sort(byUse);
+  return top('', bb('plus', 'New profile', { f: newProfile })) + (w || (all.length ? table('minmax(0, 260fr) minmax(0, 210fr) minmax(0, 200fr) 180px', ['Name', 'Used for', 'Upgrades', ''], all.map((x) => {
+    const p = x.at[x.on[0]], diff = x.on.length > 1 && differences(x).length > 0, n = x.used.filter((y) => y[1]);
+    const row = [x.name, [`<span title="${esc(n.map(([s, k]) => plural(k, s === MOVIES ? 'movie' : 'show')).join(', '))}" style="font-size: 15.5px; color: var(--lt)">${forKinds(n.map((y) => y[0]))}</span>`], p.upgradeAllowed ? 'Until ' + cutName(p) : 'Off', [`<span style="display: flex; gap: 8px; margin-left: auto">${diff ? bb('', 'Compare', { l: `Compare ${x.name} in Radarr and Sonarr`, f: () => compare(x) }) : ''}${bb('', 'Edit', { l: 'Edit ' + x.name, h: P1 + encodeURIComponent(x.name) })}</span>`]];
+    row.key = x.name; return row;
+  }), { rh: 63 }) : empty('No profiles yet', 'A profile says which copies are good enough.')));
 }
+/** One profile: its choices on the left, the qualities it takes on the right. */
+function profileView(name) {
+  const w = waiting(...both().map((s) => use(s, 'qualityprofile', null, 60000))), up = `<div style="margin-bottom: 14px">${backB('Quality', '#/settings/quality')}</div>`;
+  if (w) return up + w;
+  const fresh = name === ' new' && state.draft && state.draft.fresh, e = fresh ? null : profiles().find((x) => x.name === name);
+  if (!e && !fresh) return up + empty('This profile is gone', 'It was renamed or deleted.');
+  const d = fresh ? state.draft : draftOf(e), at = sides(d), p = d.at[at[0]], list = best(p).filter((x) => nameOf(x) !== 'Unknown' || x.allowed), num = (l, f, o) => inp(l, p[f], (v) => setAll(d, f, v == null ? 0 : v), { num: true, live: true, ...o });
+  const lang = d.at.radarr && at.includes(MOVIES) ? (use(MOVIES, 'language', null, 36e5).data || []) : [];
+  const move = (x, i) => { const n = nameOf(x), b = (s, dis, f) => bb('', s, { s: 38, p: 10, z: 14, r: 11, dis, l: `Move ${n} ${s.toLowerCase()}`, f }); return b('Up', !i, () => moveTo(d, n, nameOf(list[i - 1]), false)) + b('Down', i === list.length - 1, () => moveTo(d, n, nameOf(list[i + 1]), true)); };
+  return up + (d.diff ? `<div style="display: flex; align-items: center; gap: 14px; margin-bottom: 10px">${words([[MOVIES, 'Movies'], [SHOWS, 'Shows']], state.side, (v) => { state.side = v; }, { l: 'Movies or shows' })}${t('Set up differently for each', 15, 400, 'var(--mut)', 'flex: 1')}${bb('', 'Compare', { f: () => compare(e) })}</div>` : '')
+    + `<div data-key="p-${esc(d.key)}" class="profile"><div>`
+    + cols(1, inp('Name', d.name, (v) => { d.name = v; }, { live: true }) + pick('Used for', d.on.length > 1 ? 'both' : d.on[0], [...(both().length > 1 ? [['both', 'Movies and shows']] : []), ...both().map((s) => [s, KIND[s]])], async (v) => { const on2 = v === 'both' ? both() : [v]; for (const s of on2) if (!d.at[s]) d.at[s] = { ...carry(p, await arrs[s].get('qualityprofile/schema')), name: d.name }; d.on = on2; }, { dis: d.diff }))
+    + line(null, 'Upgrade when a better copy appears', '', sw(p.upgradeAllowed, 'Upgrade when a better copy appears', (v) => setAll(d, 'upgradeAllowed', v)), { min: 64 })
+    + cols(1, pick('Stop upgrading at', cutName(p), allowed(p).map((x) => [nameOf(x), nameOf(x)]), (v) => setCut(d, v), { dis: !p.upgradeAllowed }) + (lang.length ? pick('Movie language', p.language ? p.language.id : -1, lang.map((x) => [x.id, x.name]), (v) => { d.at.radarr.language = lang.find((x) => x.id === v); }) : '')
+      + cols(2, num('Lowest score', 'minFormatScore') + num('Stop at score', 'cutoffFormatScore') + num('Smallest upgrade', 'minUpgradeFormatScore', { help: 'How much higher a score must be' }))) + (fresh ? '' : `<div style="padding-top: 18px">${bb('trash', 'Delete profile', { f: () => removeProfile(e) })}</div>`)
+    + `</div><div><div style="font-size: 15px; font-weight: 500; color: var(--lt); margin-bottom: 6px">Best at the top</div>`
+    + list.map((x, i) => { const n = nameOf(x), s = subs(x); return `<div data-key="q-${esc(n)}">${line(null, n, s.length ? s.join(', ') : '', move(x, i) + sw(x.allowed, n, (v) => setAllowed(d, n, v)), { min: 52, w: x.allowed ? 500 : 400, c: x.allowed ? '' : 'var(--mut)', x: 'gap: 9px' })}${state.adv ? `<div style="display: flex; gap: 8px; padding: 0 0 8px">${i ? bb('link', 'As good as the one above', { s: 36, z: 14, r: 11, l: `Make ${n} as good as the one above`, f: () => group(d, n, nameOf(list[i - 1])) }) : ''}${s.length ? bb('', 'Split up', { s: 36, z: 14, r: 11, l: `Split up ${n}`, f: () => ungroup(d, n) }) : ''}</div>` : ''}</div>`; }).join('')
+    + more('Count some as equally good', state.adv, () => { state.adv = !state.adv; }) + `</div></div>` + saveBar(changed(), saveNow(e), undoP(fresh));
+}
+const saveNow = (e) => async () => { const n = state.draft.name.trim(), was = e && e.name; await saveProfile(); if (n !== was) replace(P1 + encodeURIComponent(n)); };
+const undoP = (fresh) => () => { state.draft = null; if (fresh) replace('#/settings/quality'); };
 
 // ======== custom formats
 function formats() {
@@ -194,9 +184,12 @@ function formats() {
   both().forEach((s) => (use(s, 'customformat', null, 60000).data || []).forEach((f) => { const e = l.get(f.name) || { name: f.name, at: {} }; e.at[s] = f; l.set(f.name, e); }));
   return [...l.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
-const matches = (f) => (f.specifications || []).map((x) => (x.negate && !/^not /i.test(x.name) ? 'not ' : '') + x.name).join(', ');
+const orList = (l) => (l.length > 1 ? l.slice(0, -1).join(', ') + ' or ' + l[l.length - 1] : l[0] || '');
+const matches = (f) => { const l = f.specifications || [], s = orList(l.map((x) => (x.negate && !/^not /i.test(x.name) ? 'not ' : '') + x.name)); return s && l.length > 1 && l.every((x) => x.implementation === 'ReleaseTitleSpecification' && x.name === specText(x)) ? s + ' in the name' : s; };
+/** The kinds of condition in plain words. */
+const CKIND = { ReleaseTitleSpecification: 'Words in the release name', ReleaseGroupSpecification: 'Release group', EditionSpecification: 'Edition', LanguageSpecification: 'Language', IndexerFlagSpecification: 'Indexer flag', SourceSpecification: 'Source', ResolutionSpecification: 'Resolution', QualityModifierSpecification: 'Quality modifier', SizeSpecification: 'Size', YearSpecification: 'Year', ReleaseTypeSpecification: 'Release type' };
+const ckind = (x) => CKIND[x.implementation] || x.implementationName;
 const scoreOf = (p, name) => { const f = p && (p.formatItems || []).find((x) => x.name === name); return f ? f.score : null; };
-const cols4 = { pick: null };
 async function setScore(e, name, v) {
   for (const s of e.on) {
     const p = await arrs[s].get('qualityprofile/' + e.at[s].id), f = (p.formatItems || []).find((x) => x.name === name);
@@ -235,24 +228,32 @@ async function saveFormat(name, inName, specs, home, onFor, ids) {
   state.draft = null;
 }
 function editSpec(x, server, done, remove) {
-  const m = clone(x);
+  const m = clone(x), was = m.name; m.fields = (m.fields || []).map((f) => (f.label === 'Regular Expression' ? { ...f, label: 'Words' } : f));
   dialog(() => ({
-    title: m.implementationName, w: 540,
-    body: cols(1, inp('Name', m.name, (v) => { m.name = v; })) + gap(10) + fieldsForm(m, server, 'customformat', { cols: 1 }) + line(null, 'Must match', 'Otherwise one of the same kind is enough', sw(m.required, 'Must match', (v) => { m.required = v; })) + line(null, 'Turn it around', 'Matches releases that don’t have this', sw(m.negate, 'Turn it around', (v) => { m.negate = v; }), { last: 1 }),
-    foot: (remove ? outl(ic('trash', 18), 'Remove', { f: () => { close(); remove(); } }) : '') + grow + cancel() + primary('', 'Done', { f: () => { if (!m.name) m.name = m.implementationName; close(); done(m); } }),
+    title: 'A condition', w: 500, sub: ckind(m),
+    body: fieldsForm(m, server, 'customformat', { cols: 1 }) + gap(4) + inp('Name', m.name, (v) => { m.name = v; }, { ph: specText(m) || ckind(m) }) + gap(8) + line(null, 'Must match', 'Otherwise one of the same kind is enough', sw(m.required, 'Must match', (v) => { m.required = v; })) + line(null, 'Turn it around', 'Matches releases that don’t have this', sw(m.negate, 'Turn it around', (v) => { m.negate = v; })),
+    foot: primary('check', 'Done', { f: () => { if (!m.name) m.name = was || specText(m) || ckind(m); close(); done(m); } }) + (remove ? outl('trash', 'Remove', { f: () => { close(); remove(); } }) : cancel()),
   }));
 }
 function editFormat(e) {
   const home = e ? Object.keys(e.at)[0] : both()[0], f = e ? clone(e.at[home]) : { name: '', specifications: [], includeCustomFormatWhenRenaming: false }, ids = {};
   if (e) Object.keys(e.at).forEach((s) => { ids[s] = e.at[s].id; });
-  let onFor = e ? Object.keys(e.at) : both(), msg = '';
-  const addSpec = async (ev, el) => { const l = await arrs[home].get('customformat/schema'); menu(el, 260, () => rows(l.map((x) => [null, x.implementationName, () => editSpec({ ...x, name: '' }, home, (m) => { f.specifications.push(m); })]))); };
+  let onFor = e ? Object.keys(e.at) : both(), msg = '', tab = false;
+  const scored = e ? profiles().sort(byUse).filter((p) => p.on.some((s) => e.at[s])) : [], scores = {}, scoreNow = (p) => { const l = p.on.filter((s) => e.at[s]).map((s) => scoreOf(p.at[s], e.name)).filter((v) => v != null); return l.length ? l[0] : 0; };
+  const mixed = new Set(scored.map(scoreNow)).size > 1, name = (p) => (p.name in scores ? scores[p.name] : scoreNow(p));
+  const addSpec = async (ev, el) => { const l = await arrs[home].get('customformat/schema'); menu(el, 260, () => rows(l.map((x) => [null, ckind(x), () => editSpec({ ...x, name: '' }, home, (m) => { f.specifications.push(m); })]))); };
   dialog(() => ({
-    title: e ? 'Edit format' : 'New format', w: 600,
-    body: cols(2, inp('Name', f.name, (v) => { f.name = v; }) + pick('Used for', onFor.length > 1 ? 'both' : onFor[0], [...(both().length > 1 ? [['both', 'Movies and shows']] : []), ...both().map((s) => [s, KIND[s]])], (v) => { onFor = v === 'both' ? both() : [v]; }))
-      + `<div style="${flex} margin: 20px 0 2px">${t('Matches a release with', 14, 600, 'var(--mut)')}</div>` + (f.specifications.map((x, i) => line(null, (x.negate && !/^not /i.test(x.name) ? 'Not: ' : '') + x.name, [x.implementationName, specText(x), x.required ? 'must match' : ''].filter(Boolean).join(' · '), icb('edit', 'Edit ' + x.name, { g: 19, f: () => editSpec(x, home, (m) => { f.specifications[i] = m; }, () => { f.specifications.splice(i, 1); }) }), { min: 58 })).join('') || para('Add at least one condition.', 'margin: 8px 0'))
-      + `<div style="padding-top: 6px">${add('Add a condition', addSpec)}</div>` + line(null, 'Put its name in file names', 'Where the naming has {Custom Formats}', sw(f.includeCustomFormatWhenRenaming, 'Put its name in file names', (v) => { f.includeCustomFormatWhenRenaming = v; }), { last: 1 }) + (msg ? para(msg, 'margin: 10px 0 0; font-weight: 600', 'var(--acc)') : ''),
-    foot: (e ? outl(ic('trash', 18), 'Delete', { f: async () => { if (!await ask(`Delete ${e.name}?`, 'Its scores in your profiles go too.', 'Delete')) return; for (const s of Object.keys(ids)) await arrs[s].del('customformat/' + ids[s]); await stale(...both().flatMap((s) => [s + '/customformat', s + '/qualityprofile'])); state.draft = null; close(); } }) + outl('', 'Copy', { tip: 'Copies the format as text, to share or import elsewhere', f: async () => { await copyText(JSON.stringify(exported(f), null, 2)); toast('Copied. Paste it under Import anywhere.'); } }) : '') + grow + cancel() + primary('', 'Save', { f: async () => { msg = ''; if (!f.name.trim() || !f.specifications.length) { msg = 'It needs a name and at least one condition.'; return; } try { await saveFormat(f.name.trim(), f.includeCustomFormatWhenRenaming, f.specifications, home, onFor, ids); } catch (x) { msg = x.message; return; } close(); toast('Saved'); } }),
+    title: e ? e.name : 'New format', w: 560,
+    body: inp('Name', f.name, (v) => { f.name = v; }) + gap(12) + cols(e && scored.length ? 'minmax(0, 1fr) 190px' : 1, pick('Used for', onFor.length > 1 ? 'both' : onFor[0], [...(both().length > 1 ? [['both', 'Movies and shows']] : []), ...both().map((s) => [s, KIND[s]])], (v) => { onFor = v === 'both' ? both() : [v]; })
+        + (e && scored.length ? inp('Score in your profiles', mixed && !Object.keys(scores).length ? null : name(scored[0]), (v) => { scored.forEach((p) => { scores[p.name] = v || 0; }); }, { num: true, ph: 'Differs' }) : '')) + (scored.length > 1 ? more('A score for each profile', tab, () => { tab = !tab; }) + (tab ? cols(2, scored.map((p) => inp(p.name, name(p), (v) => { scores[p.name] = v || 0; }, { num: true })).join('')) : '') : '')
+      + `<div style="margin: 18px 0 2px; font-size: 15px; font-weight: 500; color: var(--lt)">It matches when</div>` + f.specifications.map((x, i) => line(null, (x.negate && !/^not /i.test(x.name) ? 'Not: ' : '') + x.name, [ckind(x), specText(x) === x.name ? '' : specText(x), x.required ? 'must match' : ''].filter(Boolean).join(' · '), bb('', 'Edit', { l: 'Edit ' + x.name, f: () => editSpec(x, home, (m) => { f.specifications[i] = m; }, () => { f.specifications.splice(i, 1); }) }))).join('')
+      + `<div style="padding: 6px 0">${bb('plus', 'Add a condition', { f: addSpec })}</div>` + line(null, 'Put its name in file names', '', sw(f.includeCustomFormatWhenRenaming, 'Put its name in file names', (v) => { f.includeCustomFormatWhenRenaming = v; })) + bad(msg),
+    foot: primary('check', 'Save', { f: async () => {
+      msg = '';
+      if (!f.name.trim() || !f.specifications.length) { msg = 'It needs a name and at least one condition.'; return; }
+      try { await saveFormat(f.name.trim(), f.includeCustomFormatWhenRenaming, f.specifications, home, onFor, ids); for (const p of scored) if (p.name in scores) await setScore({ ...p, on: p.on.filter((s) => onFor.includes(s)) }, f.name.trim(), Math.round(scores[p.name])); } catch (x) { msg = x.message; return; }
+      close(); toast('Saved');
+    } }) + (e ? outl('copy', 'Copy', { tip: 'Copies the format as text, to share or import elsewhere', f: async () => { await copyText(JSON.stringify(exported(f), null, 2)); toast('Copied. Paste it under Import anywhere.'); } }) + outl('trash', 'Remove', { f: async () => { if (!await ask(`Remove ${e.name}?`, 'Its scores in your profiles go too.', ['trash', 'Remove'], { keep: 'Keep it' })) return; for (const s of Object.keys(ids)) await arrs[s].del('customformat/' + ids[s]); await stale(...both().flatMap((s) => [s + '/customformat', s + '/qualityprofile'])); state.draft = null; close(); } }) : cancel()),
   }));
 }
 export async function copyText(s) { try { await navigator.clipboard.writeText(s); } catch (e) { const a = document.createElement('textarea'); a.value = s; a.style.position = 'fixed'; document.body.append(a); a.select(); document.execCommand('copy'); a.remove(); } }
@@ -261,9 +262,9 @@ const exported = (f) => ({ name: f.name, includeCustomFormatWhenRenaming: f.incl
 function importFormats() {
   let text = '', from = both()[0], msg = '';
   dialog(() => ({
-    title: 'Import formats', w: 620, sub: 'Paste one format or a list of them, as copied from here, Radarr, Sonarr or TRaSH Guides.',
-    body: `<textarea data-first aria-label="Format as text" spellcheck="false" placeholder="{ &quot;name&quot;: … }"${on('i', (e, el) => { text = el.value; })} style="height: 260px; resize: vertical; box-sizing: border-box; width: 100%; padding: 14px; border-radius: 12px; border: 1px solid var(--line); outline: 0; background: var(--soft); color: var(--fg); font: 13px/19px ui-monospace, Consolas, monospace">${esc(text)}</textarea>` + (both().length > 1 ? `<div style="padding-top: 16px">${pick('It was made for', from, both().map((s) => [s, s === MOVIES ? 'Radarr' : 'Sonarr']), (v) => { from = v; }, { help: 'It is added to both where both know its conditions.' })}</div>` : '') + (msg ? para(msg, 'margin: 12px 0 0; font-weight: 600', 'var(--acc)') : ''),
-    foot: grow + cancel() + primary('', 'Import', { f: async () => {
+    title: 'Import formats', w: 500, sub: 'Paste one format or a list of them, from here, Radarr, Sonarr or TRaSH Guides.',
+    body: `<textarea data-first aria-label="Format as text" spellcheck="false" placeholder="Paste it here"${on('i', (e, el) => { text = el.value; })} style="display: block; height: 170px; resize: vertical; box-sizing: border-box; width: 100%; padding: 14px 16px; border-radius: 14px; border: 0; outline: 0; background: var(--gl); color: var(--fg); font: inherit; font-size: 16px; line-height: 1.4">${esc(text)}</textarea>` + (both().length > 1 ? `<div style="padding-top: 14px">${pick('It was made for', from, both().map((s) => [s, s === MOVIES ? 'Radarr' : 'Sonarr']), (v) => { from = v; }, { help: 'It is added to both where both know its conditions.' })}</div>` : '') + bad(msg),
+    foot: primary('copy', 'Import', { f: async () => {
       let l; msg = '';
       try { l = JSON.parse(text); } catch (e) { msg = 'That isn’t a format. Copy the whole text, from { to }.'; return; }
       l = Array.isArray(l) ? l : [l];
@@ -276,21 +277,16 @@ function importFormats() {
         await saveFormat(f.name, !!f.includeCustomFormatWhenRenaming, specs, from, fits, ids); n++;
       }
       close(); toast(`Imported ${plural(n, 'format')}`);
-    } }),
+    } }) + cancel(),
   }));
 }
 function formatsView() {
-  const w = waiting(...both().flatMap((s) => [use(s, 'customformat', null, 60000), use(s, 'qualityprofile', null, 60000)])), top = head('Quality', '', outl('', 'Import', { s: 40, p: 16, f: importFormats }) + primary(ic('plus', 18), 'New format', { s: 40, p: 18, f: () => editFormat() })) + tabs('formats');
-  if (w) return top + w;
-  const all = profiles().sort((a, b) => b.used.reduce((n, x) => n + x[1], 0) - a.used.reduce((n, x) => n + x[1], 0)), shown = (cols4.pick ? all.filter((p) => cols4.pick.includes(p.name)) : all.slice(0, 3)).slice(0, 4), l = formats();
-  return top + `<div style="${flex} gap: 16px; margin: 0 0 10px"><p style="margin: 0; font-size: 15px; line-height: 22px; color: var(--sub)">A release gets the score of every format it matches. The highest total wins.</p>${grow}${all.length > 3 ? linkb('Choose profiles', { f: (e, el) => menu(el, 260, () => rows(all.map((p) => [shown.includes(p) ? 'check' : null, p.name, () => { const now = shown.map((x) => x.name); cols4.pick = now.includes(p.name) ? now.filter((x) => x !== p.name) : [...now, p.name].slice(-4); }, { stay: true, a: ` role="menuitemcheckbox" aria-checked="${shown.includes(p)}"` }])), { align: 'right' }) }) : ''}</div>`
-    + (l.length ? table(`minmax(0, 1.5fr) minmax(0, 2fr) ${shown.map(() => '110px ').join('')}44px`, ['Format', 'Matches', ...shown.map((p) => p.name), ''], l.map((f) => {
-      const row = [[two(f.name, Object.keys(f.at).length < both().length ? `${KIND[Object.keys(f.at)[0]]} only` : '')], matches(Object.values(f.at)[0]), ...shown.map((p) => {
-        const s = p.on.filter((x) => f.at[x]).map((x) => scoreOf(p.at[x], f.name)).filter((x) => x != null), mixed = s.length > 1 && s[0] !== s[1];
-        return s.length ? [`<input class="score" type="number" aria-label="Score of ${esc(f.name)} in ${esc(p.name)}" value="${mixed ? '' : s[0]}" placeholder="${mixed ? s.join(' / ') : ''}"${on('g', (e, el) => { if (el.value !== '') return setScore(p, f.name, Math.round(Number(el.value))); })}>`] : '–';
-      }), [icb('edit', 'Edit ' + f.name, { g: 19, f: () => editFormat(f) })]];
-      row.key = 'cf-' + f.name; return row;
-    }), { rh: 62 }) : para('No formats yet. Make one to prefer or avoid releases by what is in their name.', 'margin: 18px 0'));
+  const w = waiting(...both().flatMap((s) => [use(s, 'customformat', null, 60000), use(s, 'qualityprofile', null, 60000)])), l = w ? [] : formats();
+  return top('formats', bb('copy', 'Import', { f: importFormats }) + bb('plus', 'New format', { f: () => editFormat() })) + (w || (l.length ? table('minmax(0, 220fr) minmax(0, 370fr) minmax(0, 200fr) 22px', ['Format', 'Matches', 'Used for', ''], l.map((f) => {
+    const open = { f: () => editFormat(f), l: 'Change ' + f.name, tip: matches(Object.values(f.at)[0]) }, on2 = Object.keys(f.at);
+    const row = [[B(two(f.name, ''), 'width: 100%; min-height: 48px; text-align: left', open)], matches(Object.values(f.at)[0]), on2.length < both().length ? KIND[on2[0]] + ' only' : forKinds(on2), [B(go, 'height: 48px; margin-left: auto', open)]];
+    row.key = 'cf-' + f.name; return row;
+  }), { rh: 62 }) : empty('No formats yet', 'Make one to prefer or avoid releases by what is in their name.')));
 }
 
 // ======== file sizes
@@ -310,18 +306,17 @@ function sizesView() {
       await arrs[x].put('qualitydefinition/update', l); await stale(x + '/qualitydefinition');
       mine.forEach((k) => delete size.ch[k]);
     }
-    toast('Saved');
   };
-  const top = head('Quality', '', primary('', 'Save changes', { s: 40, p: 18, dis: !dirty, f: saveSizes })) + tabs('sizes') + `<div style="${flex} gap: 16px; margin-bottom: 10px"><p style="margin: 0; font-size: 15px; line-height: 22px; color: var(--sub)">Releases outside the range are skipped. Sizes are for a two hour movie or a 45 minute episode.</p>${grow}${both().length > 1 ? seg([[MOVIES, 'Movies'], [SHOWS, 'Shows']], s, (v) => { size.side = v; }, { x: 'width: 190px' }) : ''}</div>`;
-  return top + (waiting(e) || table('150px minmax(0, 1fr) 90px 90px', ['Quality', '', 'Smallest', 'Largest'], [...e.data].sort((a, b) => b.weight - a.weight).filter((d) => d.quality.name !== 'Unknown').map((d) => {
+  size.save = saveSizes;
+  return top('sizes', both().length > 1 ? val(s, [[MOVIES, 'Movies'], [SHOWS, 'Shows']], (v) => { size.side = v; }, { l: 'Sizes for', w: 200 }) : '') + (waiting(e) || table('minmax(0, 200fr) minmax(0, 120fr) minmax(0, 300fr) 10px minmax(0, 160fr)', ['Quality', 'Smallest', '', '', 'Largest'], [...e.data].sort((a, b) => a.weight - b.weight).filter((d) => d.quality.name !== 'Unknown').map((d) => {
     const k = s + ':' + d.id, c = size.ch[k] || { lo: d.minSize || 0, hi: d.maxSize == null || d.maxSize === 0 ? null : d.maxSize }, a = posOf(s, c.lo), b = posOf(s, c.hi), n = norm(d.quality.name);
     const set = (o) => { const x = { ...c, ...o }; if (x.lo === (d.minSize || 0) && x.hi === (d.maxSize || null)) delete size.ch[k]; else size.ch[k] = x; draw(); };
-    const row = [[t(n, 15, 600)], [`<span class="duo"><span style="position: absolute; width: 100%; height: 4px; border-radius: 2px; background: var(--line)"></span><span style="position: absolute; left: ${a / 10}%; width: ${Math.max(0, b - a) / 10}%; height: 4px; border-radius: 2px; background: var(--accent)"></span><input type="range" min="0" max="1000" value="${a}" aria-label="Smallest for ${esc(n)}" aria-valuetext="${text(gb(s, c.lo))}"${on('i', (ev, el) => { const p = Math.min(Number(el.value), b - 10); if (p !== Number(el.value)) el.value = p; set({ lo: fromPos(s, p) }); })}><input type="range" min="0" max="1000" value="${b}" aria-label="Largest for ${esc(n)}" aria-valuetext="${c.hi == null ? 'No limit' : text(gb(s, c.hi))}"${on('i', (ev, el) => { const p = Math.max(Number(el.value), a + 10); if (p !== Number(el.value)) el.value = p; set({ hi: p >= 995 ? null : fromPos(s, p) }); })}></span>`], text(gb(s, c.lo)), c.hi == null ? 'No limit' : text(gb(s, c.hi))];
+    const row = [n, text(gb(s, c.lo)), [`<span class="duo"><span style="position: absolute; width: 100%; height: 4px; border-radius: 2px; background: var(--rail)"></span><span style="position: absolute; left: ${a / 10}%; width: ${Math.max(0, b - a) / 10}%; height: 4px; border-radius: 2px; background: var(--accent)"></span><input type="range" min="0" max="1000" value="${a}" aria-label="Smallest for ${esc(n)}" aria-valuetext="${text(gb(s, c.lo))}"${on('i', (ev, el) => { const p = Math.min(Number(el.value), b - 10); if (p !== Number(el.value)) el.value = p; set({ lo: fromPos(s, p) }); })}><input type="range" min="0" max="1000" value="${b}" aria-label="Largest for ${esc(n)}" aria-valuetext="${c.hi == null ? 'No limit' : text(gb(s, c.hi))}"${on('i', (ev, el) => { const p = Math.max(Number(el.value), a + 10); if (p !== Number(el.value)) el.value = p; set({ hi: p >= 995 ? null : fromPos(s, p) }); })}></span>`], [''], c.hi == null ? 'No limit' : text(gb(s, c.hi))];
     row.key = k; return row;
-  }), { rh: 56 }));
+  }), { rh: 58 })) + `<p style="margin: 14px 0 0; font-size: 14.5px; line-height: 1.5; color: var(--mut)">Releases outside the range are skipped. Sizes are for ${s === MOVIES ? 'a two hour movie' : 'a 45 minute episode'}.</p>` + saveBar(dirty, saveSizes, () => { size.ch = {}; });
 }
 
 export const quality = {
-  close() { if (changed() || Object.keys(size.ch).length) toast('Your changes in Quality aren’t saved yet.', ['Go back', () => { location.hash = changed() ? '#/settings/quality' : '#/settings/quality/sizes'; }], 8000); },
-  view: (args) => (args[0] === 'formats' ? formatsView() : args[0] === 'sizes' ? sizesView() : profilesView()),
+  close() { if (changed()) { const d = state.draft, key = d.key; leaving(true, `the profile ${d.name || 'without a name yet'}`, P1 + encodeURIComponent(key), saveProfile, () => { state.draft = null; }); } else leaving(Object.keys(size.ch).length > 0, 'the file sizes', '#/settings/quality/sizes', size.save, () => { size.ch = {}; }); },
+  view: (args) => (args[0] === 'formats' ? formatsView() : args[0] === 'sizes' ? sizesView() : args[0] === 'profile' ? profileView(args[1]) : profilesView()),
 };

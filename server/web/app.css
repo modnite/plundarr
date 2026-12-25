@@ -52,10 +52,16 @@ input[type=range]{accent-color:var(--accent)}
 .duo input::-moz-range-thumb{pointer-events:auto;width:20px;height:20px;border:0;border-radius:50%;background:var(--accent);cursor:grab}
 .duo input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 5px var(--halo)}
 .duo input:focus-visible::-moz-range-thumb{box-shadow:0 0 0 5px var(--halo)}
-[data-grip]{touch-action:none}.drag{background:var(--gl);border-radius:12px;position:relative;z-index:1}
 input[type="number"]{appearance:textfield;-moz-appearance:textfield}
 input[type="number"]::-webkit-inner-spin-button,input[type="number"]::-webkit-outer-spin-button{appearance:none;margin:0}
 [role="alert"]{scroll-margin:0 0 110px}
 /* Buttons on a picture stay dark and see-through, on a light page too. */
 .glassy{--gl:linear-gradient(#FFFFFF1F,#FFFFFF1F),#1C1C2080}
 .glassy button{backdrop-filter:blur(26px) saturate(1.5)}
+.setpage{display:grid;grid-template-columns:218px minmax(0,852px);gap:46px;align-items:start;padding:18px 48px 48px 36px}
+.setpage>main{padding-top:8px}
+@media (max-width:1000px){.setpage{gap:26px;padding-right:24px}}
+.savebar{position:sticky;bottom:18px;z-index:2;background:var(--sg);backdrop-filter:blur(34px) saturate(1.4)}
+.tabs{display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:44px;margin:-4px 0 10px}
+.profile{display:grid;grid-template-columns:minmax(0,406fr) minmax(0,406fr);gap:40px;align-items:start}
+@media (max-width:900px){.profile{grid-template-columns:minmax(0,1fr)}}

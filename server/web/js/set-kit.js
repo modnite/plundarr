@@ -1,24 +1,30 @@
 // Shared by the settings pages: headings, changes waiting to be saved, and forms built from what a server says it needs.
 import { esc, on, draw, toast, close } from './ui.js';
-import { flex, grow, icb, ic, t, B, inp, pick, line, sw, cols, dialog, cancel, primary, outl, linkb, mrow, menu, loading, box, tx } from './kit.js';
+import { flex, ic, t, B, bb, inp, pickBox, pick, line, sw, cols, dialog, cancel, primary, outl, linkb, icb, mrow, menu, choose, loading, box, hd, lab, prose, empty, gap, go, GL } from './kit.js';
 import { arrs, NAMES, use, stale } from './api.js';
 import { linked } from './data.js';
 
-export const head = (s, sub, right = '') => `<div style="${flex} gap: 12px; min-height: 44px; margin-bottom: ${sub ? 6 : 14}px"><h2 style="margin: 0; font-size: 24px; font-weight: 700; letter-spacing: -0.01em; white-space: nowrap">${esc(s)}</h2>${grow}${right}</div>${sub ? `<p style="margin: 0 0 18px; max-width: 760px; font-size: 15px; line-height: 22px; color: var(--sub)">${esc(sub)}</p>` : ''}`;
-export const sep = (s, right = '', top = 30) => `<div style="${flex} gap: 12px; margin: ${top}px 0 4px; min-height: 36px"><h3 style="margin: 0; font-size: 16px; font-weight: 700; white-space: nowrap">${esc(s)}</h3>${grow}${right}</div>`;
-export const para = (s, st = 'margin: 0 0 6px', c = 'var(--sub)') => `<p${c === 'var(--acc)' ? ` role="alert" data-key="e-${esc(s)}"` : ''} style="${st}; font-size: 14px; line-height: 21px; color: ${c}">${esc(s)}</p>`;
-export const gap = (h) => `<div style="flex-shrink: 0; height: ${h}px"></div>`;
-/** "+ Add folder": a link in the accent colour. */
-export const add = (s, f) => B(ic('plus', 18) + `<span>${esc(s)}</span>`, `${flex} gap: 6px; height: 40px; font-size: 14px; font-weight: 600; color: var(--acc); white-space: nowrap; flex-shrink: 0`, { f });
-export const more = (s, isOpen, f) => B(`<span>${esc(s)}</span>${ic('down', 16, isOpen ? 'transform: rotate(180deg)' : '')}`, `${flex} gap: 6px; height: 40px; font-size: 14px; font-weight: 600; color: var(--acc); white-space: nowrap; flex-shrink: 0`, { f, a: ` aria-expanded="${!!isOpen}"` });
+export const head = (s, sub, right = '') => hd(s, right, sub);
+export const sep = (s, right = '', top = 18) => lab(s, right, `margin: ${top}px 0 4px; min-height: 42px`);
+export const para = (s, st = '', c = 'var(--sub)') => (c === 'var(--bad)' ? `<p role="alert" data-key="e-${esc(s)}" style="margin: 12px 0 0; ${st}; font-size: 16px; line-height: 1.45; color: ${c}">${esc(s)}</p>` : prose(s, `color: ${c}; ${st}`));
+/** What went wrong, under a form. */
+export const bad = (s) => (s ? para(s, '', 'var(--bad)') : '');
+export { gap };
+export const add = (s, f) => bb('plus', s, { f });
+/** A line that shows more of a form under itself. */
+export const more = (s, isOpen, f) => line(null, s, '', '', { f, r2: ic('down', 16, `color: var(--faint); ${isOpen ? 'transform: rotate(180deg)' : ''}`, '', 2), a: ` aria-expanded="${!!isOpen}"` });
 /** A row that opens something. */
-export const goLine = (s, sub, f, o = {}) => B(line(null, s, sub, ic('right', 18, 'color: var(--mut)'), o), 'width: 100%; display: block; text-align: left', { f });
+export const goLine = (s, sub, f, o = {}) => line(null, s, sub, '', { f, ...o });
+/** A line with a choice: the present one on the right, the others in a list. */
+export const cho = (g, s, sub, v, opts, set, o = {}) => { const x = opts.find((y) => y[0] === v), text = o.text || (x ? x[1] : o.ph || 'Choose'); return line(g, s, sub, '', { v: text, a: ` aria-label="${esc(s)}: ${esc(text)}"`, f: (e, el) => choose(el, opts, v, set, { align: 'right', w: 320, ...o }), ...o.line }); };
+/** A line with a number, typed in a question of its own. show(n) says it in words. */
+export const numLine = (s, sub, v, show, set, o = {}) => line(null, s, sub, '', { v: v == null ? '' : show(v), f: () => { let x = v; const ok = () => { close(); return set(x || 0); }; dialog(() => ({ title: s, w: 460, body: inp('', x, (n) => { x = n; }, { l: s, num: true, unit: o.unit, enter: ok, help: o.help === undefined ? sub : o.help }), foot: primary('check', 'Done', { f: ok }) + cancel() })); } });
 
 export const both = () => ['radarr', 'sonarr'].filter(linked);
 export const forWhat = (l) => (l.length > 1 ? 'Movies and shows' : l[0] === 'sonarr' ? 'Shows' : 'Movies');
 export const clone = (o) => JSON.parse(JSON.stringify(o));
 /** What went wrong with a request, or that it is still loading. Empty when [e] has its answer. */
-export const waiting = (...e) => { const bad = e.find((x) => x.error && !x.data); return bad ? `<p style="margin: 20px 0; font-size: 15px; line-height: 22px; color: var(--sub)">${esc(bad.error.message)}</p>` : e.some((x) => !x.data) ? loading() : ''; };
+export const waiting = (...e) => { const no = e.find((x) => x.error && !x.data); return no ? empty('Nothing came back', no.error.message) : e.some((x) => !x.data) ? loading() : ''; };
 
 // ---- one setting that lives in both Radarr and Sonarr
 /** Settings changed on a page but not saved. Only what was changed is written, so where the two differ they stay as they are. */
@@ -45,9 +51,14 @@ export function changes() {
   };
 }
 export const DIFFER = 'Movies and shows are set differently. Changing it sets both.';
-export const saveB = (c, f, extra = () => false) => primary('', 'Save changes', { s: 40, p: 18, dis: !c.dirty() && !extra(), f: async () => { await (f || c.save)(); toast('Saved'); } });
-/** Run when a page with unsaved changes is left. */
-export const leaving = (c, name, hash, dirty = c.dirty()) => { if (dirty) toast(`Your changes in ${name} aren’t saved yet.`, ['Go back', () => { location.hash = hash; }], 8000); };
+/** The bar under a page with changes that still have to be saved. */
+export const saveBar = (dirty, save, undo) => (dirty ? `<div class="savebar" style="${flex} gap: 10px; min-height: 64px; padding: 0 10px 0 20px; border-radius: 20px; margin-top: 22px"><span style="flex: 1; min-width: 0; font-size: 16.5px; font-weight: 500">Your changes aren’t saved yet</span>${bb('', 'Undo', { f: undo })}${bb('check', 'Save changes', { on: 1, f: async () => { await save(); toast('Saved'); } })}</div>` : '');
+/** Asked when a page with unsaved changes is left. */
+export const leaving = (dirty, what, hash, save, undo) => {
+  if (!dirty) return;
+  const stay = () => { close(); location.hash = hash; };
+  setTimeout(() => dialog(() => ({ title: 'Save your changes?', w: 500, sub: `You changed ${what}.`, foot: primary('check', 'Save', { f: async () => { await save(); close(); toast('Saved'); } }) + outl('', 'Don’t save', { f: () => { undo(); close(); } }) + outl('', 'Stay here', { f: stay }) }), { firm: true }), 0);
+};
 
 // ---- forms from a list of fields
 export const HIDDEN = '********';
@@ -64,7 +75,7 @@ export function fieldInput(f, o = {}) {
   return inp(o.label || nice(f.label), hide && f.value === HIDDEN ? '' : f.value, (v) => {
     if (f.value === HIDDEN) f.kept = true;
     f.value = f.kept && !v ? HIDDEN : v;
-  }, { num, pw: f.type === 'password' || f.privacy === 'password' || f.privacy === 'apiKey', ph: hide ? 'Saved. Leave blank to keep it.' : o.ph || f.placeholder || '', unit: f.unit, help, x: o.x, live: o.live });
+  }, { num, pw: f.type === 'password' || f.privacy === 'password' || f.privacy === 'apiKey', ph: hide ? 'Saved on the server' : o.ph || f.placeholder || '', unit: f.unit, help, x: o.x, live: o.live });
 }
 const lists = new Map();
 function optionsFrom(m, f, server, kind) {
@@ -76,23 +87,22 @@ function optionsFrom(m, f, server, kind) {
 /** Asks again for the choices a server offers, such as after signing in or changing an address. */
 export const freshOptions = () => lists.clear();
 
-const multi = (label, list, sel, f, help) => {
+const multi = (label, list, sel, f, help, o = {}) => {
   const text = list.filter((x) => sel.includes(x[0])).map((x) => x[1]).join(', ');
-  return pickLike(label, text || 'None', (el) => menu(el, Math.max(240, el.offsetWidth), () => list.map(([k, n, sub], i) => mrow(null, n, box(sel.includes(k)), { sub, last: i === list.length - 1, a: ` role="menuitemcheckbox" aria-checked="${sel.includes(k)}"`, f: () => { const j = sel.indexOf(k); if (j < 0) sel.push(k); else sel.splice(j, 1); f(sel); } })).join('')), help);
+  return pickBox(label, text || o.ph || 'None', (el) => menu(el, Math.max(260, el.offsetWidth), () => list.map(([k, n, sub]) => mrow(null, n, box(sel.includes(k)), { sub, a: ` role="menuitemcheckbox" aria-checked="${sel.includes(k)}"`, f: () => { const j = sel.indexOf(k); if (j < 0) sel.push(k); else sel.splice(j, 1); f(sel); } })).join('')), { help });
 };
 export { multi };
-const pickLike = (l, text, f, help) => `<div style="display: flex; flex-direction: column; gap: 7px; min-width: 0">${t(l, 14, 600, 'var(--sub)')}${B(`<span class="cut" style="flex-grow: 1; text-align: left; white-space: nowrap">${esc(text)}</span>${ic('down', 18, 'color: var(--mut)')}`, `width: 100%; ${flex} gap: 8px; height: 44px; padding: 0 12px 0 14px; border-radius: 12px; background: var(--soft); font-size: 15px`, { l: `${l}: ${text}`, f: (e, el) => f(el) })}${help ? `<span style="font-size: 13px; line-height: 18px; color: var(--mut)">${esc(help)}</span>` : ''}</div>`;
 
 /** The fields of [m], in the server's own order: inputs two to a row, switches on their own line. */
 export function fieldsForm(m, server, kind, o = {}) {
-  const out = []; let run = [];
-  const flushRun = () => { if (run.length) out.push(`<div style="padding: 8px 0">${cols(o.cols || 2, run.join(''))}</div>`); run = []; };
+  const out = []; let run = o.first ? [o.first] : [];
+  const flushRun = () => { if (run.length) out.push(`<div style="padding: 7px 0">${cols(o.cols || 2, run.join(''))}</div>`); run = []; };
   const seen = (m.fields || []).filter((f) => (o.only ? o.only.includes(f.name) : !(o.skip || []).some((n) => n.toLowerCase() === f.name.toLowerCase())) && f.hidden !== 'hidden' && !(f.hidden === 'hiddenIfNotSet' && !f.value) && (o.advanced === undefined || !!f.advanced === o.advanced));
   seen.forEach((f) => {
     const help = [plain(f.helpText), plain(f.helpTextWarning)].filter(Boolean).join(' ');
-    if (f.type === 'info') { flushRun(); const s = plain(f.value) || help; if (s) out.push(para(s, 'margin: 8px 0; white-space: pre-line', 'var(--mut)')); return; }
-    if (f.type === 'checkbox') { flushRun(); out.push(line(null, nice(f.label), help, sw(f.value === true, nice(f.label), (v) => { f.value = v; }), { min: help ? 60 : 52 })); return; }
-    if (f.type === 'oAuth') { flushRun(); out.push(`<div style="padding: 10px 0">${outl(ic('user', 18), nice(f.label) || 'Sign in', { f: () => signInTo(m, f, server, kind) })}</div>`); return; }
+    if (f.type === 'info') { flushRun(); const s = plain(f.value) || help; if (s) out.push(para(s, 'margin: 8px 0; white-space: pre-line')); return; }
+    if (f.type === 'checkbox') { flushRun(); out.push(line(null, nice(f.label), help, sw(f.value === true, nice(f.label), (v) => { f.value = v; }))); return; }
+    if (f.type === 'oAuth') { flushRun(); out.push(`<div style="padding: 10px 0">${outl('user', nice(f.label) || 'Sign in', { f: () => signInTo(m, f, server, kind) })}</div>`); return; }
     if (f.type === 'keyValueList') { run.push(inp(nice(f.label), (f.value || []).map((x) => `${x.key}=${x.value}`).join(', '), (v) => { f.value = v.split(',').map((s) => s.trim()).filter(Boolean).map((s) => { const i = s.indexOf('='); return i < 0 ? { key: s, value: '' } : { key: s.slice(0, i).trim(), value: s.slice(i + 1).trim() }; }); }, { help: help || 'Such as Name=value, Other=value', ph: 'Name=value' })); return; }
     let opts = (f.selectOptions || []).map((x) => [x.value, x.name || String(x.value), plain(x.hint)]);
     if (!opts.length && f.type === 'select' && /^baseurl$/i.test(f.name) && m.indexerUrls) opts = m.indexerUrls.map((u) => [u, u]);
@@ -150,7 +160,7 @@ export async function tagIds(server, names) {
   await stale(server + '/tag');
   return out;
 }
-export const tagPick = (label, servers, sel, f, help) => { const l = allTags(servers); return l.length ? multi(label, l.map((x) => [x, x]), sel, f, help) : inp(label, sel.join(', '), (v) => f(v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)), { ph: 'None', help }); };
+export const tagPick = (label, servers, sel, f, help) => { const l = allTags(servers); return l.length ? multi(label, l.map((x) => [x, x]), sel, f, '', { ph: help || 'None' }) : inp(label, sel.join(', '), (v) => f(v.split(',').map((s) => s.trim().toLowerCase()).filter(Boolean)), { ph: help || 'None' }); };
 
 // ---- choosing a folder on the server
 export function browse(server, start, title, done, extra) {
@@ -158,11 +168,10 @@ export function browse(server, start, title, done, extra) {
   const load = async (p) => { try { at = await arrs[server].get('filesystem', { path: p, allowFoldersWithoutTrailingSlashes: true, includeFiles: false }); path = typed = p; err = ''; } catch (e) { err = e.message; } draw(); };
   load(path);
   dialog(() => ({
-    title, w: 600,
-    body: inp('Folder on the server', typed, (v) => { typed = v; }, { enter: () => load(typed), err: err || undefined, help: `As ${NAMES[server]} sees it` })
-      + `<div class="scroll" style="height: 320px; margin-top: 14px; border-top: 1px solid var(--line)">${!at ? loading() : (at.parent ? mrow('back', 'Up one folder', '', { f: () => load(at.parent) }) : '') + (at.directories || []).map((d) => mrow('folder', d.name, ic('right', 16, 'color: var(--mut)'), { f: () => load(d.path) })).join('') + ((at.directories || []).length ? '' : `<div style="padding: 16px 0">${t('No folders in here', 14, 500, 'var(--mut)')}</div>`)}</div>` + (extra ? extra() : ''),
-    foot: grow + cancel() + primary('', 'Use this folder', { f: async () => { await done(typed.replace(/(.)\/+$/, '$1')); close(); } }),
+    title, w: 500,
+    body: `<div style="${flex} gap: 12px; min-height: 42px">${bb('back', 'Up one', { dis: !at || !at.parent, f: () => load(at.parent) })}<div style="flex: 1; min-width: 0">${inp('', typed, (v) => { typed = v; }, { l: `Folder on the server, as ${NAMES[server]} sees it`, enter: () => load(typed) })}</div></div>${bad(err)}`
+      + `<div class="scroll" style="height: 260px; margin: 8px -14px 0">${!at ? loading() : (at.directories || []).map((d) => mrow('folder', d.name, go, { h2: 50, f: () => load(d.path) })).join('') || t('No folders in here', 16, 400, 'var(--mut)', 'display: block; padding: 14px')}</div>` + (extra ? extra() : ''),
+    foot: primary('check', 'Use this folder', { f: async () => { await done(typed.replace(/(.)\/+$/, '$1')); close(); } }) + cancel(),
   }));
 }
-export const count = (n) => tx(String(n), 14, 500, 'var(--mut)');
-export { icb, linkb, on };
+export { icb, linkb, on, B, GL };

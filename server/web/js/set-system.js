@@ -1,10 +1,10 @@
 // Settings, Plundarr: copying to other devices, backups, and how the servers are doing.
-import { esc, draw, toast, close, when, date, clock, bytes, DAYS, on, pad } from './ui.js';
-import { ic, flex, grow, t, bar, primary, outl, small, icb, inp, val, line, table, dialog, cancel, ask, seg, loading } from './kit.js';
+import { esc, draw, toast, close, when, date, clock, bytes, DAYS, pad, daysAgo } from './ui.js';
+import { flex, t, B, bb, box, bar, primary, outl, inp, val, line, table, dialog, cancel, closeB, ask, words, loading, empty } from './kit.js';
 import { arrs, own, jf, use, stale, NAMES } from './api.js';
 import { S, linked } from './data.js';
-import { where } from './shell.js';
-import { head, sep, para, more, both, waiting } from './set-kit.js';
+import { where, replace } from './shell.js';
+import { head, sep, para, bad, cho, both, waiting } from './set-kit.js';
 import { addDevice, saveFile, until, failing } from './set-connect.js';
 import { newer } from './notify.js';
 
@@ -24,7 +24,7 @@ export async function openPhoneFile(file, done) {
   if (!r.needsPassphrase) { await done(r.servers); return; }
   let pass = '', err = '';
   const go = async () => { err = ''; let x; try { x = await own.post('open-backup', { file: body, passphrase: pass }); } catch (e) { err = e.message; return; } close(); await done(x.servers); };
-  dialog(() => ({ title: 'This backup has a passphrase', w: 460, body: inp('Passphrase', pass, (v) => { pass = v; }, { pw: 1, err, enter: go }), foot: grow + cancel() + primary('', 'Open', { f: go }) }));
+  dialog(() => ({ title: 'This backup has a passphrase', w: 500, body: inp('Passphrase', pass, (v) => { pass = v; }, { pw: 1, err, enter: go }), foot: primary('folder', 'Open', { f: go }) + cancel() }));
 }
 const ORDER = ['radarr', 'sonarr', 'prowlarr', 'jellyfin'];
 const at = (a) => `${a.https ? 'https://' : ''}${a.host}:${a.port}`;
@@ -35,16 +35,16 @@ async function copyHere(servers) {
   const take = l.filter((id) => id !== 'jellyfin' && !same(id));
   let busy = '';
   dialog(() => ({
-    title: 'Copy the setup here', w: 560, sub: 'Plundarr will use these addresses and keys. Nothing changes on the servers themselves.',
-    body: l.map((id, i) => line(null, NAMES[id], at(servers[id]), same(id) ? t('Already the same', 14, 500, 'var(--mut)') : small(take.includes(id) ? 'Copy' : 'Leave as it is', { on: take.includes(id), f: () => { const k = take.indexOf(id); if (k < 0) take.push(id); else take.splice(k, 1); } }), { last: i === l.length - 1 })).join('') + (busy ? para(busy, 'margin: 12px 0 0; font-weight: 600', 'var(--acc)') : ''),
-    foot: grow + cancel() + primary('', 'Copy', { dis: !take.length, f: async () => {
+    title: 'Copy the setup here', w: 500, sub: 'Plundarr will use these addresses and keys. Nothing changes on the servers themselves.',
+    body: l.map((id) => { const no = id === 'jellyfin' || same(id), v = take.includes(id); return B(line(null, NAMES[id], [at(servers[id]), same(id) ? 'Already the same' : id === 'jellyfin' ? 'Change it under Servers' : ''].filter(Boolean).join(' · '), box(v)), 'width: 100%; display: block; text-align: left; border-radius: 12px', { dis: no, l: NAMES[id], a: ` role="checkbox" aria-checked="${v}"`, f: () => { const k = take.indexOf(id); if (k < 0) take.push(id); else take.splice(k, 1); } }); }).join('') + bad(busy),
+    foot: primary('copy', 'Copy', { dis: !take.length, f: async () => {
       busy = '';
       const bad = [];
       for (const id of take) { const s = await own.post(`engines/${id}/test`, { ...servers[id], off: false }); if (!s.ok) bad.push(`${NAMES[id]}: ${s.error}`); }
       if (bad.length) { busy = bad.join(' '); return; }
       for (const id of take) await own.put('engines/' + id, { ...servers[id], off: false });
       S.me = await own.get('me'); await stale('plundarr/', ...take.map((id) => id + '/')); close(); toast('Copied');
-    } }),
+    } }) + cancel('Leave as it is'),
   }));
 }
 const EVERY = [['', 'Never'], ['day', 'Every day'], ['week', 'Every week'], ['month', 'Every month']];
@@ -57,9 +57,9 @@ function follow() {
 export async function restoreFrom(fn, from) {
   let state = 'ask', notes = [];
   dialog(() => ({
-    title: state === 'done' ? 'Backup restored' : 'Restore this backup?', w: 520, sub: state === 'ask' ? (from ? `Made ${from}. ` : '') + 'Settings and watch history in Plundarr, Radarr, Sonarr, Prowlarr and Jellyfin go back to how they were. Later changes are lost. Movies and shows on the disk stay as they are.' : '',
+    title: state === 'done' ? 'Backup restored' : 'Restore this backup?', w: 500, sub: state === 'ask' ? (from ? `Made ${from}. ` : '') + 'Settings and watch history go back to how they were, and later changes are lost. Your movies and shows stay. The servers restart, which takes a few minutes, and you may have to sign in again.' : '',
     body: state === 'busy' ? loading('Restoring. The servers restart, which takes a few minutes.') : state === 'done' ? para('The servers are starting again, so give them a minute. You may have to sign in again.') + notes.map((n) => para(n, 'margin: 10px 0 0')).join('') : '',
-    foot: state === 'ask' ? grow + cancel() + primary('', 'Restore', { f: async () => { state = 'busy'; draw(); try { notes = (await fn()).notes || []; state = 'done'; } catch (e) { state = 'ask'; throw e; } } }) : state === 'done' ? grow + primary('', 'Start again', { f: () => { location.hash = ''; location.reload(); } }) : '',
+    foot: state === 'ask' ? primary('', 'Cancel', { f: () => close() }) + outl('refresh', 'Restore', { f: async () => { state = 'busy'; draw(); try { notes = (await fn()).notes || []; state = 'done'; } catch (e) { state = 'ask'; throw e; } } }) : state === 'done' ? primary('refresh', 'Start again', { f: () => { location.hash = ''; location.reload(); } }) : '',
   }), { firm: true });
 }
 export const uploadBackup = (file) => own.post('backups/upload', file, null, { timeout: 18e5 });
@@ -68,23 +68,23 @@ export const backup = {
     const b = use('plundarr', 'backups'), d = b.data;
     if (d && d.running) follow();
     const open = () => pickFile('.json,.plundarr,.zip,application/json,application/zip', async (f) => { if (/\.zip$/i.test(f.name)) await restoreFrom(() => uploadBackup(f)); else await openPhoneFile(f, copyHere); });
-    return head('Copy and back up', '') + sep('Another device', '', 0) + line('share', 'Send', 'Show a code for a phone or TV to scan', outl('', 'Show code', { s: 40, p: 18, f: addDevice })) + line('copy', 'Copy here', 'Bring the setup from a backup file made by the phone app', outl('', 'Choose file', { s: 40, p: 18, f: open }), { last: 1 })
-      + sep('Server backup', primary(ic('download', 18), d && d.running ? 'Backing up' : 'Back up now', { s: 40, p: 18, dis: d && d.running, f: async () => { await own.post('backups', {}); await stale('plundarr/backups'); follow(); } })) + para('Settings and watch history from Plundarr, Radarr, Sonarr, Prowlarr and Jellyfin. Your movies and shows are not included.', 'margin: 0 0 8px')
-      + (waiting(b) || (d.error ? para(`The last backup failed: ${d.error}.`, 'margin: 0 0 8px; font-weight: 600', 'var(--acc)') : '') + line(null, 'Back up by itself', 'Keeps the last 3', val(d.every, EVERY, async (v) => { await own.put('backups/schedule', { every: v }); await stale('plundarr/backups'); }, { l: 'Back up by itself' }))
-        + (d.list.length ? table('minmax(0, 1fr) 120px 300px', ['Made', 'Size', ''], d.list.map((x) => { const r = [[t(madeAt(x.made), 15, 600)], bytes(x.size), [`<span style="${flex} gap: 8px; margin-left: auto">${small('Download', { f: () => { const a = document.createElement('a'); a.href = '/plundarr/v1/backups/' + x.name; a.download = x.name; a.click(); } })}${small('Restore', { f: () => restoreFrom(() => own.post(`backups/${x.name}/restore`, {}, null, { timeout: 18e5 }), madeAt(x.made)) })}${icb('trash', 'Delete backup', { g: 19, f: async () => { if (!await ask('Delete this backup?', madeAt(x.made), 'Delete')) return; await own.del('backups/' + x.name); await stale('plundarr/backups'); } })}</span>`]]; r.key = x.name; return r; }), { rh: 60 }) : para(d.running ? 'Making the first backup.' : 'No backups yet.', 'margin: 16px 0 0', 'var(--mut)')));
+    const load = (x) => { const a = document.createElement('a'); a.href = '/plundarr/v1/backups/' + x.name; a.download = x.name; a.click(); };
+    return head('Copy and back up') + sep('Another device', '', 0) + line('copy', 'Send', 'Show a code for a phone or TV to scan', bb('', 'Show code', { f: addDevice })) + line('download', 'Copy here', 'Bring the setup from a backup file made by the phone app', bb('folder', 'Choose file', { f: open }))
+      + sep('Server backup', bb('folder', d && d.running ? 'Backing up' : 'Back up now', { dis: d && d.running, f: async () => { await own.post('backups', {}); await stale('plundarr/backups'); follow(); } })) + para('Settings and watch history. Your movies and shows are not included.', 'color: var(--fg)')
+      + (waiting(b) || (d.error ? bad(`The last backup failed: ${d.error}.`) : '') + cho(null, 'Back up by itself', 'Keeps the last 3', d.every, EVERY, async (v) => { await own.put('backups/schedule', { every: v }); await stale('plundarr/backups'); })
+        + (d.list.length ? table('minmax(0, 1fr) 110px auto', ['Made', 'Size', ''], d.list.map((x) => { const n = madeAt(x.made), r = [n, bytes(x.size), [`<span style="${flex} gap: 8px; margin-left: auto">${bb('download', 'Download', { l: `Download the backup of ${n}`, f: () => load(x) })}${bb('refresh', 'Restore', { l: `Restore the backup of ${n}`, f: () => restoreFrom(() => own.post(`backups/${x.name}/restore`, {}, null, { timeout: 18e5 }), n) })}${bb('trash', 'Delete', { l: `Delete the backup of ${n}`, f: async () => { if (!await ask('Delete this backup?', `Made ${n}.`, ['trash', 'Delete'], { keep: 'Keep it' })) return; await own.del('backups/' + x.name); await stale('plundarr/backups'); } })}</span>`]]; r.key = x.name; return r; }), { rh: 54 }) : para(d.running ? 'Making the first backup.' : 'No backups yet.', 'margin-top: 10px', 'var(--mut)')));
   },
 };
 
 // ======== system
-const TABS = [['', 'Overview', '#/settings/system'], ['tasks', 'Tasks', '#/settings/system/tasks'], ['logs', 'Logs', '#/settings/system/logs']];
-const tabs = (i, x) => seg(TABS, i, null, { x: `width: 360px; ${x || 'margin-bottom: 20px'}`, l: 'System' });
+const tabs = (v, right = '') => `<div class="tabs">${words([['', 'Overview'], ['tasks', 'Tasks'], ['logs', 'Logs']], v, (k) => replace('#/settings/system' + (k ? '/' + k : '')), { l: 'System', x: 'flex: 1' })}${right}</div>`;
 const arrList = () => ['radarr', 'sonarr', 'prowlarr'].filter(linked);
 const vers = (v) => String(v || '').split('.').slice(0, 2).join('.');
 
 /** Problems the servers report themselves, the same one said by two of them only once. */
 function troubles() {
   const out = [], bad = failing(), ix = bad.length ? use('prowlarr', 'indexer', null, 120000).data || [] : [];
-  bad.forEach((b) => { const x = ix.find((y) => y.id === b.indexerId); out.push(['indexers', `${x ? x.name : 'An indexer'} is paused after errors`, `Prowlarr tries it again on ${until(b.disabledTill)}`, 'Open Indexers', '#/settings/indexers', 'var(--pw)']); });
+  bad.forEach((b) => { const x = ix.find((y) => y.id === b.indexerId); out.push(['indexers', `${x ? x.name : 'An indexer'} is paused after errors`, `Prowlarr tries it again on its own, ${until(b.disabledTill)}`, 'Open Indexers', '#/settings/indexers', 'var(--pw)']); });
   arrList().forEach((s) => (use(s, 'health', null, 60000).data || []).filter((x) => x.type !== 'ok' && !/^(Application)?Update/.test(x.source)).forEach((x) => {
     if (bad.length && /IndexerStatus|IndexerLongTermStatus/.test(x.source)) return;
     const old = out.find((y) => y.msg === x.message);
@@ -113,14 +113,13 @@ function overview() {
   const st = use('plundarr', 'status', null, 60000), up = use('plundarr', 'updates', null, 36e5), tr = troubles(), dk = disks(), upd = {};
   arrList().forEach((s) => { upd[s] = (use(s, 'update', null, 36e5).data || []).find((x) => x.latest && !x.installed && x.installable !== false); });
   const down = (st.data ? st.data.servers : []).filter((x) => !x.off && !x.ok);
-  const word = (n, v) => (n && newer(n, v) ? `[${n} is available` : up.busy && !up.data ? 'Checking' : 'Up to date');
-  const cell = (s) => (s[0] === '[' ? [t(s.slice(1), 14, 600, 'var(--acc)')] : s);
-  const names = [['Plundarr', S.me.version, word((up.data || {}).plundarr, S.me.version)], ...(st.data ? st.data.servers : []).filter((x) => !x.off).map((x) => [x.name, vers(x.version) || '–', !x.ok ? '[Not connected' : x.id === 'jellyfin' ? word((up.data || {}).jellyfin, x.version) : upd[x.id] ? `[${upd[x.id].version} is available` : 'Up to date'])];
+  const word = (n, v) => (n && newer(n, v) ? `*${n} is available` : up.busy && !up.data ? 'Checking' : 'Up to date');
+  const names = [['Plundarr', S.me.version, word((up.data || {}).plundarr, S.me.version)], ...(st.data ? st.data.servers : []).filter((x) => !x.off).map((x) => [x.name, vers(x.version) || '–', !x.ok ? '*Not connected' : x.id === 'jellyfin' ? word((up.data || {}).jellyfin, x.version) : upd[x.id] ? `*${upd[x.id].version} is available` : 'Up to date'])];
   const needs = [...down.map((x) => ['servers', `${x.name} didn’t answer`, x.error || '', 'Open Servers', '#/settings/servers']), ...tr];
-  return tabs('') + `<h3 style="margin: 0; font-size: 16px; font-weight: 700">Needs a look</h3>` + (needs.length ? needs.map(([g, a, b, l, h, c], i) => line(g, a, b, l ? outl('', l, { s: 40, p: 16, h }) : '', { c, last: i === needs.length - 1 })).join('') : para('Nothing right now.', 'margin: 10px 0 0', 'var(--mut)'))
-    + sep('Disk space') + (waiting(...both().map((s) => use(s, 'diskspace', null, 60000))) || dk.map((d) => `<div style="padding: 14px 0; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 10px"><span style="${flex}">${t(d.name, 15, 600)}${grow}${t(`${bytes(d.freeSpace)} free of ${bytes(d.totalSpace)}`, 14, 500, 'var(--mut)')}</span>${bar(100 * (1 - d.freeSpace / d.totalSpace), 6)}</div>`).join(''))
-    + sep('Versions', outl(ic('refresh', 18), 'Check again', { s: 40, p: 16, f: async () => { await own.get('updates', { fresh: 1 }).catch(() => {}); await stale('plundarr/updates', 'plundarr/status', ...arrList().map((s) => s + '/update')); toast('Checked'); } })) + (waiting(st) || table('minmax(0, 1fr) 120px minmax(0, 1.4fr)', ['', 'Version', ''], names.map(([a, b, c]) => [[t(a, 15, 600)], b, cell(c)]), { rh: 46 }))
-    + para('All five are updated together, after they have been tested as a set. The steps are in the release notes.', 'margin: 14px 0 0', 'var(--mut)');
+  return tabs('') + sep('Needs a look', '', 0) + (needs.map(([, a, b, l, h]) => line('info', a, b, l ? bb('', l, { h }) : '')).join('') || para('Nothing right now.', '', 'var(--mut)'))
+    + sep('Disk space') + (waiting(...both().map((s) => use(s, 'diskspace', null, 60000))) || dk.map((d) => `<div style="padding: 4px 0 12px"><div style="${flex} margin-bottom: 9px">${t(d.name, 16.5, 500, '', 'flex: 1')}${t(`${bytes(d.freeSpace)} free of ${bytes(d.totalSpace)}`, 15.5, 400)}</div>${bar(100 * (1 - d.freeSpace / d.totalSpace), 6)}</div>`).join(''))
+    + sep('Versions', bb('refresh', 'Check again', { f: async () => { await own.get('updates', { fresh: 1 }).catch(() => {}); await stale('plundarr/updates', 'plundarr/status', ...arrList().map((s) => s + '/update')); toast('Checked'); } }), 8) + (waiting(st) || names.map(([a, b, c]) => line(null, a, '', t(`${b} · ${c.replace('*', '')}`, 15.5, c[0] === '*' ? 600 : 400, c[0] === '*' ? 'var(--fg)' : 'var(--lt)'), { min: 42, w: 500, z: 16.5 })).join(''))
+    + para('All five are updated together, after they have been tested as a set. The steps are in the release notes.', 'margin-top: 10px; font-size: 14.5px', 'var(--mut)');
 }
 
 // ---- tasks
@@ -129,7 +128,7 @@ const NAME = { RssSync: 'Look for new releases', RefreshMovie: 'Refresh movies a
   AudioNormalization: 'Even out the volume', CleanActivityLog: 'Clear old activity', DeleteCacheFiles: 'Clear the cache', CleanLogFiles: 'Clear old logs', DeleteTranscodeFiles: 'Clear converted video', DownloadLyrics: 'Download missing lyrics', DownloadSubtitles: 'Download missing subtitles', RefreshChapterImages: 'Make chapter pictures', RefreshTrickplayImages: 'Make preview pictures', KeyframeExtraction: 'Find keyframes', MoveTrickplayImages: 'Move preview pictures', OptimizeDatabaseTask: 'Tidy the database', RefreshInternetChannels: 'Refresh channels', RefreshGuide: 'Refresh the TV guide', RefreshPeople: 'Refresh people', TmdbRefreshUpcomingEpisodes: 'Refresh upcoming episodes', PluginUpdates: 'Update plugins', CleanupUserDataTask: 'Clear leftover user data' };
 const MAIN = ['Look for new releases', 'Refresh movies and shows', 'Check downloads', 'Sync import lists', 'Sync indexers to apps', 'Scan media library', 'Find intros and credits'];
 const soon = (d) => { const s = (Date.parse(d) - Date.now()) / 1000, day = (x) => { const y = new Date(x); y.setHours(0, 0, 0, 0); return +y; }; if (!d || Number.isNaN(s)) return '–'; if (s < 5) return 'now'; if (s < 90) return `in ${Math.round(s)} s`; if (s < 5400) return `in ${Math.round(s / 60)} min`; const n = Math.round((day(Date.parse(d)) - day(Date.now())) / 864e5); return !n ? `in ${Math.round(s / 3600)} h` : n === 1 ? 'Tomorrow' : n < 7 ? DAYS[new Date(d).getDay()] : date(d); };
-const ago = (d) => { const s = (Date.now() - Date.parse(d)) / 1000; if (!d || Number.isNaN(s) || Date.parse(d) < 9e10) return 'Not yet'; return s < 60 ? `${Math.max(1, Math.round(s))} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : when(d); };
+const ago = (d) => { const s = (Date.now() - Date.parse(d)) / 1000; if (!d || Number.isNaN(s) || Date.parse(d) < 9e10) return 'Not yet'; return s < 60 ? `${Math.max(1, Math.round(s))} s ago` : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 12 * 3600 || daysAgo(d) === 0 ? `${Math.round(s / 3600)} h ago` : daysAgo(d) === 1 ? 'Yesterday' : date(d); };
 /** Jellyfin only says how often a task runs, so the next time is worked out here. */
 function nextJf(x) {
   const last = Date.parse((x.LastExecutionResult || {}).EndTimeUtc || '') || Date.now(), l = (x.Triggers || []).map((r) => { const ty = String(r.Type || '').replace('Trigger', ''); if (ty === 'Interval') return Math.max(Date.now() + 5000, last + r.IntervalTicks / 1e4); if (ty !== 'Daily' && ty !== 'Weekly') return null; const d = new Date(); d.setHours(0, 0, 0, 0); let n = +d + r.TimeOfDayTicks / 1e4; const want = ty === 'Weekly' ? ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'].indexOf(r.DayOfWeek) : -1; for (let i = 0; i < 8 && (n < Date.now() || (want >= 0 && new Date(n).getDay() !== want)); i++) n += 864e5; return n; }).filter(Boolean);
@@ -141,15 +140,15 @@ function taskList() {
   if (linked('jellyfin')) (use('jellyfin', 'ScheduledTasks', null, 20000).data || []).filter((x) => !x.IsHidden).forEach((x) => put(/intro/i.test(x.Key) ? 'Find intros and credits' : NAME[x.Key] || x.Name, 'jellyfin', (x.LastExecutionResult || {}).EndTimeUtc, nextJf(x), () => jf.post('ScheduledTasks/Running/' + x.Id), x.State !== 'Idle'));
   return m;
 }
-let all = false, tick = 0;
+let all = false, tick = 0, only = '';
 const nextOwn = (every, last) => { if (!every) return null; const d = new Date(last || Date.now()); d.setHours(3, 0, 0, 0); while (+d <= +new Date(last || Date.now()) || (every === 'week' && d.getDay()) || (every === 'month' && d.getDate() !== 1)) d.setDate(d.getDate() + 1); return d.toISOString(); };
 function tasks() {
   const m = taskList(), b = use('plundarr', 'backups', null, 60000).data, w = waiting(...arrList().map((s) => use(s, 'system/task', null, 20000)), ...(linked('jellyfin') ? [use('jellyfin', 'ScheduledTasks', null, 20000)] : []));
   const main = MAIN.filter((n) => m.has(n)).map((n) => m.get(n)), rest = [...m.values()].filter((x) => !MAIN.includes(x.name)).sort((a, z) => a.name.localeCompare(z.name));
   const mine = { name: 'Back up', on: ['All servers'], last: b && b.list[0] && b.list[0].made, next: b && nextOwn(b.every, b.list[0] && b.list[0].made), run: [() => own.post('backups', {})], busy: b && b.running };
   const go = async (x) => { for (const f of x.run) await f(); toast(`Started: ${x.name}`); setTimeout(() => stale(...arrList().map((s) => s + '/system/task'), 'jellyfin/ScheduledTasks', 'plundarr/backups'), 2500); };
-  const row = (x) => { const r = [[t(x.name, 15, 600)], x.on.join(', '), ago(x.last), x.busy ? 'Running' : soon(x.next), [small('Run now', { dis: x.busy, f: () => go(x) })]]; r.key = x.name; return r; };
-  return tabs('tasks') + (w || table('minmax(0, 1.8fr) minmax(0, 1fr) 130px 130px 110px', ['Task', 'Runs on', 'Last run', 'Next run', ''], [...main, mine, ...(all ? rest : [])].map(row), { rh: 62 }) + `<div style="padding-top: 10px">${more(all ? 'Fewer tasks' : `${rest.length} more`, all, () => { all = !all; })}</div>`);
+  const row = (x) => { const r = [x.name, x.on.length > 2 && !only ? `${x.on.length} servers` : x.on.join(', '), ago(x.last), x.busy ? 'Running' : soon(x.next), [bb('play', 'Run', { l: 'Run now: ' + x.name, x: 'margin-left: auto', dis: x.busy, f: () => go(x) })]]; r.key = x.name; return r; }, fits = (x) => !only || x.on.includes(only) || x === mine;
+  return tabs('tasks', val(only, [['', 'All servers'], ...[...arrList(), ...(linked('jellyfin') ? ['jellyfin'] : [])].map((s) => [NAMES[s], NAMES[s]])], (v) => { only = v; }, { l: 'Server', w: 240 })) + (w || table('minmax(0, 300fr) minmax(0, 150fr) minmax(0, 140fr) minmax(0, 110fr) 90px', ['Task', 'Runs on', 'Last run', 'Next run', ''], [...main, mine, ...(all || only ? rest : [])].filter(fits).map(row), { rh: 62 }) + (only ? '' : `<div style="padding-top: 10px">${bb(all ? 'up' : 'down', all ? 'Show fewer' : `Show ${rest.length} more`, { f: () => { all = !all; } })}</div>`));
 }
 
 // ---- logs
@@ -162,13 +161,12 @@ function lines() {
   return out.filter((x) => (!f.s || x.s === f.s) && (!f.l || (f.l === 'bad' ? x.l === 'Warning' || x.l === 'Error' : x.l === 'Error'))).sort((a, b) => b.at - a.at);
 }
 const hms = (n) => { const d = new Date(n); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
-const mono = (s, c = 'var(--sub)', x = '') => `<span style="font-family: ui-monospace, Consolas, monospace; font-size: 13px; color: ${c}; white-space: nowrap; ${x}">${esc(s)}</span>`;
 let shownN = 100;
 function logs() {
-  const l = lines(), day = (n) => new Date(n).toDateString(), today = day(Date.now()), list = l.slice(0, shownN), one = (x) => dialog(() => ({ title: `${x.s}, ${when(x.at)}`, w: 760, body: `<pre class="scroll" style="margin: 0; max-height: 420px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/20px ui-monospace, Consolas, monospace; user-select: text">${esc(x.msg + (x.extra ? '\n\n' + x.extra : ''))}</pre>`, foot: grow + cancel('Close') }));
+  const l = lines(), day = (n) => new Date(n).toDateString(), today = day(Date.now()), list = l.slice(0, shownN), one = (x) => dialog(() => ({ title: `${x.s}, ${when(x.at)}`, w: 760, body: `<pre class="scroll" style="margin: 0; max-height: 420px; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: 15.5px; line-height: 1.5; user-select: text">${esc(x.msg + (x.extra ? '\n\n' + x.extra : ''))}</pre>`, foot: closeB() }));
   const save = () => saveFile(new Blob([l.map((x) => `${new Date(x.at).toISOString()} ${x.s} ${x.l} ${x.msg}`).join('\r\n')], { type: 'text/plain' }), `plundarr-log-${new Date().toISOString().slice(0, 10)}.txt`);
-  return `<div style="${flex} gap: 10px; margin-bottom: 14px">${tabs('logs', ' ')}${grow}${val(f.s, [['', 'All servers'], ...['Radarr', 'Sonarr', 'Prowlarr', 'Jellyfin'].filter((x) => linked(x.toLowerCase())).map((x) => [x, x]), ['Plundarr', 'Plundarr']], (v) => { f.s = v; shownN = 100; }, { l: 'Server' })}${val(f.l, [['', 'Everything'], ['bad', 'Warnings and errors'], ['error', 'Errors']], (v) => { f.l = v; shownN = 100; }, { l: 'Level', w: 230 })}${outl(ic('download', 18), 'Download', { s: 40, p: 16, f: save })}</div>`
-    + (list.length ? table('90px 90px 90px minmax(0, 1fr)', [[`Time`, true], 'Server', 'Level', 'Message'], list.map((x, i) => { const r = [[mono(hms(x.at), 'var(--sub)', '') + ''], [t(x.s, 14, 600)], [t(x.l, 14, 600, x.l === 'Info' || x.l === 'Debug' ? 'var(--mut)' : 'var(--acc)')], [`<span${on('c', () => one(x))} title="${day(x.at) !== today ? esc(when(x.at)) : ''}" style="min-width: 0; overflow: hidden; text-overflow: ellipsis; cursor: pointer">${mono(x.msg.split('\n')[0], 'var(--fg)')}</span>`]]; r.key = x.at + x.s + i; return r; }), { rh: 50 }) + (l.length > shownN ? `<div style="padding-top: 12px">${more('Show more', false, () => { shownN += 200; })}</div>` : '') : para('Nothing here.', 'margin: 16px 0', 'var(--mut)'));
+  return tabs('logs', val(f.l, [['', 'Every message'], ['bad', 'Warnings and errors'], ['error', 'Errors']], (v) => { f.l = v; shownN = 100; }, { l: 'Level', w: 240 }) + val(f.s, [['', 'All servers'], ...['Radarr', 'Sonarr', 'Prowlarr', 'Jellyfin'].filter((x) => linked(x.toLowerCase())).map((x) => [x, x]), ['Plundarr', 'Plundarr']], (v) => { f.s = v; shownN = 100; }, { l: 'Server', w: 240 }) + bb('download', 'Save', { f: save }))
+    + (list.length ? table('90px 100px 90px minmax(0, 1fr)', ['Time', 'Server', 'Level', 'Message'], list.map((x, i) => { const first = x.msg.split('\n')[0], r = [[`<span title="${esc(when(x.at))}" style="font-size: 16px; font-weight: 500">${day(x.at) === today ? hms(x.at) : date(x.at)}</span>`], x.s, x.l, [B(`<span class="cut" style="display: block; font-size: 15.5px; white-space: nowrap; color: ${x.l === 'Error' ? 'var(--bad)' : 'var(--lt)'}">${esc(first)}</span>`, 'width: 100%; min-height: 48px; text-align: left', { f: () => one(x) })]]; r.key = x.at + x.s + i; return r; }), { rh: 56 }) + (l.length > shownN ? `<div style="padding-top: 12px">${bb('down', 'Show more', { f: () => { shownN += 200; } })}</div>` : '') : empty('Nothing here', 'Messages from the servers show up here.'));
 }
 export const system = {
   open() { if (!tick) tick = setInterval(() => { if (document.hidden) return; const w = where(); if (w.args[1] === 'tasks') stale(...arrList().map((s) => s + '/system/task'), 'jellyfin/ScheduledTasks'); else if (w.args[1] === 'logs' && !document.querySelector('[data-layer]')) stale(...arrList().map((s) => s + '/log'), 'jellyfin/System/ActivityLog', 'plundarr/logs'); }, 20000); },
