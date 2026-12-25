@@ -84,8 +84,10 @@ import kotlinx.coroutines.launch
 fun SlimText(
     text: String, size: TextUnit, weight: FontWeight = FontWeight.Medium, color: Color = Color.Unspecified,
     modifier: Modifier = Modifier, maxLines: Int = 1,
+    /** For labels: one that is too wide is drawn a little smaller instead of cut off. */
+    fit: Boolean = false,
 ) = Text(
-    text, modifier = modifier, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
+    text, modifier = if (fit) modifier.fitWidth() else modifier, maxLines = maxLines, overflow = TextOverflow.Ellipsis,
     style = MaterialTheme.typography.bodyLarge.copy(fontSize = size, fontWeight = weight, lineHeight = size * 1.25f, letterSpacing = 0.sp),
     color = color,
 )
@@ -229,7 +231,7 @@ fun AppSheet(
             Spacer(Modifier.height(12.dp))
             Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, bottom = 16.dp)) {
                 if (title != null) Row(Modifier.fillMaxWidth().heightIn(min = if (trailing != null) 40.dp else 36.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SlimText(title, 20.sp, FontWeight.Bold, modifier = Modifier.weight(1f))
+                    SlimText(title, 20.sp, FontWeight.Bold, modifier = Modifier.weight(1f), fit = true)
                     trailing?.invoke()
                 }
                 content(sheet)
@@ -275,10 +277,10 @@ fun SlimRow(
             ) {
                 if (glyph != null) Icon(glyph, null, Modifier.size(18.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurfaceVariant else glyphColor)
                 Column(Modifier.weight(1f).padding(vertical = 5.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    SlimText(title, 16.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant)
-                    if (sub != null) SlimText(sub, 13.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, maxLines = 2)
+                    SlimText(title, 16.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant, fit = true)
+                    if (sub != null) SlimText(sub, 13.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, Modifier.fitWidth(0.68f, orWrap = true), maxLines = 2)
                 }
-                if (value != null) SlimText(value, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.widthIn(max = 190.dp))
+                if (value != null) SlimText(value, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.widthIn(max = 190.dp), fit = true)
                 if (trailing != null) trailing()
                 if (chevron) Icon(Glyph.ChevronRight, null, Modifier.size(15.dp), tint = cs.onSurfaceVariant)
             }
@@ -286,6 +288,8 @@ fun SlimRow(
         }
         return
     }
+    // On a small screen or with large text the name of the setting gets most of the row.
+    val tight = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp / it.fontScale } < 300
     Column(modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = height - if (divider) 1.dp else 0.dp)
@@ -296,10 +300,10 @@ fun SlimRow(
                 Modifier.size(40.dp).background(cs.surfaceContainer, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center,
             ) { Icon(glyph, null, Modifier.size(22.dp), tint = if (glyphColor == Color.Unspecified) cs.onSurface else glyphColor) }
             Column(Modifier.weight(1f).padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SlimText(title, 16.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant)
-                if (sub != null) SlimText(sub, 13.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, maxLines = 2)
+                SlimText(title, 16.sp, FontWeight.SemiBold, if (enabled) Color.Unspecified else cs.onSurfaceVariant, fit = true)
+                if (sub != null) SlimText(sub, 13.sp, FontWeight.Medium, if (subColor == Color.Unspecified) cs.onSurfaceVariant else subColor, Modifier.fitWidth(0.68f, orWrap = true), maxLines = 2)
             }
-            if (value != null) SlimText(value, 14.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.widthIn(max = 170.dp))
+            if (value != null) SlimText(value, 14.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.widthIn(max = if (tight) 96.dp else 170.dp), fit = true)
             if (trailing != null) trailing()
             if (chevron) Icon(Glyph.ChevronRight, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)
         }
@@ -345,7 +349,7 @@ fun DropPill(label: String, description: String, onClick: () -> Unit, modifier: 
             .padding(start = 14.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        SlimText(label, fontSize, FontWeight.SemiBold)
+        SlimText(label, fontSize, FontWeight.SemiBold, modifier = Modifier.weight(1f, fill = false), fit = true)
         Icon(Glyph.ChevronDown, null, Modifier.size(16.dp))
     }
 }
@@ -385,7 +389,7 @@ fun SlimChip(label: String, selected: Boolean, onClick: () -> Unit) {
     ) {
         Row(Modifier.padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (selected && tv) Icon(Glyph.Check, null, Modifier.size(16.dp))
-            SlimText(label, 14.sp, if (selected) FontWeight.Bold else FontWeight.Medium)
+            SlimText(label, 14.sp, if (selected) FontWeight.Bold else FontWeight.Medium, fit = true)
         }
     }
 }
@@ -485,7 +489,7 @@ fun DotLine(text: String, dot: Color, modifier: Modifier = Modifier) = Row(
     modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
     Box(Modifier.size(8.dp).background(dot, CircleShape))
-    SlimText(text, 14.sp, FontWeight.SemiBold, maxLines = 2)
+    SlimText(text, 14.sp, FontWeight.SemiBold, fit = true)
 }
 
 /** A page that says what is wrong and what to do: title, one or two lines, then the buttons. */

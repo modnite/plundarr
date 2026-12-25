@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import coil3.request.transformations
 import androidx.compose.ui.graphics.toArgb
+import dev.arrhub.ui.fitWidth
 import dev.arrhub.ui.posterStatus
 import dev.arrhub.api.MediaItem
 import dev.arrhub.ui.ButtonLabel
@@ -223,9 +224,9 @@ fun PosterCard(
             badge?.let { Box(Modifier.fillMaxSize()) { it() } }
         }
         Spacer(Modifier.height(8.dp))
-        dev.arrhub.ui.SlimText(item.title, 14.5.sp, androidx.compose.ui.text.font.FontWeight.SemiBold)
+        dev.arrhub.ui.SlimText(item.title, 14.5.sp, androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.fitWidth(0.75f))
         if (!status.isNullOrEmpty()) dev.arrhub.ui.SlimText(
-            status, 12.5.sp, androidx.compose.ui.text.font.FontWeight.Medium, if (highlight) cs.primary else cs.onSurfaceVariant, Modifier.padding(top = 2.dp),
+            status, 12.5.sp, androidx.compose.ui.text.font.FontWeight.Medium, if (highlight) cs.primary else cs.onSurfaceVariant, Modifier.padding(top = 2.dp), fit = true,
         )
     } }
 }

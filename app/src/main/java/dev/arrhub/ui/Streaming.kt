@@ -160,7 +160,7 @@ fun ActionTile(label: String, icon: ImageVector, onClick: () -> Unit, modifier: 
         Box(Modifier.size(58.dp, 48.dp).background(if (on) cs.onSurface else cs.surfaceVariant, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
             Icon(icon, null, Modifier.size(21.dp), tint = (if (on) cs.surface else cs.onSurface).copy(alpha = alpha))
         }
-        SlimText(label, 13.sp, FontWeight.SemiBold, cs.onSurface.copy(alpha = alpha))
+        SlimText(label, 13.sp, FontWeight.SemiBold, cs.onSurface.copy(alpha = alpha), fit = true)
     }
 }
 

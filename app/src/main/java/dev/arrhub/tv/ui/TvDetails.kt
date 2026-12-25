@@ -65,6 +65,7 @@ import dev.arrhub.jellyfin.JfItem
 import dev.arrhub.jellyfin.clock
 import dev.arrhub.jellyfin.leftText
 import dev.arrhub.jellyfin.playJellyfin
+import dev.arrhub.ui.fitWidth
 import dev.arrhub.ui.AddTitleDialog
 import dev.arrhub.ui.AppSheet
 import dev.arrhub.ui.CastSheet
@@ -254,7 +255,7 @@ fun TvDetails(
                     maxLines = 4, overflow = TextOverflow.Ellipsis,
                 )
                 Column(buttonRow) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons(); watchedButton(big) }
+                    Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) { mainButtons(); watchedButton(big) }
                     (coming?.progress ?: playable?.progress?.takeIf { playable.canResume })?.let { SlimBar(it, Modifier.padding(top = 11.dp).width(216.dp)) }
                     noPlay?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 11.dp)) }
                     Row(Modifier.padding(top = 19.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { sideButtons() }
@@ -270,8 +271,8 @@ fun TvDetails(
                     SlimText(listOfNotNull(metaLine(item, facts).ifBlank { null }, studio).joinToString(" · "), 15.5.sp, FontWeight.Medium, cs.onSurfaceVariant)
                     SlimText(listOfNotNull(status?.first, coming?.words, noPlay.takeIf { coming == null && dev.arrhub.ui.Percents.of[service]?.get(item.id) == null }).joinToString(" · "), 15.5.sp, FontWeight.SemiBold)
                     Column(buttonRow.padding(top = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
-                        if (manage != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) { watchedButton(40.dp); careButtons() }
+                        Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { mainButtons(); sideButtons() }
+                        if (manage != null) Row(Modifier.fitWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) { watchedButton(40.dp); careButtons() }
                     }
                 }
             }

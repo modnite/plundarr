@@ -1,5 +1,6 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.fitWidth
 import dev.arrhub.ui.DropdownMenuItem
 import dev.arrhub.ui.softTap
 import androidx.compose.foundation.background
@@ -160,7 +161,7 @@ private fun SessionList(sessions: List<JfSession>, staleError: String?, onPick: 
                         Icon(deviceIcon(s), null, Modifier.size(22.dp))
                     }
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(s.deviceName, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(s.deviceName, Modifier.fitWidth(), style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             when {
                                 !s.controllable -> "This app doesn't accept remote control"
@@ -216,7 +217,7 @@ private fun PlayerControls(
                 .clickable(onClick = onOtherPlayers).padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(s.deviceName, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            Text(s.deviceName, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 10.dp).fitWidth())
             Text("Other players", style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp), color = cs.onSurfaceVariant)
         }
         if (staleError != null) Text(staleError, color = cs.error, style = MaterialTheme.typography.bodySmall)
@@ -235,6 +236,7 @@ private fun PlayerControls(
                 Spacer(Modifier.width(10.dp))
                 Text(
                     (if (s.isPaused) "Paused: " else "Playing: ") + listOfNotNull(np.title, np.subtitle).joinToString(" · "),
+                    Modifier.fitWidth(0.7f, orWrap = true),
                     style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -261,23 +263,24 @@ private fun PlayerControls(
             val back = client.config.skipBackSec
             val forward = client.config.skipForwardSec
             val canSkip = s.canSeek && s.supportsMediaControl
-            // The mockup's transport row: small skip ends, ±seconds, and the big white play/pause.
+            // The mockup's transport row: small skip ends, ±seconds, and the big white play/pause. Smaller where they would touch.
+            val narrow = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 350
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-                dev.arrhub.ui.RoundButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
-                dev.arrhub.ui.RoundButton("Back $back seconds", { send { playstate(s.id, "Seek", (s.positionAt(System.currentTimeMillis()) - back * 1_000L * TICKS_PER_MS).coerceAtLeast(0)) } }, enabled = canSkip) {
+                dev.arrhub.ui.RoundButton("Previous", { send { playstate(s.id, "PreviousTrack") } }, size = if (narrow) 42.dp else 48.dp) { Icon(dev.arrhub.ui.Glyph.Previous, null, Modifier.size(20.dp)) }
+                dev.arrhub.ui.RoundButton("Back $back seconds", { send { playstate(s.id, "Seek", (s.positionAt(System.currentTimeMillis()) - back * 1_000L * TICKS_PER_MS).coerceAtLeast(0)) } }, size = if (narrow) 50.dp else 56.dp, enabled = canSkip) {
                     Text("−$back", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
                 Box(
-                    Modifier.size(76.dp).clip(CircleShape).background(cs.onSurface)
+                    Modifier.size(if (narrow) 64.dp else 76.dp).clip(CircleShape).background(cs.onSurface)
                         .clickable(onClickLabel = if (s.isPaused) "Play" else "Pause") { send { playstate(s.id, if (s.isPaused) "Unpause" else "Pause") } },
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(if (s.isPaused) dev.arrhub.ui.Glyph.Play else dev.arrhub.ui.Glyph.Pause, if (s.isPaused) "Play" else "Pause", Modifier.size(30.dp), tint = cs.surface)
                 }
-                dev.arrhub.ui.RoundButton("Forward $forward seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + forward * 1_000L * TICKS_PER_MS) } }, enabled = canSkip) {
+                dev.arrhub.ui.RoundButton("Forward $forward seconds", { send { playstate(s.id, "Seek", s.positionAt(System.currentTimeMillis()) + forward * 1_000L * TICKS_PER_MS) } }, size = if (narrow) 50.dp else 56.dp, enabled = canSkip) {
                     Text("+$forward", style = MaterialTheme.typography.titleMedium.copy(fontSize = 17.sp, fontWeight = FontWeight.Bold))
                 }
-                dev.arrhub.ui.RoundButton("Next", { send { playstate(s.id, "NextTrack") } }, size = 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
+                dev.arrhub.ui.RoundButton("Next", { send { playstate(s.id, "NextTrack") } }, size = if (narrow) 42.dp else 48.dp) { Icon(dev.arrhub.ui.Glyph.Next, null, Modifier.size(20.dp)) }
             }
         } else {
             Text("Nothing is playing on ${s.deviceName}.", style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
@@ -291,21 +294,21 @@ private fun PlayerControls(
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val canSet = s.supports("SetVolume") && s.volume != null
             val canStep = s.supports("VolumeUp") || canSet
-            if (canStep || s.supports("ToggleMute")) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                RemoteButton("Vol −", Modifier.weight(1f), enabled = canStep) {
+            if (canStep || s.supports("ToggleMute")) dev.arrhub.ui.ButtonRow(gap = 10.dp) {
+                RemoteButton("Vol −", enabled = canStep) {
                     if (canSet) send { setVolume(s.id, ((s.volume ?: 0) - 10).coerceAtLeast(0)) } else send { command(s.id, "VolumeDown") }
                 }
-                RemoteButton(if (s.isMuted) "Unmute" else "Mute", Modifier.weight(1f), enabled = s.supports("ToggleMute")) { send { command(s.id, "ToggleMute") } }
-                RemoteButton("Vol +", Modifier.weight(1f), enabled = canStep) {
+                RemoteButton(if (s.isMuted) "Unmute" else "Mute", enabled = s.supports("ToggleMute")) { send { command(s.id, "ToggleMute") } }
+                RemoteButton("Vol +", enabled = canStep) {
                     if (canSet) send { setVolume(s.id, ((s.volume ?: 0) + 10).coerceAtMost(100)) } else send { command(s.id, "VolumeUp") }
                 }
             }
-            if (np != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (np != null) dev.arrhub.ui.ButtonRow(gap = 10.dp) {
                 val showAudio = np.audio.size > 1 && s.supports("SetAudioStreamIndex")
                 val showSubs = np.subtitles.isNotEmpty() && s.supports("SetSubtitleStreamIndex")
-                StreamMenu("Audio", np.audio, s.audioIndex, includeOff = false, enabled = showAudio, modifier = Modifier.weight(1f)) { idx -> send { setAudio(s.id, idx) } }
-                StreamMenu("Subtitles", np.subtitles, s.subtitleIndex, includeOff = true, enabled = showSubs, modifier = Modifier.weight(1f)) { idx -> send { setSubtitles(s.id, idx) } }
-                RemoteButton("Stop", Modifier.weight(1f)) { send { playstate(s.id, "Stop") } }
+                StreamMenu("Audio", np.audio, s.audioIndex, includeOff = false, enabled = showAudio) { idx -> send { setAudio(s.id, idx) } }
+                StreamMenu("Subtitles", np.subtitles, s.subtitleIndex, includeOff = true, enabled = showSubs) { idx -> send { setSubtitles(s.id, idx) } }
+                RemoteButton("Stop") { send { playstate(s.id, "Stop") } }
             }
             if (s.supports("MoveUp") || s.supports("Select")) {
                 // With nothing playing the arrows are the whole point, so they stay open.

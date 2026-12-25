@@ -106,7 +106,7 @@ fun PickHeader(picks: Picks, modifier: Modifier = Modifier, hint: String = "Tap 
     modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically,
 ) {
     Box(Modifier.offset(x = -outdent)) { PlainIconButton(Glyph.Close, "Stop selecting", { picks.stop() }) }
-    SlimText(if (picks.count == 0) hint else "${picks.count} selected", if (picks.count == 0) 16.sp else 20.sp, FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 4.dp).offset(x = -outdent))
+    SlimText(if (picks.count == 0) hint else "${picks.count} selected", if (picks.count == 0) 16.sp else 20.sp, FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 4.dp, end = 12.dp).offset(x = -outdent), fit = true)
     ActionButton(if (picks.all) "None" else "All", null, { if (picks.all) picks.pickNone() else picks.pickAll() }, Modifier.padding(end = 10.dp - outdent.coerceAtMost(10.dp)))
 }
 
@@ -130,7 +130,7 @@ fun BulkBar(picks: Picks, modifier: Modifier = Modifier) {
                 ) {
                     val ink = if (a.danger) cs.error else cs.onSurface
                     Icon(a.glyph, null, Modifier.size(22.dp), tint = ink)
-                    SlimText(a.label, 12.sp, FontWeight.SemiBold, ink)
+                    SlimText(a.label, 12.sp, FontWeight.SemiBold, ink, Modifier.padding(horizontal = 2.dp), fit = true)
                 }
             }
         }

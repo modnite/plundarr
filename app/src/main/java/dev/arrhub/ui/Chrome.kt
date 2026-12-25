@@ -141,7 +141,7 @@ fun ScreenHeader(title: String, onBack: (() -> Unit)?, actions: @Composable RowS
         if (onBack != null) PlainIconButton(dev.arrhub.ui.Glyph.Back, "Back", onBack)
         Text(
             title, style = if (onBack == null) MaterialTheme.typography.headlineSmall.copy(fontSize = 27.sp, lineHeight = 32.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.54).sp) else MaterialTheme.typography.headlineSmall,
-            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+            maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).fitWidth(),
         )
         Row(verticalAlignment = Alignment.CenterVertically, content = actions)
     }
@@ -162,7 +162,7 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
                 contentAlignment = Alignment.Center,
             ) {
                 ButtonLabel(
-                    label, color = if (!on) cs.onSurfaceVariant else if (tv) cs.onSurface else cs.surface,
+                    label, Modifier.padding(horizontal = 6.dp), color = if (!on) cs.onSurfaceVariant else if (tv) cs.onSurface else cs.surface,
                     style = MaterialTheme.typography.labelLarge.copy(fontSize = fontSize, fontWeight = if (on) FontWeight.Bold else FontWeight.SemiBold),
                 )
             }
@@ -175,8 +175,7 @@ fun SegmentedSwitch(options: List<String>, selected: Int, onSelect: (Int) -> Uni
 fun TextTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val state = androidx.compose.foundation.lazy.rememberLazyListState(initialFirstVisibleItemIndex = (selected - 1).coerceAtLeast(0))
-    androidx.compose.foundation.lazy.LazyRow(modifier, state, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
-        items(options.size) { i ->
+    val tab: @Composable (Int) -> Unit = { i ->
             val on = i == selected
             Box(
                 Modifier.height(44.dp).softTap(Modifier.clickable(role = Role.Tab) { onSelect(i) }, outset = 8.dp)
@@ -188,9 +187,11 @@ fun TextTabs(options: List<String>, selected: Int, onSelect: (Int) -> Unit, modi
                     }
                     .semantics { this.selected = on },
                 contentAlignment = Alignment.Center,
-            ) { SlimText(options[i], 15.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) cs.onSurface else cs.onSurfaceVariant) }
-        }
+            ) { SlimText(options[i], 15.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) cs.onSurface else cs.onSurfaceVariant, fit = true) }
     }
+    // Three words always fit, a little smaller if need be; only a longer list scrolls.
+    if (options.size <= 3) Row(modifier.fitWidth(0.5f), horizontalArrangement = Arrangement.spacedBy(22.dp)) { options.indices.forEach { tab(it) } }
+    else androidx.compose.foundation.lazy.LazyRow(modifier, state, horizontalArrangement = Arrangement.spacedBy(22.dp)) { items(options.size) { tab(it) } }
 }
 
 /** The search field of Search and add: a grey box with the search icon, and the mic for voice search. */
@@ -269,7 +270,7 @@ fun PhoneBottomBar(items: List<BarItem>, selected: Int) {
                     Icon(item.icon, null, Modifier.size(22.dp), tint = ink)
                     Box(Modifier.align(Alignment.TopEnd).offset(x = 12.dp, y = (-8).dp)) { item.badge() }
                 }
-                SlimText(item.label, 12.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, ink)
+                SlimText(item.label, 12.sp, if (on) FontWeight.Bold else FontWeight.SemiBold, ink, Modifier.padding(horizontal = 2.dp), fit = true)
             }
         }
     }

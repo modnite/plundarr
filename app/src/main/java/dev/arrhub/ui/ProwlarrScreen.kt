@@ -207,10 +207,10 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
             // A TV is wide and low: all three share one row, which leaves the height to the list.
             val isTv = dev.arrhub.tv.LocalIsTv.current
             if (!isTv) Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (isTv) Button(onClick = onAdd, modifier = Modifier.weight(1f).height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
+            ButtonRow(gap = 10.dp) {
+                if (isTv) Button(onClick = onAdd, modifier = Modifier.height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
                 OutlinedButton(
-                    enabled = !testing, contentPadding = ButtonPadding, modifier = Modifier.weight(1f).height(48.dp),
+                    enabled = !testing, contentPadding = ButtonPadding, modifier = Modifier.height(48.dp),
                     onClick = {
                         testing = true
                         scope.launch {
@@ -229,7 +229,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                     },
                 ) { ButtonLabel(if (testing) "Testing…" else "Test all") }
                 OutlinedButton(
-                    enabled = !syncing, contentPadding = ButtonPadding, modifier = Modifier.weight(1f).height(48.dp),
+                    enabled = !syncing, contentPadding = ButtonPadding, modifier = Modifier.height(48.dp),
                     onClick = {
                         syncing = true
                         scope.launch {
@@ -265,11 +265,11 @@ private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, a
                         ix.privacy?.let { privacyLabel(it) },
                         apps.takeIf { it.isNotEmpty() }?.let { "Synced to ${it.joinToString(", ")}" } ?: ix.protocol.replaceFirstChar { it.uppercase() },
                     ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fitWidth(0.75f),
                 )
                 when {
                     test?.ok == false && test.problem != null -> Text(test.problem!!, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    ix.disabledTill != null -> Text("Paused after errors until ${timeFmt.format(ix.disabledTill)}", style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
+                    ix.disabledTill != null -> Text("Errors, back ${timeFmt.format(ix.disabledTill)}", Modifier.fitWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
                 }
             }
             when {

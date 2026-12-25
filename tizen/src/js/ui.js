@@ -189,6 +189,9 @@ export function panel(title, build, opts) {
   };
   layer.appendChild(h('div', { class: 'sidebox' }, title ? h('h2', { text: title }) : null, body));
   document.body.appendChild(layer);
+  // A title too long for the panel is drawn smaller instead of cut off.
+  const head = title && layer.querySelector('h2');
+  if (head && head.scrollWidth > head.clientWidth) head.style.fontSize = Math.max(28, Math.floor(44 * (head.clientWidth - 56) / (head.scrollWidth - 56))) + 'px';
   build(body, ctx);
   setTimeout(() => { if (layer.parentNode && !layer.contains(document.activeElement)) focus(preferred(layer)); }, 0);
   return ctx;

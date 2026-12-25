@@ -488,13 +488,15 @@ private fun ContinueWatching(
         if (playing != null) playingCard(playing, m) else resumeCard(list[0], m)
         return
     }
+    // Never wider than the screen, and the edge of the next card shows that there are more.
+    val card = Modifier.width(minOf(326, androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp - 64).dp)
     androidx.compose.foundation.lazy.LazyRow(
         Modifier.padding(top = if (inGrid) 0.dp else 16.dp, bottom = if (inGrid) 0.dp else 10.dp),
         contentPadding = PaddingValues(horizontal = edge),
         horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(10.dp),
     ) {
-        if (playing != null) item(key = "playing") { playingCard(playing, Modifier.width(326.dp)) }
-        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item -> resumeCard(item, Modifier.width(326.dp)) }
+        if (playing != null) item(key = "playing") { playingCard(playing, card) }
+        items(list, key = { "cw" + (it.id ?: it.title.hashCode()) }) { item -> resumeCard(item, card) }
     }
 }
 
@@ -506,18 +508,21 @@ private fun StripCard(
 ) {
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
     val accent = LocalAccent.current
+    // The words come first: a small screen or large text makes the picture narrower.
+    val words = androidx.compose.ui.platform.LocalConfiguration.current.let { it.screenWidthDp / it.fontScale }
+    val pictureWidth = if (words < 300) 52.dp else if (words < 400) 88.dp else 112.dp
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
     Row(
         modifier.height(75.dp).clip(shape).background(cs.surfaceContainer).clickable(onClick = onOpen),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(Modifier.width(112.dp).height(75.dp).background(cs.surfaceContainerHigh)) {
+        Box(Modifier.width(pictureWidth).height(75.dp).background(cs.surfaceContainerHigh)) {
             if (picture != null) coil3.compose.AsyncImage(picture, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
         }
         Column(Modifier.weight(1f).padding(horizontal = 12.dp), verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(5.dp)) {
-            Text(label, style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, maxLines = 1,
+            Text(label, Modifier.fitWidth(), style = androidx.compose.material3.MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), color = cs.onSurfaceVariant, maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-            Text(title, style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
+            Text(title, Modifier.fitWidth(0.75f), style = androidx.compose.material3.MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp), maxLines = 1,
                 overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
             SlimBar(progress)
         }

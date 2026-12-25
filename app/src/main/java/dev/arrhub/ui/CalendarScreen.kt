@@ -123,14 +123,14 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClie
                                     Text("${date.dayOfMonth}", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), maxLines = 1)
                                 }
                                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(e.title, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                                    Text(e.title, Modifier.fitWidth(0.7f, orWrap = true), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
                                     val time = e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)
                                         ?.let { if (date == LocalDate.now()) "Today $it" else it }
                                     Text(
                                         listOfNotNull(e.detail.ifBlank { null }, if (e.hasFile) "Downloaded" else time).joinToString(" · "),
                                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
                                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        modifier = Modifier.fitWidth(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     )
                                 }
                             }
@@ -162,10 +162,10 @@ private fun TvCalendar(loader: Loader<Agenda>, label: String, open: (dev.arrhub.
                 items(agenda.unreachable) { UnreachableLabel(it, 0L, Modifier.padding(vertical = 4.dp)) }
                 items(agenda.entries) { e ->
                     Row(Modifier.fillMaxWidth().clickable { open(e) }.height(66.5.dp).padding(horizontal = 9.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        SlimText("${e.date.format(weekdayFormat)} ${e.date.dayOfMonth}", 15.sp, FontWeight.Medium, cs.onSurfaceVariant, modifier = Modifier.width(56.dp))
+                        SlimText("${e.date.format(weekdayFormat)} ${e.date.dayOfMonth}", 15.sp, FontWeight.Medium, cs.onSurfaceVariant, modifier = Modifier.width(56.dp), fit = true)
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.5.dp)) {
                             SlimText(e.title, 15.sp, FontWeight.SemiBold)
-                            SlimText(dueText(e), 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
+                            SlimText(dueText(e), 12.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true)
                         }
                     }
                     androidx.compose.material3.HorizontalDivider(Modifier.padding(horizontal = 9.dp), thickness = 1.dp, color = cs.outlineVariant)

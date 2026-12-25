@@ -238,11 +238,11 @@ fun DetailsPage(r: DetailsRequest) {
                             item.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            SlimText(metaLine(item, facts), 14.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2)
+                            SlimText(metaLine(item, facts), 14.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true)
                             StatusLine(item, service, monitored, jf)
                             if (coming != null) SlimText(coming.words, 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
                             when {
-                                playable != null -> SlimText("Next up: " + listOfNotNull(playable.name, playable.leftText).joinToString(", "), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2)
+                                playable != null -> SlimText("Next up: " + listOfNotNull(playable.name, playable.leftText).joinToString(", "), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true)
                                 jf?.played == true && nextUp.state is Load.Ok -> SlimText("All watched", 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
                             }
                         }
@@ -257,7 +257,7 @@ fun DetailsPage(r: DetailsRequest) {
                             item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.54).sp),
                         )
-                        metaLine(item, facts).takeIf { it.isNotEmpty() }?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2) }
+                        metaLine(item, facts).takeIf { it.isNotEmpty() }?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true) }
                         if (coming != null) DotLine(coming.words, LocalAccent.current) else StatusLine(item, service, monitored, jf)
                     }
                 }
@@ -280,15 +280,15 @@ fun DetailsPage(r: DetailsRequest) {
                         coming != null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             if (coming.ready && !arriving.starting) MainButton("Play now${coming.code}", { note = null; arriving.play(coming) }, Modifier.fillMaxWidth(), icon = Glyph.Play)
                             else Box(Modifier.fillMaxWidth().height(52.dp).background(cs.surfaceVariant, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                SlimText(if (arriving.starting) "Starting" else coming.whyNot, 16.sp, FontWeight.SemiBold, cs.onSurfaceVariant)
+                                SlimText(if (arriving.starting) "Starting" else coming.whyNot, 16.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.padding(horizontal = 12.dp), fit = true)
                             }
                             SlimBar(coming.progress)
                         }
                         playable == null -> if (isShow || item.missing) MainButton(if (searching) "Searching" else "Search", search, Modifier.fillMaxWidth(), icon = Glyph.Search, iconSize = 20.dp, enabled = !searching)
                         isShow -> MainButton((if (resume) "Resume " else "Play ") + (playable.episodeLabel ?: "next"), { start(playable, true) }, Modifier.fillMaxWidth(), icon = Glyph.Play)
-                        resume -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MainButton("Resume", { start(playable, true) }, Modifier.weight(1f), icon = Glyph.Play)
-                            SideButton("Start over", { start(playable, false) }, Modifier.weight(1f), icon = Glyph.Restart)
+                        resume -> ButtonRow(gap = 10.dp) {
+                            MainButton("Resume", { start(playable, true) }, icon = Glyph.Play)
+                            SideButton("Start over", { start(playable, false) }, icon = Glyph.Restart)
                         }
                         else -> MainButton(if (playable.played) "Play again" else "Play", { start(playable, false) }, Modifier.fillMaxWidth(), icon = Glyph.Play)
                     }
@@ -560,11 +560,14 @@ private fun Episodes(
     if (picks.on) EpisodeBulk(client, rows, picks, matches, offline, show.reload)
     Column(modifier) {
         if (picks.on) PickHeader(picks, outdent = 10.dp)
-        else Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { onSeason(numbers[it]) }, Modifier.weight(1f))
-            SelectButton({ picks.start() })
+        else {
+            // The seasons get the whole width: beside a button the third one was cut off.
+            TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { onSeason(numbers[it]) }, Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.weight(1f), fit = true)
+                SelectButton({ picks.start() })
+            }
         }
-        SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 6.dp))
         // Each line keeps its own state (a search's tick), also when another season takes its place.
         rows.forEach { e ->
             key(e.pickKey) { EpisodeLine(e, offline, picks, arriving.episode(e.sonarr?.id).takeIf { e.jf == null }, arriving.play, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { id -> tell(client.findNow(dev.arrhub.api.ReleaseTarget.Episode(id), e.title)) }) }
