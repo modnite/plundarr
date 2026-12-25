@@ -721,24 +721,9 @@ func newFound(r *feedItem, i *indexer, near, far string, seeds int) *found {
 
 // judge has Radarr or Sonarr read the names. What isn't about this title is left without a quality.
 func (s *Server) judge(ctx context.Context, e *Engine, t *target, list []*found) {
-	type info struct {
-		Quality    foundQuality `json:"quality"`
-		FullSeason bool         `json:"fullSeason"`
-		Year       int          `json:"year"`
-		Season     int          `json:"seasonNumber"`
-		Episodes   []int        `json:"episodeNumbers"`
-	}
-	type parsed struct {
-		Movie     *struct{ ID int }  `json:"movie"`
-		Episodes  []struct{ ID int } `json:"episodes"`
-		MovieInfo *info              `json:"parsedMovieInfo"`
-		ShowInfo  *info              `json:"parsedEpisodeInfo"`
-		Languages json.RawMessage    `json:"languages"`
-		Formats   json.RawMessage    `json:"customFormats"`
-		Score     int                `json:"customFormatScore"`
-	}
-	read := func(title string) (p parsed, i *info, about bool) {
-		if s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(title), nil, &p) != nil {
+	read := func(title string) (p parsed, i *parsedInfo, about bool) {
+		p, err := s.parse(ctx, e, title)
+		if err != nil {
 			return
 		}
 		if t.Engine == "radarr" {

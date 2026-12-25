@@ -79,6 +79,8 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **New releases.** Plundarr reads the newest releases of every indexer each ten minutes. When something you follow is among them, it looks everywhere for the best release and takes it, with the quality, size and delay settings from Radarr and Sonarr. Those two keep watching as well and see what Plundarr sent, so nothing is taken twice and nothing is missed when one of them is down. To leave it to them alone, an administrator sends `PUT /plundarr/v1/watching {"own": false}`.
 
+**Reading names.** Plundarr reads clear release names itself: the title, year or episode, quality and custom formats. Names with another language, fansub numbering, dates or anything else out of the ordinary are still read by Radarr and Sonarr, and so are all of them when a custom format goes by something other than the name. `PLUNDARR_NAMES=arr` leaves every name to them.
+
 **The lists.** Plundarr keeps its own copy of Radarr's and Sonarr's lists and works out the wanted list and the calendar from it. Every hour it compares those with their answers; `GET /plundarr/v1/library` tells an administrator whether they are the same. Radarr and Sonarr stay in charge, but when one of them is down, the apps still get its lists, wanted list and calendar from the copy. Plundarr also looks up the air dates of your shows at [TVmaze](https://www.tvmaze.com) (CC BY-SA), which gets their TheTVDB numbers.
 
 For both:
@@ -99,6 +101,7 @@ For both:
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
 | `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
+| `PLUNDARR_NAMES` | | `arr` has Radarr and Sonarr read every release name |
 | `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
 | `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
 | `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |

@@ -39,6 +39,7 @@ type shelf struct {
 	Titles   map[int]json.RawMessage `json:"titles"`
 	Episodes map[int]*shelfShow      `json:"episodes,omitempty"` // by show
 	Profiles json.RawMessage         `json:"profiles"`
+	Formats  json.RawMessage         `json:"formats"`
 	Dates    map[int]*mazeShow       `json:"dates,omitempty"` // by TVDB id
 }
 
@@ -164,6 +165,9 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 		return err
 	}
 	if err := s.arr(ctx, e, "GET", "qualityprofile", nil, &n.Profiles); err != nil {
+		return err
+	}
+	if err := s.arr(ctx, e, "GET", "customformat", nil, &n.Formats); err != nil {
 		return err
 	}
 	old := s.library.of(e.ID)
