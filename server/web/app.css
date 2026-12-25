@@ -1,31 +1,43 @@
-@font-face{font-family:Inter;src:url(/fonts/inter-latin-ext-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF}
-@font-face{font-family:Inter;src:url(/fonts/inter-latin-wght-normal.woff2) format("woff2");font-weight:100 900;font-display:swap;unicode-range:U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD}
-html{background:var(--bg);overflow-y:scroll;scrollbar-color:var(--track) transparent}
-body{margin:0;background:var(--bg);color:var(--fg);font-family:Inter,system-ui,sans-serif;min-width:960px}
-button,input,textarea{font-family:inherit;color:inherit}
-input::placeholder,textarea::placeholder{color:var(--mut);opacity:.75}
+@font-face{font-family:"Albert Sans";src:url(/fonts/albert-sans-wght.woff2) format("woff2");font-weight:100 900;font-display:swap}
+html{background:var(--bg);overflow-y:scroll;scrollbar-color:var(--off) transparent}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:"Albert Sans",system-ui,sans-serif;font-size:16px;line-height:1.25;min-width:960px}
+#app{position:relative;zoom:var(--z)}
+button,input,textarea{font-family:inherit;color:inherit;line-height:inherit}
+input::placeholder,textarea::placeholder{color:var(--ph);opacity:1}
 button,a{cursor:pointer;-webkit-tap-highlight-color:transparent}
 button:disabled{cursor:default;opacity:.45}
-a:hover,button:not(:disabled):hover{filter:brightness(1.15)}
+a:hover,button:not(:disabled):hover{filter:brightness(1.12)}
+.r:hover,.l:hover{background-image:linear-gradient(var(--over),var(--over))!important}
+.l{border-radius:14px!important}.l:hover{box-shadow:-12px 0 0 var(--over),12px 0 0 var(--over)}
 /* Where the keyboard is: a flat fill, with the words on it turned dark. White buttons get a soft edge, as they are filled already. */
-a:focus-visible,button:not([role=switch]):focus-visible{outline:0;background:var(--hi)!important;color:var(--hiFg)!important;box-shadow:0 0 0 4px var(--hi)!important;--fg:var(--hiFg);--sub:var(--hiFg);--mut:var(--hiMut);--acc:var(--hiFg);--bad:var(--hiBad)}
-a[style*="background: var(--accent)"]:focus-visible,button[style*="background: var(--accent)"]:focus-visible,button[role=switch]:focus-visible{box-shadow:0 0 0 5px var(--halo)!important}
+a:focus-visible,button:not([role=switch]):focus-visible{outline:0;background:var(--hi)!important;color:var(--hiFg)!important;--fg:var(--hiFg);--sub:var(--hiFg);--lt:var(--hiFg);--mut:var(--hiMut);--faint:var(--hiMut);--bad:var(--hiBad);--pink:var(--hiBad)}
+.l:focus-visible{box-shadow:-12px 0 0 var(--hi),12px 0 0 var(--hi)!important}
+a[style*="background: var(--accent)"]:focus-visible,button[style*="background: var(--accent)"]:focus-visible,button[role=switch]:focus-visible{box-shadow:0 0 0 4px var(--halo)!important}
 button[role=switch]:focus-visible,[tabindex]:not(a):not(button):focus-visible{outline:0}
-label[style*="background"]:focus-within,label:not([style*="background"]):focus-within>span:has(input,textarea){border-color:transparent!important;background:var(--line)!important}
+label:has(>input):focus-within,.field:focus-within{background:var(--type)!important}
 [aria-busy=true]{opacity:.55;pointer-events:none}
 .cut{overflow:hidden;text-overflow:ellipsis;min-width:0}
-.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--track) transparent}
+.scroll{overflow:auto;scrollbar-width:thin;scrollbar-color:var(--off) transparent}
 .poster img,.thumb img,.wide img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
-.cell{margin:-6px;padding:6px;content-visibility:auto;contain-intrinsic-size:auto 168px auto 300px;position:relative}
-.cell>div{margin:6px}
+/* The picture at the top of a page. Glass only needs its blur where there is a picture behind it. */
+.scene{position:absolute;right:0;top:0;width:78.4%;z-index:0;pointer-events:none;overflow:hidden}
+.scene img,.scene span{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
+.scene~*{position:relative;z-index:1}
+.scene~* :is(.blur,a[style*="--gl"],button[style*="--gl"]){backdrop-filter:blur(26px) saturate(1.5)}
+.dlg{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);box-sizing:border-box;max-width:calc(100% - 48px);max-height:calc(100vh/var(--z) - 32px);padding:26px 0 24px;border-radius:26px;display:flex;flex-direction:column}
+.dbody{min-height:0;flex:0 1 auto}
+.foot{display:flex;gap:10px;margin-top:18px;padding:0 26px;flex-shrink:0}
+.foot>button,.foot>a{flex:1 1 auto;min-width:0;height:50px!important;border-radius:16px!important;font-size:16.5px!important;gap:10px!important;padding:0 12px!important}
+.foot svg{width:20px;height:20px}
+.cell{content-visibility:auto;contain-intrinsic-size:auto 145px auto 262px;position:relative;min-width:0}
 .cell .hov{opacity:0;transition:opacity .12s}
 .cell:hover .hov,.cell:focus-within .hov,.cell .hov.show{opacity:1}
 .cell:hover{filter:none}
-.row{content-visibility:auto;contain-intrinsic-size:auto 66px}
-.row .act{opacity:.75}.row:hover .act{opacity:1}
+.cell>a:focus-visible,.cell>button:focus-visible{box-shadow:0 0 0 7px var(--hi)!important}
+.row{content-visibility:auto;contain-intrinsic-size:auto 62px}
 #toasts{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);display:flex;flex-direction:column;gap:10px;align-items:center;z-index:100;pointer-events:none}
-.toast{pointer-events:auto;display:flex;align-items:center;gap:14px;max-width:640px;padding:12px 20px;border-radius:10px;background:var(--inv);color:var(--invFg);font-size:15px;line-height:20px;font-weight:600;box-shadow:0 12px 36px rgba(0,0,0,.4);animation:up .18s ease-out}
-.toast button{border:0;background:none;color:inherit;font-weight:700;font-size:15px;text-decoration:underline;padding:4px 0}
+.toast{pointer-events:auto;display:flex;align-items:center;gap:18px;max-width:680px;padding:14px 20px;border-radius:16px;background:var(--sg);backdrop-filter:blur(34px) saturate(1.4);color:var(--fg);font-size:16.5px;font-weight:500;animation:up .18s ease-out}
+.toast button{border:0;height:40px;margin:-6px -10px -6px 0;padding:0 14px;border-radius:12px;background:var(--accent);color:var(--on);font-weight:600;font-size:15.5px;white-space:nowrap}
 @keyframes up{from{opacity:0;transform:translateY(12px)}}
 @keyframes spin{to{transform:rotate(360deg)}}
 .spin{animation:spin 1s linear infinite;transform-origin:50% 50%}
@@ -34,35 +46,13 @@ label[style*="background"]:focus-within,label:not([style*="background"]):focus-w
 input[type=range]{accent-color:var(--accent)}
 @media (prefers-reduced-motion:reduce){*{animation-duration:.01s!important;transition:none!important}.spin,.wait{animation:none}}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.onfocus{display:none}label:focus-within .onfocus{display:block}
 .duo{position:relative;width:100%;height:20px;display:flex;align-items:center}
 .duo input{position:absolute;inset:0;width:100%;height:20px;margin:0;background:none;-webkit-appearance:none;appearance:none;pointer-events:none;outline:0}
-.duo input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:18px;height:18px;border-radius:50%;background:var(--fg);cursor:grab}
-.duo input::-moz-range-thumb{pointer-events:auto;width:18px;height:18px;border:0;border-radius:50%;background:var(--fg);cursor:grab}
+.duo input::-webkit-slider-thumb{-webkit-appearance:none;pointer-events:auto;width:20px;height:20px;border-radius:50%;background:var(--accent);cursor:grab}
+.duo input::-moz-range-thumb{pointer-events:auto;width:20px;height:20px;border:0;border-radius:50%;background:var(--accent);cursor:grab}
 .duo input:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 5px var(--halo)}
 .duo input:focus-visible::-moz-range-thumb{box-shadow:0 0 0 5px var(--halo)}
-.score{width:84px;height:38px;box-sizing:border-box;padding:0 12px;border-radius:10px;border:1px solid transparent;background:var(--soft);color:var(--fg);font-size:14px;font-weight:600;outline:0;appearance:textfield;-moz-appearance:textfield}
-.score::-webkit-inner-spin-button{display:none}.score:focus{border-color:transparent;background:var(--line)}
-[data-grip]{cursor:grab;touch-action:none}.drag{background:var(--soft);border-radius:10px;position:relative;z-index:1}
-.row .hov2{opacity:0}.row:hover .hov2,.row:focus-within .hov2{opacity:1}
+[data-grip]{touch-action:none}.drag{background:var(--gl);border-radius:12px;position:relative;z-index:1}
 input[type="number"]{appearance:textfield;-moz-appearance:textfield}
 input[type="number"]::-webkit-inner-spin-button,input[type="number"]::-webkit-outer-spin-button{appearance:none;margin:0}
-[role="dialog"]>*{flex-shrink:0}[role="dialog"]>.scroll{flex-shrink:1;min-height:160px}
 [role="alert"]{scroll-margin:0 0 110px}
-/* A browser window on half a screen */
-@media (max-width:1200px){
-  .going{grid-template-columns:1fr 1fr!important}
-header h1,header [href="#/movies"],header [href="#/shows"]{font-size:24px!important}
-header,header>div{gap:10px!important}
-header #find~:not(button){display:none!important}
-.withposter{grid-template-columns:200px minmax(0,1fr)!important;gap:32px!important}
-.withpanel{grid-template-columns:minmax(0,1fr) minmax(300px,36vw)!important;gap:28px!important}
-.eps>[role="row"]{grid-template-columns:24px minmax(0,1fr) 90px 128px!important}
-.eps.picking>[role="row"]{grid-template-columns:28px 24px minmax(0,1fr) 90px 0!important}
-.rels>[role="row"]{grid-template-columns:130px 84px 70px 116px minmax(0,1fr) 80px 118px!important}
-.rels>[role="row"]>[role]:first-child{grid-column:1/-1}
-.rels>.row{padding:10px 0}
-.roomy{display:none}
-.rels>[role="row"]:first-child>:first-child{display:none}
-.eps>[role="row"]>:nth-last-child(3),.eps>[role="row"]>:nth-last-child(4){display:none!important}
-}

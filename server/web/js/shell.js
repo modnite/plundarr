@@ -1,6 +1,6 @@
-// The bar at the top of every page, and where you are in the app.
+// The line at the top of every page, and where you are in the app.
 import { draw, esc, on, closeAll, layers, close, flush } from './ui.js';
-import { ic, flex, B, grow, icb, key } from './kit.js';
+import { flex, B, grow, findBox } from './kit.js';
 import { S } from './data.js';
 
 export const find = { q: '' };
@@ -8,12 +8,17 @@ let typed = () => {};
 export const onType = (fn) => { typed = fn; };
 export function setFind(q) { find.q = q; typed(q); }
 
-const attention = () => S.queue.filter((x) => x.phase !== 'imported').length;
-const tab = (inner, active, h, pads) => B(inner, `${flex} gap: 9px; height: 44px; padding: ${pads}; ${active ? 'box-shadow: inset 0 -3px 0 var(--fg)' : 'color: var(--mut)'}; font-size: 15px; font-weight: ${active ? 700 : 600}; flex-shrink: 0`, { h, a: active ? ' aria-current="page"' : '' });
-export function topbar(left, o = {}) {
-  const n = attention();
-  return `<header style="${flex} gap: 14px; height: 88px; padding: 0 48px"><div style="${flex} gap: 14px; min-width: 0">${left}</div>${grow}<label style="width: clamp(150px, calc(100vw - 775px), 360px); height: 44px; box-sizing: border-box; padding: 0 12px 0 16px; border-radius: 10px; border: 1px solid transparent; background: var(--btn); color: var(--mut); ${flex} gap: 10px; flex-shrink: 0">${ic('search', 20)}<input id="find" type="text" autocomplete="off" spellcheck="false" aria-label="Search or add" placeholder="Search or add" value="${esc(find.q)}"${on('i', (e, el) => { setFind(el.value); if (!location.hash.startsWith('#/search')) location.hash = '#/search'; draw(); })}${on('k', () => { typed(find.q, true); if (find.q && !location.hash.startsWith('#/search')) location.hash = '#/search'; })} style="flex-grow: 1; min-width: 0; width: 100%; border: 0; outline: 0; background: none; color: var(--fg); font-size: 15px">${find.q ? icb('x', 'Clear', { s: 28, g: 16, f: () => { setFind(''); document.getElementById('find').focus(); } }) : key('/')}</label>${tab(`${ic('activity', 20)}<span>Activity</span>${n ? `<span style="min-width: 22px; height: 22px; box-sizing: border-box; padding: 0 5px; border-radius: 11px; background: var(--accent); color: var(--on); font-size: 13px; font-weight: 700; line-height: 22px; text-align: center">${n > 99 ? '99+' : n}</span>` : ''}`, o.on === 'activity', '#/activity', n ? '0 12px 0 16px' : '0 18px 0 16px')}${tab(`${ic('sliders', 20)}<span>Settings</span>`, o.on === 'settings', '#/settings', '0 18px 0 16px')}</header>`;
+export const waitingNow = () => S.queue.filter((x) => x.phase !== 'imported').length;
+const PART = { movies: 'movies', movie: 'movies', collection: 'movies', shows: 'shows', show: 'shows', activity: 'activity', settings: 'settings', files: 'settings' };
+/** Movies, Shows, Activity and Settings, and the box to search or add. */
+export function topbar() {
+  const n = waitingNow(), at = now.name === 'releases' ? (now.args[0] === 'movie' ? 'movies' : 'shows') : PART[now.name];
+  const word = (k, s, x = '') => B(esc(s) + x, `display: inline-flex; align-items: center; gap: 6px; height: 44px; font-size: 18px; font-weight: ${at === k ? 600 : 500}; color: ${at === k ? 'var(--fg)' : 'var(--nav)'}; white-space: nowrap; flex-shrink: 0`, { h: '#/' + k, a: at === k ? ' aria-current="page"' : '' });
+  const search = findBox(find.q, (q) => { setFind(q); if (q && !location.hash.startsWith('#/search')) location.hash = '#/search'; }, 'Search or add', { id: 'find', first: false, x: 'width: 300px', enter: () => { typed(find.q, true); if (find.q && !location.hash.startsWith('#/search')) location.hash = '#/search'; } });
+  return `<header data-key="nav" style="${flex} gap: 34px; height: 44px; padding: 22px 48px 0"><nav aria-label="Plundarr" style="${flex} gap: 34px">${word('movies', 'Movies')}${word('shows', 'Shows')}${word('activity', 'Activity', n ? ` <b style="color: var(--pink); font-weight: 600">${n > 99 ? '99+' : n}</b>` : '')}${word('settings', 'Settings')}</nav>${grow}${search}</header>`;
 }
+/** A page under that line. */
+export const page = (body, x = '') => topbar() + `<main data-key="body" style="padding: 26px 48px 48px; ${x}">${body}</main>`;
 
 // ---- addresses: #/name/arg/arg
 const routes = {};

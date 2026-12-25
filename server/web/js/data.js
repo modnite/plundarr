@@ -1,5 +1,5 @@
 // The library, the queue and what Jellyfin knows about it, shared by every page.
-import { draw, pad, plural, toast, date } from './ui.js';
+import { draw, pad, plural, toast, date, left } from './ui.js';
 import { radarr, sonarr, jf, own, command } from './api.js';
 
 export const S = {
@@ -17,7 +17,7 @@ export function lowName(q) {
   const n = String(q.name || '').toUpperCase();
   return LOW_NAMES.includes(n) ? n : LOW_SOURCES[String(q.source || '').toLowerCase()] || null;
 }
-export const lowWord = (n) => ({ TELESYNC: 'TS', TELECINE: 'TC' }[n] || n);
+export const lowWord = (n) => ({ TELESYNC: 'Telesync', TELECINE: 'Telecine', WORKPRINT: 'Workprint', DVDSCR: 'Screener', REGIONAL: 'Regional' }[n] || 'Cam');
 const sharp = window.devicePixelRatio > 1.2;
 export function poster(raw, big) {
   const i = (raw.images || []).find((x) => x && x.coverType === 'poster');
@@ -26,6 +26,15 @@ export function poster(raw, big) {
   const u = i.remoteUrl || i.url;
   return !u ? null : u.replace(/(image\.tmdb\.org\/t\/p\/)(original|w\d+)\//, big ? '$1w500/' : '$1w342/');
 }
+/** The large picture of a title: Jellyfin's when it has one, else the one Radarr or Sonarr keeps. */
+export function backdrop(item, h = 900) {
+  const j = jfFor(item), i = ((item.raw && item.raw.images) || []).find((x) => x && x.coverType === 'fanart');
+  if (j && j.backdrop) return jfImage(j.backdrop, 'Backdrop', h);
+  if (!i) return null;
+  return item.id && /MediaCover/.test(i.url || '') ? (h < 400 ? i.url.replace(/fanart(-\d+)?\.jpg/, 'fanart-360.jpg') : i.url) : (i.remoteUrl || i.url || '').replace(/(image\.tmdb\.org\/t\/p\/)(original|w\d+)\//, h < 400 ? '$1w780/' : '$1w1280/') || null;
+}
+/** "Season 2, episode 5", or without the season when that is plain from where it stands. */
+export const epWords = (s, e) => (s == null || e == null ? '' : s === 0 ? `Special ${e}` : `Season ${s}, episode ${e}`);
 export function toItem(kind, raw) {
   const id = raw.id > 0 ? raw.id : null, st = raw.statistics || {}, r = raw.ratings || {};
   const have = st.episodeFileCount || 0, total = st.episodeCount || 0;
@@ -329,18 +338,19 @@ export async function remove(items, files, exclude) {
 }
 
 // ---- words
+/** The line under a poster: the thing you'd most want to know first. One that starts with * stands out. */
 export function movieStatus(it) {
-  const q = inQueue(it).find((x) => x.phase !== 'imported');
+  const q = inQueue(it).find((x) => x.phase !== 'imported'), j = jfFor(it);
   if (q) return q.phase === 'downloading' ? `*Downloading ${Math.round(q.percent)}%` : '*' + q.word;
-  return [it.year, it.onDisk ? (it.low ? lowWord(it.low) : 'On disk') : !it.monitored ? 'Not monitored' : it.released ? 'Missing' : 'Not released'].filter(Boolean).join(' · ');
+  if (j && j.resume) return '*' + left(j.length - j.at);
+  if (it.onDisk) return it.low ? lowWord(it.low) + ' copy' : 'On disk';
+  return !it.monitored ? 'Not monitored' : it.released ? '*Missing' : 'Not released';
 }
 export function showStatus(it) {
-  const q = inQueue(it).filter((x) => x.phase !== 'imported');
-  const n = q.reduce((a, x) => a + Math.max(1, x.eps.length), 0);
-  if (q.length) return n > 1 ? `*Downloading ${n} episodes` : (q[0].phase === 'downloading' ? '*Downloading ' : `*${q[0].word} `) + q[0].code;
-  const at = progressOf(jfFor(it)), gap = it.total - it.have;
-  if (at && at.ep && at.ep.season != null && gap > 0) return `S${pad(at.ep.season)} · ${it.have} of ${it.total} on disk`;
-  return [it.seasons ? plural(it.seasons, 'season') : it.year, !it.total ? (it.raw.status === 'upcoming' ? 'Not released' : it.monitored ? 'Nothing aired' : 'Not monitored') : gap <= 0 ? 'On disk' : it.have ? 'Missing ' + gap : 'Missing'].filter(Boolean).join(' · ');
+  const q = inQueue(it).filter((x) => x.phase !== 'imported'), n = q.reduce((a, x) => a + Math.max(1, x.eps.length), 0);
+  if (q.length) return n > 1 ? `*Downloading ${n} episodes` : q[0].phase === 'downloading' ? `*Downloading ${Math.round(q[0].percent)}%` : '*' + q[0].word;
+  if (!it.total) return it.raw.status === 'upcoming' ? 'Not released' : it.monitored ? 'Nothing aired yet' : 'Not monitored';
+  return !it.have ? '*Missing' : (it.have < it.total ? `${it.have} of ${it.total}` : it.have) + ' on disk';
 }
 export const statusOf = (it) => (it.kind === 'movie' ? movieStatus(it) : showStatus(it));
 /** "Digital release 29 Dec": when a missing movie can next be had. */

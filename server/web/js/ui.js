@@ -137,13 +137,13 @@ export function close(layer) {
 }
 export const closeAll = () => { while (layers.length) { const l = layers.pop(); if (l.closed) l.closed(); } draw(); };
 
-/** Where a menu goes: under the button that opened it, kept on the page. */
+/** Where a menu goes: under the button that opened it, kept on the page. Measures are in the page's own pixels, before the text size enlarges them. */
 export function under(el, w, align = 'left') {
-  const r = el.getBoundingClientRect(), W = document.documentElement.clientWidth;
+  const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1, b = el.getBoundingClientRect(), r = { left: b.left / z, right: b.right / z, top: b.top / z, bottom: b.bottom / z }, W = document.documentElement.clientWidth / z, H = innerHeight / z;
   let x = align === 'right' ? r.right - w : r.left;
   x = Math.max(12, Math.min(x, W - w - 12));
-  const below = innerHeight - r.bottom, up = below < 280 && r.top > below;
-  return { x: Math.round(x + scrollX), y: Math.round((up ? r.top - 8 : r.bottom + 8) + scrollY), up, max: Math.round((up ? r.top : below) - 24), w };
+  const below = H - r.bottom, up = below < 280 && r.top > below;
+  return { x: Math.round(x + scrollX / z), y: Math.round((up ? r.top - 8 : r.bottom + 8) + scrollY / z), up, max: Math.round((up ? r.top : below) - 24), w };
 }
 
 // ---- small helpers
