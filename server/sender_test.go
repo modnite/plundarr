@@ -60,6 +60,11 @@ type arrWorld struct {
 	video  string
 	nzb    string
 	group  string
+	old    string // the file the film has now
+	bin    string
+	quick  bool   // Radarr saves it too, at the same moment
+	seen   string // what Jellyfin plays
+	qb     string // what qBittorrent says about its torrents
 }
 
 func (a *arrWorld) did(what string) bool {
@@ -79,9 +84,21 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 		if p != "queue" && r.URL.Query().Get("mode") != "queue" {
 			a.calls = append(a.calls, r.Method+" "+p+" "+r.URL.Query().Get("mode")+" "+string(body))
 		}
-		movie := fmt.Sprintf(`{"id":4,"title":"Plan 9","year":1957,"path":%q,"hasFile":%v,"qualityProfileId":1,"monitored":false}`, a.root+"/movies/Plan 9 (1957)", a.have)
+		movie := fmt.Sprintf(`{"id":4,"title":"Plan 9","year":1957,"path":%q,"hasFile":%v,"movieFile":{"id":9},"qualityProfileId":1,"monitored":false}`, a.root+"/movies/Plan 9 (1957)", a.have)
 		to := a.root + "/movies/Plan 9 (1957)/Plan 9 (1957) Bluray-1080p.mkv"
 		switch {
+		case p == "torrent":
+			io.WriteString(w, testTorrent)
+		case p == "magnet":
+			w.Header().Set("Location", testMagnet)
+			w.WriteHeader(302)
+		case p == "/api/v2/torrents/info":
+			io.WriteString(w, "["+a.qb+"]")
+		case p == "/api/v2/torrents/add":
+			a.qb = `{"hash":"` + testHash + `","progress":0.1,"state":"downloading","category":"movies","auto_tmm":true}`
+		case p == "/api/v2/app/preferences":
+			io.WriteString(w, `{"max_ratio_enabled":true,"max_ratio":2,"max_seeding_time":-1}`)
+		case strings.HasPrefix(p, "/api/v2/"):
 		case p == "nzb":
 			io.WriteString(w, a.nzb)
 		case p == "/api" && r.URL.Query().Get("mode") == "addfile":
@@ -94,7 +111,7 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 			io.WriteString(w, `{"queue":{"slots":[]}}`)
 		case p == "downloadclient":
 			u, _ := url.Parse("http://" + r.Host)
-			fmt.Fprintf(w, `[{"implementation":"Sabnzbd","enable":true,"removeCompletedDownloads":true,"priority":1,"fields":[{"name":"host","value":"127.0.0.1"},{"name":"port","value":%s},{"name":"movieCategory","value":"movies"}]}]`, u.Port())
+			fmt.Fprintf(w, `[{"implementation":"Sabnzbd","enable":true,"removeCompletedDownloads":true,"priority":1,"fields":[{"name":"host","value":"127.0.0.1"},{"name":"port","value":%s},{"name":"movieCategory","value":"movies"}]},{"implementation":"QBittorrent","enable":true,"removeCompletedDownloads":true,"priority":1,"fields":[{"name":"movieCategory","value":"movies"},{"name":"initialState","value":0}]}]`, u.Port())
 		case p == "queue", p == "blocklist":
 			io.WriteString(w, `{"records":[]}`)
 		case p == "movie/4":
@@ -102,17 +119,30 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 		case p == "config/naming":
 			io.WriteString(w, `{"renameMovies":true,"replaceIllegalCharacters":true,"colonReplacementFormat":"smart","standardMovieFormat":"{Movie Title} ({Release Year}) {Quality Full}"}`)
 		case p == "config/mediamanagement":
-			io.WriteString(w, `{"fileDate":"none","importExtraFiles":true,"extraFileExtensions":"srt,sub"}`)
+			fmt.Fprintf(w, `{"fileDate":"none","importExtraFiles":true,"copyUsingHardlinks":true,"extraFileExtensions":"srt,sub","recycleBin":%q}`, a.bin)
 		case p == "config/downloadclient":
 			io.WriteString(w, `{"enableCompletedDownloadHandling":true,"autoRedownloadFailed":false}`)
 		case p == "parse":
-			fmt.Fprintf(w, `{"parsedMovieInfo":{"releaseGroup":%q,"edition":"Uncut"}}`, a.group)
+			fmt.Fprintf(w, `{"parsedMovieInfo":{"releaseGroup":%q,"edition":"Uncut"},"customFormats":%s}`, a.group, map[bool]string{true: "[]", false: `[{"id":1}]`}[strings.Contains(r.URL.Query().Get("title"), " ")])
 		case p == "manualimport":
 			no := "[]"
 			if a.reject != "" {
 				no = `[{"reason":"` + a.reject + `"}]`
 			}
 			fmt.Fprintf(w, `[{"path":%q,"quality":{"quality":{"id":7,"name":"Bluray-1080p"},"revision":{"version":1}},"languages":[{"id":1}],"releaseGroup":"GRP","movie":{"id":4},"rejections":%s}]`, a.video, no)
+		case p == "moviefile/9" && r.Method == "DELETE":
+			if _, err := os.Stat(to + comingTail); err != nil {
+				t.Error("the old file goes before the new one is there")
+			}
+			os.Remove(a.old)
+			a.have = false
+			if a.quick {
+				os.Rename(a.video, to)
+			}
+		case p == "moviefile/9":
+			fmt.Fprintf(w, `{"id":9,"path":%q}`, a.old)
+		case p == "/Sessions":
+			fmt.Fprintf(w, `[{"NowPlayingItem":{"Id":"a","Path":%q}}]`, a.seen)
 		case p == "moviefile" && r.Method == "GET":
 			if _, err := os.Stat(to); err == nil {
 				fmt.Fprintf(w, `[{"id":70,"path":%q}]`, to)

@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -48,6 +49,10 @@ type Server struct {
 	looked  sync.Map // Jellyfin's id of a stand-in to its one inspection
 	finder  *finder
 	sources *sources
+	watcher *watcher
+	library *library
+	books   books
+	waits   sync.Map // when a torrent last had to wait for someone who is watching the file it replaces
 }
 
 // claim is the browser doing the first-time setup.
@@ -69,7 +74,7 @@ type deviceCode struct {
 }
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
-	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
+	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), library: newLibrary(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
 		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute}}
 	for _, e := range engines {
 		if _, err := url.Parse(e.URL); err != nil {
@@ -121,6 +126,9 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("PUT /plundarr/v1/downloads", s.admin(s.saveDownloads))
 	h("GET /plundarr/v1/indexers", s.admin(s.getSources))
 	h("PUT /plundarr/v1/indexers", s.admin(s.saveSources))
+	h("GET /plundarr/v1/watching", s.admin(s.getWatching))
+	h("PUT /plundarr/v1/watching", s.admin(s.saveWatching))
+	h("GET /plundarr/v1/library", s.admin(s.getLibrary))
 	h("GET /plundarr/v1/arriving", s.known(s.arrivingNow))
 	h("POST /plundarr/v1/arriving/play", s.known(s.playArriving))
 	h("GET /plundarr/v1/arriving/stream/{token}/{name}", s.streamArriving)

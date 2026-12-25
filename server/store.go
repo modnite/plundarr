@@ -57,11 +57,13 @@ type data struct {
 	JellyfinKey string                 `json:"jellyfinKey,omitempty"` // for backups that run by themselves
 	BackupEvery string                 `json:"backupEvery,omitempty"` // day, week, month; empty = off
 	LastBackup  time.Time              `json:"lastBackup"`
+	Sharing     []string               `json:"sharing,omitempty"`  // torrents that are saved and still shared
 	Torrents    *TorrentClient         `json:"torrents,omitempty"` // for playing downloads before they finish
 	Arriving    map[string]Arriving    `json:"arriving,omitempty"` // by the token in the stand-in's address
 
 	LeaveDownloads bool            `json:"leaveDownloads,omitempty"` // Radarr and Sonarr send and save everything themselves
 	LeaveIndexers  bool            `json:"leaveIndexers,omitempty"`  // every search goes through Prowlarr
+	LeaveWatching  bool            `json:"leaveWatching,omitempty"`  // only Radarr and Sonarr watch for new releases
 	Sent           map[string]Sent `json:"sent,omitempty"`           // what Plundarr sent, by SABnzbd's id
 	Events         []Event         `json:"events,omitempty"`         // oldest first
 }

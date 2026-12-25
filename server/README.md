@@ -66,16 +66,22 @@ The servers' own web pages, backups, log files and host settings can't be reache
 
 Plundarr hands a film to Jellyfin while it is still on its way, as if it were complete, so every app can play, convert or cast it. The download itself goes on as usual. When Radarr or Sonarr has imported the real file, the stand-in disappears and your place in the film stays.
 
-**Torrents, with qBittorrent.** Plundarr asks for the start of the file first, waits for each part to arrive and checks it. Skipping far ahead waits until the download gets there.
+**Torrents, with qBittorrent.** Plundarr asks for the start of the file first, waits for each part to arrive and checks it. Skipping far ahead waits until the download gets there. Plundarr also gives torrents to qBittorrent itself, asking for the start first, and puts them in your library the moment they finish. The library and qBittorrent then have the same file under two names, so sharing goes on and it takes no extra space. Such a torrent gets the category Radarr or Sonarr uses with `-imported` behind it. When qBittorrent stops it because it was shared enough, Plundarr removes it from there; the library keeps the film.
 
 **Usenet, with SABnzbd.** Plundarr reads the film straight from your Usenet provider while SABnzbd downloads it, so it starts within seconds and you can skip anywhere at once. Give Plundarr SABnzbd's settings folder at `/engines/sabnzbd`, read-only. It takes the provider's address and login from there, so there is nothing to sign in to, and it notices when you change them.
 
 - Leave connections free for it: SABnzbd's and Plundarr's (`PLUNDARR_USENET_CONNECTIONS`) together have to stay under what your provider allows. SABnzbd is often just as fast with 20.
-- Plundarr then also sends Usenet downloads to SABnzbd itself and puts them in your library as soon as they finish, with the names from your Radarr or Sonarr settings. Releases with missing parts are skipped first. Anything out of the ordinary (replacing a file, several videos, a name without a release group) is still left to Radarr and Sonarr, and so are torrents. Settings > Downloaders > Save Usenet downloads hands all of it back to them.
+- Plundarr then also sends Usenet downloads to SABnzbd itself and puts them in your library as soon as they finish, with the names from your Radarr or Sonarr settings. Releases with missing parts are skipped first. A better release takes the place of the old file once Radarr or Sonarr agrees that it is better; the old one only goes when the new one is next to it. Anything out of the ordinary (several videos, a file with subtitles of its own, a recycle bin, a corrected release) is still left to Radarr and Sonarr. Settings > Downloaders > Save Usenet downloads hands all of it back to them.
 - Compressed releases, mostly old ones, can't play before they are unpacked. The button says to wait for the download.
 - Password-protected releases work when the password came with the release.
 
 **Finding releases.** Plundarr reads the list of indexers from Prowlarr's own folder (`/engines/prowlarr`, read-only) and asks them itself, all at once. That saves the two seconds that Prowlarr leaves between questions. Sites that need signing in or check for a person, and any indexer that doesn't answer, still go through Prowlarr, and Radarr and Sonarr keep using it for new releases. Set `PLUNDARR_INDEXERS` to `prowlarr` to send every search through Prowlarr again.
+
+**New releases.** Plundarr reads the newest releases of every indexer each ten minutes. When something you follow is among them, it looks everywhere for the best release and takes it, with the quality, size and delay settings from Radarr and Sonarr. Those two keep watching as well and see what Plundarr sent, so nothing is taken twice and nothing is missed when one of them is down. To leave it to them alone, an administrator sends `PUT /plundarr/v1/watching {"own": false}`.
+
+**Reading names.** Plundarr reads clear release names itself: the title, year or episode, quality and custom formats. Names with another language, fansub numbering, dates or anything else out of the ordinary are still read by Radarr and Sonarr, and so are all of them when a custom format goes by something other than the name. `PLUNDARR_NAMES=arr` leaves every name to them.
+
+**The lists.** Plundarr keeps its own copy of Radarr's and Sonarr's lists and works out the wanted list and the calendar from it. Every hour it compares those with their answers; `GET /plundarr/v1/library` tells an administrator whether they are the same. Radarr and Sonarr stay in charge, but when one of them is down, the apps still get its lists, wanted list and calendar from the copy. Plundarr also looks up the air dates of your shows at [TVmaze](https://www.tvmaze.com) (CC BY-SA), which gets their TheTVDB numbers.
 
 For both:
 
@@ -95,6 +101,7 @@ For both:
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
 | `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
+| `PLUNDARR_NAMES` | | `arr` has Radarr and Sonarr read every release name |
 | `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
 | `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
 | `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |

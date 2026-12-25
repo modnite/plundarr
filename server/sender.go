@@ -42,6 +42,7 @@ type Sent struct {
 	Try     int          `json:"try"`
 	At      time.Time    `json:"at"`
 	Left    bool         `json:"left,omitempty"` // to Radarr or Sonarr
+	Torrent bool         `json:"torrent,omitempty"`
 }
 
 // Event is what happened to a download, in the shape of Radarr's and Sonarr's history.
@@ -79,6 +80,33 @@ type sabClient struct {
 	priority                      int
 }
 
+// arrClient is a download client as Radarr and Sonarr have it.
+type arrClient struct {
+	Kind     string `json:"implementation"`
+	On       bool   `json:"enable"`
+	Remove   bool   `json:"removeCompletedDownloads"`
+	Priority int    `json:"priority"`
+	Tags     []int  `json:"tags"`
+	Fields   []struct {
+		Name  string          `json:"name"`
+		Value json.RawMessage `json:"value"`
+	} `json:"fields"`
+}
+
+func (s *Server) clients(ctx context.Context, engine string) (l []arrClient, err error) {
+	err = s.arr(ctx, s.engine(engine), "GET", "downloadclient", nil, &l)
+	return l, err
+}
+
+func bestClient(l []arrClient, kind string) (best *arrClient) {
+	for n, c := range l {
+		if c.On && c.Kind == kind && len(c.Tags) == 0 && (best == nil || c.Priority < best.Priority) {
+			best = &l[n]
+		}
+	}
+	return best
+}
+
 // sab is how Radarr or Sonarr reaches SABnzbd, with the key from SABnzbd's own settings.
 func (s *Server) sab(ctx context.Context, engine string) (*sabClient, error) {
 	if !s.news.on() {
@@ -87,30 +115,15 @@ func (s *Server) sab(ctx context.Context, engine string) (*sabClient, error) {
 	s.news.mu.Lock()
 	key, complete := s.news.conf.key, s.news.conf.complete
 	s.news.mu.Unlock()
-	var l []struct {
-		Kind     string `json:"implementation"`
-		On       bool   `json:"enable"`
-		Remove   bool   `json:"removeCompletedDownloads"`
-		Priority int    `json:"priority"`
-		Tags     []int  `json:"tags"`
-		Fields   []struct {
-			Name  string          `json:"name"`
-			Value json.RawMessage `json:"value"`
-		} `json:"fields"`
-	}
-	if err := s.arr(ctx, s.engine(engine), "GET", "downloadclient", nil, &l); err != nil {
+	l, err := s.clients(ctx, engine)
+	if err != nil {
 		return nil, err
 	}
-	best := -1
-	for n, c := range l {
-		if c.On && c.Kind == "Sabnzbd" && len(c.Tags) == 0 && (best < 0 || c.Priority < l[best].Priority) {
-			best = n
-		}
-	}
-	if best < 0 || !l[best].Remove || key == "" || complete == "" {
+	best := bestClient(l, "Sabnzbd")
+	if best == nil || !best.Remove || key == "" || complete == "" {
 		return nil, errLeave
 	}
-	f := indexer{Fields: l[best].Fields}
+	f := indexer{Fields: best.Fields}
 	var host, base, category string
 	var port, priority int
 	var tls bool
@@ -323,13 +336,16 @@ var errTaken = errors.New("something as good is on its way")
 // send gives a release to SABnzbd. Without rules it is one that someone picked, and that goes before any objection.
 // It may have been fetched ahead. When picky it has to be complete and playable. errLeave means it is Radarr's or Sonarr's to do.
 func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try int, picky bool, ahead chan offer) error {
-	if f.Protocol != "usenet" || f.unknown || t.Engine == "sonarr" && t.Episode == 0 {
+	if f.unknown || t.Engine == "sonarr" && t.Episode == 0 {
 		return errLeave
 	}
 	off := false
 	s.store.Read(func(d *data) { off = d.LeaveDownloads })
 	if off && !t.Own {
 		return errLeave
+	}
+	if f.Protocol == "torrent" {
+		return s.sendTorrent(ctx, t, f, want, try)
 	}
 	c, err := s.sab(ctx, t.Engine)
 	if err != nil {
@@ -357,17 +373,8 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 		got <- fetched{raw, err, job}
 	}()
 	if want != nil {
-		no, err := s.blocked(ctx, t)
-		if err != nil {
+		if err := s.objects(ctx, t, f, want); err != nil {
 			return err
-		}
-		if no[jobKey(f.Title)] || no[jobKey(f.as)] || no[jobKey(f.as)+strconv.FormatInt(f.Size, 10)] {
-			return errors.New("it failed or was blocked before")
-		}
-		if busy, err := s.taken(ctx, t, f, want); err != nil {
-			return err
-		} else if busy {
-			return errTaken
 		}
 	}
 	x := <-got
@@ -389,21 +396,106 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 		log.Printf("error: can't send %s to SABnzbd: %v", f.Title, err)
 		return errLeave
 	}
-	now := time.Now().UTC()
-	it := Sent{ID: id, Engine: t.Engine, Movie: t.Movie, Series: t.Series, Season: t.Season, Episode: t.Episode, Title: f.as, Indexer: f.Indexer, Size: f.Size, Quality: f.Quality, Try: try, At: now}
-	e := it.event("grabbed", map[string]string{"indexer": f.Indexer, "downloadClient": "SABnzbd", "downloadClientName": "SABnzbd", "nzbInfoUrl": f.Info, "size": strconv.FormatInt(f.Size, 10), "publishedDate": f.Published.UTC().Format(time.RFC3339)})
+	s.sent(t, f, Sent{ID: id, Try: try}, map[string]string{"downloadClient": "SABnzbd", "downloadClientName": "SABnzbd"})
+	return nil
+}
+
+// objects says what is against sending a release that nobody picked by hand.
+func (s *Server) objects(ctx context.Context, t *target, f *found, want *rules) error {
+	no, err := s.blocked(ctx, t)
+	if err != nil {
+		return err
+	}
+	if no[jobKey(f.Title)] || no[jobKey(f.as)] || no[jobKey(f.as)+strconv.FormatInt(f.Size, 10)] {
+		return errors.New("it failed or was blocked before")
+	}
+	if busy, err := s.taken(ctx, t, f, want); err != nil {
+		return err
+	} else if busy {
+		return errTaken
+	}
+	return nil
+}
+
+// sent writes down what a download client was given.
+func (s *Server) sent(t *target, f *found, it Sent, about map[string]string) {
+	it.Engine, it.Movie, it.Series, it.Season, it.Episode = t.Engine, t.Movie, t.Series, t.Season, t.Episode
+	it.Title, it.Indexer, it.Size, it.Quality, it.At = f.as, f.Indexer, f.Size, f.Quality, time.Now().UTC()
+	about["indexer"], about["nzbInfoUrl"], about["size"], about["publishedDate"] = f.Indexer, f.Info, strconv.FormatInt(f.Size, 10), f.Published.UTC().Format(time.RFC3339)
+	e := it.event("grabbed", about)
 	e.Languages = f.Languages
 	if err := s.store.Change(func(d *data) {
 		if d.Sent == nil {
 			d.Sent = map[string]Sent{}
 		}
-		d.Sent[id] = it
+		d.Sent[it.ID] = it
 		d.note(e)
 	}); err != nil {
 		log.Print("error: can't write down a download: ", err)
 	}
 	go s.poke(t.Engine)
-	return nil
+	go s.untwin(it)
+}
+
+// untwin looks whether Radarr or Sonarr took a release for the same title by themselves at the same moment, before they saw
+// Plundarr's in their queue. Theirs is cancelled then. What was there before Plundarr's is left alone.
+func (s *Server) untwin(it Sent) {
+	for _, wait := range []time.Duration{10 * time.Second, 30 * time.Second, time.Minute} {
+		time.Sleep(wait)
+		c, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		s.dropTwins(c, it)
+		cancel()
+	}
+}
+
+func (s *Server) dropTwins(ctx context.Context, it Sent) {
+	e := s.engine(it.Engine)
+	var q struct {
+		Records []struct {
+			ID       int    `json:"id"`
+			Movie    int    `json:"movieId"`
+			Episode  int    `json:"episodeId"`
+			Download string `json:"downloadId"`
+			Title    string `json:"title"`
+		} `json:"records"`
+	}
+	if s.arr(ctx, e, "GET", "queue?pageSize="+strconv.Itoa(importListed), nil, &q) != nil {
+		return
+	}
+	about := fmt.Sprintf("history/movie?movieId=%d&eventType=grabbed", it.Movie)
+	if it.Engine == "sonarr" {
+		about = fmt.Sprintf("history/series?seriesId=%d&eventType=grabbed", it.Series)
+	}
+	var past []struct {
+		At       time.Time `json:"date"`
+		Episode  int       `json:"episodeId"`
+		Download string    `json:"downloadId"`
+		Data     struct {
+			How string `json:"releaseSource"`
+		} `json:"data"`
+	}
+	for _, r := range q.Records {
+		if r.Movie != it.Movie || r.Episode != it.Episode || r.Download == "" || strings.EqualFold(r.Download, it.ID) {
+			continue
+		}
+		if past == nil && s.arr(ctx, e, "GET", about, nil, &past) != nil {
+			return
+		}
+		whole := 0 // a release with more episodes than this one isn't a twin
+		theirs := false
+		for _, h := range past {
+			if strings.EqualFold(h.Download, r.Download) {
+				whole++
+				theirs = theirs || h.Data.How == "Rss" && h.At.After(it.At.Add(-2*time.Second))
+			}
+		}
+		if !theirs || whole != 1 {
+			continue
+		}
+		if err := s.arr(ctx, e, "DELETE", fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=false&skipRedownload=true", r.ID), nil, nil); err == nil {
+			log.Printf("%s took %s at the same moment as Plundarr took %s, so that one is cancelled", e.Name, r.Title, it.Title)
+		}
+	}
 }
 
 // poke has Radarr or Sonarr look at its download client now instead of within a minute.
@@ -461,7 +553,7 @@ func (s *Server) events(ctx context.Context, engine string, since time.Time) []E
 func (s *Server) getDownloads(w http.ResponseWriter, r *http.Request, _ *Session) {
 	off := false
 	s.store.Read(func(d *data) { off = d.LeaveDownloads })
-	reply(w, http.StatusOK, map[string]any{"own": !off, "possible": s.news.on()})
+	reply(w, http.StatusOK, map[string]any{"own": !off, "possible": s.canArrive()})
 }
 
 func (s *Server) saveDownloads(w http.ResponseWriter, r *http.Request, _ *Session) {
@@ -486,8 +578,9 @@ func (s *Server) getEvents(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, s.events(r.Context(), engine, since))
 }
 
-// sentLoop follows what Plundarr sent until it is in the library.
-func (s *Server) sentLoop(ctx context.Context) {
+// sentLoop follows what Plundarr sent until it is in the library. Films and shows each have their own loop, because saving
+// one can take a few seconds and Radarr or Sonarr would be first with the other.
+func (s *Server) sentLoop(ctx context.Context, engine string) {
 	said, missing := "", map[string]int{}
 	for {
 		select {
@@ -495,24 +588,34 @@ func (s *Server) sentLoop(ctx context.Context) {
 			return
 		case <-time.After(time.Second):
 		}
-		open := map[string][]Sent{}
+		var usenet, torrents []Sent
 		s.store.Read(func(d *data) {
 			for _, x := range d.Sent {
-				open[x.Engine] = append(open[x.Engine], x)
+				switch {
+				case x.Engine != engine:
+				case x.Torrent:
+					torrents = append(torrents, x)
+				default:
+					usenet = append(usenet, x)
+				}
 			}
 		})
-		for engine, list := range open {
-			c, cancel := context.WithTimeout(ctx, 5*time.Minute)
-			err := s.follow(c, engine, list, missing)
-			cancel()
-			if err != nil && err.Error() != said {
-				log.Print("error: can't follow downloads: ", err)
-			}
-			said = ""
-			if err != nil {
-				said = err.Error()
-				time.Sleep(5 * time.Second)
-			}
+		c, cancel := context.WithTimeout(ctx, 5*time.Minute)
+		var err error
+		if usenet != nil {
+			err = s.follow(c, engine, usenet, missing)
+		}
+		if torrents != nil {
+			err = errors.Join(err, s.followTorrents(c, engine, torrents, missing))
+		}
+		cancel()
+		if err != nil && err.Error() != said {
+			log.Print("error: can't follow downloads: ", err)
+		}
+		said = ""
+		if err != nil {
+			said = err.Error()
+			time.Sleep(5 * time.Second)
 		}
 	}
 }
@@ -672,19 +775,37 @@ type importable struct {
 	} `json:"rejections"`
 }
 
-// save moves a finished download into the library, with the name Radarr or Sonarr would give it, and tells them. Anything out
-// of the ordinary is an error, and then they do it.
 func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string) error {
-	e := s.engine(x.Engine)
 	dir, video, err := finished(c.complete, storage)
 	if err != nil {
 		return err
+	}
+	if err := s.shelve(ctx, x, dir, video); err != nil {
+		return err
+	}
+	if err := c.forget(ctx, x.ID); err != nil {
+		log.Print("error: can't clean up in SABnzbd: ", err)
+	}
+	leftovers(c.complete, dir)
+	return nil
+}
+
+// shelve brings a finished video into the library, with the name Radarr or Sonarr would give it, and tells them. Anything out
+// of the ordinary is an error, and then they do it. A torrent that is one file has no dir.
+func (s *Server) shelve(ctx context.Context, x Sent, dir, video string) error {
+	e, client := s.engine(x.Engine), "SABnzbd"
+	if x.Torrent {
+		client = "qBittorrent"
 	}
 	var n naming
 	var how struct {
 		Script  bool   `json:"useScriptImport"`
 		Rights  bool   `json:"setPermissionsLinux"`
 		Dates   string `json:"fileDate"`
+		Links   bool   `json:"copyUsingHardlinks"`
+		Bin     string `json:"recycleBin"`
+		Unwatch bool   `json:"autoUnmonitorPreviouslyDownloadedMovies"`
+		Drop    bool   `json:"autoUnmonitorPreviouslyDownloadedEpisodes"`
 		Extra   bool   `json:"importExtraFiles"`
 		Endings string `json:"extraFileExtensions"`
 	}
@@ -700,13 +821,16 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 	if how.Script || how.Rights || how.Dates != "none" {
 		return errors.New("its settings ask for more than moving the file")
 	}
-	if how.Extra && hasExtra(dir, how.Endings) {
+	if x.Torrent && !how.Links {
+		return errors.New("its settings ask for a copy")
+	}
+	if how.Extra && dir != "" && hasExtra(dir, how.Endings) {
 		return errors.New("it comes with subtitles or other files")
 	}
 
 	// They look at the file itself and say what they make of it.
 	var seen []importable
-	q := url.Values{"folder": {dir}, "filterExistingFiles": {"true"}}
+	q := url.Values{"folder": {cmp.Or(dir, video)}, "filterExistingFiles": {"true"}}
 	if err := s.arr(ctx, e, "GET", "manualimport?"+q.Encode(), nil, &seen); err != nil {
 		return err
 	}
@@ -719,7 +843,10 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 		return errors.New(look.Rejections[0].Reason)
 	}
 	var quality struct {
-		Quality  struct{ Name string } `json:"quality"`
+		Quality struct {
+			ID   int
+			Name string
+		} `json:"quality"`
 		Revision struct {
 			Version int  `json:"version"`
 			Real    int  `json:"real"`
@@ -729,42 +856,59 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 	if json.Unmarshal(look.Quality, &quality) != nil || quality.Quality.Name == "" || quality.Quality.Name == "Unknown" {
 		return errors.New("its quality isn't clear")
 	}
+	if x.Torrent && quality.Quality.ID != x.Quality.Quality.ID { // its files can have other names than the release
+		return errors.New("the files say another quality than the release")
+	}
 	if quality.Revision.Version > 1 || quality.Revision.Real > 0 { // these get an extra word in the name
 		return errors.New("it is a corrected release")
 	}
 
 	// The release's name has to go along, as it decides the score. They only take one with a group in it.
-	type parsed struct {
+	type toldInfo struct {
 		Group   string `json:"releaseGroup"`
 		Edition string `json:"edition"`
 	}
 	var told struct {
-		Movie   parsed `json:"parsedMovieInfo"`
-		Episode parsed `json:"parsedEpisodeInfo"`
+		Movie   toldInfo        `json:"parsedMovieInfo"`
+		Episode toldInfo        `json:"parsedEpisodeInfo"`
+		Formats json.RawMessage `json:"customFormats"`
 	}
 	if err := s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(x.Title), nil, &told); err != nil {
 		return err
 	}
 	look.Edition = told.Movie.Edition
-	if told.Movie.Group+told.Episode.Group == "" || strings.Contains(x.Title, " ") || !strings.Contains(x.Title, ".") {
+	group := told.Movie.Group + told.Episode.Group
+	if (group == "" || strings.Contains(x.Title, " ") || !strings.Contains(x.Title, ".")) && string(told.Formats) != "[]" {
 		return errors.New("its name wouldn't be kept")
+	}
+
+	if x.Torrent {
+		look.Group = cmp.Or(group, look.Group)
 	}
 
 	about := map[string]string{"quality full": quality.Quality.Name, "quality title": quality.Quality.Name}
 	var to, root, rescan, files string
 	var id int
+	var old *oldFile
+	var err error
 	if x.Movie != 0 {
 		var m struct {
-			Title string `json:"title"`
-			Year  int    `json:"year"`
-			Path  string `json:"path"`
-			Have  bool   `json:"hasFile"`
+			Title string           `json:"title"`
+			Year  int              `json:"year"`
+			Path  string           `json:"path"`
+			Have  bool             `json:"hasFile"`
+			File  struct{ ID int } `json:"movieFile"`
 		}
 		if err := s.arr(ctx, e, "GET", "movie/"+strconv.Itoa(x.Movie), nil, &m); err != nil {
 			return err
 		}
-		if m.Have || !n.Rename || look.Movie == nil || look.Movie.ID != x.Movie || m.Path == "" {
-			return errors.New("there is a file already, or files keep their own names")
+		if m.Have {
+			if old, err = s.oldFile(ctx, e, "moviefile", "movieId", x.Movie, m.File.ID); err != nil {
+				return err
+			}
+		}
+		if !n.Rename || look.Movie == nil || look.Movie.ID != x.Movie || m.Path == "" {
+			return errors.New("it holds something else, or files keep their own names")
 		}
 		about["movie title"], about["release year"] = m.Title, strconv.Itoa(m.Year)
 		name, ok := n.fill(n.Movie, about)
@@ -778,6 +922,7 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 			Season int    `json:"seasonNumber"`
 			Number int    `json:"episodeNumber"`
 			Have   bool   `json:"hasFile"`
+			File   int    `json:"episodeFileId"`
 		}
 		var show struct {
 			Title   string `json:"title"`
@@ -788,8 +933,13 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 		if err := errors.Join(s.arr(ctx, e, "GET", "episode/"+strconv.Itoa(x.Episode), nil, &ep), s.arr(ctx, e, "GET", "series/"+strconv.Itoa(x.Series), nil, &show)); err != nil {
 			return err
 		}
-		if ep.Have || !n.RenameShows || show.Path == "" || show.Type == "daily" || len(look.Episodes) != 1 || look.Episodes[0].ID != x.Episode {
-			return errors.New("there is a file already, or it holds something else")
+		if ep.Have {
+			if old, err = s.oldFile(ctx, e, "episodefile", "seriesId", x.Series, ep.File); err != nil {
+				return err
+			}
+		}
+		if !n.RenameShows || show.Path == "" || show.Type == "daily" || len(look.Episodes) != 1 || look.Episodes[0].ID != x.Episode {
+			return errors.New("it holds something else, or files keep their own names")
 		}
 		if ep.Title == "" || strings.EqualFold(ep.Title, "TBA") {
 			return errors.New("the episode has no title yet")
@@ -814,7 +964,18 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 	if _, err := os.Stat(root); err != nil { // the disk may be gone, so it isn't made
 		return errors.New("Plundarr can't reach the library's folder")
 	}
-	if _, err := os.Lstat(to); err == nil {
+	if old != nil {
+		if how.Bin != "" || how.Unwatch || how.Drop {
+			return errors.New("its settings ask for more than replacing the file")
+		}
+		if err := old.alone(to); err != nil {
+			return err
+		}
+		if x.Torrent && s.watched(ctx, old.Path) { // Radarr and Sonarr can't see it, so it can wait
+			return errWatched
+		}
+	}
+	if _, err := os.Lstat(to); err == nil && (old == nil || old.Path != to) {
 		return errors.New("there is a file with that name already")
 	}
 	for _, d := range []string{path.Dir(path.Dir(to)), path.Dir(to)} { // a season's folder is in the show's
@@ -824,23 +985,34 @@ func (s *Server) save(ctx context.Context, c *sabClient, x Sent, storage string)
 			return errors.New("Plundarr can't write in the library's folder")
 		}
 	}
-	if err := os.Rename(video, to); err != nil {
+	if old != nil {
+		if err := s.replace(ctx, e, old, video, to, x.Torrent); err != nil {
+			return err
+		}
+	} else if x.Torrent {
+		if err := os.Link(video, to); err != nil {
+			return errors.New("the library can't have the same file as qBittorrent")
+		}
+	} else if err := os.Rename(video, to); err != nil {
 		return errors.New("the file can't be moved in one go")
 	}
 
 	// From here on the film is in the library, so nothing may go back to Radarr or Sonarr any more.
-	done := x.event("downloadFolderImported", map[string]string{"importedPath": to, "droppedPath": video, "downloadClient": "SABnzbd", "downloadClientName": "SABnzbd", "indexer": x.Indexer, "releaseGroup": look.Group})
+	done := x.event("downloadFolderImported", map[string]string{"importedPath": to, "droppedPath": video, "downloadClient": client, "downloadClientName": client, "indexer": x.Indexer, "releaseGroup": look.Group})
 	json.Unmarshal(look.Quality, &done.Quality)
 	done.Languages = look.Languages
 	s.store.Change(func(d *data) { d.note(done) })
-	s.toldJellyfin(ctx, s.jellyKey(), to, "Created")
+	if old != nil && old.Path == to {
+		s.toldJellyfin(ctx, s.jellyKey(), to, "Modified")
+	} else {
+		if old != nil {
+			s.toldJellyfin(ctx, s.jellyKey(), old.Path, "Deleted")
+		}
+		s.toldJellyfin(ctx, s.jellyKey(), to, "Created")
+	}
 	if err := s.enlist(ctx, e, rescan, files, id, to, x, &look); err != nil {
 		log.Printf("error: %s hasn't taken in %s yet: %v", e.Name, x.Title, err)
 	}
-	if err := c.forget(ctx, x.ID); err != nil {
-		log.Print("error: can't clean up in SABnzbd: ", err)
-	}
-	leftovers(c.complete, dir)
 	return nil
 }
 
@@ -920,6 +1092,11 @@ func finished(complete, storage string) (dir, video string, err error) {
 	if !strings.HasPrefix(dir, complete+"/") {
 		return "", "", errors.New("it isn't in a folder of its own")
 	}
+	video, err = onlyVideo(dir)
+	return dir, video, err
+}
+
+func onlyVideo(dir string) (string, error) {
 	var l []string
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err == nil && d.Type().IsRegular() && videoFile.MatchString(p) && !sampleFile.MatchString(strings.TrimPrefix(p, dir)) {
@@ -928,9 +1105,9 @@ func finished(complete, storage string) (dir, video string, err error) {
 		return nil
 	})
 	if len(l) != 1 {
-		return "", "", fmt.Errorf("it holds %d videos", len(l))
+		return "", fmt.Errorf("it holds %d videos", len(l))
 	}
-	return dir, l[0], nil
+	return l[0], nil
 }
 
 func hasExtra(dir, endings string) bool {

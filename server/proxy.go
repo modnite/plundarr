@@ -224,6 +224,9 @@ func proxyFor(e *Engine) http.Handler {
 			if r.Context().Err() == nil {
 				log.Printf("%s %s: %v", e.Name, path.Clean(r.URL.Path), err)
 			}
+			if spare, ok := r.Context().Value(spareKey{}).(func(http.ResponseWriter) bool); ok && spare(w) {
+				return
+			}
 			fail(w, http.StatusBadGateway, e.Name+" didn't answer.")
 		},
 	}

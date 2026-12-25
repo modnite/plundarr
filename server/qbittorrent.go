@@ -38,6 +38,14 @@ type qbTorrent struct {
 	State        string  `json:"state"`
 	Sequential   bool    `json:"seq_dl"`
 	FirstLast    bool    `json:"f_l_piece_prio"`
+	Name         string  `json:"name"`
+	Content      string  `json:"content_path"`
+	Category     string  `json:"category"`
+	Auto         bool    `json:"auto_tmm"`
+	Ratio        float64 `json:"ratio"`
+	RatioLimit   float64 `json:"ratio_limit"`
+	Shared       float64 `json:"seeding_time"`       // seconds
+	TimeLimit    float64 `json:"seeding_time_limit"` // minutes
 }
 
 type qbFile struct {
@@ -78,19 +86,24 @@ func (q *qbit) login(ctx context.Context) error {
 
 // call sends a request, signing in first when qBittorrent asks for it.
 func (q *qbit) call(ctx context.Context, method, p string, form url.Values, out any) error {
-	for try := 0; ; try++ {
-		u, body := q.conf.URL+"/api/v2/"+p, ""
-		if method == "GET" && len(form) > 0 {
-			u += "?" + form.Encode()
-		} else {
-			body = form.Encode()
+	if method == "GET" {
+		if len(form) > 0 {
+			p += "?" + form.Encode()
 		}
+		return q.send(ctx, method, p, "", "", out)
+	}
+	return q.send(ctx, method, p, form.Encode(), "application/x-www-form-urlencoded", out)
+}
+
+func (q *qbit) send(ctx context.Context, method, p, body, kind string, out any) error {
+	u := q.conf.URL + "/api/v2/" + p
+	for try := 0; ; try++ {
 		req, err := http.NewRequestWithContext(ctx, method, u, strings.NewReader(body))
 		if err != nil {
 			return errors.New("that address can't be used")
 		}
-		if method == "POST" {
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if kind != "" {
+			req.Header.Set("Content-Type", kind)
 		}
 		if q.conf.Key != "" {
 			req.Header.Set("Authorization", "Bearer "+q.conf.Key)
