@@ -90,11 +90,12 @@ type found struct {
 	Weight     int             `json:"releaseWeight"`
 	Quick      bool            `json:"quick"` // found by Plundarr, so it has to be picked through Plundarr
 
-	byID     bool   // the indexer says it is this title
-	as       string // the name it is handed over with
-	unknown  bool   // Radarr or Sonarr can't tell from the name that it is this title
-	link     string // as Radarr or Sonarr can reach it
-	near     string // as Plundarr can reach it
+	byID     bool    // the indexer says it is this title
+	as       string  // the name it is handed over with
+	unknown  bool    // Radarr or Sonarr can't tell from the name that it is this title
+	link     string  // as Radarr or Sonarr can reach it
+	near     string  // as Plundarr can reach it
+	from     *source // who found it, when Prowlarr had no part in it
 	rank     int
 	priority int
 	at       time.Time
@@ -348,10 +349,12 @@ type feedItem struct {
 		URL    string `xml:"url,attr"`
 		Length int64  `xml:"length,attr"`
 	} `xml:"enclosure"`
-	Attrs []struct {
-		Name  string `xml:"name,attr"`
-		Value string `xml:"value,attr"`
-	} `xml:"attr"`
+	Attrs []feedAttr `xml:"attr"`
+}
+
+type feedAttr struct {
+	Name  string `xml:"name,attr"`
+	Value string `xml:"value,attr"`
 }
 
 func (i *feedItem) attr(name string) (int, bool) {
@@ -405,6 +408,9 @@ func (s *Server) ask(ctx context.Context, i *indexer, near string) caps {
 	s.finder.mu.Lock()
 	c, ok := s.finder.caps[near]
 	s.finder.mu.Unlock()
+	if x := s.source(near); x != nil {
+		return x.caps
+	}
 	if ok && time.Since(c.at) < 24*time.Hour {
 		return c
 	}
@@ -532,7 +538,11 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 				Items []feedItem `xml:"channel>item"`
 			}
 			at := time.Now()
-			if err := s.feed(soon, near+"/api", q, &x); err != nil && errors.Is(soon.Err(), context.Canceled) {
+			from, err := s.direct(soon, near, q, &x.Items)
+			if from == nil {
+				err = s.feed(soon, near+"/api", q, &x)
+			}
+			if err != nil && errors.Is(soon.Err(), context.Canceled) {
 				return // there was enough already
 			} else if err != nil {
 				log.Printf("%s gave nothing after %.1f s: %v", i.Name, time.Since(at).Seconds(), err)
@@ -547,6 +557,7 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 			got := make([]*found, 0, len(x.Items))
 			for _, r := range x.Items {
 				if f := newFound(&r, &i, near, far, seeds); f != nil {
+					f.from = from
 					if q.Has("imdbid") || q.Has("tmdbid") || q.Has("tvdbid") {
 						f.byID = true
 					}
@@ -858,8 +869,15 @@ func better(a, b *found, want *rules) int {
 // hand gives a release to Radarr or Sonarr. They still decide, and say why not.
 func (s *Server) hand(ctx context.Context, f *found) (bool, []string, error) {
 	var got json.RawMessage
+	link := f.link
+	if f.from != nil {
+		var err error
+		if link, err = f.from.open(ctx, link); err != nil {
+			return false, []string{"The site didn't give the download: " + err.Error()}, nil
+		}
+	}
 	body := map[string]any{
-		"title": f.as, "downloadUrl": f.link, "guid": f.GUID, "infoUrl": f.Info, "protocol": f.Protocol, "publishDate": f.Published.UTC().Format(time.RFC3339),
+		"title": f.as, "downloadUrl": link, "guid": f.GUID, "infoUrl": f.Info, "protocol": f.Protocol, "publishDate": f.Published.UTC().Format(time.RFC3339),
 		"indexer": f.Indexer, "indexerId": f.IndexerID, "size": f.Size, "seeders": f.Seeders, "leechers": f.Leechers,
 	}
 	err := s.arr(ctx, s.engine(f.engine), "POST", "release/push", body, &got)

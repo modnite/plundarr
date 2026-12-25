@@ -75,6 +75,8 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 - Compressed releases, mostly old ones, can't play before they are unpacked. The button says to wait for the download.
 - Password-protected releases work when the password came with the release.
 
+**Finding releases.** Plundarr reads the list of indexers from Prowlarr's own folder (`/engines/prowlarr`, read-only) and asks them itself, all at once. That saves the two seconds that Prowlarr leaves between questions. Sites that need signing in or check for a person, and any indexer that doesn't answer, still go through Prowlarr, and Radarr and Sonarr keep using it for new releases. Set `PLUNDARR_INDEXERS` to `prowlarr` to send every search through Prowlarr again.
+
 For both:
 
 - Radarr, Sonarr, the download client, Jellyfin and Plundarr must all see your media folder at the same path, such as `/data`.
@@ -93,6 +95,7 @@ For both:
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
 | `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
+| `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
 | `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
 | `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |
 | `PLUNDARR_ARRIVING` | `/data/arriving` | Where the stand-ins for unfinished downloads go. Jellyfin has to see it at the same path |
