@@ -169,7 +169,7 @@ private fun RowScope.TrackButton(label: String, on: Boolean, height: Dp, size: T
             .panelRing(shape).clip(shape).background(if (!on) Color.Transparent else if (tv) cs.surfaceContainerHighest else cs.onSurface)
             .clickable(role = androidx.compose.ui.semantics.Role.Tab, onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { SlimText(label, size, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) (if (tv) cs.onSurface else cs.background) else cs.onSurfaceVariant) }
+    ) { SlimText(label, size, if (on) FontWeight.Bold else FontWeight.SemiBold, if (on) (if (tv) cs.onSurface else cs.background) else cs.onSurfaceVariant, fit = true) }
 }
 
 /** "SRT", "PGS": the format as people know it. */
@@ -429,7 +429,7 @@ private fun PanelRow(
         if (icon != null) Icon(icon, null, Modifier.size(glyphSize), tint = cs.onSurfaceVariant)
         Column(Modifier.weight(1f).padding(vertical = if (detail.isNullOrBlank()) 0.dp else 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SlimText(label, rowText, FontWeight.SemiBold, cs.onSurface, Modifier.weight(1f, fill = false))
+                SlimText(label, rowText, FontWeight.SemiBold, cs.onSurface, Modifier.weight(1f, fill = false), fit = true)
                 if (tag != null) SlimText(tag, tagText, FontWeight.SemiBold, cs.onSurfaceVariant)
             }
             if (!detail.isNullOrBlank()) SlimText(detail, tagText, FontWeight.Medium, cs.onSurfaceVariant)
@@ -455,7 +455,7 @@ private fun SmallButton(label: String, modifier: Modifier = Modifier.width(52.dp
         modifier.height(if (LocalIsTv.current) 36.dp else 40.dp).panelRing(shape).clip(shape)
             .background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
         contentAlignment = Alignment.Center,
-    ) { SlimText(label, if (LocalIsTv.current) 14.sp else 13.sp, FontWeight.SemiBold, MaterialTheme.colorScheme.onSurface) }
+    ) { SlimText(label, if (LocalIsTv.current) 14.sp else 13.sp, FontWeight.SemiBold, MaterialTheme.colorScheme.onSurface, fit = true) }
 }
 
 /** Section title, with an optional small action on the right (Reset, Refresh). */

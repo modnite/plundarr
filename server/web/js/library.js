@@ -51,7 +51,7 @@ function continueRow() {
     cards.unshift(cwCard(title, '', n.RunTimeTicks ? 100 * (now.PlayState.PositionTicks || 0) / n.RunTimeTicks : 0, jfImage(n.Id, n.Type === 'Episode' ? 'Primary' : 'Backdrop', 160), { code, over: 'Playing on ' + now.DeviceName, h: '#/activity/remote', icon: ic('remote', 20), l: 'Open the remote', fh: '#/activity/remote' }));
   }
   const more = all.length > max ? B(esc(st.all ? 'Show less' : `${all.length - max} more`), `${flex} height: 20px; font-size: 13px; font-weight: 600; color: var(--mut)`, { f: () => { st.all = !st.all; } }) : '';
-  return `<section style="padding: 4px 48px 24px">${lab(all.length ? 'Continue watching' : 'Playing now', more, 'margin-bottom: 12px')}<div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(max(270px, calc(25% - 18px)), 1fr)); gap: 24px">${cards.join('')}</div></section>`;
+  return `<section style="padding: 4px 48px 24px">${lab(all.length ? 'Continue watching' : 'Playing now', more, 'margin-bottom: 12px')}<div class="going" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(max(270px, calc(25% - 18px)), 1fr)); gap: 24px">${cards.join('')}</div></section>`;
 }
 
 // ---- the titles

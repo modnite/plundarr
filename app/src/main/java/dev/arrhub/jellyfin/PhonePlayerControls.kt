@@ -161,8 +161,8 @@ private fun Setting(label: String, value: String?, icon: ImageVector, modifier: 
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = OnPicture)
-        SlimText(label, 13.sp, FontWeight.SemiBold, OnPicture)
-        if (value != null) SlimText(value, 12.sp, FontWeight.SemiBold, Color(0xFFD6D6D6))
+        SlimText(label, 13.sp, FontWeight.SemiBold, OnPicture, fit = true)
+        if (value != null) SlimText(value, 12.sp, FontWeight.SemiBold, Color(0xFFD6D6D6), fit = true)
     }
 }
 

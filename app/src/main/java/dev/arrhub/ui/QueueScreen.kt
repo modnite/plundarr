@@ -618,11 +618,11 @@ private fun QueueCard(
                 e.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
             }
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(e.rowTitle, style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(e.rowTitle, Modifier.fitWidth(0.75f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 // The tick box takes the room the quality needs; it is back once selecting is done.
                 val facts = queueFacts(e).let { if (selecting && it.size > 2) it.drop(1) else it }
                 Text(
-                    facts.joinToString(" · "), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    facts.joinToString(" · "), Modifier.fitWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis,
                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
                     color = cs.onSurfaceVariant,
                 )
@@ -632,10 +632,10 @@ private fun QueueCard(
             }
         }
         if (!selecting && e.phase.needsAttention) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (e.canManualImport) InvertedButton("Import by hand", onManualImport, Modifier.weight(1f), fontSize = 13.sp, pad = 4.dp)
-                OutlineSlim("Block & search", onBlocklistSearch, Modifier.weight(1f), pad = 4.dp)
-                OutlineSlim("Remove", onRemove, Modifier.weight(1f), pad = 4.dp)
+            ButtonRow(Modifier.fillMaxWidth()) {
+                if (e.canManualImport) InvertedButton("Import by hand", onManualImport, fontSize = 13.sp, pad = 10.dp)
+                OutlineSlim("Block and search", onBlocklistSearch, fontSize = 13.sp, pad = 10.dp)
+                OutlineSlim("Remove", onRemove, fontSize = 13.sp, pad = 10.dp)
             }
         }
     }

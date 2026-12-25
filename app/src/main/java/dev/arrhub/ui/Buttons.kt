@@ -13,9 +13,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * App-wide button rules: a label is always one line, never wraps, never ellipsizes.
+ * App-wide button rules: a label is always one line, never wraps, never ellipsizes, and never runs past its button.
  * Labels are kept short (one to three words) so they fit at their natural width, and
- * button rows that might run out of room use FlowRow so buttons move to the next line
+ * button rows that might run out of room use ButtonRow so buttons move to the next line
  * instead of squeezing their text.
  */
 @Composable
@@ -27,7 +27,7 @@ fun ButtonLabel(
     textAlign: TextAlign? = null,
 ) = Text(
     // On TV, marks the button around it as a pill so the focus ring follows its round ends.
-    text, modifier = modifier.tvRingShape(null), color = color, style = style, textAlign = textAlign,
+    text, modifier = modifier.fitWidth(0.5f).tvRingShape(null), color = color, style = style, textAlign = textAlign,
     maxLines = 1, softWrap = false, overflow = TextOverflow.Visible,
 )
 

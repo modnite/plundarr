@@ -115,8 +115,8 @@ private fun TvSetting(label: String, value: String?, icon: ImageVector, modifier
     ) {
         Icon(icon, null, Modifier.size(17.dp), tint = OnPicture)
         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
-            SlimText(label, if (tight) 14.sp else 15.sp, FontWeight.SemiBold, OnPicture)
-            if (value != null) SlimText(value, 12.sp, FontWeight.SemiBold, Color(0xFFB8B8B8), Modifier.widthIn(max = if (tight) 76.dp else 110.dp))
+            SlimText(label, if (tight) 14.sp else 15.sp, FontWeight.SemiBold, OnPicture, fit = true)
+            if (value != null) SlimText(value, 12.sp, FontWeight.SemiBold, Color(0xFFB8B8B8), Modifier.widthIn(max = if (tight) 76.dp else 110.dp), fit = true)
         }
     }
 }
