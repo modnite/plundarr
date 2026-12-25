@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import dev.arrhub.jellyfin.findNow
+import dev.arrhub.jellyfin.searchTitle
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.RadarrClient
@@ -125,7 +127,7 @@ fun TvDetails(
     val toast = dev.arrhub.ui.rememberSay()
     val here = remember { booleanArrayOf(true) }
     androidx.compose.runtime.DisposableEffect(Unit) { onDispose { here[0] = false } }
-    val tell: (String) -> Unit = { if (here[0]) scope.launch { snackbar.showSnackbar(it) } else toast(it) }
+    val tell: (String) -> Unit = { if (here[0]) scope.launch { snackbar.currentSnackbarData?.dismiss(); snackbar.showSnackbar(it) } else toast(it) }
     val cast = rememberLoader(client, item.id ?: item.title) { client.cast(item) }
     val people = (cast.state as? Load.Ok)?.value.orEmpty()
 
@@ -140,9 +142,10 @@ fun TvDetails(
         if (item.nothingToSearch(service)) tell(dev.arrhub.ui.NOTHING_MONITORED)
         else if (!searching) {
             searching = true
+            tell("Searching for ${item.title}")
             dev.arrhub.jellyfin.AppScope.launch {
                 val msg = try {
-                    if (client.searchNow(item) != null) "Search started. It shows in Activity if a release is found." else "Couldn't start a search."
+                    client.searchTitle(item)
                 } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" }
                 searching = false
                 tell(msg)
@@ -307,8 +310,8 @@ fun TvDetails(
             val id = e.sonarr?.id
             if (now?.ready == true) SlimRow("Play now", { s.close { arriving.play(now) } }, glyph = Glyph.Play)
             if (id != null) {
-                SlimRow("Search", { s.close { dev.arrhub.jellyfin.AppScope.launch {
-                    tell(try { client.searchEpisode(id); "Searching for ${e.title}" } catch (x: Exception) { "Couldn't start a search: ${x.message ?: "unknown error"}" })
+                SlimRow("Search", { s.close { tell("Searching for ${e.title}"); dev.arrhub.jellyfin.AppScope.launch {
+                    tell(try { client.findNow(dev.arrhub.api.ReleaseTarget.Episode(id), e.title) } catch (x: Exception) { "Couldn't start a search: ${x.message ?: "unknown error"}" })
                 } } }, glyph = Glyph.Search)
                 SlimRow("Choose a release", { s.close { choosing = e } }, glyph = Glyph.Download)
             }

@@ -279,6 +279,15 @@ export async function loadSessions() {
 export const playingNow = () => S.sessions.find((x) => x.NowPlayingItem && !(x.PlayState && x.PlayState.IsPaused)) || null;
 
 // ---- what can be done with a title
+/** Finds one movie or episode and starts it. Plundarr looks itself, and leaves it to Radarr or Sonarr when nothing suits. */
+export async function searchOne(what, name) {
+  toast('Searching for ' + name);
+  const r = await own.post('get', what, null, { timeout: 90000 });
+  if (r.result === 'grabbed') toast(`${name}: downloading${r.quality ? ' ' + r.quality : ''}`);
+  else if (r.result === 'queued') toast(`${name} is already downloading`);
+  else toast(r.found ? `No release of ${name} fits your quality settings` : `Nothing found for ${name} yet`);
+  loadArriving(true); setTimeout(loadQueue, 1500);
+}
 export function search(item) {
   // Sonarr accepts a search for a show with nothing monitored, and then quietly does nothing.
   const st = item.raw.statistics, seasons = item.raw.seasons || [];
@@ -286,8 +295,9 @@ export function search(item) {
     toast('Nothing in this show is monitored, so there is nothing to search for.');
     return Promise.resolve();
   }
-  return arrOf(item.kind).post('command', item.kind === 'movie' ? { name: 'MoviesSearch', movieIds: [item.id] } : { name: 'SeriesSearch', seriesId: item.id })
-    .then(() => { toast((item.kind === 'movie' ? 'Searching for ' : 'Searching for missing episodes of ') + item.title); setTimeout(loadQueue, 6000); });
+  if (item.kind === 'movie') return searchOne({ engine: 'radarr', movieId: item.id }, item.title);
+  return arrOf(item.kind).post('command', { name: 'SeriesSearch', seriesId: item.id })
+    .then(() => { toast('Searching for missing episodes of ' + item.title); setTimeout(loadQueue, 6000); });
 }
 export async function setMonitored(item, v) {
   patch(item.kind, await arrOf(item.kind).put((item.kind === 'movie' ? 'movie/' : 'series/') + item.id, { ...item.raw, monitored: v }));

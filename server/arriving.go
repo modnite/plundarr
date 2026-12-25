@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -418,16 +419,35 @@ func (s *Server) growing(ctx context.Context, q *qbit, hash string, file int) (*
 // known lets signed-in browsers and devices with a key in, and apps that are linked straight to Radarr or Sonarr: whoever
 // has their key can already do everything there.
 func (s *Server) known(h http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		key := keyFrom(r)
-		_, ok := s.store.DeviceFor(key)
-		for _, id := range []string{"radarr", "sonarr"} {
-			if e := s.engine(id); !ok && e != nil && e.Addr() != "" {
-				own := e.APIKey()
-				ok = own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(key)) == 1
-			}
+	return s.keyOr(h, "")
+}
+
+// hasKey says whether a request comes with a device's key, or with the key of Radarr or Sonarr.
+func (s *Server) hasKey(r *http.Request) bool {
+	key := keyFrom(r)
+	_, ok := s.store.DeviceFor(key)
+	for _, id := range []string{"radarr", "sonarr"} {
+		if e := s.engine(id); !ok && e != nil && e.Addr() != "" {
+			own := e.APIKey()
+			ok = own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(key)) == 1
 		}
-		if !ok && s.session(r) == nil {
+	}
+	return ok
+}
+
+// keyOr lets in who has a key, or signed in with one of these roles. An empty role is everyone who signed in.
+func (s *Server) keyOr(h http.HandlerFunc, roles ...string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.hasKey(r) {
+			h(w, r)
+			return
+		}
+		x := s.session(r)
+		if x != nil && !slices.Contains(roles, "") && !slices.Contains(roles, s.store.Role(x)) {
+			fail(w, http.StatusForbidden, "Your account can't do this.")
+			return
+		}
+		if x == nil {
 			fail(w, http.StatusUnauthorized, "Sign in to Plundarr, or use a device key.")
 			return
 		}
@@ -500,6 +520,9 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 	}
 	it := list[i]
 	if it.Item != "" {
+		if it.State == "ready" {
+			s.inspect(ctx, it.Item)
+		}
 		reply(w, 200, map[string]string{"item": it.Item, "state": it.State})
 		return
 	}
@@ -514,12 +537,63 @@ func (s *Server) playArriving(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	s.inspect(ctx, id)
 	log.Printf("Playing %s while it downloads", it.Title)
 	reply(w, 200, map[string]string{"item": id, "state": it.State})
 }
 
 // standIn puts a download in Jellyfin's library before it is complete, and returns Jellyfin's id for it.
 func (s *Server) standIn(ctx context.Context, it *arrivingItem) (string, error) {
+	// Written twice, Jellyfin takes it for a changed file and forgets what it knew of it. So the second one waits.
+	one, _ := s.adding.LoadOrStore(it.strm(), new(sync.Mutex))
+	one.(*sync.Mutex).Lock()
+	defer one.(*sync.Mutex).Unlock()
+	there, adopt := "", ""
+	s.store.Read(func(d *data) {
+		for k, old := range d.Arriving {
+			if old.File != it.File || old.Strm != it.strm() {
+				continue
+			}
+			if old.Hash == it.Hash {
+				there = old.Item
+			} else if old.Hash == "" && old.News == it.news { // added before the download client had it
+				there, adopt = old.Item, k
+			}
+		}
+	})
+	if adopt != "" {
+		if err := s.store.Change(func(d *data) {
+			if a, ok := d.Arriving[adopt]; ok {
+				a.Hash = it.Hash
+				d.Arriving[adopt] = a
+			}
+		}); err != nil {
+			return "", err
+		}
+	}
+	if _, err := os.Stat(it.strm()); err == nil && there != "" {
+		return there, nil
+	}
+	return s.addStandIn(ctx, it)
+}
+
+// dropEarly takes back a stand-in for a release that wasn't taken.
+func (s *Server) dropEarly(it *arrivingItem) {
+	gone := false
+	s.store.Change(func(d *data) {
+		for k, a := range d.Arriving {
+			if a.Hash == "" && a.News == it.news && a.Strm == it.strm() {
+				gone = true
+				delete(d.Arriving, k)
+			}
+		}
+	})
+	if gone && removeStrm(it.strm()) == nil {
+		s.toldJellyfin(context.Background(), s.jellyKey(), it.strm(), "Deleted")
+	}
+}
+
+func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, error) {
 	name := it.file.Name
 	if it.news == "" {
 		if err := s.torrentClient().inOrder(ctx, it.torrent); err != nil {
@@ -559,17 +633,33 @@ func (s *Server) standIn(ctx context.Context, it *arrivingItem) (string, error) 
 	}); err != nil {
 		return "", err
 	}
-	x := s.jellyKey()
+	s.brief.Store(token, time.Now())
+	x, began, found := s.jellyKey(), time.Now(), time.Time{}
 	s.toldJellyfin(ctx, x, strm, "Created")
+	told := began
 	for end := time.Now().Add(25 * time.Second); time.Now().Before(end); {
-		if id := s.jellyfinItem(ctx, x, strm); id != "" {
+		id, added := s.jellyfinItem(ctx, x, strm)
+		if id != "" && !added && found.IsZero() {
+			found = time.Now()
+		}
+		if id != "" && (added || time.Since(found) > 3*time.Second) {
+			if !added {
+				log.Printf("Jellyfin didn't read the description of %s", it.Title)
+			}
 			s.store.Change(func(d *data) { a.Item = id; d.Arriving[token] = a })
+			if took := time.Since(began); took > 3*time.Second {
+				log.Printf("Jellyfin took %.1f s to add %s", took.Seconds(), it.Title)
+			}
 			return id, nil
+		}
+		if id == "" && time.Since(told) > 6*time.Second { // it can miss one while it is busy with others
+			s.toldJellyfin(ctx, x, strm, "Created")
+			told = time.Now()
 		}
 		select {
 		case <-ctx.Done():
 			return "", ctx.Err()
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(150 * time.Millisecond):
 		}
 	}
 	return "", errors.New("Jellyfin hasn't picked it up yet. Try again in a moment.")
@@ -630,19 +720,24 @@ func (s *Server) toldJellyfin(ctx context.Context, x *Session, file, change stri
 	return s.jelly(ctx, x, "POST", "/Library/Media/Updated", map[string]any{"Updates": []map[string]string{{"Path": file, "UpdateType": change}}}, nil)
 }
 
-func (s *Server) jellyfinItem(ctx context.Context, x *Session, file string) string {
+// jellyfinItem finds a file in Jellyfin's library. It is locked once Jellyfin has read what describe wrote. Until then it
+// is still being added, and that would undo what Jellyfin finds out about the file meanwhile.
+func (s *Server) jellyfinItem(ctx context.Context, x *Session, file string) (id string, added bool) {
 	var got struct {
-		Items []struct{ Id, Path string }
+		Items []struct {
+			Id, Path string
+			LockData bool
+		}
 	}
-	if s.jelly(ctx, x, "GET", "/Items?Recursive=true&Fields=Path&IncludeItemTypes=Movie,Episode&SortBy=DateCreated&SortOrder=Descending&Limit=100", nil, &got) != nil {
-		return ""
+	if s.jelly(ctx, x, "GET", "/Items?Recursive=true&Fields=Path,Settings&IncludeItemTypes=Movie,Episode&SortBy=DateCreated&SortOrder=Descending&Limit=100", nil, &got) != nil {
+		return "", false
 	}
 	for _, i := range got.Items {
 		if i.Path == file {
-			return i.Id
+			return i.Id, i.LockData
 		}
 	}
-	return ""
+	return "", false
 }
 
 // streamArriving serves the file itself. The address holds a random token, because players and Jellyfin can't sign in.
@@ -664,6 +759,13 @@ func (s *Server) streamArriving(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
+	if f, err := g.open(); err == nil {
+		w = s.briefly(w, r, f)
+		f.Close()
+	}
+	if w == nil {
+		return
+	}
 	g.serve(w, r)
 }
 
@@ -682,16 +784,44 @@ func (s *Server) streamNews(w http.ResponseWriter, r *http.Request, a Arriving) 
 		http.NotFound(w, r)
 		return
 	}
-	j.videos[a.File].serve(w, r)
+	if w = s.briefly(w, r, j.videos[a.File]); w != nil {
+		j.videos[a.File].serve(w, r)
+	}
 }
 
-// inspect has Jellyfin find out what is in a file.
+// inspect has Jellyfin find out what is in a file. It keeps the answer.
 func (s *Server) inspect(ctx context.Context, item string) {
-	x := s.jellyKey()
+	once, _ := s.looked.LoadOrStore(item, new(sync.Once))
+	once.(*sync.Once).Do(func() { s.inspectNow(ctx, item) }) // who asks meanwhile waits for it
+}
+
+func (s *Server) inspectNow(ctx context.Context, item string) {
+	x, began := s.jellyKey(), time.Now()
 	var users []struct{ Id string }
-	if s.jelly(ctx, x, "GET", "/Users", nil, &users) == nil && len(users) > 0 {
-		s.jelly(ctx, x, "POST", "/Items/"+item+"/PlaybackInfo?UserId="+users[0].Id, map[string]any{}, nil)
+	if s.jelly(ctx, x, "GET", "/Users", nil, &users) != nil || len(users) == 0 {
+		return
 	}
+	// Jellyfin may still be busy adding the title, and then forgets what it just found.
+	n := 0
+	for known := false; !known && n < 4 && ctx.Err() == nil; n++ {
+		s.jelly(ctx, x, "POST", "/Items/"+item+"/PlaybackInfo?UserId="+users[0].Id, map[string]any{}, nil)
+		var got struct {
+			Items []struct{ MediaStreams []struct{ Type string } }
+		}
+		if s.jelly(ctx, x, "GET", "/Items?Fields=MediaStreams&Ids="+item, nil, &got) == nil && len(got.Items) > 0 {
+			known = len(got.Items[0].MediaStreams) > 0
+		}
+	}
+	if took := time.Since(began); took > 3*time.Second || n > 1 {
+		log.Printf("Jellyfin took %.1f s to look through a download, in %d tries", took.Seconds(), n)
+	}
+	s.store.Read(func(d *data) {
+		for token, a := range d.Arriving {
+			if a.Item == item {
+				s.brief.Delete(token)
+			}
+		}
+	})
 }
 
 // newsLoop opens what SABnzbd starts on, and has Jellyfin know it before anyone presses play.

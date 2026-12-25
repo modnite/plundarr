@@ -962,6 +962,17 @@ func (u *usenet) start(name string, raw []byte) *newsJob {
 	return j
 }
 
+// again opens a release someone just picked, also when it was downloaded and deleted a while ago.
+func (u *usenet) again(name string, raw []byte) {
+	k := jobKey(name)
+	u.mu.Lock()
+	if j := u.jobs[k]; j != nil && time.Since(j.seen) > 20*time.Second {
+		delete(u.jobs, k)
+	}
+	u.mu.Unlock()
+	u.start(name, raw)
+}
+
 // resume opens a release again after a restart.
 func (u *usenet) resume(key string) *newsJob {
 	if j := u.job(key); j != nil {

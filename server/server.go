@@ -42,6 +42,11 @@ type Server struct {
 	grow    map[string]*growing
 	news    *usenet
 	linger  map[string]time.Time
+	brief   sync.Map // token of a stand-in to when Jellyfin started to look through it
+	ended   sync.Map // where such a look was ended, by token and place
+	adding  sync.Map // the stand-ins being added, by download and file
+	looked  sync.Map // Jellyfin's id of a stand-in to its one inspection
+	finder  *finder
 }
 
 // claim is the browser doing the first-time setup.
@@ -63,7 +68,7 @@ type deviceCode struct {
 }
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
-	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
+	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
 		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute}}
 	for _, e := range engines {
 		if _, err := url.Parse(e.URL); err != nil {
@@ -107,6 +112,9 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/connect", s.admin(s.connectAll))
 	h("POST /plundarr/v1/open-backup", s.admin(s.openPhoneBackup))
 
+	h("GET /plundarr/v1/releases", s.keyOr(s.getReleases, RoleAdmin))
+	h("POST /plundarr/v1/releases", s.keyOr(s.postRelease, RoleAdmin))
+	h("POST /plundarr/v1/get", s.keyOr(s.postGet, RoleAdmin, RoleAdd))
 	h("GET /plundarr/v1/arriving", s.known(s.arrivingNow))
 	h("POST /plundarr/v1/arriving/play", s.known(s.playArriving))
 	h("GET /plundarr/v1/arriving/stream/{token}/{name}", s.streamArriving)

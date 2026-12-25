@@ -5,7 +5,7 @@ import { h, clear, button, setLabel, panel, prow, pickPanel, bar, toast, clock, 
 import { playJellyfin } from './player.js';
 import { lowQuality, formatBytes, nothingToSearch } from './arr.js';
 import { addTitle, releasesPanel, chooseEpisode, filesPanel } from './manage.js';
-import { arriving, arrivingWords, onItsWay as downloads, whyNot, playArriving } from './arriving.js';
+import { arriving, findNow, arrivingWords, onItsWay as downloads, whyNot, playArriving } from './arriving.js';
 import { Picks, tickMark, fillBar, askPanel, askMonitor, askWatched, markWatched, plural, titleActs } from './bulk.js';
 
 /** Opens a page over everything else. Back (or close()) removes it and puts focus back. */
@@ -42,7 +42,8 @@ export function openDetails(item, opts) {
       if (searching) return;
       if (nothingToSearch(item)) { toast('Nothing in this show is monitored, so there is nothing to search for.'); return; }
       searching = true;
-      client.searchNow(item).then(() => toast((item.service === 'RADARR' ? 'Searching for ' : 'Searching for missing episodes of ') + item.title), (e) => toast(e.message)).then(() => { searching = false; });
+      toast('Searching for ' + item.title);
+      (item.service === 'RADARR' ? findNow(client, { movieId: item.id }, item.title) : client.searchNow(item).then(() => 'Searching for missing episodes of ' + item.title)).then(toast, (e) => toast(e.message)).then(() => { searching = false; });
     };
     const setMonitored = () => client.setMonitored(item, !item.monitored).then((updated) => {
       toast(updated.monitored ? 'Monitoring ' + item.title : 'Stopped monitoring ' + item.title);
@@ -76,7 +77,7 @@ export function openDetails(item, opts) {
       const a = e.sonarr && coming.filter((x) => x.episode && x.episode.id === e.sonarr.id)[0];
       box.appendChild(h('p', { class: 'pnote', text: a ? arrivingWords(a) + (a.state === 'ready' ? '' : '. ' + whyNot(a)) : why }));
       if (a && a.state === 'ready') box.appendChild(prow('Play now', () => { p.close(); playComing(a); }, { icon: 'play' }));
-      box.appendChild(prow('Search', () => { p.close(); client.searchEpisodes([e.sonarr.id]).then(() => toast('Searching for ' + e.title), (x) => toast(x.message)); }, { icon: 'search' }));
+      box.appendChild(prow('Search', () => { p.close(); toast('Searching for ' + e.title); findNow(client, { episodeId: e.sonarr.id }, e.title).then(toast, (x) => toast(x.message)); }, { icon: 'search' }));
       box.appendChild(prow('Choose a release', () => { p.close(); releasesPanel(client, { episodeId: e.sonarr.id }, item.title + ', ' + seasonName(e.sonarr.season) + ', ' + e.number + '. ' + e.title); }, { icon: 'download', last: true }));
     });
 

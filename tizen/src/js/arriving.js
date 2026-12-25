@@ -33,6 +33,31 @@ export async function arriving(client, item) {
   return ((r && r.items) || []).filter((a) => a.engine === engine && a.mediaId === item.id);
 }
 
+// Plundarr asks every indexer at once and answers within seconds. Without one, or with an older one, Radarr and Sonarr
+// search themselves as before. what: { movieId }, { episodeId } or { seriesId, seasonNumber }.
+const asked = (what) => Object.assign({ engine: what.movieId ? 'radarr' : 'sonarr' }, what);
+const own = (client, method, path, opts) => rootOf(client).then((root) => (root
+  ? json(method, root + '/plundarr/v1/' + path, Object.assign({ headers: { 'X-Api-Key': client.config.apiKey }, timeout: 90000 }, opts)) : null))
+  .catch((e) => { if (e.status === 404) return null; let why; try { why = JSON.parse(e.body).error; } catch (x) { /* not its own words */ } throw why ? new Error(why) : e; });
+
+/** Finds one movie or episode and starts it. Resolves to what to say about it. */
+export async function findNow(client, what, name) {
+  const r = await own(client, 'POST', 'get', { json: asked(what) });
+  if (!r) { await (what.movieId ? client.searchNow({ id: what.movieId }) : client.searchEpisodes([what.episodeId])); return 'Searching for ' + name; }
+  if (r.result === 'grabbed') return name + ': downloading' + (r.quality ? ' ' + r.quality : '');
+  if (r.result === 'queued') return name + ' is already downloading';
+  return r.found ? 'No release of ' + name + ' fits your quality settings' : 'Nothing found for ' + name + ' yet';
+}
+
+/** Every release there is. longer: Radarr or Sonarr looks, which takes up to a minute and can find a little more. */
+export async function findReleases(client, what, longer) {
+  const r = longer ? null : await own(client, 'GET', 'releases?' + Object.entries(asked(what)).map((x) => x.join('=')).join('&')).catch(() => null);
+  return r && r.items && r.items.length ? client.toReleases(r.items) : client.releases(what);
+}
+
+/** Downloads one of findReleases. */
+export const takeRelease = (client, r, what) => (r.quick ? own(client, 'POST', 'releases', { json: Object.assign(asked(what), { guid: r.guid }), timeout: 240000 }) : client.grab(r, what));
+
 export const whyNot = (a) => ({ soon: 'Ready in a few seconds', slow: 'Too slow to watch yet', waiting: 'Waiting for the download' }[a.state] || 'Ready in a few seconds');
 
 /** "Downloading 14% · 6 min left" */

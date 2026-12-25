@@ -15,6 +15,8 @@ class Release(raw: JsonObject) {
     private val torrent = raw.str("protocol") == "torrent"
     private val seeders = raw.int("seeders")
     private val hours = (raw["ageHours"] as? JsonPrimitive)?.content?.toDoubleOrNull() ?: ((raw.int("age") ?: 0) * 24.0)
+    /** Found by Plundarr Server, which also sends it on. */
+    val quick = raw.bool("quick") == true
     val rejected = raw.bool("rejected") == true
     /** Why it wasn't picked by itself. */
     val why = raw.rejectionTexts()

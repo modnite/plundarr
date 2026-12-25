@@ -64,6 +64,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import dev.arrhub.jellyfin.findNow
+import dev.arrhub.jellyfin.searchTitle
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.CastMember
 import dev.arrhub.api.EpisodeRef
@@ -210,7 +212,7 @@ fun DetailsPage(r: DetailsRequest) {
             searching = true
             dev.arrhub.jellyfin.AppScope.launch {
                 tell(try {
-                    if (client.searchNow(item) != null) "Search started. It shows in Activity if a release is found." else "Couldn't start a search."
+                    client.searchTitle(item)
                 } catch (e: Exception) { "Couldn't start a search: ${e.message ?: "unknown error"}" })
                 searching = false
             }
@@ -307,7 +309,7 @@ fun DetailsPage(r: DetailsRequest) {
                 }
 
                 if (show != null) Episodes(
-                    client, show, season, { pickedSeason = it }, matches, offline, page(14), picks, arriving,
+                    client, show, season, { pickedSeason = it }, matches, offline, page(14), picks, arriving, tell,
                     onDownload = { downloading = it; sheet = DetailsSheet.DOWNLOAD },
                 )
 
@@ -536,7 +538,7 @@ fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.j
 @Composable
 private fun Episodes(
     client: ArrClient, show: ShowEpisodes, season: Int?, onSeason: (Int) -> Unit, matches: dev.arrhub.jellyfin.JellyfinMatches?,
-    offline: Boolean, modifier: Modifier, picks: Picks, arriving: dev.arrhub.jellyfin.ArrivingTitle, onDownload: (JfItem) -> Unit,
+    offline: Boolean, modifier: Modifier, picks: Picks, arriving: dev.arrhub.jellyfin.ArrivingTitle, tell: (String) -> Unit, onDownload: (JfItem) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -565,7 +567,7 @@ private fun Episodes(
         SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(top = 6.dp))
         // Each line keeps its own state (a search's tick), also when another season takes its place.
         rows.forEach { e ->
-            key(e.pickKey) { EpisodeLine(e, offline, picks, arriving.episode(e.sonarr?.id).takeIf { e.jf == null }, arriving.play, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { client.searchEpisode(it) }) }
+            key(e.pickKey) { EpisodeLine(e, offline, picks, arriving.episode(e.sonarr?.id).takeIf { e.jf == null }, arriving.play, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { id -> tell(client.findNow(dev.arrhub.api.ReleaseTarget.Episode(id), e.title)) }) }
         }
     }
 }
