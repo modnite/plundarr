@@ -174,7 +174,7 @@ fun TvManageButton(place: LibraryPlace, radarr: RadarrClient) {
     var open by remember { mutableStateOf(false) }
     val say = dev.arrhub.ui.rememberSay()
     TvButton("Manage", { open = true }, icon = Glyph.Settings)
-    if (open) dev.arrhub.ui.CollectionDialog(radarr, c, onDismiss = { open = false }, onChanged = { open = false; say(it); place.askAgain++; dev.arrhub.ui.LibraryRefresh.request(ArrService.RADARR) })
+    if (open) CollectionDialog(radarr, c, onDismiss = { open = false }, onChanged = { open = false; say(it); place.askAgain++; dev.arrhub.ui.LibraryRefresh.request(ArrService.RADARR) })
 }
 
 /**

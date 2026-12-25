@@ -57,6 +57,7 @@ import dev.arrhub.api.lowQuality
 import dev.arrhub.api.monitorEpisodes
 import dev.arrhub.api.searchEpisodes
 import dev.arrhub.api.searchTitles
+import dev.arrhub.api.str
 import dev.arrhub.api.upgradeAll
 import dev.arrhub.auth.ArrService
 import dev.arrhub.jellyfin.JellyfinMatches
@@ -100,14 +101,14 @@ class Picks {
 
 fun plural(n: Int, one: String) = "$n $one" + if (n == 1) "" else "s"
 
-/** The phone's header while picking: a cross, how many, and All or None. */
+/** The phone's header while picking: how many, All or None, and Done. */
 @Composable
-fun PickHeader(picks: Picks, modifier: Modifier = Modifier, hint: String = "Tap the ones you want", outdent: androidx.compose.ui.unit.Dp = 0.dp) = Row(
-    modifier.fillMaxWidth().height(44.dp), verticalAlignment = Alignment.CenterVertically,
+fun PickHeader(picks: Picks, modifier: Modifier = Modifier, hint: String = "Tap to choose") = Row(
+    modifier.fillMaxWidth().height(42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
 ) {
-    Box(Modifier.offset(x = -outdent)) { PlainIconButton(Glyph.Close, "Stop selecting", { picks.stop() }) }
-    SlimText(if (picks.count == 0) hint else "${picks.count} selected", if (picks.count == 0) 16.sp else 20.sp, FontWeight.Bold, modifier = Modifier.weight(1f).padding(start = 4.dp, end = 12.dp).offset(x = -outdent), fit = true)
-    ActionButton(if (picks.all) "None" else "All", null, { if (picks.all) picks.pickNone() else picks.pickAll() }, Modifier.padding(end = 10.dp - outdent.coerceAtMost(10.dp)))
+    SlimText(if (picks.count == 0) hint else "${picks.count} chosen", 23.sp, FontWeight.Medium, modifier = Modifier.weight(1f), fit = true)
+    ActionButton(if (picks.all) "None" else "All", null, { if (picks.all) picks.pickNone() else picks.pickAll() })
+    ActionButton("Done", null, { picks.stop() }, primary = true)
 }
 
 /** How many [BulkBar]s are up: the phone's menu along the bottom makes way for one. */
@@ -118,22 +119,12 @@ val LocalBulkBars = androidx.compose.runtime.staticCompositionLocalOf<androidx.c
 fun BulkBar(picks: Picks, modifier: Modifier = Modifier) {
     val bars = LocalBulkBars.current
     androidx.compose.runtime.DisposableEffect(bars) { bars?.let { it.intValue++ }; onDispose { bars?.let { it.intValue-- } } }
-    val cs = MaterialTheme.colorScheme
-    Column(modifier.fillMaxWidth().background(cs.background)) {
-        HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-        Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 8.dp, vertical = 6.dp).align(Alignment.CenterHorizontally).widthIn(max = 560.dp)) {
-            picks.actions.forEach { a ->
-                val can = a.enabled && picks.count > 0
-                Column(
-                    Modifier.weight(1f).height(56.dp).alpha(if (can) 1f else 0.4f).clip(RoundedCornerShape(14.dp)).clickable(enabled = can, role = Role.Button, onClick = a.run),
-                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
-                ) {
-                    val ink = if (a.danger) cs.error else cs.onSurface
-                    Icon(a.glyph, null, Modifier.size(22.dp), tint = ink)
-                    SlimText(a.label, 12.sp, FontWeight.SemiBold, ink, Modifier.padding(horizontal = 2.dp), fit = true)
-                }
-            }
-        }
+    val n = picks.actions.size
+    Column(
+        modifier.fillMaxWidth().sheetGround(SheetShape, null).clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}
+            .navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp).widthIn(max = 560.dp),
+    ) {
+        GlassPanel(picks.actions.map { a -> PanelItem(a.label, a.glyph, a.enabled && picks.count > 0, a.run) }, columns = if (n <= 4) n.coerceAtLeast(1) else 3, plain = true)
     }
 }
 
@@ -201,14 +192,32 @@ internal fun rememberSay(): (String) -> Unit {
 
 /** "Search for 24 movies?" and the like: one question, one thing to do. */
 @Composable
-internal fun Ask(title: String, text: String, yes: String, danger: Boolean = false, onDismiss: () -> Unit, onYes: () -> Unit) = AlertDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(title) },
-    text = { Text(text) },
-    confirmButton = { TextButton(danger = danger, onClick = { onDismiss(); onYes() }, contentPadding = TextButtonPadding) { if (danger) DangerLabel(yes) else ButtonLabel(yes) } },
-    dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-    startOnConfirm = !danger,
-)
+internal fun Ask(title: String, text: String, yes: String, danger: Boolean = false, icon: ImageVector? = null, no: String = if (danger) "Keep" else "Cancel", onDismiss: () -> Unit, onYes: () -> Unit) {
+    if (dev.arrhub.tv.LocalIsTv.current) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text(title) },
+            text = { Text(text) },
+            confirmButton = { TextButton(danger = danger, onClick = { onDismiss(); onYes() }, contentPadding = TextButtonPadding) { if (danger) DangerLabel(yes) else ButtonLabel(yes) } },
+            dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
+            startOnConfirm = !danger,
+        )
+        return
+    }
+    AppSheet(onDismiss, title, foot = { sheet -> AskButtons(yes, danger, icon, no, { sheet.close {} }) { sheet.close(onYes) } }) { Prose(text) }
+}
+
+/** The two buttons of a question. The white one never deletes: there it is the one that keeps things, and it comes first. */
+@Composable
+internal fun AskButtons(yes: String, danger: Boolean = false, icon: ImageVector? = null, no: String = if (danger) "Keep" else "Cancel", onNo: () -> Unit, enabled: Boolean = true, onYes: () -> Unit) {
+    if (danger) {
+        MainButton(no, onNo)
+        SideButton(yes, onYes, icon = icon ?: Glyph.Trash, enabled = enabled)
+    } else {
+        MainButton(yes, onYes, icon = icon, enabled = enabled)
+        SideButton(no, onNo)
+    }
+}
 
 private enum class BulkAsk { SEARCH, MONITOR, WATCHED, QUALITY, REMOVE, DOWNLOAD }
 
@@ -253,37 +262,55 @@ fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMat
         scope.attempt(say) { say(radarr.upgradeAll(list)) }
         done()
     }
+    val tv = dev.arrhub.tv.LocalIsTv.current
     val low = client is RadarrClient && items.isNotEmpty() && items.all { it.lowQuality != null }
     val quality: () -> Unit = { opening.attempt(say) { choices = client.qualityProfiles() to client.rootFolders(); ask = BulkAsk.QUALITY } }
     val watched: (() -> Unit)? = if (seen.isNotEmpty()) ({ ask = BulkAsk.WATCHED }) else null
     val actions = listOfNotNull(
-        if (low) BulkAction(Glyph.Upgrade, "Upgrade") { upgrade(client as RadarrClient) }
-        else BulkAction(Glyph.Search, "Search") { if (items.size > 10) ask = BulkAsk.SEARCH else search() },
-        BulkAction(Glyph.Bookmark, "Monitor") { ask = BulkAsk.MONITOR },
+        if (low && tv) null else BulkAction(Glyph.Search, "Search") { if (items.size > if (tv) 10 else 1) ask = BulkAsk.SEARCH else search() },
+        if (low || !tv && client is RadarrClient) BulkAction(Glyph.Upgrade, "Upgrade", low) { upgrade(client as RadarrClient) } else null,
+        BulkAction(Glyph.BookmarkFilled, "Monitor") { ask = BulkAsk.MONITOR },
         BulkAction(Glyph.Film, "Quality", run = quality),
         if (matches != null) BulkAction(Glyph.Eye, "Watched", watched != null) { watched?.invoke() } else null,
         BulkAction(Glyph.Trash, "Remove", danger = true) { ask = BulkAsk.REMOVE },
     )
     val close = { ask = null }
     when (ask) {
-        BulkAsk.SEARCH -> Ask("Search for $word?", "Every indexer is asked about each one. Some indexers only allow so many searches a day.", "Search", onDismiss = close) { search() }
-        BulkAsk.MONITOR -> PickSheet("Monitoring", listOf("Monitor", "Stop monitoring"), -1, close) { i ->
+        BulkAsk.SEARCH -> Ask("Search for $word?", "Every indexer is asked about each one. Some indexers only allow so many searches a day.", "Search", icon = Glyph.Search, onDismiss = close) { search() }
+        BulkAsk.MONITOR -> DoSheet("Monitor $word", listOf(Glyph.BookmarkFilled to "Monitor", Glyph.Bookmark to "Stop monitoring"), close) { i ->
             edit((if (i == 0) "Monitoring " else "Stopped monitoring ") + word) { client.editTitles(items, monitored = i == 0) }
         }
-        BulkAsk.WATCHED -> PickSheet("Mark as", listOf("Watched", "Not watched"), -1, close) { i -> markWatched(matches, seen.map { it.id }, i == 0, if (seen.size == items.size) word else plural(seen.size, if (movies) "movie" else "show"), say); done() }
+        BulkAsk.WATCHED -> DoSheet("Mark $word as", listOf(Glyph.Eye to "Watched", Glyph.Restart to "Not watched"), close) { i -> markWatched(matches, seen.map { it.id }, i == 0, if (seen.size == items.size) word else plural(seen.size, if (movies) "movie" else "show"), say); done() }
         BulkAsk.QUALITY -> choices?.let { (profiles, folders) ->
             val same = items.map { it.raw.int("qualityProfileId") }.distinct().singleOrNull()
-            AppSheet(close, "Quality") { sheet ->
-                profiles.forEachIndexed { i, p ->
-                    SlimRow(
-                        p.name, { sheet.close { edit("Changed the quality of $word") { client.editTitles(items, qualityProfileId = p.id) } } },
-                        if (p.id == same) Modifier.focusRequester(sheet.start) else Modifier, height = 52.dp, divider = i < profiles.lastIndex,
-                        trailing = { if (p.id == same) Icon(Glyph.Check, "Selected", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary) },
-                    )
-                }
+            fun setQuality(p: QualityProfile) = edit("Changed the quality of $word") { client.editTitles(items, qualityProfileId = p.id) }
+            if (tv) AppSheet(close, "Quality") { sheet ->
+                PickRows(profiles.map { it.name }, profiles.indexOfFirst { it.id == same }, start = sheet.start) { i -> sheet.close { setQuality(profiles[i]) } }
                 if (folders.size > 1) {
-                    SlimHeading("Move to another folder", Modifier.padding(start = if (dev.arrhub.tv.LocalIsTv.current) 14.dp else 0.dp))
-                    folders.forEachIndexed { i, f -> SlimRow(f.path, { sheet.close { moveTo = f } }, height = 52.dp, divider = i < folders.lastIndex, glyph = null) }
+                    SlimHeading("Move to another folder", Modifier.padding(start = 14.dp))
+                    folders.forEach { f -> SlimRow(f.path, { sheet.close { moveTo = f } }, inset = 14.dp) }
+                }
+            } else {
+                // On a phone both are chosen first, then saved.
+                val now = items.map { it.raw.str("rootFolderPath")?.trimEnd('/') }.distinct().singleOrNull()
+                var profile by remember { mutableStateOf(profiles.firstOrNull { it.id == same }) }
+                var folder by remember { mutableStateOf(folders.firstOrNull { it.path.trimEnd('/') == now }) }
+                AppSheet(close, if (folders.size > 1) "Quality and folder" else "Quality", foot = { sheet ->
+                    MainButton("Save", {
+                        sheet.close {
+                            val p = profile; val f = folder
+                            if (p != null && p.id != same) setQuality(p)
+                            if (f != null && f.path.trimEnd('/') != now) moveTo = f
+                        }
+                    }, icon = Glyph.Check)
+                    SideButton("Cancel", { sheet.close {} })
+                }) {
+                    SlimHeading("How good should the copy be?", top = 0.dp)
+                    PickRows(profiles.map { it.name }, profiles.indexOf(profile)) { profile = profiles[it] }
+                    if (folders.size > 1) {
+                        SlimHeading("Folder")
+                        PickRows(folders.map { it.path }, folders.indexOf(folder)) { folder = folders[it] }
+                    }
                 }
             }
         }
@@ -308,6 +335,15 @@ private fun markWatched(matches: JellyfinMatches?, ids: List<String>, played: Bo
         say(if (failed == ids.size) "Jellyfin didn't change anything." else "Marked $what as ${if (played) "watched" else "not watched"}" + if (failed > 0) ". $failed couldn't be changed." else "")
         dev.arrhub.jellyfin.refreshAfterWatching()
         then()
+    }
+}
+
+/** A sheet with a few things to do, each with its icon. */
+@Composable
+internal fun DoSheet(title: String, options: List<Pair<ImageVector, String>>, onDismiss: () -> Unit, sub: String? = null, onPick: (Int) -> Unit) {
+    if (dev.arrhub.tv.LocalIsTv.current) { PickSheet(title, options.map { it.second }, -1, onDismiss, onPick = onPick); return }
+    AppSheet(onDismiss, title, sub = sub, foot = { sheet -> SideButton("Cancel", { sheet.close {} }) }) { sheet ->
+        options.forEachIndexed { i, (glyph, label) -> SlimRow(label, { sheet.close { onPick(i) } }, glyph = glyph, height = 56.dp) }
     }
 }
 
@@ -340,10 +376,10 @@ fun EpisodeBulk(client: ArrClient, rows: List<EpisodeRow>, picks: Picks, matches
     SideEffect { if (picks.on) { picks.there = rows.map { it.pickKey }; picks.actions = actions } }
     val close = { ask = null }
     when (ask) {
-        BulkAsk.MONITOR -> PickSheet("Monitoring", listOf("Monitor", "Stop monitoring"), -1, close) { i ->
+        BulkAsk.MONITOR -> DoSheet("Monitor $word", listOf(Glyph.BookmarkFilled to "Monitor", Glyph.Bookmark to "Stop monitoring"), close) { i ->
             go((if (i == 0) "Monitoring " else "Stopped monitoring ") + word) { client.monitorEpisodes(ids, i == 0) }
         }
-        BulkAsk.WATCHED -> PickSheet("Mark as", listOf("Watched", "Not watched"), -1, close) { i -> markWatched(matches, seen.map { it.id }, i == 0, plural(seen.size, "episode"), say, reload); picks.stop() }
+        BulkAsk.WATCHED -> DoSheet("Mark $word as", listOf(Glyph.Eye to "Watched", Glyph.Restart to "Not watched"), close) { i -> markWatched(matches, seen.map { it.id }, i == 0, plural(seen.size, "episode"), say, reload); picks.stop() }
         BulkAsk.DOWNLOAD -> PickSheet("Download ${plural(seen.size, "episode")}", listOf("Original", "Smaller"), -1, close, listOf("The file as it is", "Converted by Jellyfin, takes less room")) { i ->
             if (matches != null) scope.attempt(say) {
                 val failed = eachCounting(seen) { jf ->

@@ -68,56 +68,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.arrhub.auth.ArrService
 
-/**
- * Movies/Shows switch: a white pill slides under the open one. [overImage] makes the track
- * translucent so it sits on a backdrop.
- */
-@Composable
-fun ServiceSwitcher(available: List<ArrService>, selected: ArrService, onSelect: (ArrService) -> Unit, modifier: Modifier = Modifier, overImage: Boolean = false) {
-    val segW = 88.dp
-    val cs = MaterialTheme.colorScheme
-    val index = available.indexOf(selected).coerceAtLeast(0)
-    val offset by animateDpAsState(segW * index, spring(dampingRatio = 0.8f, stiffness = 500f), label = "switch")
-    Box(
-        modifier
-            .height(44.dp).width(segW * available.size + 8.dp)
-            .clip(CircleShape).background(if (overImage) cs.background.copy(alpha = 0.55f) else cs.surfaceContainerHigh)
-            .padding(4.dp),
-    ) {
-        Box(Modifier.offset(x = offset).width(segW).fillMaxHeight().clip(CircleShape).background(cs.onSurface))
-        Row(Modifier.fillMaxHeight()) {
-            available.forEach { s ->
-                val on = s == selected
-                val fgAnim by animateColorAsState(if (on) cs.surface else cs.onSurface, label = "fg")
-                Box(
-                    Modifier.width(segW).fillMaxHeight().clip(CircleShape)
-                        .clickable(remember { MutableInteractionSource() }, indication = tvFocusOrNull()) { onSelect(s) },
-                    contentAlignment = Alignment.Center,
-                ) {
-                    ButtonLabel(if (s == ArrService.RADARR) "Movies" else "Shows", color = fgAnim, style = MaterialTheme.typography.labelLarge)
-                }
-            }
-        }
-    }
-}
-
-/** Round icon button used in headers: no fill (minimalist redesign). */
+/** Round icon button used in headers of older pages. */
 @Composable
 fun HeaderIconButton(icon: ImageVector, description: String, onClick: () -> Unit) = PlainIconButton(icon, description, onClick)
 
-/** App header: replaces the stock top app bar. */
-@Composable
-fun AppHeader(modifier: Modifier = Modifier, leading: @Composable () -> Unit, actions: @Composable () -> Unit = {}) {
-    Row(
-        modifier.fillMaxWidth().statusBarsPadding().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.weight(1f)) { leading() }
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) { actions() }
-    }
-}
-
-/** Header with a plain back arrow and a bold title, for secondary screens. */
+/** Header with a worded Back button and the title under it, for secondary screens. */
 @Composable
 fun BackHeader(title: String, onBack: () -> Unit, actions: @Composable () -> Unit = {}) =
     ScreenHeader(title, onBack) { actions() }
@@ -173,46 +128,12 @@ fun PillSearchField(
 private fun tvFocusOrNull(): androidx.compose.foundation.Indication? =
     if (dev.arrhub.tv.LocalIsTv.current) androidx.compose.foundation.LocalIndication.current else null
 
-data class NavItem(val label: String, val icon: @Composable (selected: Boolean) -> Unit)
-
-/** Floating pill navigation bar. The selected tab widens to show its label, so labels never squeeze or wrap. */
 /**
  * Keeps forms and lists at a readable width on wide windows (tablets, Samsung DeX, desktop mode):
  * full width up to [max], centred beyond it. Phones are unaffected.
  */
 fun Modifier.readableWidth(max: androidx.compose.ui.unit.Dp = 840.dp): Modifier =
     this.fillMaxWidth().wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = max)
-
-@Composable
-fun FloatingNavBar(items: List<NavItem>, selected: Int, onSelect: (Int) -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 10.dp, top = 4.dp)) {
-        Surface(
-            shape = androidx.compose.foundation.shape.RoundedCornerShape(22.dp), color = cs.surfaceContainerHigh.copy(alpha = 0.96f),
-            tonalElevation = 0.dp, shadowElevation = 10.dp, modifier = Modifier.readableWidth(560.dp).height(64.dp),
-        ) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 4.dp, vertical = 4.dp)) {
-                items.forEachIndexed { i, item ->
-                    val on = i == selected
-                    // Selected tab: an accent pill with an accent icon, like the TV's side menu.
-                    val tint by animateColorAsState(if (on) cs.primary else cs.onSurfaceVariant.copy(alpha = 0.75f), label = "navtint")
-                    androidx.compose.foundation.layout.Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(androidx.compose.foundation.shape.RoundedCornerShape(18.dp))
-                            .then(if (on) Modifier.background(cs.primaryContainer) else Modifier)
-                            .clickable(remember { MutableInteractionSource() }, indication = tvFocusOrNull()) { onSelect(i) },
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(3.dp, Alignment.CenterVertically),
-                    ) {
-                        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides tint) {
-                            item.icon(on)
-                            ButtonLabel(item.label, color = tint, style = MaterialTheme.typography.labelSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
 
 /**
  * A switch. On a TV a wrapper takes focus, toggles it and is highlighted like everything else.
@@ -228,16 +149,14 @@ private fun SwitchTrack(checked: Boolean, enabled: Boolean, modifier: Modifier =
     val accent = LocalAccent.current
     // The TV draws everything at three quarters of the phone's size.
     val k = if (dev.arrhub.tv.LocalIsTv.current) 0.75f else 1f
-    val x by animateDpAsState((if (checked) 21.dp else 3.dp) * k, label = "knob")
+    val x by animateDpAsState((if (checked) 22.dp else 4.dp) * k, label = "knob")
     val fade = if (enabled) 1f else 0.4f
-    val pill = androidx.compose.foundation.shape.RoundedCornerShape(13.dp)
-    val off = if (cs.background.luminance() > 0.5f) Color(0xFF8E8E8E) else Color(0xFF565656)
+    val light = cs.background.luminance() > 0.5f
+    val on = if (light && accent == Color.White) cs.primary else accent
+    val off = if (light) Color(0x33000000) else Color(0x2EFFFFFF)
     Box(modifier, contentAlignment = Alignment.Center) {
-        Box(Modifier.size(44.dp * k, 26.dp * k).background((if (checked) accent else off).copy(alpha = fade), pill)) {
-            Box(
-                Modifier.offset(x = x, y = 3.dp * k).size(20.dp * k)
-                    .background(if (checked) Color(0xFF0B0B10) else Color(0xFFF4F4F6).copy(alpha = fade), CircleShape),
-            )
+        Box(Modifier.size(46.dp * k, 28.dp * k).background(if (checked) on.copy(alpha = fade) else off, androidx.compose.foundation.shape.RoundedCornerShape(14.dp))) {
+            Box(Modifier.offset(x = x, y = 4.dp * k).size(20.dp * k).background(if (checked) onColorFor(on) else if (light) Color.White else Color(0xFFC8C8CC).copy(alpha = fade), CircleShape))
         }
     }
 }
@@ -310,8 +229,8 @@ fun Modifier.tvFocusable(): Modifier = composed {
 }
 
 /**
- * The redesign's text field (mockup XSetup): the label above in 14 semibold muted, then a 52dp box with
- * a soft fill that gets lighter while typing (red outline on error), then any help or error text under it. Same slots as Material's OutlinedTextField so screens swap one for the other.
+ * A text field: its name above it, then a box of glass that gets lighter while typing, then any help or error under it.
+ * Same slots as Material's OutlinedTextField so screens swap one for the other.
  */
 @Composable
 fun AppField(
@@ -334,15 +253,11 @@ fun AppField(
     val cs = MaterialTheme.colorScheme
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val focused by source.collectIsFocusedAsState()
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-    val edge = when {
-        isError -> cs.error
-        else -> androidx.compose.ui.graphics.Color.Transparent
-    }
-    val text = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
-    androidx.compose.foundation.layout.Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp)
+    val text = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 22.sp, color = if (enabled) cs.onSurface else cs.onSurfaceVariant)
+    androidx.compose.foundation.layout.Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (label != null) androidx.compose.material3.ProvideTextStyle(
-            MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold, color = if (isError) cs.error else cs.onSurfaceVariant),
+            MaterialTheme.typography.labelLarge.copy(fontSize = 15.sp, color = cs.soft),
         ) { label() }
         BasicTextField(
             value = value, onValueChange = onValueChange, enabled = enabled, readOnly = readOnly,
@@ -352,8 +267,7 @@ fun AppField(
             modifier = Modifier.fillMaxWidth(),
             decorationBox = { inner ->
                 Row(
-                    Modifier.fillMaxWidth().height(52.dp).clip(shape).background(if (focused && !readOnly) cs.surfaceContainerHighest else cs.surfaceVariant)
-                        .border(1.dp, edge, shape)
+                    Modifier.fillMaxWidth().height(50.dp).glass(shape).then(if (focused && !readOnly) Modifier.background(cs.onSurface.copy(alpha = 0.12f)) else Modifier)
                         .padding(start = 16.dp, end = if (trailingIcon != null) 4.dp else 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
@@ -368,58 +282,22 @@ fun AppField(
             },
         )
         if (supportingText != null) androidx.compose.material3.ProvideTextStyle(
-            MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, color = if (isError) cs.error else cs.onSurfaceVariant),
+            MaterialTheme.typography.bodySmall.copy(fontSize = 14.sp, color = if (isError) cs.error else cs.onSurfaceVariant),
         ) { supportingText() }
     }
 }
 
-/**
- * A setting picked from a short list (mockup ZAdd): the name on the left, the current choice in grey on
- * the right, a hairline under it. Tapping opens a plain menu of the choices; one choice shows no menu.
- */
+/** A setting picked from a short list: its name, the current choice in grey, and a sheet with the choices. One choice opens nothing. */
 @Composable
 fun <T> ChoiceRow(label: String, value: String, options: List<T>, optionLabel: (T) -> String, onPick: (T) -> Unit, divider: Boolean = true) {
-    val cs = MaterialTheme.colorScheme
     var open by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
-    androidx.compose.foundation.layout.Column {
-        Box {
-            Row(
-                Modifier.fillMaxWidth().height(56.dp).let { if (options.size > 1) it.softTap(Modifier.clickable { open = true }) else it },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), maxLines = 1, modifier = Modifier.weight(1f))
-                Text(value, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 200.dp))
-            }
-            androidx.compose.material3.DropdownMenu(
-                expanded = open, onDismissRequest = { open = false },
-                shape = androidx.compose.foundation.shape.RoundedCornerShape(14.dp), containerColor = cs.surfaceContainer,
-                tonalElevation = 0.dp, shadowElevation = 0.dp, border = androidx.compose.foundation.BorderStroke(1.dp, cs.outlineVariant),
-            ) {
-                options.forEach { o ->
-                    val on = optionLabel(o) == value
-                    DropdownMenuItem(
-                        text = { Text(optionLabel(o), fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else null) },
-                        trailingIcon = if (on) ({ Icon(Glyph.Check, null, Modifier.size(20.dp), tint = LocalAccent.current) }) else null,
-                        onClick = { open = false; onPick(o) },
-                    )
-                }
-            }
-        }
-        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-    }
+    SlimRow(label, if (options.size > 1) ({ open = true }) else null, value = value, divider = divider, chevron = options.size > 1)
+    if (open) PickSheet(label, options.map(optionLabel), options.indexOfFirst { optionLabel(it) == value }, { open = false }) { onPick(options[it]) }
 }
 
-/** A name with a switch at the end, 56dp high, optionally with a hairline under it. */
+/** A name with a switch at the end. */
 @Composable
-fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = false) {
-    androidx.compose.foundation.layout.Column {
-        Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium), modifier = Modifier.weight(1f))
-            AppSwitch(checked = checked, onCheckedChange = onChange)
-        }
-        if (divider) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-    }
-}
+fun SwitchLine(label: String, checked: Boolean, onChange: (Boolean) -> Unit, divider: Boolean = false) = SlimSwitchRow(label, checked, onChange, divider = divider)
 
 /**
  * A full-screen page drawn in its own window (for pages opened from a row, such as Updates or Copy between

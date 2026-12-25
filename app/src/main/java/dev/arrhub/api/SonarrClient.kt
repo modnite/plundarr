@@ -163,6 +163,14 @@ class SonarrClient(override val config: ServerConfig) : ArrClient {
                 hasFile = e.bool("hasFile") == true,
                 service = service,
                 titleId = e.int("seriesId") ?: e.obj("series")?.int("id"),
+                picture = e.obj("series")?.let { it.fanartUrl() ?: it.posterUrl() },
+                words = when {
+                    e.str("finaleType") == "series" -> "Series finale"
+                    e.str("finaleType") == "season" -> "Season finale"
+                    e.int("episodeNumber") == 1 && (e.int("seasonNumber") ?: 0) > 0 -> "Season ${e.int("seasonNumber")} begins"
+                    e.int("seasonNumber") == 0 -> "Special: ${e.str("title") ?: "TBA"}"
+                    else -> "Episode ${e.int("episodeNumber") ?: 0}"
+                },
             )
         }.sortedWith(compareBy({ it.date }, { it.time }))
     }

@@ -27,6 +27,13 @@ internal fun Modifier.fitWidth(min: Float = 0.6f, orWrap: Boolean = false): Modi
     }
 }
 
+/** Lets a sideways list run to the edges of the screen from inside a page's own [by] of room. */
+internal fun bleed(by: Dp = 20.dp): Modifier = Modifier.layout { m, c ->
+    val px = by.roundToPx()
+    val p = m.measure(c.copy(minWidth = 0, maxWidth = if (c.hasBoundedWidth) c.maxWidth + 2 * px else c.maxWidth))
+    layout((p.width - 2 * px).coerceAtLeast(0), p.height) { p.place(-px, 0) }
+}
+
 /**
  * Buttons side by side across the page. Equal widths when every label fits, otherwise each as wide as its label needs,
  * and when even that is too much the last ones move to the next line. A label never wraps or gets cut.

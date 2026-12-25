@@ -37,6 +37,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.fillMaxSize
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
@@ -63,7 +65,7 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClie
             catch (x: Exception) { say("Couldn't open ${e.title}: ${x.message ?: "unknown error"}") }
         }
     }
-    title?.let { (client, item) -> LibraryTitlePage(client, item, { title = null }) }
+    title?.let { (client, item) -> LibraryTitlePage(client, item, { title = null }, back = "Calendar") }
     var startEpochDay by rememberSaveable { mutableLongStateOf(LocalDate.now().toEpochDay()) }
     val start = LocalDate.ofEpochDay(startEpochDay)
     val end = start.plusDays(13)
@@ -84,60 +86,43 @@ fun CalendarScreen(clients: List<ArrClient>, refresh: Int = 0, onOpen: ((ArrClie
         return
     }
     Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = { startEpochDay -= 7 }) { Icon(dev.arrhub.ui.Glyph.Back, "Previous week") }
-            Text(
-                "${start.format(rangeFormat)} – ${end.format(rangeFormat)}",
-                style = MaterialTheme.typography.titleMedium,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                maxLines = 1,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = { startEpochDay += 7 }) { Icon(dev.arrhub.ui.Glyph.ChevronRight, "Next week") }
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            ActionButton("Earlier", dev.arrhub.ui.Glyph.Back, { startEpochDay -= 7 })
+            androidx.compose.foundation.layout.Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { SlimText("${start.format(shortRange)} to ${end.format(shortRange)}", 16.sp, FontWeight.Medium, fit = true) }
+            ActionButton("Later", null, { startEpochDay += 7 }, after = dev.arrhub.ui.Glyph.ChevronRight)
         }
         LoadContent(loader) { agenda ->
-            val entries = agenda.entries
-            agenda.unreachable.forEach { UnreachableLabel(it, 0L, Modifier.padding(horizontal = 20.dp, vertical = 4.dp)) }
-            if (entries.isEmpty()) EmptyBox("Nothing monitored is due in these two weeks.", dev.arrhub.ui.Glyph.Calendar)
-            else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)) {
-                // Grouped by week as in the mockup ("This week", "Next week"); each row carries its own day.
-                val thisWeek = LocalDate.now().with(java.time.temporal.WeekFields.of(java.util.Locale.getDefault()).dayOfWeek(), 1)
-                entries.groupBy { it.date.with(java.time.temporal.WeekFields.of(java.util.Locale.getDefault()).dayOfWeek(), 1) }.forEach { (week, day) ->
-                    item(key = "h$week") {
-                        SectionLabel(
-                            when (week) {
-                                thisWeek -> "This week"
-                                thisWeek.plusWeeks(1) -> "Next week"
-                                else -> "Week of ${week.format(rangeFormat)}"
-                            },
-                            Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 8.dp),
-                        )
-                    }
-                    items(day) { e ->
-                        val date = e.date
-                        // Day column (weekday over date), then the title and detail; a hairline under each.
-                        Column(Modifier.softTap(Modifier.clickable { open(e) }).padding(horizontal = 20.dp)) {
-                            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                                Column(Modifier.width(44.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(date.format(weekdayFormat), style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
-                                    Text("${date.dayOfMonth}", style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), maxLines = 1)
-                                }
-                                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    Text(e.title, Modifier.fitWidth(0.7f, orWrap = true), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold), maxLines = 2, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-                                    val time = e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)
-                                        ?.let { if (date == LocalDate.now()) "Today $it" else it }
-                                    Text(
-                                        listOfNotNull(e.detail.ifBlank { null }, if (e.hasFile) "Downloaded" else time).joinToString(" · "),
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.fitWidth(), maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        }
-                    }
-                }
+            if (agenda.entries.isEmpty()) MessagePage("Nothing due", "Nothing you follow comes out in these two weeks.", Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), dev.arrhub.ui.Glyph.Calendar)
+            else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp + LocalNavSpace.current), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(agenda.unreachable) { UnreachableLabel(it, 0L) }
+                items(agenda.entries) { e -> DayCard(e) { open(e) } }
+            }
+        }
+    }
+}
+
+private val shortRange = DateTimeFormatter.ofPattern("d MMM")
+
+/** One thing that comes out: the day at the left, then what it is, over its picture. */
+@Composable
+private fun DayCard(e: dev.arrhub.api.CalendarEntry, onClick: () -> Unit) {
+    val white = androidx.compose.ui.graphics.Color.White
+    val light = androidx.compose.ui.graphics.Color(0xFFE8E8EC)
+    val today = LocalDate.now()
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxWidth().height(108.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant).clickable(onClick = onClick),
+    ) {
+        coil3.compose.AsyncImage(e.picture, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0f, -0.4f))
+        androidx.compose.foundation.layout.Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0.12f to white.copy(0.87f, 0f, 0f, 0f), 0.45f to white.copy(0.6f, 0f, 0f, 0f), 1f to androidx.compose.ui.graphics.Color.Transparent)))
+        Row(Modifier.fillMaxSize().padding(start = 18.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.width(70.dp)) {
+                SlimText(when (e.date) { today -> "Today"; today.plusDays(1) -> "Tomorrow"; else -> e.date.format(weekdayFormat) }, 15.sp, FontWeight.Medium, light, Modifier.padding(end = 8.dp), fit = true)
+                SlimText("${e.date.dayOfMonth}", 30.sp, FontWeight.Normal, white)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                SlimText(e.title, 20.sp, FontWeight.Medium, white, fit = true)
+                val time = if (e.hasFile) "On disk" else e.time?.atZone(ZoneId.systemDefault())?.format(timeFormat)
+                SlimText(listOfNotNull(e.words ?: e.detail.ifBlank { null }, time).joinToString(" · "), 15.sp, FontWeight.Normal, light, fit = true)
             }
         }
     }

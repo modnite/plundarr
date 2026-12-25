@@ -23,6 +23,9 @@ data class CollectionMovie(
     val raw: JsonObject? = null,
 )
 
+/** The collection's wide picture. */
+val MovieCollection.fanart: String? get() = MediaItem(null, title, null, null, null, "", false, false, false, raw).facts().fanartUrl
+
 /** Collections, marked against what's already in the library. */
 suspend fun RadarrClient.collections(): List<MovieCollection> = collectionList(libraryTmdbIds())
 

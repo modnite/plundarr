@@ -85,6 +85,10 @@ import dev.arrhub.api.QueueEntry
 import dev.arrhub.api.QueuePhase
 import dev.arrhub.api.RemoveOptions
 import dev.arrhub.api.formatBytes
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import dev.arrhub.api.str
 import dev.arrhub.tv.tvPicture
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -131,6 +135,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
     var filter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
     var filterOpen by remember { mutableStateOf(false) }
     var selected by remember(clients) { mutableStateOf<QueueRow?>(null) }
+    var opened by remember(clients) { mutableStateOf<Pair<ArrClient, dev.arrhub.api.MediaItem>?>(null) }
     var removing by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
     var confirmBlocklistSearch by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
     var importing by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
@@ -260,14 +265,12 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         Column {
             val list = entries
             val visible = list.orEmpty().filter { filter.matches(it.entry) }
-            // One filter button on the left, Refresh and Select at the end of the same row.
-            // A TV has Refresh and Select beside the page title, and the groups say the rest.
-            if (!tv && selecting) PickHeader(picks, Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp))
-            else if (!tv) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                DropPill(filter.label, "Show: ${filter.label}", { filterOpen = true }, fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
-                PlainIconButton(Glyph.Refresh, "Refresh now", ::refreshNow)
-                if (list.orEmpty().isNotEmpty()) { Spacer(Modifier.width(6.dp)); SelectButton({ picks.start() }) }
+            // What is shown, Refresh and Select on one line. A TV has them beside the page title.
+            if (!tv && selecting) PickHeader(picks, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp))
+            else if (!tv && list.orEmpty().isNotEmpty()) ButtonLine(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                DropPill(if (filter == QueueFilter.ATTENTION) "Attention" else filter.label, "Showing ${filter.label}. Change what is shown", { filterOpen = true })
+                ActionButton("Refresh", Glyph.Refresh, ::refreshNow, enabled = !refreshing)
+                SelectButton({ picks.start() })
             }
             // Only for a server that can't be reached: the live updates say nothing otherwise.
             if (list != null) clients.forEach { cl ->
@@ -284,15 +287,15 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                     else -> {
                         val shown = visible
                         if (shown.isEmpty()) {
+                            if (tv) Box(Modifier.fillMaxSize()) { EmptyBox(if (list.isEmpty()) "The queue is empty." else "Nothing ${filter.label.lowercase()} right now.", dev.arrhub.ui.Glyph.Downloaded) }
                             // Still scrollable so pull-to-refresh works on an empty queue.
-                            LazyColumn(Modifier.fillMaxSize()) {
+                            else LazyColumn(Modifier.fillMaxSize()) {
                                 item {
-                                    Box(Modifier.fillParentMaxSize()) {
-                                        EmptyBox(
-                                            if (list.isEmpty()) "The queue is empty." else "Nothing ${filter.label.lowercase()} right now.",
-                                            dev.arrhub.ui.Glyph.Downloaded,
-                                        )
-                                    }
+                                    MessagePage(
+                                        if (list.isEmpty()) "All done" else "None right now",
+                                        if (list.isEmpty() || filter == QueueFilter.ACTIVE) "Nothing is downloading right now." else "Nothing needs your attention.",
+                                        Modifier.fillParentMaxHeight().padding(bottom = LocalNavSpace.current), Glyph.Check, scroll = false,
+                                    ) { SideButton("Refresh", ::refreshNow, Modifier.widthIn(max = 180.dp), icon = Glyph.Refresh) }
                                 }
                             }
                         } else {
@@ -305,13 +308,14 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                             if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
                             else
                             LazyColumn(
-                                Modifier.padding(top = 10.dp).fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
-                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                Modifier.padding(top = 6.dp).fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp + LocalNavSpace.current),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 groups.forEachIndexed { gi, (heading, rows) ->
-                                item(key = "h:$heading", contentType = "heading") {
-                                    SectionLabel(heading, Modifier.padding(top = if (gi == 0) 4.dp else 8.dp).padding(bottom = 0.dp))
+                                // The cards speak for themselves; while picking everything is one list.
+                                if (!selecting && gi + heading.length > 0 && !rows.first().entry.phase.needsAttention) item(key = "h:$heading", contentType = "heading") {
+                                    SlimText(heading.replace("In queue", "Waiting"), 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(top = if (gi == 0) 0.dp else 8.dp))
                                 }
                                 items(rows, key = { it.key }, contentType = { "row" }) { e ->
                                     QueueCard(
@@ -321,7 +325,6 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                                         onClick = {
                                             if (selecting) picks.toggle(e.key) else selected = e
                                         },
-                                        onLongClick = { if (selecting) picks.toggle(e.key) else picks.start(e.key) },
                                         onManualImport = { importing = listOf(e) },
                                         onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
                                         onRemove = { removing = listOf(e) },
@@ -341,7 +344,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             val actions = listOfNotNull(
                 if (imports.isNotEmpty()) BulkAction(Glyph.Import, "Import" + n(imports)) { importing = imports; picks.stop() } else null,
                 BulkAction(Glyph.Block, if (tv) "Block and search" else "Block") { confirmBlocklistSearch = chosen },
-                if (delayed.isNotEmpty()) BulkAction(Glyph.Download, "Grab" + n(delayed)) {
+                if (delayed.isNotEmpty()) BulkAction(Glyph.Download, (if (tv) "Grab" else "Grab now") + n(delayed)) {
                     picks.stop()
                     bulk(delayed, "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) }
                 } else null,
@@ -351,9 +354,9 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                 picks.there = visible.map { it.key }
                 if (picks.on) { picks.actions = actions; picks.keepOnly(visible.mapTo(HashSet()) { it.key }) }
             }
-            if (selecting && !tv) BulkBar(picks)
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        if (selecting && !tv) BulkBar(picks, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (tv) 0.dp else LocalNavSpace.current))
     }
 
     selected?.let { e ->
@@ -363,20 +366,16 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             onGrab = { bulk(listOf(e), "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) } },
             onRemove = { removing = listOf(e) },
             onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
-        ) else ModalBottomSheet(
-            onDismissRequest = { selected = null },
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp,
-            dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp))) },
-        ) {
-            QueueDetails(
-                e.entry,
-                onManualImport = { selected = null; importing = listOf(e) },
-                onGrab = { selected = null; bulk(listOf(e), "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) } },
-                onRemove = { selected = null; removing = listOf(e) },
-                onBlocklistSearch = { selected = null; confirmBlocklistSearch = listOf(e) },
-            )
-        }
+        ) else QueueSheet(
+            e.client, e.entry, { selected = null },
+            onManualImport = { importing = listOf(e) },
+            onGrab = { bulk(listOf(e), "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) } },
+            onRemove = { removing = listOf(e) },
+            onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
+            onOpen = { id -> scope.launch { try { opened = e.client to e.client.title(id) } catch (x: CancellationException) { throw x } catch (x: Exception) { tell("Couldn't open ${e.entry.title}.") } } },
+        )
     }
+    opened?.let { (client, item) -> LibraryTitlePage(client, item, { opened = null }, back = "Activity") }
 
     removing?.let { items ->
         RemoveDialog(items.map { it.entry }, onDismiss = { removing = null }) { opts ->
@@ -386,26 +385,17 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
     }
 
     confirmBlocklistSearch?.let { items ->
-        AlertDialog(
-            onDismissRequest = { confirmBlocklistSearch = null },
-            icon = { Icon(dev.arrhub.ui.Glyph.Block, null) },
-            title = { Text("Block and search?") },
-            text = {
-                Text(
-                    (if (items.size == 1) "\"${items[0].entry.releaseName.ifBlank { items[0].entry.title }}\"" else "${items.size} releases") +
-                        " will be removed from the download client and blocklisted, and a new search will start for a different release.",
-                )
-            },
-            confirmButton = {
-                TextButton(danger = true, onClick = {
-                    confirmBlocklistSearch = null; picks.stop()
-                    bulk(items, "Blocklisted and searching for") {
-                        it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
-                    }
-                }, contentPadding = TextButtonPadding) { DangerLabel("Block and search") }
-            },
-            dismissButton = { TextButton(onClick = { confirmBlocklistSearch = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-        )
+        val e = items[0].entry
+        val what = if (items.size == 1) e.rowTitle + " is" else "${items.size} downloads are"
+        Ask(
+            "Block and search?", "$what removed from the downloader and never picked again. Plundarr looks for ${if (items.size == 1) "a different copy" else "different copies"}.",
+            "Block and search", danger = tv, icon = Glyph.Block, no = "Cancel", onDismiss = { confirmBlocklistSearch = null },
+        ) {
+            picks.stop()
+            bulk(items, "Blocked and searching for") {
+                it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
+            }
+        }
     }
 
     importing?.let { list ->
@@ -424,7 +414,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         }
     }
 
-    if (filterOpen) PickSheet("Show", QueueFilter.entries.map { it.label }, filter.ordinal, { filterOpen = false }) { filter = QueueFilter.entries[it] }
+    if (filterOpen) PickSheet("What to show", QueueFilter.entries.map { it.label }, filter.ordinal, { filterOpen = false }) { filter = QueueFilter.entries[it] }
 }
 
 /** A plain word in a header that does something: "Select", "Cancel", "Send test". */
@@ -591,89 +581,145 @@ private fun TvQueueDetails(e: QueueEntry, onDismiss: () -> Unit, onManualImport:
         }
     }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** A line of small buttons that keep their own width, drawn smaller together when large text leaves no room. */
+@Composable
+fun ButtonLine(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
+    Box(modifier.fillMaxWidth()) { Row(Modifier.fitWidth(0.6f), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content) }
+
+/** What is wrong with a download, in plain words where the server's own are hard to read. */
+internal fun plainReason(e: QueueEntry): String {
+    val said = e.messages.joinToString(" ").lowercase()
+    val show = e.raw["series"] != null || e.raw["seriesId"] != null
+    return when {
+        e.phase == QueuePhase.FAILED || e.phase == QueuePhase.FAILED_PENDING -> e.messages.firstOrNull()?.trim()?.trimEnd('.') ?: "The download failed"
+        e.phase == QueuePhase.DOWNLOAD_CLIENT_UNAVAILABLE -> "The downloader doesn't answer"
+        "matched" in said || "unable to parse" in said || "unknown series" in said || "unknown movie" in said || "was not found in the grabbed release" in said || "unexpected" in said ->
+            if (show) "Plundarr isn't sure which episode this is" else "Plundarr isn't sure which movie this is"
+        "not an upgrade" in said -> "The copy you have is as good or better"
+        "sample" in said -> "It looks like only a sample"
+        "no files found" in said -> "There is no video in it"
+        "stalled" in said -> "Nobody is sharing it right now"
+        else -> e.messages.firstOrNull()?.trim()?.trimEnd('.') ?: e.phase.label
+    }
+}
+
+/** "12 min left", "Waiting to start": the one line under a download. */
+private fun queueLine(e: QueueEntry): String = when (e.phase) {
+    QueuePhase.DOWNLOADING -> e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: "Downloading"
+    QueuePhase.QUEUED -> "Waiting to start"
+    QueuePhase.DELAYED -> "Waiting for a better release"
+    else -> if (e.phase.needsAttention) "Needs attention" else e.phase.label
+}
+
+private val moving = setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)
+
+/** A download. One that needs you is a large picture with what is wrong and what to do about it; the others are a line. */
 @Composable
 private fun QueueCard(
-    e: QueueEntry,
-    selecting: Boolean,
-    picked: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onManualImport: () -> Unit,
-    onBlocklistSearch: () -> Unit,
-    onRemove: () -> Unit,
+    e: QueueEntry, selecting: Boolean, picked: Boolean, onClick: () -> Unit, onManualImport: () -> Unit, onBlocklistSearch: () -> Unit, onRemove: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val color = phaseColor(e.phase)
-    // The mockup's row: a small poster, the title, one grey line of facts and a thin bar while it downloads.
-    // Rows that need a hand get their three actions right under them.
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(
-            Modifier.fillMaxWidth().softTap(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (selecting) SelectBadge(picked, onPicture = false)
-            Box(Modifier.size(width = 44.dp, height = 66.dp).tvPicture(6.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
-                e.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(e.rowTitle, Modifier.fitWidth(0.75f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // The tick box takes the room the quality needs; it is back once selecting is done.
-                val facts = queueFacts(e).let { if (selecting && it.size > 2) it.drop(1) else it }
-                Text(
-                    facts.joinToString(" · "), Modifier.fitWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                    color = cs.onSurfaceVariant,
-                )
-                if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) {
-                    ThinProgress(e.progress, if (e.phase.needsAttention) color else LocalAccent.current, height = 4.dp)
+    if (!selecting && e.phase.needsAttention) {
+        val url = e.fanartUrl ?: e.posterUrl
+        val art = remember { GlassArt() }
+        art.image = rememberSoftArt(url)
+        androidx.compose.runtime.CompositionLocalProvider(LocalGlassArt provides art) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 260.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceVariant).clickable(onClickLabel = "Details", onClick = onClick)) {
+                Box(Modifier.matchParentSize().glassSource(art)) {
+                    if (url != null) coil3.compose.AsyncImage(url, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0.08f to Color.Transparent, 0.42f to Color(0x99000000), 1f to Color(0xDD000000))))
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, top = 78.dp, bottom = 16.dp)) {
+                    SlimText(e.rowTitle, 24.sp, FontWeight.Medium, Color.White, fit = true)
+                    SlimText(plainReason(e), 15.sp, FontWeight.Normal, Color(0xFFE8E8EC), Modifier.padding(top = 3.dp, bottom = 14.dp).fitWidth(0.72f, orWrap = true), maxLines = 3)
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                        if (e.canManualImport) MainButton("Import by hand", onManualImport, Modifier.fillMaxWidth().padding(bottom = 8.dp), icon = Glyph.Import, height = 52.dp)
+                        ButtonRow(Modifier.fillMaxWidth(), gap = 8.dp) {
+                            if (e.canManualImport) SideButton("Block and search", onBlocklistSearch, icon = Glyph.Block, height = 52.dp)
+                            else MainButton("Block and search", onBlocklistSearch, icon = Glyph.Block, height = 52.dp)
+                            SideButton("Remove", onRemove, icon = Glyph.Trash, height = 52.dp)
+                        }
+                    }
                 }
             }
         }
-        if (!selecting && e.phase.needsAttention) {
-            ButtonRow(Modifier.fillMaxWidth()) {
-                if (e.canManualImport) InvertedButton("Import by hand", onManualImport, fontSize = 13.sp, pad = 10.dp)
-                OutlineSlim("Block and search", onBlocklistSearch, fontSize = 13.sp, pad = 10.dp)
-                OutlineSlim("Remove", onRemove, fontSize = 13.sp, pad = 10.dp)
+        return
+    }
+    val w = if (selecting) 72.dp else 54.dp
+    Row(
+        Modifier.fillMaxWidth().softTap(Modifier.clickable(onClick = onClick)),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Poster(e.posterUrl, w)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SlimText(e.rowTitle, 17.5.sp, FontWeight.Medium, fit = true)
+            SlimText(queueLine(e), 15.sp, FontWeight.Normal, cs.soft, fit = true)
+            if (e.phase in moving && e.phase != QueuePhase.QUEUED) SlimBar(e.progress)
+        }
+        if (selecting) SelectBadge(picked, onPicture = false)
+    }
+}
+
+/** A download's sheet: where it stands, what it is, and everything you can do about it. */
+@Composable
+private fun QueueSheet(
+    client: ArrClient, e: QueueEntry, onDismiss: () -> Unit, onManualImport: () -> Unit, onGrab: () -> Unit, onRemove: () -> Unit, onBlocklistSearch: () -> Unit, onOpen: (Int) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val say = rememberSay()
+    val movie = client is dev.arrhub.api.RadarrClient
+    val matches = dev.arrhub.jellyfin.rememberJellyfinMatches()
+    // Watching it before it is complete, where Plundarr Server can do that.
+    val arriving = dev.arrhub.jellyfin.rememberArriving(client, e.mediaId, matches != null && e.phase == QueuePhase.DOWNLOADING, say)
+    val code = Regex("S(\\d+)E(\\d+)").find(e.detail)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+    val coming = arriving.all.firstOrNull { a -> a.ready && (movie || a.episode?.let { it.season to it.episode } == code) }
+    val state = when { e.phase == QueuePhase.DELAYED -> "Waiting"; e.phase.needsAttention -> "Needs attention"; e.phase == QueuePhase.QUEUED -> "Waiting to start"; else -> e.phase.label }
+    AppSheet(onDismiss, e.rowTitle, sub = (if (movie) "Movie" else "Show") + " · " + state, picture = e.posterUrl) { sheet ->
+        when {
+            e.phase == QueuePhase.DELAYED -> {
+                val until = e.raw.str("estimatedCompletionTime")?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }?.atZone(java.time.ZoneId.systemDefault())
+                val at = until?.format(java.time.format.DateTimeFormatter.ofPattern(if (until.toLocalDate() == java.time.LocalDate.now()) "h:mm a" else "EEEE h:mm a"))
+                Prose("Waiting for a better release" + (at?.let { " until $it" } ?: "") + ". Your delay rule holds ${if (e.protocol == "usenet") "Usenet downloads" else "torrents"} for a while.")
+            }
+            e.phase.needsAttention -> {
+                Prose(plainReason(e) + ".")
+                e.messages.filter { it.trim().trimEnd('.') != plainReason(e) }.take(4).forEach { Prose(it, Modifier.padding(top = 6.dp), 14.5.sp, cs.onSurfaceVariant) }
+            }
+            else -> {
+                SlimBar(e.progress, height = 5.dp)
+                SlimText(listOfNotNull("${(e.progress * 100).toInt()}%", queueLine(e).takeIf { it != "Downloading" }).joinToString(" · "), 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(top = 12.dp, bottom = 4.dp), fit = true)
+            }
+        }
+        listOf(
+            "Quality" to e.quality,
+            "Size" to e.size.takeIf { it > 0 }?.let { if (e.phase == QueuePhase.DOWNLOADING && e.sizeLeft > 0) sizeOf(e.size - e.sizeLeft, e.size) else formatBytes(it) },
+            "Downloader" to e.downloadClient, "Found on" to e.indexer,
+        ).forEach { (k, v) -> if (!v.isNullOrBlank()) SlimRow(k, null, value = v, height = 40.dp, size = 16.5.sp) }
+        if (e.releaseName.isNotBlank()) Prose(e.releaseName, Modifier.padding(top = 6.dp), 14.sp, cs.onSurfaceVariant)
+        e.outputPath?.takeIf { it.isNotBlank() }?.let { Prose(it, Modifier.padding(top = 4.dp), 14.sp, cs.onSurfaceVariant) }
+        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val id = e.mediaId
+            when {
+                e.phase == QueuePhase.DELAYED -> MainButton("Grab it now", { sheet.close(onGrab) }, Modifier.fillMaxWidth(), icon = Glyph.Download)
+                e.canManualImport -> MainButton("Import by hand", { sheet.close(onManualImport) }, Modifier.fillMaxWidth(), icon = Glyph.Import)
+            }
+            if (id != null || coming != null) ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                if (coming != null) MainButton("Play now", { sheet.close { arriving.play(coming) } }, icon = Glyph.Play)
+                if (id != null) SideButton("Open", { sheet.close { onOpen(id) } }, icon = if (movie) Glyph.Film else Glyph.Tv)
+                if (e.phase == QueuePhase.DELAYED) SideButton("Remove", { sheet.close(onRemove) }, icon = Glyph.Trash)
+            }
+            if (e.phase != QueuePhase.DELAYED || id == null) ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                if (e.phase != QueuePhase.DELAYED) SideButton("Block and search", { sheet.close(onBlocklistSearch) }, icon = Glyph.Block)
+                SideButton("Remove", { sheet.close(onRemove) }, icon = Glyph.Trash)
             }
         }
     }
 }
 
-@Composable
-private fun QueueDetails(
-    e: QueueEntry,
-    onManualImport: () -> Unit,
-    onGrab: () -> Unit,
-    onRemove: () -> Unit,
-    onBlocklistSearch: () -> Unit,
-) {
-    Column(Modifier.navigationBarsPadding()) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
-        Text(e.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodyMedium)
-        Text(e.phase.label, color = phaseColor(e.phase), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 4.dp))
-        e.messages.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-        Spacer(Modifier.size(8.dp))
-        queueDetailRows(e).forEach { (k, v) ->
-            if (!v.isNullOrBlank()) Row(Modifier.padding(vertical = 2.dp)) {
-                Text(k, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(80.dp))
-                Text(v, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        }
-        HorizontalDivider(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        if (e.canManualImport) {
-            SettingsRow("Import by hand", onManualImport, supporting = "Pick the files, check the match, import", icon = dev.arrhub.ui.Glyph.Folder)
-        }
-        if (e.phase == QueuePhase.DELAYED) {
-            SettingsRow("Grab now", onGrab, supporting = "Skip the delay profile and send it to the download client", icon = dev.arrhub.ui.Glyph.Downloads)
-        }
-        SettingsRow("Block and search", onBlocklistSearch, supporting = "Drop this release and look for a different one", icon = dev.arrhub.ui.Glyph.Block)
-        SettingsRow("Remove…", onRemove, titleColor = MaterialTheme.colorScheme.error, icon = dev.arrhub.ui.Glyph.Trash, divider = false)
-        Spacer(Modifier.size(16.dp))
-    }
+/** "5.1 of 8.2 GB". */
+private fun sizeOf(done: Long, all: Long): String {
+    val a = formatBytes(done); val b = formatBytes(all)
+    return if (a.substringAfterLast(' ') == b.substringAfterLast(' ')) a.substringBeforeLast(' ') + " of " + b else "$a of $b"
 }
 
 @Composable
@@ -682,38 +728,28 @@ private fun RemoveDialog(items: List<QueueEntry>, onDismiss: () -> Unit, onConfi
     var fromClient by remember { mutableStateOf(!allPending) }
     var blocklist by remember { mutableStateOf(items.all { it.phase == QueuePhase.FAILED || it.phase == QueuePhase.FAILED_PENDING }) }
     var skipRedownload by remember { mutableStateOf(false) }
-    AlertDialog(
+    val client = items.mapNotNull { it.downloadClient }.distinct().singleOrNull() ?: "the downloader"
+    val switches: @Composable () -> Unit = {
+        if (!allPending) SlimSwitchRow("Delete the download too", fromClient, { fromClient = it }, sub = "Removes it from $client")
+        SlimSwitchRow(if (items.size == 1) "Never pick this release again" else "Never pick these releases again", blocklist, { blocklist = it }, height = 56.dp)
+        SlimSwitchRow("Don't look for another copy", skipRedownload && blocklist, { skipRedownload = it; if (it) blocklist = true }, height = 56.dp)
+    }
+    val go = { onConfirm(RemoveOptions(fromClient, blocklist, blocklist && skipRedownload)) }
+    if (dev.arrhub.tv.LocalIsTv.current) AlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(dev.arrhub.ui.Glyph.Trash, null) },
-        title = { Text(if (items.size == 1) "Remove from queue" else "Remove ${items.size} from queue") },
-        text = {
-            Column {
-                Text(
-                    if (items.size == 1) items[0].releaseName.ifBlank { items[0].title }
-                    else items.take(4).joinToString("\n") { it.title } + if (items.size > 4) "\n…and ${items.size - 4} more" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (!allPending) CheckRow("Delete the download too", fromClient) { fromClient = it }
-                CheckRow("Blocklist ${if (items.size == 1) "this release" else "these releases"}", blocklist) { blocklist = it }
-                if (blocklist) CheckRow("Don't search for a replacement", skipRedownload) { skipRedownload = it }
-            }
-        },
-        confirmButton = {
-            TextButton(danger = true, onClick = { onConfirm(RemoveOptions(fromClient, blocklist, blocklist && skipRedownload)) }, contentPadding = TextButtonPadding) {
-                DangerLabel("Remove")
-            }
-        },
+        title = { Text(if (items.size == 1) "Remove from the queue?" else "Remove ${items.size} from the queue?") },
+        text = { Column { switches() } },
+        confirmButton = { TextButton(danger = true, onClick = go, contentPadding = TextButtonPadding) { DangerLabel("Remove") } },
         dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-    )
+    ) else AppSheet(
+        onDismiss, if (items.size == 1) "Remove from the queue?" else "Remove ${items.size} from the queue?",
+        foot = { sheet -> AskButtons("Remove", danger = true, no = if (items.size == 1) "Keep it" else "Keep them", onNo = { sheet.close {} }) { sheet.close(go) } },
+    ) { switches() }
 }
 
+/** A choice with a switch at the end. */
 @Composable
-fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().softTap(Modifier.clickable { onChange(!checked) }), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onChange)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-    }
-}
+fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = SlimSwitchRow(label, checked, onChange)
 
 /** Pull down to refresh on a phone. On a TV a plain box: the remote's scrolling would drag the circle into view. */
 @OptIn(ExperimentalMaterial3Api::class)

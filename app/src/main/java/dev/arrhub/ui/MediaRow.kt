@@ -41,7 +41,7 @@ fun MediaRow(
     downloading: Int? = null,
     trailing: @Composable () -> Unit = {},
 ) {
-    val w = if (compact) 44.dp else size.posterWidth
+    val w = if (compact) 44.dp else 60.dp
     val h = w * 1.5f
     Row(
         Modifier
@@ -90,8 +90,8 @@ fun MediaRow(
             if (line.isNotBlank()) {
                 Text(line, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp), color = if (downloading != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (!compact && size.overviewLines > 0) item.overview?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.subText, maxLines = size.overviewLines, overflow = TextOverflow.Ellipsis)
+            if (!compact && 2 > 0) item.overview?.let {
+                Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.subText, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
         trailing()

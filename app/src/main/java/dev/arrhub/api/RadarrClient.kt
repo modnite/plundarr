@@ -136,7 +136,7 @@ class RadarrClient(override val config: ServerConfig) : ArrClient {
                     val instant = m.str(key)?.let { runCatching { Instant.parse(it) }.getOrNull() } ?: return@mapNotNull null
                     val date = instant.atZone(zone).toLocalDate()
                     if (date < start || date > end) return@mapNotNull null
-                    CalendarEntry(date, null, m.str("title") ?: "Untitled", label, m.bool("hasFile") == true, service, m.int("id"))
+                    CalendarEntry(date, null, m.str("title") ?: "Untitled", label, m.bool("hasFile") == true, service, m.int("id"), m.fanartUrl() ?: m.posterUrl())
                 }
         }.sortedBy { it.date }
     }

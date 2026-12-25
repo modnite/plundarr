@@ -34,7 +34,7 @@ internal fun say(context: Context, text: String) {
         this.text = text
         setTextColor(if (light) Color.WHITE else Color.rgb(0x0B, 0x0B, 0x10))
         setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        if (Build.VERSION.SDK_INT >= 26) typeface = res.getFont(R.font.inter_600)
+        if (Build.VERSION.SDK_INT >= 26) typeface = res.getFont(R.font.albert_600)
         setPadding(dp(16), dp(12), dp(16), dp(12))
         maxWidth = dp(420)
         background = GradientDrawable().apply { cornerRadius = dp(12).toFloat(); setColor(if (light) Color.rgb(0x14, 0x14, 0x1A) else Color.rgb(0xF5, 0xF5, 0xF5)) }

@@ -143,7 +143,7 @@ fun SettingsPageView(
 @Composable
 fun SettingsFrame(title: String, onBack: (() -> Unit)?, actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {}, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) =
     Column(Modifier.fillMaxSize()) {
-        if (onBack != null) ScreenHeader(title, onBack, actions)
+        if (onBack != null) ScreenHeader(title, onBack, "Settings", actions = actions)
         SettingsBody(content = content)
     }
 

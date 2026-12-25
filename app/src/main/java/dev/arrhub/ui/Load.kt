@@ -116,7 +116,7 @@ fun EmptyBox(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.widthIn(max = 420.dp),
         )
-        if (action != null) OutlineSlim(action.first, action.second, corner = 12.dp, fontSize = 14.sp, pad = 18.dp)
+        if (action != null) ActionButton(action.first, null, action.second)
     }
 }
 
