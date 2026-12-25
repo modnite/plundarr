@@ -227,6 +227,7 @@ fun LibraryScreen(
                 LaunchedEffect(show) { if (seen != show) { seen = show; state.scrollToItem(0) } }
                 val top = headerSpace()
                 val cs = MaterialTheme.colorScheme
+                val groups = remember(all, colInfo, show) { if (show == LibShow.COLLECTIONS) collectionEntries(all, colInfo).entries.filter { it.groupId != null } else emptyList() }
                 val columns = if (selecting && show == LibShow.HOME) 2 else when { layout.view == LibraryView.LIST || show == LibShow.COLLECTIONS || show == LibShow.HOME && !selecting -> 1; else -> layout.size.columns }
                 val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
                 CompositionLocalProvider(LocalGlassArt provides (if (hero != null) art else null)) {
@@ -249,13 +250,12 @@ fun LibraryScreen(
                             }
                             if (problem != null && !selecting) full("note") { Prose(problem, Modifier.padding(bottom = 12.dp), 15.sp, cs.onSurfaceVariant) }
                             when {
-                                show == LibShow.COLLECTIONS && !selecting -> {
-                                    val groups = collectionEntries(all, colInfo).entries.filter { it.groupId != null }
+                                show == LibShow.COLLECTIONS -> {
                                     if (groups.isEmpty()) full("none") { MessagePage("No collections yet", "Radarr lists a collection once a movie from it is in your library.", glyph = Glyph.Film) }
                                     gridItems(groups, key = { "c" + it.groupId }, contentType = { "card" }) { g ->
                                         val c = colInfo[g.groupId]
                                         val members = all.filter { it.collectionTmdbId == g.groupId }
-                                        ArtCard(c?.fanart ?: members.firstOrNull()?.facts()?.fanartUrl ?: g.posterUrl, g.title.collectionName(), c?.let { "${it.have} of ${it.movies.size} in your library" } ?: "${members.size} in your library", { openCol = g.groupId })
+                                        ArtCard(c?.fanart ?: members.firstOrNull()?.facts()?.fanartUrl ?: g.posterUrl, g.title.collectionName(), c?.let { "${it.have} of ${it.movies.size} in your library" } ?: "${members.size} in your library", { if (selecting) picks.toggle(collectionKey(g.groupId)) else openCol = g.groupId }, selected = if (selecting) collectionKey(g.groupId) in picks else null)
                                     }
                                 }
                                 show == LibShow.HOME && !selecting -> homeItems(resume, recent, matches, ::jfFor, downloading, movies, wide, ::play) { if (!settling()) open = it }
@@ -306,10 +306,11 @@ fun LibraryScreen(
                         if (selecting) PickHeader(picks, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp))
                         else LibraryHeader(name) {
                             DropPill(show.button(movies), "Showing ${show.name(movies)}. Change what is shown", { viewOpen = true })
-                            if (show != LibShow.COLLECTIONS) SelectButton({ picks.start() })
+                            if (show != LibShow.COLLECTIONS || groups.isNotEmpty()) SelectButton({ picks.start() })
                         }
                         if (selecting) {
-                            TitleBulk(client, all, if (show == LibShow.HOME) recent else shown, picks, matches)
+                            if (show == LibShow.COLLECTIONS && radarr != null) CollectionBulk(radarr, groups.mapNotNull { it.groupId }, colInfo, picks) { say(it); loader.reload() }
+                            else TitleBulk(client, all, if (show == LibShow.HOME) recent else shown, picks, matches)
                             BulkBar(picks, Modifier.align(Alignment.BottomCenter))
                         }
                     }
@@ -507,6 +508,7 @@ private fun CollectionPage(
     val cs = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val say = rememberSay()
+    WithoutBar()
     var adding by remember { mutableStateOf<List<dev.arrhub.api.CollectionMovie>?>(null) }
     var following by remember { mutableStateOf(false) }
     var followed by remember(c) { mutableStateOf(c?.monitored == true) }
@@ -565,7 +567,7 @@ private fun CollectionPage(
 }
 
 /** "2021", or that it isn't out yet. */
-private fun releasedText(m: dev.arrhub.api.CollectionMovie): String {
+internal fun releasedText(m: dev.arrhub.api.CollectionMovie): String {
     val year = m.year ?: return "Not released"
     return if (m.raw?.str("status") in setOf("announced", "inCinemas") && year >= java.time.LocalDate.now().year) "$year, not released yet" else "$year"
 }

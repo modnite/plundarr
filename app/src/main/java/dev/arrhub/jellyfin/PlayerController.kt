@@ -199,7 +199,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             try {
                 val config = AppGraph.jellyfinStore.current()?.takeIf { it.isReady }
                     ?: return@launch fail("Jellyfin isn't set up. Add it in Settings > Servers.")
-                val uid = config.userId ?: return@launch fail("Choose a \"Watch as\" user in Settings > Servers > Jellyfin first.")
+                val uid = config.userId ?: return@launch fail("Choose who is watching first: Settings, Servers, Watching.")
                 val c = JellyfinClient(config)
                 client = c; userId = uid
                 skipBackMs = config.skipBackSec.coerceIn(5, 30) * 1000L

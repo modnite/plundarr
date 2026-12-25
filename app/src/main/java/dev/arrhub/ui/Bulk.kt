@@ -277,7 +277,7 @@ fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMat
     val close = { ask = null }
     when (ask) {
         BulkAsk.SEARCH -> Ask("Search for $word?", "Every indexer is asked about each one. Some indexers only allow so many searches a day.", "Search", icon = Glyph.Search, onDismiss = close) { search() }
-        BulkAsk.MONITOR -> DoSheet("Monitor $word", listOf(Glyph.BookmarkFilled to "Monitor", Glyph.Bookmark to "Stop monitoring"), close) { i ->
+        BulkAsk.MONITOR -> DoSheet("Monitor $word?", listOf(Glyph.BookmarkFilled to "Monitor", Glyph.Bookmark to "Stop monitoring"), close, text = if (movies) "Monitored movies download by themselves when a copy turns up, and are replaced when a better one does." else "Episodes of a monitored show download by themselves when a copy turns up, and are replaced when a better one does.") { i ->
             edit((if (i == 0) "Monitoring " else "Stopped monitoring ") + word) { client.editTitles(items, monitored = i == 0) }
         }
         BulkAsk.WATCHED -> DoSheet("Mark $word as", listOf(Glyph.Eye to "Watched", Glyph.Restart to "Not watched"), close) { i -> markWatched(matches, seen.map { it.id }, i == 0, if (seen.size == items.size) word else plural(seen.size, if (movies) "movie" else "show"), say); done() }
@@ -340,9 +340,10 @@ private fun markWatched(matches: JellyfinMatches?, ids: List<String>, played: Bo
 
 /** A sheet with a few things to do, each with its icon. */
 @Composable
-internal fun DoSheet(title: String, options: List<Pair<ImageVector, String>>, onDismiss: () -> Unit, sub: String? = null, onPick: (Int) -> Unit) {
+internal fun DoSheet(title: String, options: List<Pair<ImageVector, String>>, onDismiss: () -> Unit, sub: String? = null, text: String? = null, onPick: (Int) -> Unit) {
     if (dev.arrhub.tv.LocalIsTv.current) { PickSheet(title, options.map { it.second }, -1, onDismiss, onPick = onPick); return }
     AppSheet(onDismiss, title, sub = sub, foot = { sheet -> SideButton("Cancel", { sheet.close {} }) }) { sheet ->
+        if (text != null) Prose(text, Modifier.padding(bottom = 10.dp), 16.sp)
         options.forEachIndexed { i, (glyph, label) -> SlimRow(label, { sheet.close { onPick(i) } }, glyph = glyph, height = 56.dp) }
     }
 }
@@ -368,15 +369,15 @@ fun EpisodeBulk(client: ArrClient, rows: List<EpisodeRow>, picks: Picks, matches
     }
     val actions = listOfNotNull(
         BulkAction(Glyph.Search, "Search", ids.isNotEmpty()) { go("Searching for $word") { client.searchEpisodes(ids) } },
-        BulkAction(Glyph.Bookmark, "Monitor", ids.isNotEmpty()) { ask = BulkAsk.MONITOR },
-        if (matches != null) BulkAction(Glyph.Eye, "Watched", seen.isNotEmpty()) { ask = BulkAsk.WATCHED } else null,
         if (matches != null && offline) BulkAction(Glyph.Download, "Download", seen.isNotEmpty()) { ask = BulkAsk.DOWNLOAD } else null,
+        if (matches != null) BulkAction(Glyph.Eye, "Watched", seen.isNotEmpty()) { ask = BulkAsk.WATCHED } else null,
+        BulkAction(Glyph.BookmarkFilled, "Monitor", ids.isNotEmpty()) { ask = BulkAsk.MONITOR },
         BulkAction(Glyph.Trash, "Delete files", files.isNotEmpty(), danger = true) { ask = BulkAsk.REMOVE },
     )
     SideEffect { if (picks.on) { picks.there = rows.map { it.pickKey }; picks.actions = actions } }
     val close = { ask = null }
     when (ask) {
-        BulkAsk.MONITOR -> DoSheet("Monitor $word", listOf(Glyph.BookmarkFilled to "Monitor", Glyph.Bookmark to "Stop monitoring"), close) { i ->
+        BulkAsk.MONITOR -> DoSheet("Monitor $word?", listOf(Glyph.BookmarkFilled to "Monitor", Glyph.Bookmark to "Stop monitoring"), close, text = "Monitored episodes download by themselves when a copy turns up, and are replaced when a better one does.") { i ->
             go((if (i == 0) "Monitoring " else "Stopped monitoring ") + word) { client.monitorEpisodes(ids, i == 0) }
         }
         BulkAsk.WATCHED -> DoSheet("Mark $word as", listOf(Glyph.Eye to "Watched", Glyph.Restart to "Not watched"), close) { i -> markWatched(matches, seen.map { it.id }, i == 0, plural(seen.size, "episode"), say, reload); picks.stop() }

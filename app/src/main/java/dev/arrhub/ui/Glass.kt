@@ -165,9 +165,9 @@ fun Modifier.sheetGround(shape: Shape, page: ImageBitmap?): Modifier {
         drawRect(if (dark) Color(0xFF101012) else cs.background)
         val me = self[0]
         if (page != null && me != null && me.isAttached) {
-            val root = generateSequence(me) { it.parentLayoutCoordinates }.last()
-            val p = root.localPositionOf(me, Offset.Zero)
-            drawImage(page, dstOffset = IntOffset(-p.x.toInt(), -p.y.toInt()), dstSize = root.size, colorFilter = dimmed, filterQuality = FilterQuality.Low, alpha = if (dark) 0.6f else 1f)
+            // A sheet rests in the bottom right corner of the window, so the page is laid out from there: that holds while it slides in too.
+            val root = generateSequence(me) { it.parentLayoutCoordinates }.last().size
+            drawImage(page, dstOffset = IntOffset(size.width.toInt() - root.width, size.height.toInt() - root.height), dstSize = root, colorFilter = dimmed, filterQuality = FilterQuality.Low, alpha = if (dark) 0.6f else 1f)
         }
         drawRect(cs.sheetGlass)
     }

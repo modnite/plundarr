@@ -471,9 +471,9 @@ internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppShe
         SlimRow(
             c.name, null, if (tv) Modifier.tvFocusable().padding(horizontal = 9.dp) else Modifier, sub = c.character?.takeIf { it.isNotBlank() }, height = 64.dp,
             picture = {
-                Box(Modifier.size(48.dp).clip(CircleShape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
                     if (c.photoUrl != null) AsyncImage(c.photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                    else Icon(Icons.Filled.Person, null, tint = cs.onSurfaceVariant)
+                    else SlimText(c.name.split(" ").filter { it.isNotBlank() }.let { w -> listOfNotNull(w.firstOrNull(), w.lastOrNull()?.takeIf { w.size > 1 }) }.joinToString("") { it.take(1).uppercase() }, 16.sp, FontWeight.Medium)
                 }
             },
         )
@@ -491,7 +491,6 @@ class EpisodeRow(val number: Int?, val title: String, val sonarr: EpisodeRef?, v
     val line: String get() = when {
         jf?.canResume == true -> "In progress"
         jf?.played == true -> "Watched"
-        jf?.runTimeTicks != null -> dev.arrhub.jellyfin.minutesText(jf.runTimeTicks)
         jf != null || sonarr?.hasFile == true -> "On disk"
         upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air)
         else -> coming?.let { "Downloading $it%" } ?: "Missing"

@@ -241,7 +241,7 @@ private fun DownloadRow(e: OfflineEntry, picks: dev.arrhub.ui.Picks, onDelete: (
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             AsyncImage(
-                model = Offline.posterFile(info.itemId), contentDescription = null, alignment = androidx.compose.ui.BiasAlignment(0f, -0.5f),
+                model = Offline.rowPicture(info.itemId), contentDescription = null, alignment = androidx.compose.ui.BiasAlignment(0f, -0.5f),
                 contentScale = ContentScale.Crop, modifier = Modifier.size(124.dp, 70.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainer),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {

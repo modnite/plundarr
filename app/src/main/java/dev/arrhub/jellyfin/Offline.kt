@@ -299,6 +299,9 @@ object Offline {
 
     private fun itemDir(id: String) = File(dir, "items/" + id.filter { it.isLetterOrDigit() || it == '-' })
     fun posterFile(id: String) = File(itemDir(id), "poster.jpg")
+    private fun wideFile(id: String) = File(itemDir(id), "wide.jpg")
+    /** The picture for a row that is wider than it is high. An episode's own picture already is. */
+    fun rowPicture(id: String) = wideFile(id).takeIf { it.length() > 0 } ?: posterFile(id)
 
     fun readInfo(id: String): OfflineInfo? = runCatching {
         json.decodeFromString(OfflineInfo.serializer(), File(itemDir(id), "info.json").readText())
@@ -490,6 +493,7 @@ object Offline {
         }
         withContext(Dispatchers.IO) {
             runCatching { fetch(client.imageUrl(item.id, 480), null, posterFile(item.id)) }
+            if (!item.isEpisode) runCatching { fetch(client.backdropUrl(item.id, 480), null, wideFile(item.id)) }
         }
         // A converted copy has the one audio track Jellyfin put in it.
         val audio = if (choice.converted) p.audioStreams.filter { it.index == p.audioIndex }.ifEmpty { p.audioStreams.take(1) } else p.audioStreams

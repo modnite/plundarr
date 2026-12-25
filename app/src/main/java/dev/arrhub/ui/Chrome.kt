@@ -240,14 +240,14 @@ fun PhoneBottomBar(items: List<BarItem>, selected: Int, modifier: Modifier = Mod
     Row(
         modifier.fillMaxWidth()
             .drawBehind { drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0f to ground.copy(alpha = 0f), 0.26f to ground.copy(alpha = 0.92f), 0.4f to ground, 1f to ground)) }
-            .navigationBarsPadding().height(PhoneBarHeight).padding(start = 6.dp, end = 6.dp, top = 18.dp),
+            .navigationBarsPadding().height(PhoneBarHeight).padding(start = 6.dp, end = 6.dp, top = 9.dp),
     ) {
         items.forEachIndexed { i, item ->
             val on = i == selected
             val ink = if (on) cs.onSurface else cs.onSurfaceVariant
             Column(
                 Modifier.weight(1f).fillMaxHeight().softTap(Modifier.clickable(role = Role.Tab, onClick = item.onClick), outset = (-2).dp)
-                    .semantics(mergeDescendants = true) { contentDescription = item.description; this.selected = on },
+                    .semantics(mergeDescendants = true) { contentDescription = item.description; this.selected = on }.padding(top = 9.dp),
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
             ) {
                 Box {

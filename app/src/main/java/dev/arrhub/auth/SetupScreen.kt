@@ -339,8 +339,8 @@ private fun PhoneSetup(
             )
             if (state.offerSaveAnyway) dev.arrhub.ui.SideButton("Save anyway", { vm.save(onDone, true) }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !state.saving)
             dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp), gap = 10.dp) {
-                dev.arrhub.ui.SideButton("Copy from a device", onCopy, icon = dev.arrhub.ui.Glyph.Devices, height = 53.dp)
-                dev.arrhub.ui.SideButton(if (serverBusy) "Connecting…" else "Plundarr Server", onServer, icon = dev.arrhub.ui.Glyph.Servers, enabled = !serverBusy, height = 53.dp)
+                Tight("Copy from a device", onCopy, dev.arrhub.ui.Glyph.Devices)
+                Tight(if (serverBusy) "Connecting…" else "Plundarr Server", onServer, dev.arrhub.ui.Glyph.Servers, !serverBusy)
             }
             RestoreFromBackup(vm::applyRestore) { start, error ->
                 Box(Modifier.fillMaxWidth().padding(top = 4.dp), contentAlignment = androidx.compose.ui.Alignment.Center) { dev.arrhub.ui.WordButton("Restore a backup", start) }
@@ -493,3 +493,8 @@ private fun TestResult(test: TestState) {
         }
     }
 }
+
+/** Two long names side by side on a narrow phone. */
+@Composable
+private fun Tight(label: String, onClick: () -> Unit, icon: androidx.compose.ui.graphics.vector.ImageVector, enabled: Boolean = true) =
+    dev.arrhub.ui.GlassButton(label, onClick, Modifier, icon, false, enabled, 54.dp, 16.dp, 14.sp, 17.dp, 5.dp, 4.dp)
