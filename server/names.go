@@ -37,27 +37,26 @@ var (
 		size int
 		is   *regexp.Regexp
 	}{
-		{2160, mark(`2160[pi]?|3840x2160`)},
-		{1080, mark(`1080[pi]?|1920x1080|1440p|fhd|4kto1080p`)},
-		{720, mark(`720[pi]?|1280x720|960p`)},
-		{576, mark(`576[pi]?`)},
+		{2160, mark(`2160[pi]|3840x2160`)},
+		{1080, mark(`1080[pi]|1920x1080|1440p|fhd|4kto1080p`)},
+		{720, mark(`720[pi]|1280x720|960p`)},
+		{576, mark(`576[pi]`)},
 		{540, mark(`540p`)},
-		{480, mark(`480[pi]?|640x480|848x480`)},
+		{480, mark(`480[pi]|640x480|848x480`)},
 		{360, mark(`360p`)},
-		{2160, mark(`4k|uhd`)}, // only when nothing else says how big it is
 	}
 	nameSource = []struct {
 		source string
 		is     *regexp.Regexp
 	}{
-		{"bluray", mark(`blu-?ray|bluray-?rip|hd-?dvd|hddvd-?rip|bd(?:mv|iso|remux)?|uhd[ ._-]?bd|uhd2bd|bd(?:25|50|66|100)`)},
+		{"bluray", mark(`blu-?ray|hd-?dvd|hddvd-?rip|bd|bdiso|uhd2bd|bd(?:25|50|66|100)`)},
 		{"webdl", mark(`web[-_. ]?dl(?:mux)?|webhd|(?:amazon|amzn|nf|dsnp|atvp|hmax|hulu|pcok|itunes|netflix)hd|(?:amzn|nf|dp|dsnp|atvp|hmax|cr|hulu|pcok|max|pmtp|stan|it|adn|ip|atv)[-_. ]web(?:[-_. ]?dl)?`)},
-		{"webrip", mark(`web[-_. ]?rip|web[-_. ]?mux|webcap`)},
-		{"hdtv", mark(`hdtv(?:rip)?|hd[-_. ]tv`)},
+		{"webrip", mark(`web-?rip|web[-_. ]?mux`)},
+		{"hdtv", mark(`hdtv|hd[-_. ]tv`)},
 		{"bdrip", mark(`bd[-_. ]?rip|bdlight|hd[-_. ]?dvd[-_. ]?rip|uhd[-_. ]?bd[-_. ]?rip`)},
 		{"brrip", mark(`br[-_. ]?rip`)},
-		{"dvdr", mark(`\d?x?m?dvd[-_. ]?[r59]|full[-_. ]dvd`)},
-		{"dvd", mark(`dvd(?:rip)?|ntsc|pal|xvidvd`)},
+		{"dvdr", mark(`\d?x?m?dvd-?[r59]|full[-_. ]dvd`)},
+		{"dvd", mark(`dvd(?:rip)?|xvidvd`)},
 		{"dsr", mark(`dsr|ws[-_. ]dsr|dsr[-_. ]ws|dsrip`)},
 		{"screener", mark(`(?:dvd|bd|web|hd)?-?(?:scr|screener|dvdscr|dvdscreener)`)},
 		{"cam", mark(`(?:hd|hq|new)?-?cam(?:rip)?`)},
@@ -67,17 +66,29 @@ var (
 		{"regional", mark(`r[0-9]`)},
 		{"tv", mark(`tv[-_. ]?rip|pdtv|sdtv|satrip`)},
 	}
-	nameWeb    = re(`[(\[]web[-. ]\d{3,4}p|[. ]web[. ](?:[xh][ .]?26[45]|ddp?5[. ]1)|[. ]web$|\d{3,4}0p[-. ]web[-. ]|[-. ]web[-. ]\d{3,4}0p|\s/\sweb\s/\s`)
+	nameWeb    = re(`\[web\]|[(\[]web[-. ]\d{3,4}p|[a-z0-9][. ]web[. ](?:[xh][ .]?26[45]|hevc|avc|ddp?5[. ]1)|[. ]web$|(?:1080|2160)p[-. ]web[-. ]|[-. ]web[-. ](?:1080|2160|720)p|\s/\sweb\s/\s`)
+	nameWebTV  = re(`720p[-. ]web[-. ]`)
+	nameTVDVD  = mark(`dvd-r|ntsc|pal`)
+	nameWebRip = mark(`(?:1080|2160)p[-. ]web-rip`)
+	nameWebRTV = mark(`720p[-. ]web-rip`)
+	nameUHD    = mark(`uhd|4k[-_. ](?:bd|uhd|hevc)|(?:bd|uhd|hevc)[-_. ]4k`)
+	nameUHD265 = mark(`4k[-_. ]h\.265`)
+	nameUHDone = mark(`4k[-_. ]h265`)
+	nameBD     = mark(`bd(?:25|50|66|100)`)
+	nameCodec  = re(`\b(?:x264|h264|xvid|divx)\b`)
+	nameFull   = mark(`complete[-_. ](?:uhd[-_. ])?blu-?ray`)
+	name1080i  = mark(`1080i`)
 	nameEdit   = re(`[-_. ]+\(?(?:the[-_. ])?(?:unrated|uncut|uncensored|extended|theatrical|imax|remastered|restored|open[-_. ]matte|(?:director'?s?|final|ultimate|collector'?s?|assembly|fan)[-_. ](?:cut|edition|edit)|special[-_. ]edition|\d{2,3}(?:th|st|nd|rd)[-_. ]anniversary(?:[-_. ]edition)?|criterion)(?:[-_. ](?:cut|edition|version))?\)?$`)
 	nameBare   = mark(`bd`)
-	nameWhole  = re(`(?:^|[^a-z0-9])(?:s|season[-_. ]?|saison[-_. ]?)\d{1,2}[-_. ([]+(?:complete[-_. ]+)?(?:\d{3,4}p|web|blu-?ray|bdrip|hdtv|repack|proper|amzn|nf|dsnp|hulu|max|hmax|atvp|pcok)(?:$|[^a-z0-9])`)
+	nameNotAll = re(`[^a-z0-9](?:parte?|vol(?:ume)?|ep?|episodes?|pt|disc|disk|cd|dvd|extras?|bonus|special)[-_. ]?\d|[^a-z0-9](?:specials?|extras?|bonus|sub-?pack|subs?-?pack|trailers?|sample|nc-?op|nc-?ed|making|finale|premiere|ova|oad)(?:$|[^a-z0-9])|[^a-z0-9](?:s|season[-_. ]?)\d{1,2}[-_. ([]+\d{1,3}(?:$|[^0-9a-z.])`)
+	nameFile   = re(`\.[a-z0-9]{2,4}$`)
 	nameTwo    = re(`s\d{1,3}e\d{1,4}.*[^a-z0-9]s\d{1,3}[-_. ]?e\d{1,4}`)
-	nameCount  = regexp.MustCompile(` -? ?\d{1,4}$| - `)
+	nameCount  = regexp.MustCompile(` - `)
 	nameKnown  = re(`(?:^|[^a-z0-9])(YTS[. ]?(?:MX|LT|AG|AM|BZ|GG)?|YIFY|RARBG|VARYG|Tigole|Joy|QxR|FreetheFish|Silence|Vyndros|E[. ]N[. ]D)\]?\s*$`)
 	nameRemux  = mark(`(?:bd|uhd)?[-_. ]?remux`)
-	nameDisc   = mark(`(?:complete|full)[-_. ](?:uhd[-_. ])?(?:blu-?ray|bd)|bdmv|bdiso|iso|bd(?:25|50|66|100)|avc[ ._-]dts-hd.*(?:blu-?ray)|blu-?ray[ ._-](?:avc|vc-?1|mpeg-?2)`)
-	nameCoded  = mark(`[xh][-_. ]?26[45]|hevc|avc|av1|xvid|divx`)
-	nameXvid   = mark(`xvid|divx`)
+	nameDisc   = mark(`avc|vc-?1|mpeg-?2`)
+	nameHEVCs  = mark(`hevc`)
+	nameMade   = mark(`[xh][-_. ]?26[45]`)
 	nameRaw    = mark(`mpeg[-_. ]?2|raw[-_. ]?hd`)
 	nameProper = mark(`proper`)
 	nameRepack = mark(`repack\d?|rerip\d?`)
@@ -126,33 +137,41 @@ var bothQualities = map[string]qualityName{
 	"raw": {10, "Raw-HD", 1080},
 }
 
-// readQuality says which quality a name has, and what it was made from.
+// readQuality says which quality a name has, and what it was made from. The odd corners are what Radarr and Sonarr answer.
 func readQuality(name string, film bool) (foundQuality, string) {
-	size := 0
-	for _, x := range nameSize {
-		if x.is.MatchString(name) {
-			size = x.size
-			break
+	name = strings.ReplaceAll(name, "_", " ")
+	size, first := 0, len(name)
+	for _, x := range nameSize { // the first one in the name counts
+		if at := x.is.FindStringIndex(name); at != nil && at[0] < first {
+			size, first = x.size, at[0]
 		}
+	}
+	if size == 0 && (nameUHD.MatchString(name) || nameUHDone.MatchString(name) || film && nameUHD265.MatchString(name)) {
+		size = 2160
 	}
 	source, last := "", -1
-	for _, x := range nameSource { // the last one counts, as a title can have such a word too
-		all := x.is.FindAllStringIndex(name, -1)
-		if len(all) == 0 {
-			continue
-		}
-		at := all[len(all)-1][0]
-		if at > last || source == "" {
-			source, last = x.source, at
+	take := func(kind string, is *regexp.Regexp) { // the last one counts, as a title can have such a word too
+		if all := is.FindAllStringIndex(name, -1); all != nil {
+			if at := all[len(all)-1][0]; at > last {
+				source, last = kind, at
+			}
 		}
 	}
-	if (source == "" || source == "hdtv" || source == "tv") && nameWeb.MatchString(name) {
+	for _, x := range nameSource {
+		if film || !slices.Contains(filmSources, x.source) {
+			take(x.source, x.is)
+		}
+	}
+	take("webdl", nameWeb)
+	if !film {
+		take("webdl", nameWebTV)
+		take("dvd", nameTVDVD)
+	}
+	if source == "webrip" && (nameWebRip.MatchString(name) || !film && nameWebRTV.MatchString(name)) {
 		source = "webdl"
 	}
-	if source == "" && size == 0 && mark(`[xh][-_. ]?264`).MatchString(name) {
-		source = "tv"
-	}
-	remux := nameRemux.MatchString(name)
+	codec := strings.ToLower(nameCodec.FindString(name)) // the first one counts
+	remux, xvid := nameRemux.MatchString(name), codec == "xvid" || codec == "divx"
 	pick := "unknown"
 	by := func(kind string, none string) string {
 		switch {
@@ -160,22 +179,40 @@ func readQuality(name string, film bool) (foundQuality, string) {
 			return none
 		case size >= 720:
 			return kind + strconv.Itoa(size)
-		case size == 576 && kind == "bluray":
-			return "bluray576"
 		case kind == "hdtv":
 			return "sdtv"
+		case size == 576 && kind == "bluray":
+			return "bluray576"
 		}
 		return kind + "480"
 	}
+	plain := by("hdtv", "unknown")
+	if size == 0 && codec == "x264" {
+		plain = "sdtv"
+	}
 	switch source {
-	case "bluray", "bdrip", "brrip":
-		none := "bluray720"
-		if source != "bluray" || nameXvid.MatchString(name) {
-			none = "bluray480"
-		}
-		pick = by("bluray", none)
-		if film && source == "bluray" && !remux && nameDisc.MatchString(name) && !mark(`[xh][-_. ]?26[45]|hevc[-_. ]10|xvid|divx`).MatchString(name) {
+	case "bluray":
+		whole := nameFull.MatchString(name)
+		hevc := nameHEVCs.MatchString(name)
+		pick = by("bluray", "bluray720")
+		switch {
+		case remux && size == 0 && !xvid:
+			pick = "remux1080"
+		case remux && size >= 1080 && !xvid:
+			pick = "remux" + strconv.Itoa(size)
+		case film && nameBD.MatchString(name):
 			pick = "disc"
+		case !film || remux || nameMade.MatchString(name) || size == 720 || whole && mark(`xvid`).MatchString(name):
+		case hevc && size == 1080 && !name1080i.MatchString(name):
+		case hevc, nameDisc.MatchString(name), whole:
+			pick = "disc"
+		}
+		if xvid && pick != "disc" {
+			pick = "bluray480"
+		}
+	case "bdrip", "brrip":
+		if pick = by("bluray", "bluray480"); !film && pick == "bluray576" {
+			pick = "bluray480"
 		}
 	case "webdl":
 		pick = by("webdl", "webdl480")
@@ -186,20 +223,20 @@ func readQuality(name string, film bool) (foundQuality, string) {
 			pick = "raw"
 		}
 	case "tv", "dsr":
-		pick = by("hdtv", "sdtv")
-	case "dvd":
-		pick = "dvd"
-	case "dvdr", "screener", "cam", "telesync", "telecine", "workprint", "regional":
-		if film {
-			pick = source
-		} else if pick = by("hdtv", "unknown"); source == "dvdr" {
-			pick = "dvd"
+		if pick = "sdtv"; size == 720 || size == 1080 {
+			pick = by("hdtv", "")
+		}
+	case "":
+		switch {
+		case !remux || size == 0:
+			pick = plain
+		case size >= 1080:
+			pick = "remux" + strconv.Itoa(size)
+		case size == 480 || size == 720:
+			pick = "bluray" + strconv.Itoa(size)
 		}
 	default:
-		pick = by("hdtv", "unknown")
-	}
-	if remux && size >= 1080 && (source == "bluray" || source == "") {
-		pick = "remux" + strconv.Itoa(size)
+		pick = source
 	}
 	q, ok := bothQualities[pick]
 	if !ok {
@@ -219,6 +256,9 @@ func readQuality(name string, film bool) (foundQuality, string) {
 	return out, source
 }
 
+// filmSources are only known to Radarr.
+var filmSources = []string{"dvdr", "screener", "cam", "telesync", "telecine", "workprint", "regional"}
+
 func tidyTitle(s string) string {
 	s = strings.NewReplacer(".", " ", "_", " ").Replace(s)
 	return strings.Trim(strings.Join(strings.Fields(s), " "), " -([{")
@@ -226,10 +266,14 @@ func tidyTitle(s string) string {
 
 // readRelease reads a release's name.
 func readRelease(name string, film bool) *released {
+	whole := strings.TrimSpace(name)
 	name = strings.TrimSpace(nameEnding.ReplaceAllString(strings.TrimSpace(name), ""))
 	name = nameSite.ReplaceAllString(name, "")
 	r := &released{Season: -1, Version: 1}
-	r.Quality, r.Source = readQuality(name, film)
+	if r.Quality, r.Source = readQuality(name, film); r.Quality.Quality.Name == "BR-DISK" {
+		r.Odd = true
+		return r
+	}
 	if nameProper.MatchString(name) {
 		r.Version = 2
 	}
@@ -269,7 +313,7 @@ func readRelease(name string, film bool) *released {
 			r.Title = tidyTitle(nameEdit.ReplaceAllString(tidyTitle(body[:all[n][2]]), ""))
 			break
 		}
-		r.Odd = r.Title == "" || r.Quality.Quality.ID == 0
+		r.Odd = r.Title == "" || r.Quality.Quality.ID == 0 && nameFile.MatchString(whole)
 		return r
 	}
 	if m := nameEpisode.FindStringSubmatch(body); m != nil {
@@ -297,7 +341,7 @@ func readRelease(name string, film bool) *released {
 		r.Season, _ = strconv.Atoi(m[2])
 	}
 	r.Odd = r.Title == "" || r.Season > 100 || len(r.Episodes) > 1 && !slices.IsSorted(r.Episodes) || nameDate.MatchString(body) ||
-		r.Season < 0 || r.Quality.Quality.ID == 0 || r.Whole && !nameWhole.MatchString(body) || nameTwo.MatchString(body) || nameCount.MatchString(r.Title) && r.Year == 0 || strings.Contains(body, "/")
+		r.Season < 0 || r.Quality.Quality.ID == 0 && (r.Whole || nameFile.MatchString(whole)) || r.Whole && nameNotAll.MatchString(body) || nameTwo.MatchString(body) || nameCount.MatchString(r.Title) || strings.Contains(body, "/")
 	if m := nameYear.FindStringSubmatchIndex(r.Title); m != nil && m[3] >= len(r.Title)-1 && m[2] > 1 {
 		r.Year, _ = strconv.Atoi(r.Title[m[2]:m[3]])
 	}

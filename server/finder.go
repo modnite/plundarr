@@ -27,6 +27,7 @@ import (
 
 const (
 	findWait  = 4 * time.Second // who hasn't answered by then is left out
+	findShort = 2 * time.Second // for one that didn't answer a moment ago
 	findLong  = 9 * time.Second // while nothing suits
 	findKeep  = 30 * time.Minute
 	findTry   = 4               // how many releases to offer before leaving it to Radarr or Sonarr
@@ -50,12 +51,20 @@ type target struct {
 	runtime         int // minutes, of everything together
 	profile         int
 	have            bool
-	haveRank        int
-	haveScore       int
 	episodes        map[int]bool
+	group           []int // the episodes, when it is neither one nor a whole season
+	files           []hadFile
+	early           bool // not everything has been on yet
 	want            *rules
 	off, showOff    bool // not monitored
 	daily, anything bool // daily shows go by date, which only Sonarr knows how to ask for
+}
+
+// hadFile is what a title has now.
+type hadFile struct{ quality, score int }
+
+func (t *target) about(episode int) bool {
+	return t.Episode == episode || t.Episode == 0 && t.episodes[episode]
 }
 
 type foundQuality struct {
@@ -92,6 +101,8 @@ type found struct {
 
 	byID     bool    // the indexer says it is this title
 	as       string  // the name it is handed over with
+	eps      []int   // the episodes in it
+	whole    bool    // a season
 	unknown  bool    // Radarr or Sonarr can't tell from the name that it is this title
 	link     string  // as Radarr or Sonarr can reach it
 	near     string  // as Plundarr can reach it
@@ -226,7 +237,9 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 			return err
 		}
 		t.title, t.year, t.imdb, t.tmdb, t.runtime, t.profile = m.Title, m.Year, m.IMDb, m.TMDb, m.Runtime, m.Profile
-		t.have, t.haveRank, t.haveScore = m.HasFile, m.File.Quality.Quality.ID, m.File.Score
+		if t.have = m.HasFile; t.have {
+			t.files = []hadFile{{m.File.Quality.Quality.ID, m.File.Score}}
+		}
 		t.off = !m.On
 		return nil
 	}
@@ -239,6 +252,7 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		HasFile bool   `json:"hasFile"`
 		On      bool   `json:"monitored"`
 		Runtime int    `json:"runtime"`
+		Aired   string `json:"airDateUtc"`
 		File    struct {
 			Quality foundQuality `json:"quality"`
 			Score   int          `json:"customFormatScore"`
@@ -251,11 +265,14 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 			return err
 		}
 		t.Series, t.Season, t.number, t.called = one.Series, one.Season, one.Number, one.Title
-		t.have, t.haveRank, t.haveScore = one.HasFile, one.File.Quality.Quality.ID, one.File.Score
+		t.have = one.HasFile
 		t.off = !one.On
 		list = []episode{one}
 	} else if err := s.arr(ctx, e, "GET", fmt.Sprintf("episode?seriesId=%d&seasonNumber=%d", t.Series, t.Season), nil, &list); err != nil {
 		return err
+	}
+	if t.group != nil {
+		list = slices.DeleteFunc(list, func(x episode) bool { return !slices.Contains(t.group, x.ID) })
 	}
 	var show struct {
 		Title   string `json:"title"`
@@ -274,6 +291,15 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 	t.episodes = map[int]bool{}
 	for _, x := range list {
 		t.episodes[x.ID] = true
+		if x.HasFile {
+			t.files = append(t.files, hadFile{x.File.Quality.Quality.ID, x.File.Score})
+		}
+		if at, err := time.Parse(time.RFC3339, x.Aired); err != nil || at.After(time.Now()) {
+			t.early = true
+		}
+		if t.Episode == 0 {
+			t.off = t.off || !x.On
+		}
 		t.runtime += cmp.Or(x.Runtime, show.Runtime)
 	}
 	return nil
@@ -527,9 +553,10 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 		list  []*found
 		first bool // the main question, not the extra one
 		quiet bool // nobody waits for this one
+		brief bool // or not for long
 	}
 	answers := make(chan batch, 2*len(list)+1)
-	asked, open, left := 0, 0, 0 // every indexer gives two answers, if need be an empty one
+	asked, open, left, brief := 0, 0, 0, 0 // every indexer gives two answers, if need be an empty one
 	for _, i := range list {
 		near, far, ok := s.through(&i)
 		if !ok {
@@ -540,6 +567,10 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 		if !quiet {
 			open++
 			left += 2
+		}
+		short := quiet && i.Protocol == "usenet" // these are few, and one slow answer says little about the next
+		if short {
+			brief += 2
 		}
 		put := func(q url.Values, first bool) {
 			var x struct {
@@ -557,7 +588,7 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 				if time.Since(at) > 2*time.Second {
 					s.finder.hush(i.Name)
 				}
-				answers <- batch{nil, first, quiet}
+				answers <- batch{nil, first, quiet, short}
 				return
 			}
 			var seeds int
@@ -574,7 +605,7 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 			}
 			s.finder.unhush(i.Name)
 			s.judge(ctx, e, t, got)
-			answers <- batch{got, first, quiet}
+			answers <- batch{got, first, quiet, short}
 		}
 		go func() {
 			c := s.ask(soon, &i, near)
@@ -582,15 +613,15 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 				if !errors.Is(soon.Err(), context.Canceled) {
 					s.finder.hush(i.Name)
 				}
-				answers <- batch{nil, true, quiet}
-				answers <- batch{nil, false, quiet}
+				answers <- batch{nil, true, quiet, short}
+				answers <- batch{nil, false, quiet, short}
 				return
 			}
 			l := questions(t, &i, c)
 			if len(l) > 1 {
 				go put(l[1], false)
 			} else {
-				answers <- batch{nil, false, quiet}
+				answers <- batch{nil, false, quiet, short}
 			}
 			put(l[0], true)
 		}()
@@ -603,13 +634,16 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 	all := []*found{}
 	seen := map[string]bool{}
 	good, late := false, time.After(findWait)
+	soonest := time.After(findShort)
 	var enough <-chan time.Time
 collect:
-	for left > 0 && (open > 0 || !good) {
+	for left > 0 && (open > 0 || !good) || brief > 0 {
 		select {
 		case b := <-answers:
 			if !b.quiet {
 				left--
+			} else if b.brief {
+				brief = max(0, brief-1)
 			}
 			if b.first && !b.quiet {
 				open--
@@ -632,6 +666,8 @@ collect:
 			}
 		case <-enough:
 			break collect
+		case <-soonest:
+			brief = 0
 		case <-late:
 			if good {
 				break collect
@@ -766,6 +802,13 @@ func (s *Server) judge(ctx context.Context, e *Engine, t *target, list []*found)
 				f.Rejections = append(f.Rejections, "More than this episode")
 			}
 			f.Quality = i.Quality
+			f.eps, f.whole = nil, i.FullSeason
+			for _, x := range p.Episodes {
+				f.eps = append(f.eps, x.ID)
+			}
+			if t.Engine == "sonarr" && t.Episode == 0 && t.group == nil && t.early {
+				f.Rejections = append(f.Rejections, "Not every episode of the season has been on")
+			}
 		})
 	}
 	wg.Wait()
@@ -810,12 +853,18 @@ func weigh(f *found, t *target, want *rules) {
 	if want.most > 0 && f.Size > want.most {
 		no("%.1f GB is too big, maximum size is %.1f GB", float64(f.Size)/(1<<30), float64(want.most)/(1<<30))
 	}
-	if now := want.rank[t.haveRank]; t.have && !want.upgrades {
-		no("Existing file on disk and upgrades are off in the profile")
-	} else if t.have && want.cutoff > 0 && now >= want.cutoff && t.haveScore >= want.enough {
-		no("Existing file meets cutoff")
-	} else if t.have && (f.rank < want.rank[t.haveRank] || f.rank == want.rank[t.haveRank] && f.Score <= t.haveScore) {
-		no("Existing file on disk is equal or better")
+	for _, h := range t.files { // of a season, one that is good enough speaks against it
+		now := want.rank[h.quality]
+		if !want.upgrades {
+			no("Existing file on disk and upgrades are off in the profile")
+		} else if want.cutoff > 0 && now >= want.cutoff && h.score >= want.enough {
+			no("Existing file meets cutoff")
+		} else if f.rank < now || f.rank == now && f.Score <= h.score {
+			no("Existing file on disk is equal or better")
+		} else {
+			continue
+		}
+		break
 	}
 	f.Rejected = len(f.Rejections) > 0
 }
@@ -970,7 +1019,7 @@ func (s *Server) watch(ctx context.Context, t *target) (undo func()) {
 
 // early adds a title to Jellyfin while its release is still being handed over. It returns what takes that back.
 func (s *Server) early(t *target, f *found) (undo func()) {
-	if f.Protocol != "usenet" || t.have || !s.news.on() || !s.canArrive() || s.jellyKey().Token == "" {
+	if f.Protocol != "usenet" || t.have || t.Engine == "sonarr" && t.Episode == 0 || !s.news.on() || !s.canArrive() || s.jellyKey().Token == "" {
 		return func() {}
 	}
 	it := &arrivingItem{Engine: t.Engine, MediaID: cmp.Or(t.Movie, t.Series), Title: t.title, Year: t.year, tmdb: t.tmdb, tvdb: t.tvdb, news: jobKey(f.as), file: qbFile{Name: "video.mkv"}}
@@ -1146,8 +1195,8 @@ func (s *Server) insist(ctx context.Context, t *target, f *found) error {
 // postGet finds the best release and takes it. When nothing suits, Radarr or Sonarr searches in its own way.
 func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 	var b target
-	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&b) != nil || b.Engine == "radarr" && b.Movie == 0 || b.Engine != "radarr" && (b.Engine != "sonarr" || b.Episode == 0) {
-		fail(w, http.StatusBadRequest, "Say which movie or episode.")
+	if json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&b) != nil || b.Engine == "radarr" && b.Movie == 0 || b.Engine != "radarr" && (b.Engine != "sonarr" || b.Episode == 0 && b.Series == 0) {
+		fail(w, http.StatusBadRequest, "Say which movie, episode or season.")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
@@ -1281,6 +1330,9 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 	cmd := map[string]any{"name": "MoviesSearch", "movieIds": []int{b.Movie}}
 	if b.Engine == "sonarr" {
 		cmd = map[string]any{"name": "EpisodeSearch", "episodeIds": []int{b.Episode}}
+		if b.Episode == 0 {
+			cmd = map[string]any{"name": "SeasonSearch", "seriesId": b.Series, "seasonNumber": b.Season}
+		}
 	}
 	if err := s.arr(ctx, s.engine(b.Engine), "POST", "command", cmd, nil); err != nil {
 		return nil, err

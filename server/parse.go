@@ -62,7 +62,8 @@ type book struct {
 
 type booked struct {
 	id, year, profile int
-	odd               bool // Sonarr knows it by other numbers
+	name              string // the title itself, not one of its other names
+	odd               bool   // Sonarr knows it by other numbers
 	language          json.RawMessage
 	episodes          map[[2]int]int
 }
@@ -138,7 +139,7 @@ func newBook(h *shelf, film bool) *book {
 		if json.Unmarshal(raw, &x) != nil {
 			continue
 		}
-		t := &booked{id: id, year: x.Year, profile: x.Profile, odd: x.Scene || !film && x.Type != "standard", language: x.Language, episodes: map[[2]int]int{}}
+		t := &booked{id: id, name: plain(x.Title), year: x.Year, profile: x.Profile, odd: x.Scene || !film && x.Type != "standard", language: x.Language, episodes: map[[2]int]int{}}
 		if l := h.Episodes[id]; l != nil {
 			for _, raw := range l.List {
 				var e shelfItem
@@ -174,31 +175,12 @@ func newBook(h *shelf, film bool) *book {
 	return b
 }
 
-// Another language is Radarr's or Sonarr's to judge. They take the title's own when a name says nothing.
-var otherLanguage = mark(`fra|italiano|espanol|francese|dutch\w*|french\w*|german\w*|swedish\w*|bgsubs?|\w*subs|nlsubs?|multi\d?|multisubs?|dual|(?:dual|multi)[-_. ]audio|vf[fiq2]?|vostfr|vost|truefrench|subfrench|french|fr|francais|german|ger|deutsch|de|dl|italian|ita|it|spanish|spa|esp|es|castellano|latino|lat|portuguese|dublado|legendado|pt|pt[-_. ]?br|por|russian|rus|ru|ukr|ukrainian|polish|pol|pl|lektor|czech|cz|hungarian|hun|dutch|nl|flemish|swedish|swe|swesub|danish|dan|norwegian|nor|nordic|finnish|fin|icelandic|greek|gr|turkish|tur|hebrew|heb|arabic|ara|hindi|hin|tamil|tam|telugu|tel|bengali|korean|kor|japanese|jpn|jap|jp|chinese|chi|chs|cht|mandarin|cantonese|vietnamese|vie|thai|english|eng|en|romanian|ro|rodubbed|bulgarian|bgaudio|persian|fa|indonesian|ind|catalan|cat|lithuanian|lit|latvian|lav|slovak|sk|croatian|serbian|malayalam|kannada|marathi|urdu|original`)
-
-// clearQuality says whether a name gives its size and its source in the usual words, once each. Old and odd names don't.
-func clearQuality(title string) bool {
-	if clearDisc.MatchString(title) && !clearCoded.MatchString(title) {
-		return false
-	}
-	sizes, sources := map[string]bool{}, map[string]bool{}
-	for _, x := range clearSize.FindAllStringSubmatch(title, -1) {
-		sizes[strings.ToLower(x[1])] = true
-	}
-	for _, x := range clearSource.FindAllStringSubmatch(title, -1) {
-		sources[strings.ToLower(notWord.ReplaceAllString(x[1], ""))] = true
-	}
-	return len(sizes) == 1 && len(sources) == 1 && !clearOdd.MatchString(title)
-}
-
+// Names that are left to Radarr and Sonarr, as what they make of them is hard to say in advance.
 var (
-	webDL       = re(`\bweb[-_. ]dl\b`)
-	clearSize   = re(`(?:^|[^a-z0-9])((?:480|576|720|1080|2160)p)\b`)
-	clearSource = re(`(?:^|[^a-z0-9])(blu-?ray|bdrip|brrip|web[-. ]dl|webdl|webrip|hdtv|web)\b`)
-	clearCoded  = mark(`[xh][-_. ]?26[45]|av1`)
-	clearDisc   = mark(`avc|hevc|vc-?1|mpeg-?2|blu-?ray`)
-	clearOdd    = mark(`web-rip|dvd\w*|hd-?dvd\w*|br|bd|hdtvrip|tvrip|cam\w*|hdcam|ts|hdts|tc|hdtc|telesync|telecine|scr|\w*screener|workprint|r5|pal|ntsc|4k|dsr\w*|pdtv|ds4k|pre|line|3d|iso`)
+	oddName = re(`(?:^|[^a-z0-9])ml[-_. ]german|(?:^|[^a-z0-9])ts\(|-\.\.\.|\[eztv|(?:^|[^a-z0-9])iso(?:$|[^a-z0-9])|english-hindi|french-eng|pt-br|(?:^|[^a-z0-9])v[2-9](?:$|[^a-z0-9])|web\.[\[(-]|web-(?:[-_. ]|\w?$)|-(?:lat|rus|ita|eng|fre|fra|ger|hun|spa|esp|tur|ukr|kor|jap|vie|tel)$|\]\.web\.|web[-_. ]\d[-_. ]|(?:^|[^a-z0-9])(?:480|720|1080|2160)[-_. ]|[a-z0-9]-(?:greek|hindi|english|spanish|danish|dutch|finnish|korean|polish|russian|swedish|turkish|latino|japanese|chinese|norwegian|portuguese|arabic|tamil|telugu)|(?:^|[^a-z0-9])(?:dsnp|nf|amzn|hmax|atvp|hulu|pcok|max|it|cr)[-_. ][hx][-_. ]?26[45]|complete[-_. ].*(?:uhd[-_. ]blu|hd-?dvd)|dvd-r[a-z]|german[-_. ]dl[-_. ](?:ld|(?:true)?french)(?:$|[^a-z0-9])|\[(?:19|20)\d\d\].*(?:18|19|20)\d\d(?:$|[^0-9p])`)
+	oddFilm = re(`german.*blu-?ray.*hevc|[-. ]web[-. ]720p|[-_. ][xv][-_. ]the[-_. ]`)
+	oddShow = re(`(?:^|[^a-z0-9])bd(?:25|50|66|100)(?:$|[^a-z0-9])|(?:^|[^a-z0-9])s\d{1,2}[-_. ][^e].*\.\.\.$|(?:^|[^a-z0-9])s\d{1,3}[-_. ]?e\d{1,3}[-_. ]\d[kd](?:$|[^a-z0-9])|(?:^|[^a-z0-9])s\d{1,2}(?:e\d)?[-_. ].*part[-_. ]\d`)
+	oddLow  = re(`_v\d(?:$|_)`)
 )
 
 // Fansub names have their own habits.
@@ -209,22 +191,19 @@ func (b *book) read(title string) *parsed {
 		return nil
 	}
 	r := readRelease(title, b.film)
-	if r.Odd || !clearQuality(title) {
+	if strings.Contains(strings.ToLower(title), "[web]") && r.Quality.Quality.Name == "WEBDL-480p" {
+		return nil
+	}
+	if r.Odd || oddName.MatchString(title) || b.film && oddFilm.MatchString(title) || !b.film && oddShow.MatchString(title) || oddLow.MatchString(title) {
 		return nil
 	}
 	t := b.titles[plain(r.Title)]
-	if t == nil || t.odd {
-		return nil
-	}
-	// The title may hold such a word itself, so only what comes after it counts.
-	rest := title
-	if n := strings.LastIndexAny(r.Title, " "); n >= 0 {
-		last := r.Title[n+1:]
-		if at := strings.Index(title, last); at >= 0 {
-			rest = title[at+len(last):]
+	if m := nameYear.FindStringSubmatchIndex(r.Title); t == nil && !b.film && m != nil && m[2] > 1 && m[3] == len(r.Title) {
+		if t = b.titles[plain(r.Title[:m[2]])]; t != nil && t.name != plain(r.Title[:m[2]]) { // "X-Men 97 2024"
+			return nil
 		}
 	}
-	if otherLanguage.MatchString(webDL.ReplaceAllString(rest, " webdl ")) {
+	if t == nil || t.odd {
 		return nil
 	}
 	i := &parsedInfo{Quality: r.Quality, Year: r.Year, FullSeason: r.Whole, Season: max(0, r.Season), Episodes: r.Episodes}
@@ -258,13 +237,23 @@ func (b *book) read(title string) *parsed {
 			return nil
 		}
 	}
-	p.Languages = json.RawMessage(`[` + string(t.language) + `]`)
 	if len(t.language) == 0 {
 		return nil
 	}
+	rest, own := afterTitle(title, r.Title), false
+	if p.Languages, own = readLanguages(rest, b.film, t.language); !own && strings.Contains(rest, "_") {
+		return nil // an underscore is a letter to some of their words and not to others
+	}
 	list := []json.RawMessage{}
 	for _, f := range b.formats {
-		if f.fits(title) {
+		yes := f.fits(title)
+		if yes != f.fits("A Title "+rest) { // the title has a word a format looks for
+			if !b.film {
+				return nil
+			}
+			yes = !yes
+		}
+		if yes {
 			list = append(list, f.raw)
 			p.Score += b.scores[t.profile][f.id]
 		}

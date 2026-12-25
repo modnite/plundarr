@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,14 +56,22 @@ func TestBook(t *testing.T) {
 	if p == nil || p.Movie.ID != 1 || p.Score != 25 || string(p.Formats) != `[{"id":5,"name":"HEVC"}]` {
 		t.Errorf("%+v", p)
 	}
-	for _, name := range []string{"Some.Film.2020.1080p.BluRay.x265-GRP", "Twin.2001.1080p.BluRay.x265-GRP", "Some.Film.2021.FRENCH.1080p.BluRay.x265-GRP", "Some.Film.2021.1080p.BluRay.AVC-GRP",
-		"Unheard.Of.2021.1080p.BluRay.x265-GRP", "[Sub] Some Film 2021 1080p BluRay x265", "Some.Film.2021.BluRay.x265-GRP", "Some.Film.2021.1080p.HDTV.WEBRip.x265-GRP"} {
+	for _, name := range []string{"Some.Film.2020.1080p.BluRay.x265-GRP", "Twin.2001.1080p.BluRay.x265-GRP", "Some.Film.2021.1080p.BluRay.AVC-GRP", "Some_Film_2021_FRENCH_1080p_BluRay_x265-GRP", "Some.Film.2021.PT-BR.1080p.BluRay.x265-GRP",
+		"Unheard.Of.2021.1080p.BluRay.x265-GRP", "[Sub] Some Film 2021 1080p BluRay x265"} {
 		if p := b.read(name); p != nil {
 			t.Errorf("%s isn't left to Radarr: %+v", name, p)
 		}
 	}
-	show := &shelf{At: time.Now(), Formats: raw(`[]`), Titles: map[int]json.RawMessage{7: raw(`{"id":7,"title":"The Show","year":2020,"seriesType":"standard","originalLanguage":{"id":1}}`), 8: raw(`{"id":8,"title":"Scene","seriesType":"standard","useSceneNumbering":true,"originalLanguage":{"id":1}}`)},
-		Episodes: map[int]*shelfShow{7: {List: []json.RawMessage{raw(`{"id":71,"seasonNumber":1,"episodeNumber":1}`), raw(`{"id":72,"seasonNumber":1,"episodeNumber":2}`)}}, 8: {List: []json.RawMessage{raw(`{"id":81,"seasonNumber":1,"episodeNumber":1}`)}}}}
+	if p := b.read("Some.Film.2021.FRENCH.1080p.BluRay.x265-GRP"); p == nil || string(p.Languages) != `[{"id":2,"name":"French"}]` {
+		t.Errorf("%+v", p)
+	}
+	// A title that has the word a format looks for.
+	h.Titles[4] = raw(`{"id":4,"title":"The x265 Story","year":2012,"qualityProfileId":1,"originalLanguage":{"id":1,"name":"English"}}`)
+	if p := newBook(h, true).read("The.x265.Story.2012.1080p.BluRay.x264-GRP"); p == nil || p.Score != 0 {
+		t.Errorf("%+v", p)
+	}
+	show := &shelf{At: time.Now(), Formats: raw(`[]`), Titles: map[int]json.RawMessage{7: raw(`{"id":7,"title":"The Show","year":2020,"seriesType":"standard","originalLanguage":{"id":1}}`), 9: raw(`{"id":9,"title":"Heroes 97","year":2024,"seriesType":"standard","originalLanguage":{"id":1},"alternateTitles":[{"title":"Heroes Again"}]}`), 8: raw(`{"id":8,"title":"Scene","seriesType":"standard","useSceneNumbering":true,"originalLanguage":{"id":1}}`)},
+		Episodes: map[int]*shelfShow{7: {List: []json.RawMessage{raw(`{"id":71,"seasonNumber":1,"episodeNumber":1}`), raw(`{"id":72,"seasonNumber":1,"episodeNumber":2}`)}}, 9: {List: []json.RawMessage{raw(`{"id":91,"seasonNumber":1,"episodeNumber":4}`)}}, 8: {List: []json.RawMessage{raw(`{"id":81,"seasonNumber":1,"episodeNumber":1}`)}}}}
 	b = newBook(show, false)
 	if p := b.read("The.Show.S01E02.1080p.WEB-DL.x264-GRP"); p == nil || len(p.Episodes) != 1 || p.Episodes[0].ID != 72 {
 		t.Errorf("%+v", p)
@@ -69,7 +79,12 @@ func TestBook(t *testing.T) {
 	if p := b.read("The.Show.S01.1080p.WEB-DL.x264-GRP"); p == nil || len(p.Episodes) != 2 || !p.ShowInfo.FullSeason {
 		t.Errorf("%+v", p)
 	}
-	for _, name := range []string{"The.Show.S01E09.1080p.WEB-DL.x264-GRP", "Scene.S01E01.1080p.WEB-DL.x264-GRP"} {
+	for _, name := range []string{"Heroes.97.S01E04.1080p.WEB.H264-GRP", "Heroes.97.2024.S01E04.1080p.WEB.H264-GRP", "Heroes Again S01E04 XviD-GRP"} {
+		if p := b.read(name); p == nil || p.Series.ID != 9 {
+			t.Errorf("%s: %+v", name, p)
+		}
+	}
+	for _, name := range []string{"Heroes.Again.2024.S01E04.1080p.WEB.H264-GRP", "Heroes.97.2020.S01E04.1080p.WEB.H264-GRP", "The.Show.S01E09.1080p.WEB-DL.x264-GRP", "Scene.S01E01.1080p.WEB-DL.x264-GRP"} {
 		if b.read(name) != nil {
 			t.Error(name)
 		}
@@ -78,5 +93,64 @@ func TestBook(t *testing.T) {
 	h.Formats = raw(`[{"id":5,"name":"Size","specifications":[{"implementation":"SizeSpecification","fields":[]}]}]`)
 	if newBook(h, true).read("Some.Film.2021.1080p.BluRay.x265-GRP") != nil {
 		t.Error("formats that can't be judged are passed over")
+	}
+}
+
+func TestReadQuality(t *testing.T) {
+	for name, want := range map[string][2]string{ // in Radarr's words and in Sonarr's
+		"X.720p.WEB.HEVC.x265-GRP":    {"WEBDL-720p", "WEBDL-720p"},
+		"X.1080p.[WEB].x265-GRP":      {"WEBDL-1080p", "WEBDL-1080p"},
+		"X.1080p.WEB-Rip.x264-GRP":    {"WEBDL-1080p", "WEBDL-1080p"},
+		"X.720p.WEB-Rip.x264-GRP":     {"WEBRip-720p", "WEBDL-720p"},
+		"X.1080p.BluRay.AVC-GRP":      {"BR-DISK", "Bluray-1080p"},
+		"X.1080p.BluRay.HEVC-GRP":     {"Bluray-1080p", "Bluray-1080p"},
+		"X.UHD.BluRay.1080p.x265-GRP": {"Bluray-1080p", "Bluray-1080p"},
+		"X.4K.WEB-DL.x265-GRP":        {"WEBDL-480p", "WEBDL-480p"},
+		"X.BluRay.REMUX.x265-GRP":     {"Remux-1080p", "Bluray-1080p Remux"},
+		"X.720p.BRRip.XviD-GRP":       {"Bluray-720p", "Bluray-720p"},
+		"X.720p.BluRay.XviD-GRP":      {"Bluray-480p", "Bluray-480p"},
+		"X.576p.BDRip.x264-GRP":       {"Bluray-576p", "Bluray-480p"},
+		"X.1080p.HDCAM.x264-GRP":      {"CAM", "HDTV-1080p"},
+		"X.NTSC.x265-GRP":             {"Unknown", "DVD"},
+		"X.DVD9-GRP":                  {"DVD-R", "Unknown"},
+		"X.2160p.PDTV.x264-GRP":       {"SDTV", "SDTV"},
+		"X.HDTV.MPEG-2-GRP":           {"Raw-HD", "Raw-HD"},
+		"X.x264-GRP":                  {"SDTV", "SDTV"},
+		"X-GRP":                       {"Unknown", "Unknown"},
+	} {
+		for n, film := range []bool{true, false} {
+			if q, _ := readQuality(name, film); q.Quality.Name != want[n] {
+				t.Errorf("%s (film %v): %s, not %s", name, film, q.Quality.Name, want[n])
+			}
+		}
+	}
+}
+
+func TestReadLanguages(t *testing.T) {
+	own := json.RawMessage(`{"id":8,"name":"Japanese"}`)
+	for name, want := range map[string]string{
+		".1080p.BluRay-GRP":             "Japanese",
+		".MULTi.1080p.BluRay-GRP":       "Japanese",
+		".ITA.ENG.1080p.BluRay-GRP":     "English Italian",
+		".German.DL.1080p.BluRay-GRP":   "German Japanese",
+		".German.1080p.WEB-DL.x264-GRP": "German",
+		".GERMAN.WEB-DL.x264-GRP":       "German",
+		".PL.1080p.BluRay-GRP":          "Polish",
+		".pl.1080p.BluRay-GRP":          "Japanese",
+		".PL.SUBS.1080p.BluRay-GRP":     "Japanese",
+		".HebDub.1080p.BluRay-GRP":      "Hebrew",
+		".TRUEFRENCH.1080p.BluRay-GRP":  "French",
+	} {
+		raw, _ := readLanguages(name, true, own)
+		var l []struct{ Name string }
+		json.Unmarshal(raw, &l)
+		var got []string
+		for _, x := range l {
+			got = append(got, x.Name)
+		}
+		slices.Sort(got)
+		if s := strings.Join(got, " "); s != want {
+			t.Errorf("%s: %s, not %s", name, s, want)
+		}
 	}
 }

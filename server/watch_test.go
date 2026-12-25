@@ -13,8 +13,8 @@ import (
 
 func TestNewReleases(t *testing.T) {
 	now := time.Now()
-	items := []string{"The.Show.S01E02.1080p.WEB-GRP", "The.Show.S01E01.1080p.WEB-GRP", "The.Show.S01.1080p.WEB-GRP", "Quiet.Show.S01E01.1080p.WEB-GRP", "Other.S01E01.1080p.WEB-GRP", "The.Show.S01E02.CAM-GRP"}
-	parsed, pushed, searched := 0, "", 0
+	items := []string{"The.Show.S01E02.1080p.WEB-GRP", "The.Show.S01E01.1080p.WEB-GRP", "The.Show.S02.1080p.WEB-GRP", "Quiet.Show.S01E01.1080p.WEB-GRP", "Other.S01E01.1080p.WEB-GRP", "The.Show.S01E02.CAM-GRP", "The.Show.S01.1080p.WEB-GRP", "The.Show.S03.1080p.WEB-GRP"}
+	parsed, pushed, searched, answers := 0, "", 0, false
 	pages := []string{}
 	web := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
@@ -27,7 +27,7 @@ func TestNewReleases(t *testing.T) {
 				fmt.Fprint(w, `<caps/>`)
 				return
 			}
-			if q.Has("q") {
+			if q.Has("q") && !answers {
 				fmt.Fprint(w, `<rss><channel/></rss>`)
 				return
 			}
@@ -45,6 +45,18 @@ func TestNewReleases(t *testing.T) {
 			fmt.Fprint(w, ep(11, 1, true))
 		case "episode/12":
 			fmt.Fprint(w, ep(12, 2, false))
+		case "episode/21", "episode/31":
+			fmt.Fprint(w, ep(21, 1, false))
+		case "episode":
+			on := `"seasonNumber":2,"monitored":true,"runtime":30,"airDateUtc":"2020-01-01T00:00:00Z"`
+			switch q.Get("seasonNumber") {
+			case "1":
+				fmt.Fprint(w, "["+ep(11, 1, true)+","+ep(12, 2, false)+"]")
+			case "2":
+				fmt.Fprintf(w, `[{"id":21,%s},{"id":22,%s}]`, on, on)
+			case "3": // the last one is still to come
+				fmt.Fprintf(w, `[{"id":31,%s},{"id":32,"monitored":true,"runtime":30,"airDateUtc":"2120-01-01T00:00:00Z"}]`, on)
+			}
 		case "indexer":
 			fmt.Fprintf(w, `[{"id":3,"name":"N (Prowlarr)","protocol":"usenet","enableRss":true,"enableInteractiveSearch":true,"fields":[{"name":"baseUrl","value":"http://%s/9/"}]},{"id":4,"name":"Off (Prowlarr)","protocol":"usenet","fields":[{"name":"baseUrl","value":"http://%s/8/"}]}]`, r.Host, r.Host)
 		case "qualityprofile/1":
@@ -65,6 +77,10 @@ func TestNewReleases(t *testing.T) {
 			eps, full := `{"id":12,"seasonNumber":1}`, false
 			if strings.Contains(name, "E01") {
 				eps = `{"id":11,"seasonNumber":1}`
+			} else if strings.Contains(name, "S02.") {
+				eps, full = `{"id":21,"seasonNumber":2},{"id":22,"seasonNumber":2}`, true
+			} else if strings.Contains(name, "S03.") {
+				eps, full = `{"id":31,"seasonNumber":3},{"id":32,"seasonNumber":3}`, true
 			} else if strings.Contains(name, "S01.") {
 				eps, full = `{"id":11,"seasonNumber":1},{"id":12,"seasonNumber":1}`, true
 			}
@@ -86,16 +102,16 @@ func TestNewReleases(t *testing.T) {
 	s.engines = []*Engine{{ID: "sonarr", Name: "Sonarr", API: "v3", URL: web.URL, Key: "k"}, {ID: "prowlarr", Name: "Prowlarr", API: "v1", URL: web.URL, Key: "k"}}
 	e := s.engine("sonarr")
 	l, err := s.spot(context.Background(), e)
-	if err != nil || len(l) != 4 {
+	if err != nil || len(l) != 6 {
 		t.Fatal(err, l)
 	}
 	for _, x := range l {
 		ok := x.f.Title == items[0] || x.f.Title == items[2]
-		if ok == x.f.Rejected || x.pack != (x.f.Title == items[2]) {
+		if ok == x.f.Rejected || x.pack == strings.Contains(x.f.Title, "E0") {
 			t.Error(x.f.Title, x.pack, x.f.Rejections)
 		}
 	}
-	if parsed != 5 {
+	if parsed != 7 {
 		t.Error("names that can't match are read too:", parsed)
 	}
 	// The second round reads nothing again, and goes back no further than the first.
@@ -119,6 +135,12 @@ func TestNewReleases(t *testing.T) {
 	s.spot(context.Background(), e)
 	if len(pages) != watchPages {
 		t.Error(pages)
+	}
+	// One that was slow before still counts when it answers quickly now.
+	answers = true
+	s.finder.hush("N (Prowlarr)")
+	if l, err := s.find(context.Background(), &target{Engine: "sonarr", Episode: 12}, false); err != nil || len(l) == 0 || s.finder.hushed("N (Prowlarr)") {
+		t.Error(err, len(l))
 	}
 	if plain("The Café & Bar: 2") != "cafeandbar2" {
 		t.Error(plain("The Café & Bar: 2"))
