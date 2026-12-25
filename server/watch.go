@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"log"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -273,22 +272,8 @@ func (s *Server) readName(ctx context.Context, e *Engine, title string) (*readNa
 	if r != nil {
 		return r, nil
 	}
-	type info struct {
-		Quality    foundQuality `json:"quality"`
-		FullSeason bool         `json:"fullSeason"`
-	}
-	var p struct {
-		Movie    *struct{ ID int } `json:"movie"`
-		Series   *struct{ ID int } `json:"series"`
-		Episodes []struct {
-			ID     int `json:"id"`
-			Season int `json:"seasonNumber"`
-		} `json:"episodes"`
-		MovieInfo *info `json:"parsedMovieInfo"`
-		ShowInfo  *info `json:"parsedEpisodeInfo"`
-		Score     int   `json:"customFormatScore"`
-	}
-	if err := s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(title), nil, &p); err != nil {
+	p, err := s.parse(ctx, e, title)
+	if err != nil {
 		return nil, err
 	}
 	r = &readName{at: time.Now(), score: p.Score}

@@ -43,6 +43,8 @@ func TestLibrary(t *testing.T) {
 			fmt.Fprint(w, `[{"id":1,"title":"The Show","monitored":true,"qualityProfileId":1,"tvdbId":7,"images":[{"url":"/MediaCover/1/poster.jpg"}]}]`)
 		case "qualityprofile":
 			fmt.Fprint(w, `[{"id":1,"upgradeAllowed":true,"cutoff":3,"items":[{"quality":{"id":1},"allowed":true},{"quality":{"id":3},"allowed":true}]}]`)
+		case "customformat":
+			fmt.Fprint(w, `[]`)
 		case "episode":
 			fmt.Fprint(w, "["+strings.Join(episodes, ",")+"]")
 		case "wanted/missing":
