@@ -56,6 +56,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.text.font.FontWeight
+import dev.arrhub.api.qualities
 import dev.arrhub.api.ArrClient
 import dev.arrhub.api.EpisodeRef
 import dev.arrhub.api.ImportCandidate
@@ -110,7 +113,57 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
     val ready = files.indices.filter { checked.getOrElse(it) { false } && files[it].matched }
     val matchedCount = files.count { it.matched }
 
-    FullPage({ if (!busy) onDismiss() }) {
+    val send = {
+        busy = true; error = null
+        scope.launch {
+            val started = System.currentTimeMillis()
+            runCatching { client.manualImport(ready.map { files[it] }, mode.api) }
+                .onSuccess { onImported(ready.size, it) }
+                .onFailure { ex ->
+                    // The request may have reached the server even though we got an error
+                    // (e.g. a timeout). Look for a ManualImport queued since we pressed Import.
+                    delay(1_500)
+                    val accepted = runCatching { client.recentCommands("ManualImport") }.getOrNull()
+                        ?.firstOrNull { (it.queuedAt?.toEpochMilli() ?: 0) >= started - 5_000 }
+                    if (accepted != null) onImported(ready.size, accepted.id)
+                    else { error = (ex.message ?: "Import failed") + " (nothing was started on the server)"; busy = false }
+                }
+        }
+        Unit
+    }
+    var ask by remember { mutableStateOf<ImportAsk?>(null) }
+    if (!dev.arrhub.tv.LocalIsTv.current) FullPage({ if (!busy) onDismiss() }) {
+        SlimPage("Import by hand", { if (!busy) onDismiss() }, "Activity", sub = if (entries.size > 1) "${entries.size} downloads" else null, foot = {
+            MainButton(if (busy) "Importing…" else if (files.size > 1) "Import ${plural(ready.size, "file")}" else "Import", send, icon = Glyph.Import, enabled = !busy && ready.isNotEmpty())
+            SideButton("Cancel", onDismiss, enabled = !busy)
+        }) {
+            when {
+                loading -> { ProgressBar(Modifier.fillMaxWidth().padding(vertical = 14.dp)); Prose("Looking through the download.") }
+                files.isEmpty() -> Prose((failures + "There is no video to import in ${if (entries.size == 1) "this download" else "these downloads"}.").joinToString("\n"))
+                else -> {
+                    failures.forEach { Prose(it, Modifier.padding(bottom = 8.dp), 15.sp, MaterialTheme.colorScheme.error) }
+                    if (files.size > 1) SlimSwitchRow("Every file that has a match", ready.size == matchedCount && matchedCount > 0, { on -> files.indices.forEach { checked[it] = on && files[it].matched } }, sub = "$matchedCount of ${files.size} files")
+                    files.indices.forEach { i ->
+                        if (i > 0) androidx.compose.foundation.layout.Spacer(Modifier.height(22.dp))
+                        ImportFile(client.service, entries[owner[i]], files[i], checked.getOrElse(i) { false }, { checked[i] = it }) { what -> editing = i; ask = what }
+                    }
+                    error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+                    SlimHeading("When importing", bottom = 8.dp)
+                    SegmentedSwitch(listOf("Let ${client.service.displayName} decide", "Move", "Copy"), ImportMode.entries.indexOf(mode), { mode = ImportMode.entries[it] }, fontSize = 15.sp)
+                }
+            }
+        }
+        editing?.let { i ->
+            val done = { editing = null; ask = null }
+            val picked = { f: ImportCandidate -> files[i] = f; checked[i] = f.matched; done() }
+            when (ask) {
+                ImportAsk.QUALITY -> QualityPicker(client, files[i], done, picked)
+                ImportAsk.TITLE -> TitlePicker(client, files[i], done, picked)
+                ImportAsk.EPISODE -> EpisodePages(client, files[i].seriesId ?: 0, files[i].seriesTitle.orEmpty(), files[i], done, picked)
+                null -> {}
+            }
+        }
+    } else FullPage({ if (!busy) onDismiss() }) {
         run {
             // The mockup's page: back header, a soft card per file with its match as plain rows,
             // "When importing" as a segmented switch, then Import and Cancel at the bottom.
@@ -171,23 +224,7 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
                         Button(
                             modifier = wide.height(if (isTv) 48.dp else 52.dp),
                             enabled = !busy && ready.isNotEmpty(),
-                            onClick = {
-                                busy = true; error = null
-                                scope.launch {
-                                    val started = System.currentTimeMillis()
-                                    runCatching { client.manualImport(ready.map { files[it] }, mode.api) }
-                                        .onSuccess { onImported(ready.size, it) }
-                                        .onFailure { ex ->
-                                            // The request may have reached the server even though we got an error
-                                            // (e.g. a timeout). Look for a ManualImport queued since we pressed Import.
-                                            delay(1_500)
-                                            val accepted = runCatching { client.recentCommands("ManualImport") }.getOrNull()
-                                                ?.firstOrNull { (it.queuedAt?.toEpochMilli() ?: 0) >= started - 5_000 }
-                                            if (accepted != null) onImported(ready.size, accepted.id)
-                                            else { error = (ex.message ?: "Import failed") + " (nothing was started on the server)"; busy = false }
-                                        }
-                                }
-                            }, contentPadding = ButtonPadding,
+                            onClick = send, contentPadding = ButtonPadding,
                         ) { ButtonLabel(if (busy) "Importing…" else if (files.size > 1) "Import ${ready.size} file${if (ready.size == 1) "" else "s"}" else "Import") }
                         OutlinedButton(onClick = onDismiss, enabled = !busy, modifier = wide.height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Cancel") }
                     }
@@ -197,13 +234,128 @@ fun ManualImportDialog(client: ArrClient, entries: List<QueueEntry>, onDismiss: 
         }
     }
 
-    editing?.let { i ->
+    if (dev.arrhub.tv.LocalIsTv.current) editing?.let { i ->
         MatchPicker(
             client = client,
             current = files[i],
             onDismiss = { editing = null },
             onPicked = { updated -> files[i] = updated; checked[i] = updated.matched; editing = null },
         )
+    }
+}
+
+private enum class ImportAsk { TITLE, EPISODE, QUALITY }
+
+/** One file: a picture of what it seems to be, each part of that to change, the file's own name, and whether to import it. */
+@Composable
+private fun ImportFile(service: ArrService, e: QueueEntry, f: ImportCandidate, on: Boolean, onCheck: (Boolean) -> Unit, change: (ImportAsk) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val movie = service == ArrService.RADARR
+    val seasons = f.episodes.map { it.season }.distinct().joinToString(", ")
+    val name = if (movie) f.movieTitle else f.seriesTitle
+    val white = androidx.compose.ui.graphics.Color.White
+    Box(Modifier.fillMaxWidth().height(112.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(20.dp)).background(cs.surfaceVariant)) {
+        coil3.compose.AsyncImage(e.fanartUrl ?: e.posterUrl, null, Modifier.matchParentSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop)
+        Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0.2f to androidx.compose.ui.graphics.Color.Transparent, 1f to androidx.compose.ui.graphics.Color(0xDD000000))))
+        Column(Modifier.align(Alignment.BottomStart).padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SlimText(
+                if (name == null) "No match yet" else if (movie) name else name + (if (f.episodes.isEmpty()) "" else ", season $seasons, episode " + f.episodes.joinToString(" and ") { "${it.number}" }),
+                18.5.sp, FontWeight.Medium, white, fit = true,
+            )
+            SlimText(if (f.matched) "This is Plundarr's best guess" else if (movie || name == null) "Choose what this is" else "Choose the episode", 15.sp, FontWeight.Normal, androidx.compose.ui.graphics.Color(0xFFE8E8EC), fit = true)
+        }
+    }
+    val rows = listOfNotNull(
+        Triple(if (movie) "Movie" else "Show", name ?: "Choose", ImportAsk.TITLE),
+        if (movie || name == null) null else Triple("Season", seasons.ifEmpty { "Choose" }, ImportAsk.EPISODE),
+        if (movie || name == null) null else Triple("Episode", f.episodes.joinToString(", ") { "${it.number}" + if (it.title.isNotBlank()) ". ${it.title}" else "" }.ifEmpty { "Choose" }, ImportAsk.EPISODE),
+        Triple("Quality", f.qualityName ?: "Choose", ImportAsk.QUALITY),
+    )
+    Column(Modifier.padding(top = 6.dp)) { rows.forEach { (k, v, what) -> SlimRow(k, { change(what) }, value = v, height = 46.dp, size = 16.5.sp, chevron = true) } }
+    SlimHeading("File")
+    Prose(f.relativePath, size = 15.sp)
+    SlimText(listOfNotNull(formatBytes(f.size), f.releaseGroup).joinToString(" · "), 14.5.sp, FontWeight.Normal, cs.onSurfaceVariant, Modifier.padding(top = 2.dp), fit = true)
+    f.rejections.forEach { Prose(it, Modifier.padding(top = 4.dp), 14.5.sp, cs.error) }
+    SlimSwitchRow("Import this file", on && f.matched, { if (f.matched) onCheck(it) }, enabled = f.matched)
+}
+
+/** What a file is, on a page of its own: the movie, or the show and then its episode. */
+@Composable
+private fun TitlePicker(client: ArrClient, current: ImportCandidate, onDismiss: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
+    val library = rememberLoader(client) { client.library() }
+    var query by remember { mutableStateOf("") }
+    var show by remember { mutableStateOf<MediaItem?>(null) }
+    val movie = client.service == ArrService.RADARR
+    show?.let { s -> EpisodePages(client, s.id ?: 0, s.title, current, { show = null }, onPicked); return }
+    FullPage(onDismiss) {
+        SlimPage(if (movie) "Which movie?" else "Which show?", onDismiss, "Import", scroll = false) {
+            BarSearchField(query, { query = it }, placeholder = "Type part of the name", height = 52.dp)
+            LoadContent(library) { all ->
+                val now = if (movie) current.movieId else current.seriesId
+                // The one it has now comes first.
+                val shown = all.filter { query.isBlank() || it.title.contains(query.trim(), true) }.sortedBy { it.id != now }
+                LazyColumn(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+                    items(shown, key = { it.id ?: it.title.hashCode() }) { m ->
+                        SlimRow(
+                            m.title, { if (movie) onPicked(current.copy(movieId = m.id, movieTitle = m.title)) else show = m }, sub = m.year?.takeIf { it > 0 }?.toString(), height = 90.dp,
+                            inset = 14.dp, selected = m.id == now, picture = { Poster(m.posterUrl, 48.dp) },
+                            trailing = { if (m.id == now) Icon(Glyph.Check, "Selected", Modifier.size(20.dp), tint = onColorFor(LocalAccent.current)) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EpisodePages(client: ArrClient, id: Int, title: String, current: ImportCandidate, onBack: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
+    val episodes = rememberLoader(client, id) { client.episodes(id) }
+    val picked = remember { mutableStateListOf<Int>().apply { if (current.seriesId == id) addAll(current.episodes.map { it.id }) } }
+    // The first tap replaces the guess; more taps add episodes, for a file that holds several.
+    var touched by remember { mutableStateOf(false) }
+    val all = (episodes.state as? Load.Ok)?.value.orEmpty()
+    val eps = all.filter { it.id in picked }
+    val seasons = all.map { it.season }.distinct().sorted()
+    var season by remember(all) { mutableStateOf(eps.firstOrNull()?.season ?: current.seasonNumber?.takeIf { it in seasons } ?: seasons.firstOrNull { it > 0 } ?: seasons.firstOrNull()) }
+    FullPage(onBack) {
+        SlimPage("Which episode?", onBack, "Import", sub = title, scroll = false, foot = {
+            MainButton(
+                if (eps.isEmpty()) "Choose an episode" else if (eps.size == 1) "Use episode ${eps[0].number}" else "Use ${eps.size} episodes",
+                { onPicked(current.copy(seriesId = id, seriesTitle = title, seasonNumber = eps.firstOrNull()?.season, episodes = eps)) }, icon = Glyph.Check, enabled = eps.isNotEmpty(),
+            )
+        }) {
+            LoadContent(episodes) { list ->
+                Column {
+                    if (seasons.size > 1) TextTabs(seasons.map(::seasonName), seasons.indexOf(season).coerceAtLeast(0), { season = seasons[it] }, gap = 22.dp)
+                    LazyColumn(Modifier.padding(top = 10.dp), contentPadding = PaddingValues(bottom = 16.dp)) {
+                        items(list.filter { it.season == season }, key = { it.id }) { ep ->
+                            val on = ep.id in picked
+                            SlimRow(
+                                "${ep.number}. ${ep.title}", { if (on) picked -= ep.id else { if (!touched) picked.clear(); picked += ep.id }; touched = true }, height = 54.dp, inset = 14.dp, selected = on,
+                                value = if (ep.hasFile) "On disk" else null,
+                                trailing = { if (on) Icon(Glyph.Check, "Selected", Modifier.size(20.dp), tint = onColorFor(LocalAccent.current)) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualityPicker(client: ArrClient, current: ImportCandidate, onDismiss: () -> Unit, onPicked: (ImportCandidate) -> Unit) {
+    val loader = rememberLoader(client) { client.qualities() }
+    AppSheet(onDismiss, "Which quality?", foot = { sheet -> SideButton("Cancel", { sheet.close {} }) }) { sheet ->
+        when (val st = loader.state) {
+            Load.Loading -> ProgressBar(Modifier.fillMaxWidth().padding(vertical = 14.dp))
+            is Load.Failed -> Prose(st.message)
+            is Load.Ok -> PickRows(st.value.map { it.first }, st.value.indexOfFirst { it.first == current.qualityName }) { i ->
+                val old = current.quality as? kotlinx.serialization.json.JsonObject ?: kotlinx.serialization.json.JsonObject(emptyMap())
+                sheet.close { onPicked(current.copy(quality = kotlinx.serialization.json.JsonObject(old + ("quality" to st.value[i].second)))) }
+            }
+        }
     }
 }
 

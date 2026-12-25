@@ -25,6 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.TextButtonPadding
@@ -109,6 +116,17 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
 @Composable
 fun VoiceListeningDialog(voice: VoiceInput) {
     if (!voice.listening) return
+    if (!LocalIsTv.current) {
+        dev.arrhub.ui.AppSheet(voice.cancel, "Say a movie or show name", foot = { sheet -> dev.arrhub.ui.SideButton("Cancel", { sheet.close {} }) }) {
+            androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+                androidx.compose.foundation.layout.Box(
+                    Modifier.size(104.dp).background(dev.arrhub.ui.LocalAccent.current, androidx.compose.foundation.shape.CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center,
+                ) { Icon(dev.arrhub.ui.Glyph.Mic, null, Modifier.size(46.dp), tint = dev.arrhub.ui.onColorFor(dev.arrhub.ui.LocalAccent.current)) }
+                dev.arrhub.ui.SlimText(if (voice.partial.isBlank()) "Listening" else "“${voice.partial}”", 21.sp, androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = 18.dp), fit = true)
+            }
+        }
+        return
+    }
     AlertDialog(
         onDismissRequest = voice.cancel,
         icon = { Icon(Icons.Filled.Mic, null, tint = MaterialTheme.colorScheme.primary) },

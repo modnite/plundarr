@@ -48,6 +48,7 @@ fun AddOptionsDialog(
     confirmLabel: String = "Add",
     /** Grey line under the title, e.g. "Movie · 2026". */
     subtitle: String? = null,
+    picture: Any? = null,
     extra: (@Composable () -> Unit)? = null,
     onDismiss: () -> Unit,
     onConfirm: suspend (AddOptions) -> String,
@@ -69,6 +70,68 @@ fun AddOptionsDialog(
     val last = remember { ctx.getSharedPreferences("add_options", android.content.Context.MODE_PRIVATE) }
     val name = client.service.name
 
+    val confirm = {
+        busy = true; error = null
+        val picked = AddOptions(profile!!.id, folder!!.path, searchNow = searchNow, episodes = episodes.first)
+        last.edit().putInt("profile_$name", picked.qualityProfileId).putString("folder_$name", picked.rootFolderPath).apply()
+        // Not tied to the dialog: turning the phone doesn't stop several titles halfway.
+        dev.arrhub.jellyfin.AppScope.launch {
+            try {
+                val msg = onConfirm(picked)
+                // The new title shows in the library straight away, on every screen.
+                LibraryRefresh.request(client.service)
+                if (here[0]) onDone(msg) else say(msg)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (here[0]) { error = e.message; busy = false } else say(e.message ?: "That couldn't be added.")
+            }
+        }
+        Unit
+    }
+    (options.state as? Load.Ok)?.value?.let { (profiles, folders) ->
+        if (profile == null) profile = last.getInt("profile_$name", -1).let { id -> profiles.firstOrNull { it.id == id } } ?: profiles.firstOrNull { "HD-1080p" in it.name } ?: profiles.firstOrNull()
+        if (folder == null) folder = last.getString("folder_$name", null).let { p -> folders.firstOrNull { it.path == p } } ?: folders.firstOrNull()
+    }
+    if (!dev.arrhub.tv.LocalIsTv.current) {
+        // Long lists open in the same sheet, with Back to the rest.
+        var list by remember { mutableStateOf<String?>(null) }
+        val ok = (options.state as? Load.Ok)?.value
+        androidx.activity.compose.BackHandler(enabled = list != null) { list = null }
+        AppSheet(
+            onDismiss, when (list) { "episodes" -> "Which episodes?"; "folder" -> "Which folder?"; "quality" -> "How good should the copy be?"; else -> title },
+            sub = if (list == null) subtitle else null, picture = if (list == null) picture else null,
+            foot = { sheet ->
+                if (list != null) SideButton("Back", { list = null })
+                else {
+                    MainButton(if (busy) "Working…" else confirmLabel, confirm, icon = Glyph.Download, enabled = !busy && profile != null && folder != null)
+                    SideButton("Cancel", { sheet.close {} }, enabled = !busy)
+                }
+            },
+        ) { _ ->
+            val state = options.state
+            if (state is Load.Failed) Prose(state.message)
+            else if (ok == null) ProgressBar(Modifier.fillMaxWidth().padding(vertical = 24.dp))
+            else when (list) {
+                "episodes" -> PickRows(EPISODES.map { it.second }, EPISODES.indexOf(episodes), height = 52.dp) { episodes = EPISODES[it]; list = null }
+                "folder" -> PickRows(ok.second.map { it.path }, ok.second.indexOf(folder), height = 52.dp) { folder = ok.second[it]; list = null }
+                "quality" -> PickRows(ok.first.map { it.name }, ok.first.indexOf(profile), height = 52.dp) { profile = ok.first[it]; list = null }
+                else -> {
+                    SlimHeading("How good should the copy be?", top = 0.dp)
+                    if (ok.first.size <= 4) PickRows(ok.first.map { it.name }, ok.first.indexOf(profile)) { profile = ok.first[it] }
+                    else SlimRow(profile?.name.orEmpty(), { list = "quality" }, value = "Change", inset = 14.dp)
+                    if (shows) { SlimHeading("Which episodes?"); SlimRow(episodes.second, { list = "episodes" }, value = "Change", inset = 14.dp) }
+                    if (ok.second.isEmpty()) Prose("No folders are set up on the server yet. Add one on its own web page first.", Modifier.padding(top = 10.dp))
+                    else if (ok.second.size > 1 || shows) { SlimHeading("Folder"); SlimRow(folder?.path.orEmpty(), if (ok.second.size > 1) ({ list = "folder" }) else null, value = if (ok.second.size > 1) "Change" else null, inset = 14.dp) }
+                    SlimSwitchRow("Start searching now", searchNow, { searchNow = it }, inset = 14.dp)
+                    extra?.invoke()
+                }
+            }
+            error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+        }
+        return
+    }
+
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
         title = { Text(title) },
@@ -80,8 +143,6 @@ fun AddOptionsDialog(
                 is Load.Failed -> Text(s.message, color = MaterialTheme.colorScheme.error)
                 is Load.Ok -> {
                     val (profiles, folders) = s.value
-                    if (profile == null) profile = last.getInt("profile_$name", -1).let { id -> profiles.firstOrNull { it.id == id } } ?: profiles.firstOrNull { "HD-1080p" in it.name } ?: profiles.firstOrNull()
-                    if (folder == null) folder = last.getString("folder_$name", null).let { p -> folders.firstOrNull { it.path == p } } ?: folders.firstOrNull()
                     // The mockup's three lines: profile and folder with their value on the right, then a switch.
                     LazyColumn {
                         if (subtitle != null) item { Text(subtitle, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp), color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 12.dp)) }
@@ -99,24 +160,7 @@ fun AddOptionsDialog(
         confirmButton = {
             TextButton(
                 enabled = !busy && profile != null && folder != null,
-                onClick = {
-                    busy = true; error = null
-                    val options = AddOptions(profile!!.id, folder!!.path, searchNow = searchNow, episodes = episodes.first)
-                    last.edit().putInt("profile_$name", options.qualityProfileId).putString("folder_$name", options.rootFolderPath).apply()
-                    // Not tied to the dialog: turning the phone doesn't stop several titles halfway.
-                    dev.arrhub.jellyfin.AppScope.launch {
-                        try {
-                            val msg = onConfirm(options)
-                            // The new title shows in the library straight away, on every screen.
-                            LibraryRefresh.request(client.service)
-                            if (here[0]) onDone(msg) else say(msg)
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (here[0]) { error = e.message; busy = false } else say(e.message ?: "That couldn't be added.")
-                        }
-                    }
-                }, contentPadding = TextButtonPadding) { ButtonLabel(if (busy) "Working…" else confirmLabel) }
+                onClick = confirm, contentPadding = TextButtonPadding) { ButtonLabel(if (busy) "Working…" else confirmLabel) }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
         startOnConfirm = profile != null && folder != null,

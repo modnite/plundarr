@@ -330,7 +330,7 @@ fun FullPage(onDismiss: () -> Unit, content: @Composable () -> Unit) {
             color = cs.background, contentColor = cs.onBackground,
         ) {
             // Its own ring count: the row behind that opened this page still counts as focused in the page below.
-            if (!dev.arrhub.tv.LocalIsTv.current) content()
+            if (!dev.arrhub.tv.LocalIsTv.current) androidx.compose.runtime.CompositionLocalProvider(LocalNavSpace provides 0.dp) { content() }
             else {
                 val rings = remember { dev.arrhub.tv.TvRingCount() }
                 val colour = cs.onSurface

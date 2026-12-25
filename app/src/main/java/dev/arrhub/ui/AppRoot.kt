@@ -200,7 +200,7 @@ private fun Home(
     androidx.compose.runtime.CompositionLocalProvider(LocalBulkBars provides bulkBars, LocalNavSpace provides navSpace) {
     Box(Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize().consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars)) {
-    if (searching) tabStates.SaveableStateProvider("search") { SearchScreen(clientList) }
+    if (searching) tabStates.SaveableStateProvider("search") { SearchScreen(clientList) { c -> ((if (c === radarrClient) radarrLib else sonarrLib)?.state as? Load.Ok)?.value } }
     else when (tab) {
         Tab.SETTINGS -> androidx.compose.runtime.key(again) { tabStates.SaveableStateProvider("settings$again") { settings() } }
         Tab.QUEUE, Tab.CALENDAR, Tab.DOWNLOADS -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {

@@ -113,3 +113,7 @@ internal suspend fun ArrClient.withLibraryDetails(found: List<MediaItem>): List<
     val mine = try { library().associateBy { it.id } } catch (e: java.io.IOException) { return found }
     return found.map { if (it.inLibrary) mine[it.id] ?: it else it }
 }
+
+/** Every quality the server knows, for setting a file's by hand: its name and the server's own object. */
+suspend fun ArrClient.qualities(): List<Pair<String, kotlinx.serialization.json.JsonObject>> =
+    ArrHttp.get(config, "qualitydefinition").objects().mapNotNull { d -> d.obj("quality")?.let { q -> q.str("name")?.let { it to q } } }.reversed()
