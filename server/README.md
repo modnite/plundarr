@@ -81,7 +81,11 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **Reading names.** Plundarr reads clear release names itself: the title, year or episode, quality and custom formats. Names with another language, fansub numbering, dates or anything else out of the ordinary are still read by Radarr and Sonarr, and so are all of them when a custom format goes by something other than the name. `PLUNDARR_NAMES=arr` leaves every name to them.
 
-**The lists.** Plundarr keeps its own copy of Radarr's and Sonarr's lists and works out the wanted list and the calendar from it. Every hour it compares those with their answers; `GET /plundarr/v1/library` tells an administrator whether they are the same. Radarr and Sonarr stay in charge, but when one of them is down, the apps still get its lists, wanted list and calendar from the copy. Plundarr also looks up the air dates of your shows at [TVmaze](https://www.tvmaze.com) (CC BY-SA), which gets their TheTVDB numbers.
+**The lists.** Plundarr keeps its own copy of Radarr's and Sonarr's lists and works out the wanted list and the calendar from it. Every hour it compares those with their answers; `GET /plundarr/v1/library` tells an administrator whether they are the same. Radarr and Sonarr stay in charge, but when one of them is down, the apps still get its lists, wanted list and calendar from the copy. Plundarr also looks up the episodes of your shows at [TVmaze](https://www.tvmaze.com) and compares them with Sonarr's. TVmaze gets the shows' TheTVDB numbers.
+
+**Adding a show while Sonarr is down.** The search then answers from TVmaze. Plundarr keeps the show you add, lists it with the others, and hands it to Sonarr as soon as that is back. Nothing is downloaded for it before then. Films can't be added while Radarr is down.
+
+Information and pictures from TVmaze are used under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
 
 For both:
 

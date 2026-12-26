@@ -41,6 +41,9 @@ type shelf struct {
 	Episodes map[int]*shelfShow      `json:"episodes,omitempty"` // by show
 	Profiles json.RawMessage         `json:"profiles"`
 	Formats  json.RawMessage         `json:"formats"`
+	Roots    json.RawMessage         `json:"roots,omitempty"`
+	Tags     json.RawMessage         `json:"tags,omitempty"`
+	RootsAt  time.Time               `json:"rootsAt"`
 	Dates    map[int]*mazeShow       `json:"dates,omitempty"` // by TVDB id
 }
 
@@ -142,7 +145,16 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 			continue
 		}
 		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
-		err := s.copyLibrary(c, e)
+		var err error
+		if e.ID == "sonarr" {
+			err = s.handOver(c, e)
+		}
+		if err == nil {
+			err = s.copyLibrary(c, e)
+		}
+		if e.ID == "sonarr" && len(s.soons.all()) > 0 {
+			wait = soonEvery
+		}
 		if err == nil && time.Since(compared) > compareEvery {
 			if err = s.compare(c, e); err == nil {
 				compared = time.Now()
@@ -190,6 +202,14 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 	old := s.library.of(e.ID)
 	if old == nil {
 		old = &shelf{}
+	}
+	// Reading the folders makes the disks look through them, so that isn't done each time.
+	n.Roots, n.Tags, n.RootsAt = old.Roots, old.Tags, old.RootsAt
+	if time.Since(n.RootsAt) > copyEpisodes {
+		var roots, tags json.RawMessage
+		if s.arr(ctx, e, "GET", "rootfolder", nil, &roots) == nil && s.arr(ctx, e, "GET", "tag", nil, &tags) == nil {
+			n.Roots, n.Tags, n.RootsAt = roots, tags, n.At
+		} // otherwise the next round
 	}
 	if len(list) == 0 && len(old.Titles) > 5 {
 		return errors.New("it suddenly has no titles, so the copy stays as it was")
@@ -636,6 +656,9 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 	if h == nil {
 		return false
 	}
+	if e.ID == "sonarr" {
+		h = s.soons.onto(h)
+	}
 	raws := func(l []*shelfItem) []json.RawMessage {
 		out := make([]json.RawMessage, 0, len(l))
 		for _, x := range l {
@@ -678,6 +701,19 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 		out = l
 	case what == "qualityprofile":
 		out = h.Profiles
+	case what == "rootfolder" && len(h.Roots) > 0:
+		out = h.Roots
+	case what == "tag" && len(h.Tags) > 0:
+		out = h.Tags
+	case what == "series/lookup" && e.ID == "sonarr":
+		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		l, err := s.lookupShow(c, q.Get("term"))
+		if err != nil {
+			log.Print("TVmaze didn't answer a search: ", err)
+			return false
+		}
+		out = l
 	case base == titles || base == one:
 		n, err := strconv.Atoi(id)
 		if base == "episode" && id == "" {
