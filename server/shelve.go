@@ -73,9 +73,6 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 	if x.Torrent && !how.Links {
 		return errors.New("its settings ask for a copy")
 	}
-	if how.Extra && dir != "" && hasExtra(dir, how.Endings) {
-		return errors.New("it comes with subtitles or other files")
-	}
 	if x.Group == nil && len(videos) != 1 {
 		return fmt.Errorf("it holds %d videos", len(videos))
 	}
@@ -124,6 +121,14 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		}
 	}
 
+	var subs []*subtitle
+	if how.Extra && dir != "" {
+		var err error
+		if subs, err = subtitles(dir, how.Endings, l); err != nil {
+			return err
+		}
+	}
+
 	moved := 0
 	for _, p := range l {
 		err := s.place(ctx, e, p, x.Torrent)
@@ -139,6 +144,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		if p.done { // they were first with this one
 			continue
 		}
+		bring(subs, p, x.Torrent)
 		var events []Event
 		about := map[string]string{"importedPath": p.to, "droppedPath": p.video, "downloadClient": client, "downloadClientName": client, "indexer": x.Indexer, "releaseGroup": p.look.Group}
 		for _, ep := range p.look.Episodes {
