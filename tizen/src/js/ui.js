@@ -226,9 +226,10 @@ export function prose(text) { return h('p', { class: 'prose', text }); }
 export function heading(text) { return h('h3', { class: 'sec', text }); }
 
 /** A panel with one list to pick from. options: [[value, name, second line]]; [note] is the text under the list. */
-export function pickPanel(title, options, value, onPick, note) {
+export function pickPanel(title, options, value, onPick, note, switches) {
   panel(title, (body, p) => {
     options.forEach(([v, text, sub]) => body.appendChild(prow(text, () => { p.close(); onPick(v); }, { sub, tick: v === value, autofocus: v === value })));
+    (switches || []).forEach((s) => body.appendChild(prow(s.label, () => { p.close(); s.set(); }, { on: s.on, sub: s.sub })));
     if (note) body.appendChild(h('p', { class: 'prose after', text: note }));
   });
 }

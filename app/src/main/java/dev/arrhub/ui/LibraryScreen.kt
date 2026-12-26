@@ -87,7 +87,13 @@ enum class LibShow(val label: String, val button: String = label) {
 
     fun name(movies: Boolean) = if (this == ALL) (if (movies) "All movies" else "All shows") else label
     fun button(movies: Boolean) = if (this == ALL) name(movies) else button
+
+    /** These can be narrowed to what you haven't watched. */
+    val canNarrow get() = this == HAVE || this == MISSING || this == LOW
 }
+
+/** Not watched yet. Something missing that Jellyfin doesn't know hasn't been watched either. */
+internal fun unwatched(item: MediaItem, jf: JfItem?) = if (jf == null) item.missing else if (jf.isSeries) (jf.unplayed ?: 0) > 0 else !jf.played
 
 /** Movies open on everything with the one you're in the middle of on top; shows on what you're watching. Kept between launches. */
 internal class ShowPrefs(ctx: Context, private val service: ArrService) {
@@ -101,8 +107,6 @@ internal class ShowPrefs(ctx: Context, private val service: ArrService) {
 /** The space above what is under the header: the status bar and the header's own line. */
 @Composable
 private fun headerSpace(): Dp = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 56.dp
-
-private const val HERO_HEIGHT = 500
 
 @Composable
 fun LibraryScreen(
@@ -123,6 +127,8 @@ fun LibraryScreen(
     val ctx = LocalContext.current
     val showPrefs = remember(client.service) { ShowPrefs(ctx.applicationContext, client.service) }
     var show by rememberSaveable(client.service) { mutableStateOf(showPrefs.load()) }
+    /** Unwatched only: narrows On disk, Missing and Cam copies. */
+    var unwatchedOnly by rememberSaveable(client.service) { mutableStateOf(false) }
     var viewOpen by remember(client) { mutableStateOf(false) }
     val playingElsewhere = if (onOpenRemote != null) dev.arrhub.jellyfin.rememberPlayingElsewhere() else null
     var openCol by rememberSaveable(client.service) { mutableStateOf<Int?>(null) }
@@ -169,12 +175,13 @@ fun LibraryScreen(
         if (m == null) emptyList() else all.filter { m.inProgress(jfFor(it)) }.sortedByDescending { m.lastWatched(jfFor(it)) }
     }
     val recent = remember(all) { all.sortedByDescending { it.raw.str("added").orEmpty() } }
-    val shown = remember(all, show, matches) {
+    val narrowed = unwatchedOnly && show.canNarrow && matches != null
+    val shown = remember(all, show, matches, narrowed) {
         all.filter { item ->
-            when (show) {
+            (!narrowed || unwatched(item, jfFor(item))) && when (show) {
                 LibShow.HAVE -> !item.missing
                 LibShow.MISSING -> item.missing
-                LibShow.UNWATCHED -> matches == null || (jfFor(item)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } ?: item.missing)
+                LibShow.UNWATCHED -> matches == null || unwatched(item, jfFor(item))
                 LibShow.LOW -> item.lowQuality != null
                 else -> true
             }
@@ -212,38 +219,33 @@ fun LibraryScreen(
                 }
             }
             else -> {
-                // The movie you're in the middle of lights the top of the page.
-                val hero = resume.firstOrNull()?.takeIf { movies && show == LibShow.ALL && !selecting }
-                val heroArt = remember(hero) { hero?.let { it.facts().fanartUrl ?: it.posterUrl } }
-                val art = remember { GlassArt() }
-                art.image = rememberSoftArt(heroArt)
+                // Movies open on everything, with what you're watching and what came in last above it.
+                val lead = movies && show == LibShow.ALL && !selecting && resume.isNotEmpty()
                 val state = rememberLazyGridState()
                 // A different choice starts at its top.
-                var seen by rememberSaveable { mutableStateOf(show) }
+                var seen by rememberSaveable { mutableStateOf(show to narrowed) }
                 // What you're watching arrives a moment after the library: until you scroll, the page stays at its top.
                 var touched by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(state) { androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.collect { if (it) touched = true } }
-                LaunchedEffect(hero?.id, resume.size) { if (!touched) state.scrollToItem(0) }
-                LaunchedEffect(show) { if (seen != show) { seen = show; state.scrollToItem(0) } }
+                LaunchedEffect(resume.firstOrNull()?.id, resume.size) { if (!touched) state.scrollToItem(0) }
+                LaunchedEffect(show, narrowed) { if (seen != show to narrowed) { seen = show to narrowed; state.scrollToItem(0) } }
                 val top = headerSpace()
                 val cs = MaterialTheme.colorScheme
                 val groups = remember(all, colInfo, show) { if (show == LibShow.COLLECTIONS) collectionEntries(all, colInfo).entries.filter { it.groupId != null } else emptyList() }
                 val columns = if (selecting && show == LibShow.HOME) 2 else when { layout.view == LibraryView.LIST || show == LibShow.COLLECTIONS || show == LibShow.HOME && !selecting -> 1; else -> layout.size.columns }
                 val wide = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-                CompositionLocalProvider(LocalGlassArt provides (if (hero != null) art else null)) {
+                CompositionLocalProvider(LocalGlassArt provides null) {
                     Box(Modifier.fillMaxSize()) {
-                        if (hero != null) HeroPicture(heroArt, art) { if (state.firstVisibleItemIndex == 0) -state.firstVisibleItemScrollOffset.toFloat() else Float.NEGATIVE_INFINITY }
                         LazyVerticalGrid(
                             state = state, columns = if (columns == 1 && wide < 700) GridCells.Fixed(1) else if (columns == 1) GridCells.Adaptive(320.dp) else GridCells.Adaptive(((minOf(wide, 420) - 40 - 10 * (columns - 1)) / columns - 1).dp),
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = if (hero != null) 0.dp else top + 14.dp, bottom = 24.dp + LocalNavSpace.current),
+                            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = top + 14.dp, bottom = 24.dp + LocalNavSpace.current),
                             horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(if (columns == 1) 0.dp else 16.dp),
                         ) {
                             val playing = playingElsewhere?.takeIf { !selecting && show in setOf(LibShow.HOME, LibShow.ALL) }
-                            if (hero != null) full("hero") { HeroWords(hero, jfFor(hero), matches, top, { play(hero) }, { play(hero, true) }, { if (!settling()) open = hero }) }
                             if (playing != null) full("playing") {
                                 Column {
-                                    SlimHeading("Playing on ${playing.device}", top = if (hero != null) 4.dp else 0.dp)
+                                    SlimHeading("Playing on ${playing.device}", top = 0.dp)
                                     ArtCard(playing.picture, playing.title, playing.detail, { onOpenRemote?.invoke() }, progress = playing.progress)
                                     MainButton("Open the remote", { onOpenRemote?.invoke() }, Modifier.fillMaxWidth(), icon = Glyph.Tv, height = 52.dp)
                                 }
@@ -266,23 +268,15 @@ fun LibraryScreen(
                                             MainButton(Upgrades.all?.let { "Upgrading $it" } ?: "Upgrade all", { Upgrades.startAll(radarr, lowItems, say) }, Modifier.fillMaxWidth(), icon = Glyph.Upgrade, enabled = Upgrades.all == null)
                                         }
                                     }
-                                    if (hero != null) {
+                                    if (lead) {
+                                        full("cw") { WatchRow(resume, ::jfFor, matches, wide, ::play) }
                                         full("recent") { RecentRow(recent.filter { it !in resume }.take(12), ::jfFor, downloading) { if (!settling()) open = it } }
-                                        val rest = resume.drop(1)
-                                        if (rest.isNotEmpty()) full("also") {
-                                            Column {
-                                                SlimText("Also started", 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(bottom = 10.dp))
-                                                val card = Modifier.width(minOf(280, wide - 80).dp)
-                                                LazyRow(bleed(), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                                    items(rest, key = { it.id ?: 0 }) { m -> WatchCard(m, jfFor(m), matches, card) { play(m) } }
-                                                }
-                                            }
-                                        }
                                         full("all") { SlimText(show.name(true), 16.5.sp, FontWeight.Medium) }
                                     }
+                                    if (narrowed && !selecting) full("only") { SlimText("${show.name(movies)}, unwatched", 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(bottom = if (columns == 1) 8.dp else 0.dp)) }
                                     val what = if (selecting && show == LibShow.HOME) recent else shown
                                     if (what.isEmpty()) full("none") {
-                                        MessagePage("None right now", "No ${name.lowercase()} are in “${show.name(movies)}”.", Modifier.padding(top = 80.dp), if (movies) Glyph.Film else Glyph.Tv) {
+                                        MessagePage("None right now", "No ${name.lowercase()} are in “${show.name(movies)}${if (narrowed) ", unwatched" else ""}”.", Modifier.padding(top = 80.dp), if (movies) Glyph.Film else Glyph.Tv) {
                                             MainButton("Show all", { show = LibShow.ALL; showPrefs.save(show) }, icon = Glyph.Check)
                                         }
                                     }
@@ -300,7 +294,7 @@ fun LibraryScreen(
                         }
                         // The header stays; the page fades out under it once it has moved.
                         Box(Modifier.fillMaxWidth().height(top + 14.dp).drawBehind {
-                            val moved = if (hero != null) (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 90.dp.toPx()) else (state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0)
+                            val moved = state.firstVisibleItemIndex > 0 || state.firstVisibleItemScrollOffset > 0
                             if (moved) drawRect(Brush.verticalGradient(0f to cs.background, 0.8f to cs.background.copy(alpha = 0.94f), 1f to cs.background.copy(alpha = 0f)))
                         })
                         if (selecting) PickHeader(picks, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp))
@@ -326,6 +320,7 @@ fun LibraryScreen(
             when (s) { LibShow.UNWATCHED -> matches != null; LibShow.LOW -> lowItems.isNotEmpty(); LibShow.COLLECTIONS -> movies; else -> true }
         },
         show = show, onShow = { show = it; showPrefs.save(it) },
+        unwatched = unwatchedOnly.takeIf { matches != null }, onUnwatched = { unwatchedOnly = it },
         layout = layout, onLayout = { layout = it; layoutPrefs.save(it) }, prefs = layoutPrefs,
     )
     openCol?.let { id ->
@@ -355,15 +350,12 @@ fun LibraryScreen(
 
 private fun LazyGridScope.full(key: String, content: @Composable () -> Unit) = item(key = key, span = { GridItemSpan(maxLineSpan) }, contentType = key) { content() }
 
-/** Home: what you're in the middle of as wide pictures, then what came in last. */
+/** Home: what you're in the middle of as one row of wide pictures, then what came in last. */
 private fun LazyGridScope.homeItems(
     resume: List<MediaItem>, recent: List<MediaItem>, matches: JellyfinMatches?, jfFor: (MediaItem) -> JfItem?, downloading: Map<Int, Int>, movies: Boolean, wide: Int,
     onPlay: (MediaItem) -> Unit, onOpen: (MediaItem) -> Unit,
 ) {
-    if (resume.isNotEmpty()) {
-        full("cw") { SlimHeading("Continue watching", top = 0.dp) }
-        gridItems(resume, key = { "cw" + it.id }, contentType = { "card" }) { m -> WatchCard(m, jfFor(m), matches, Modifier.fillMaxWidth()) { onPlay(m) } }
-    }
+    if (resume.isNotEmpty()) full("cw") { WatchRow(resume, jfFor, matches, wide, onPlay) }
     full("added") { SlimHeading("Recently added", top = if (resume.isEmpty()) 0.dp else 8.dp, bottom = 10.dp) }
     val across = if (wide >= 700) 5 else 2
     items((recent.size.coerceAtMost(across * 6) + across - 1) / across, key = { "r$it" }, contentType = { "pair" }, span = { GridItemSpan(maxLineSpan) }) { line ->
@@ -371,33 +363,6 @@ private fun LazyGridScope.homeItems(
             val some = recent.drop(line * across).take(across)
             some.forEach { m -> Box(Modifier.weight(1f)) { MediaTile(m, tileStatus(m, jfFor(m), matches, m.id?.let { downloading[it] }), { onOpen(m) }) } }
             repeat(across - some.size) { Spacer(Modifier.weight(1f)) }
-        }
-    }
-}
-
-/** The picture behind the top of the page. It moves with the page, in the drawing phase only. */
-@Composable
-private fun HeroPicture(url: Any?, art: GlassArt, offset: () -> Float) {
-    val bg = MaterialTheme.colorScheme.background
-    Box(Modifier.fillMaxWidth().height(HERO_HEIGHT.dp).graphicsLayer { translationY = offset().coerceAtLeast(-size.height); alpha = if (offset() < -size.height) 0f else 1f }.glassSource(art)) {
-        AsyncImage(url, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(-0.56f, -1f))
-        Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to bg.copy(alpha = 0.6f), 0.22f to bg.copy(alpha = 0f), 0.38f to bg.copy(alpha = 0f), 0.66f to bg.copy(alpha = 0.67f), 1f to bg)))
-    }
-}
-
-@Composable
-private fun HeroWords(item: MediaItem, jf: JfItem?, matches: JellyfinMatches?, top: Dp, onPlay: () -> Unit, onRestart: () -> Unit, onOpen: () -> Unit) {
-    val now = remember(jf, matches) { jf?.let { matches?.current(it) ?: it } }
-    val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxWidth().padding(top = top + 128.dp, bottom = 2.dp)) {
-        Column(Modifier.fillMaxWidth().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null, role = Role.Button, onClickLabel = "Open ${item.title}", onClick = onOpen)) {
-            SlimText("Continue watching", 14.5.sp, FontWeight.Medium, cs.soft)
-            BigTitle(item.title, Modifier.padding(top = 2.dp, bottom = 4.dp))
-            now?.leftText?.let { SlimText(it, 15.5.sp, FontWeight.Normal, cs.soft) }
-        }
-        ButtonRow(Modifier.padding(top = 14.dp), gap = 10.dp) {
-            MainButton("Resume", onPlay, icon = Glyph.Play)
-            SideButton("Start over", onRestart, icon = Glyph.Restart)
         }
     }
 }
@@ -414,6 +379,19 @@ private fun RecentRow(list: List<MediaItem>, jfFor: (MediaItem) -> JfItem?, down
     SlimText("Recently added", 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(bottom = 9.dp))
     LazyRow(bleed(), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(list, key = { it.id ?: 0 }) { m -> Box(Modifier.width(155.dp)) { MediaTile(m, tileStatus(m, jfFor(m), null, m.id?.let { downloading[it] }), { onOpen(m) }, ratio = 155f / 190f) } }
+    }
+}
+
+/** What you're in the middle of: always one row that scrolls sideways, with the next card showing at the edge. One card fills the width. */
+@Composable
+private fun WatchRow(list: List<MediaItem>, jfFor: (MediaItem) -> JfItem?, matches: JellyfinMatches?, wide: Int, onPlay: (MediaItem) -> Unit) = Column {
+    SlimHeading("Continue watching", top = 0.dp)
+    val state = androidx.compose.foundation.lazy.rememberLazyListState()
+    // Something you have just been watching moves to the front, and so does the row.
+    LaunchedEffect(list.firstOrNull()?.id) { state.scrollToItem(0) }
+    val card = Modifier.width((if (list.size == 1) minOf(wide - 40, 420) else minOf(wide - 72, 320)).dp)
+    LazyRow(bleed(), state, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        items(list, key = { it.id ?: 0 }) { m -> WatchCard(m, jfFor(m), matches, card) { onPlay(m) } }
     }
 }
 

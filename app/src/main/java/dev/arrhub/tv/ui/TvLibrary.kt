@@ -103,6 +103,10 @@ class LibraryPlace(ctx: android.content.Context, service: ArrService) {
     internal var toView = false
     /** Picking several titles. */
     val picks = Picks()
+    /** Unwatched only: narrows On disk, Missing and Cam copies. */
+    var unwatchedOnly by mutableStateOf(false)
+        private set
+    fun narrow(on: Boolean) { toView = true; unwatchedOnly = on; list = LazyListState(); focusedKey = null }
     fun choose(s: LibShow) { if (s == show) return; toView = true; show = s; prefs.save(s); list = LazyListState(); focusedKey = null }
 }
 
@@ -173,12 +177,14 @@ fun TvLibrary(
         val hero = resume.firstOrNull()?.takeIf { movies && show == LibShow.ALL && !picking }
         SideEffect { place.hero = hero }
         val recent = remember(all) { all.sortedByDescending { it.raw.str("added").orEmpty() } }
-        val shown = remember(all, matches, show) {
+        val narrowed = place.unwatchedOnly && show.canNarrow && matches != null
+        val title = show.button(movies) + if (narrowed) ", unwatched" else ""
+        val shown = remember(all, matches, show, narrowed) {
             all.filter { m ->
-                when (show) {
+                (!narrowed || dev.arrhub.ui.unwatched(m, jfFor(m))) && when (show) {
                     LibShow.HAVE -> !m.missing
                     LibShow.MISSING -> m.missing
-                    LibShow.UNWATCHED -> jfFor(m)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } ?: m.missing
+                    LibShow.UNWATCHED -> dev.arrhub.ui.unwatched(m, jfFor(m))
                     LibShow.LOW -> m.lowQuality != null
                     else -> true
                 }
@@ -204,8 +210,8 @@ fun TvLibrary(
                         out += Shelf("recent", Kind.ROW, recent.filter { it !in resume }.take(30), "Recently added", head = true)
                         if (resume.size > 1) out += Shelf("also", Kind.WIDE_ROW, resume.drop(1), "Also started")
                     }
-                    if (shown.isEmpty()) out += Shelf("none", Kind.NONE, emptyList(), show.button(movies).takeIf { !picking }, head = !picking, big = true)
-                    grid(shown, if (picking) null else show.button(movies), true)
+                    if (shown.isEmpty()) out += Shelf("none", Kind.NONE, emptyList(), title.takeIf { !picking }, head = !picking, big = true)
+                    grid(shown, if (picking) null else title, true)
                 }
             }
             out
@@ -328,6 +334,7 @@ private fun TvViewButton(place: LibraryPlace, movies: Boolean, jellyfin: Boolean
     if (open) AppSheet({ open = false }, if (movies) "Which movies?" else "Which shows?") { sheet ->
         val list = LibShow.entries.filter { s -> when (s) { LibShow.UNWATCHED -> jellyfin; LibShow.LOW -> low; LibShow.COLLECTIONS -> movies; else -> true } }
         PickRows(list.map { it.name(movies) }, list.indexOf(place.show), start = sheet.start, height = 50.dp) { i -> sheet.close { place.choose(list[i]) } }
+        if (jellyfin && place.show.canNarrow) dev.arrhub.ui.SlimSwitchRow("Unwatched only", place.unwatchedOnly, { on -> sheet.close { place.narrow(on) } }, sub = "In “${place.show.button(movies)}”", height = 62.dp, divider = false, inset = 15.dp)
     }
 }
 
