@@ -6,7 +6,7 @@
 """
 import base64, json, os, re, shutil, sqlite3, sys, time, traceback, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 ENGINES, STATE, NOTICES, HOLD = (os.environ.get(k, d) for k, d in (('ENGINES', '/engines'), ('STATE', '/state/state.json'), ('NOTICES', '/plundarr/notices.json'), ('HOLD', '/state/refused')))
 PORTS = {'sonarr': 8989, 'radarr': 7878}
@@ -381,66 +381,110 @@ def same(tag, short):
     return tag == short or tag in long.get(short, ()) or short not in long and tag[:2] == short
 
 
+def lists(state):
+    """The files that came since the last time, with what they are of. The histories don't name them all, so this goes by the lists."""
+    since = state['since']
+    for m in arr('radarr', 'movie'):
+        f = m.get('movieFile')
+        if f and f['dateAdded'] > since:
+            yield 'radarr', m, None, f
+    sizes = state.setdefault('sizes', {})
+    for s in arr('sonarr', 'series'):
+        k, now = str(s['id']), [s['statistics']['episodeFileCount'], s['statistics']['sizeOnDisk']]
+        if sizes.get(k) == now:
+            continue
+        files = [f for f in arr('sonarr', f"episodefile?seriesId={s['id']}") if f['dateAdded'] > since]
+        episodes = {e['episodeFileId']: e for e in reversed(arr('sonarr', f"episode?seriesId={s['id']}"))} if files else {}
+        state['later'] = False
+        for f in files:
+            if f['id'] in episodes:
+                yield 'sonarr', s, episodes[f['id']], f
+        if not state.pop('later'):
+            sizes[k] = now
+
+
 def new_files(state):
     """What Radarr and Sonarr took in since the last time."""
-    for app in ('sonarr', 'radarr'):
-        mark = state.setdefault('marks', {}).setdefault(app, state['since'])
-        got = [h for h in arr(app, 'history/since?date=' + urllib.parse.quote(mark) + ('&includeSeries=true&includeEpisode=true' if app == 'sonarr' else '&includeMovie=true')) if h['eventType'] == 'downloadFolderImported']
-        for h in sorted(got, key=lambda h: h['date']):
-            key = f"{app} {h['id']}"
-            if key in state['files']:
+    state.pop('marks', None)
+    for app, of, episode, f in lists(state):
+        key = f"{app} file {f['id']}"
+        if key in state['files']:
+            continue
+        path = f['path']
+        if not os.path.exists(path):
+            continue
+        own = (of.get('originalLanguage') or {}).get('name', '')
+        must = own == 'English'
+        if app == 'sonarr' and own not in OWN_ANYWAY and own:
+            known = state['shows'].get(str(of['id']))
+            if not known:
+                state['later'] = True  # first find out whether there is an English version
                 continue
-            path = h['data'].get('importedPath', '')
-            of = h.get('series') or h.get('movie') or {}
-            if not path or not os.path.exists(path):
-                state['files'][key] = {'path': path, 'ok': None, 'how': 'gone'}
-                continue
-            own = (of.get('originalLanguage') or {}).get('name', '')
-            must = own == 'English'
-            if app == 'sonarr' and own not in OWN_ANYWAY and own:
-                known = state['shows'].get(str(h['seriesId']))
-                if not known:
-                    continue  # first find out whether there is an English version
-                must = known['english'] != 'no'
-            r = check(path, code(own), must=must)
-            again = f"{app} {h.get('episodeId') or h.get('movieId')}"
-            if not r['ok'] and 'does not know the file yet' in r['how'] and state['tries'].get(again + ' wait', 0) < 6:
-                state['tries'][again + ' wait'] = state['tries'].get(again + ' wait', 0) + 1
-                continue
-            state['tries'].pop(again + ' wait', None)
-            r.pop('results', None)
-            state['files'][key] = {'path': path, 'at': h['date'], **r}
-            log(os.path.basename(path)[:80], '|', 'ok' if r['ok'] else 'REFUSED', '|', r['how'])
-            title = of.get('title', '') + (f" S{h['episode']['seasonNumber']:02}E{h['episode']['episodeNumber']:02}" if h.get('episode') else '')
-            if r['ok']:
-                state['notices'].pop(again, None)
-                state['tries'].pop(again, None)
-            else:
-                refuse(state, app, h, path, again, title, r, must)
-            save(state)
-        state['marks'][app] = (datetime.now(timezone.utc) - timedelta(days=2)).isoformat()
-    old = sorted((k for k in state['files']), key=lambda k: state['files'][k].get('at', ''))
-    for k in old[:-3000]:
-        del state['files'][k]
+            must = known['english'] != 'no'
+        r = check(path, code(own), must=must)
+        about = (episode or of)['id']
+        again = f'{app} {about}'
+        if not r['ok'] and 'does not know the file yet' in r['how'] and state['tries'].get(again + ' wait', 0) < 6:
+            state['tries'][again + ' wait'] = state['tries'].get(again + ' wait', 0) + 1
+            state['later'] = True
+            continue
+        state['tries'].pop(again + ' wait', None)
+        r.pop('results', None)
+        state['files'][key] = {'path': path, 'at': f['dateAdded'], **r}
+        title = of['title'] + (f" S{episode['seasonNumber']:02}E{episode['episodeNumber']:02}" if episode else '')
+        log(title, '|', 'ok' if r['ok'] else 'REFUSED', '|', r['how'])
+        if r['ok']:
+            state['notices'].pop(again, None)
+            state['tries'].pop(again, None)
+        else:
+            refuse(state, app, about, f, again, title, r, must, code(own))
+        save(state)
+    old = sorted(state['files'], key=lambda k: state['files'][k].get('at', ''))
+    if len(old) > 3000:
+        state['since'] = state['files'][old[-2000]].get('at') or state['since']
+        for k in old[:-2000]:
+            del state['files'][k]
 
 
-def refuse(state, app, h, path, again, title, r, must):
+def sent_by(app, about):
+    """Who last sent a download for this: ('arr' or 'plundarr', id in that history), or None."""
+    what = 'episodeId' if app == 'sonarr' else 'movieId'
+    theirs = arr(app, f'history?pageSize=50&sortKey=date&sortDirection=descending&eventType=1&{what}={about}' if app == 'sonarr' else f'history/movie?movieId={about}&eventType=grabbed')
+    theirs = theirs['records'] if isinstance(theirs, dict) else theirs
+    found = [(h['date'][:19], 'arr', h['id']) for h in theirs if h.get(what) == about]
+    try:
+        found += [(e['date'][:19], 'plundarr', e['id']) for e in json.load(open(os.path.dirname(NOTICES) + '/plundarr.json')).get('events', []) if e['eventType'] == 'grabbed' and e.get(what) == about]
+    except (OSError, ValueError):
+        pass
+    return max(found)[1:] if found else None
+
+
+def refuse(state, app, about, f, again, title, r, must, original):
     """Sets a new file aside and has another release looked for, three times at most."""
-    n = state['tries'].get(again, 0)
-    grabbed = [x for x in arr(app, f"history?pageSize=30&eventType=1&downloadId={h.get('downloadId')}")['records']] if h.get('downloadId') else []
-    if n >= 3 or not grabbed:
-        state.setdefault('wanting', {})[again] = {'app': app, 'path': path, 'title': title, 'must': must, 'original': code((( h.get('series') or h.get('movie') or {}).get('originalLanguage') or {}).get('name', '')), 'next': time.time() + DAY}
-        state['notices'][again] = f"{title}: no copy found with English or with English subtitles that fit ({r['how']}). The last one was kept."
+    n, path = state['tries'].get(again, 0), f['path']
+    sent = sent_by(app, about) if n < 3 else None
+    if not sent:
+        state.setdefault('wanting', {})[again] = {'path': path, 'title': title, 'must': must, 'original': original, 'next': time.time() + DAY}
+        state['notices'][again] = f"{title}: no copy found with English{'' if must else ' or with English subtitles that fit'} ({r['how']}). The last one was kept."
         return
     state['tries'][again] = n + 1
     os.makedirs(HOLD, exist_ok=True)
     to = os.path.join(HOLD, os.path.basename(path))
     shutil.copy2(path, to + '.part')
     os.replace(to + '.part', to)
-    kind = 'episodefile' if app == 'sonarr' else 'moviefile'
-    file_id = int(h['data'].get('fileId') or 0)
-    arr(app, f'{kind}/{file_id}', 'DELETE')
-    arr(app, f"history/failed/{grabbed[0]['id']}", 'POST')  # not this release again, and look for another
+    os.utime(to)
+    arr(app, f"{'episodefile' if app == 'sonarr' else 'moviefile'}/{f['id']}", 'DELETE')
+    who, id_ = sent  # not this release again, and look for another
+    if who == 'arr':
+        arr(app, f'history/failed/{id_}', 'POST')
+    else:
+        file = os.path.dirname(NOTICES) + '/refused.json'
+        try:
+            more = json.load(open(file))
+        except (OSError, ValueError):
+            more = []
+        json.dump(more + [{'engine': app, 'id': id_}], open(file + '.new', 'w'))
+        os.replace(file + '.new', file)
     log('   set aside, looking for another copy, try', n + 1)
 
 
@@ -465,7 +509,7 @@ def wanting(state):
 def tidy():
     if os.path.isdir(HOLD):
         for x in os.scandir(HOLD):
-            if time.time() - x.stat().st_ctime > 14 * DAY:
+            if time.time() - x.stat().st_mtime > 14 * DAY:
                 os.remove(x.path)
 
 

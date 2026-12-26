@@ -1,25 +1,70 @@
-import sys,os,json,tempfile
+import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keeper as K
-d=tempfile.mkdtemp(); K.HOLD=d+'/hold'; K.STATE=d+'/s.json'; K.NOTICES=d+'/n.json'
-f=d+'/Show - S01E01 - x.mkv'; open(f,'w').write('x'); calls=[]; result={'ok':False,'how':'no English subtitles'}
-import datetime; now=datetime.datetime.now(datetime.timezone.utc).isoformat()
-ev=dict(id=1,date=now,eventType='downloadFolderImported',downloadId='D',seriesId=9,episodeId=5,data=dict(importedPath=f,fileId='77'),series=dict(title='Show',originalLanguage=dict(name='Danish')),episode=dict(seasonNumber=1,episodeNumber=1))
-def arr(app,path,method='GET',data=None,timeout=0):
-    if method!='GET': calls.append((method,path)); return None
-    if path.startswith('history/since'): return [ev] if app=='sonarr' else []
-    if path.startswith('history?'): return {'records':[{'id':33}]}
-K.arr=arr; seen=[]; K.check=lambda p,o,get=True,must=False:(seen.append((o,must)),dict(result))[1]
-s=K.load(); K.new_files(s); assert not calls and not s['files']; print('waits until the show is judged')
-s['shows']['9']={'english':'no'}
-for i in range(3):
-    ev['id']=i+2; K.new_files(s); assert calls==[('DELETE','episodefile/77'),('POST','history/failed/33')],calls; calls.clear()
-assert os.path.exists(K.HOLD+'/'+os.path.basename(f)) and not s['notices']
-ev['id']=9; K.new_files(s); assert not calls and len(s['notices'])==1; K.save(s); print(open(K.NOTICES).read())
-K.new_files(s); assert not calls; print('same file is not judged twice')
-s['wanting']['sonarr 5']['next']=0; result=dict(ok=True,how='found'); K.wanting(s); assert not s['notices'] and not s['wanting']; print('notice goes when subtitles turn up')
-s['shows']['9']['english']='yes'; ev['id']=10; K.new_files(s); print(seen[-1]); assert seen[-1]==('da',True)
-show=dict(id=9,title='The Dual',originalLanguage=dict(name='Danish')); L=lambda t,*l:dict(title=t,seriesId=9,mappedSeriesId=9,languages=[dict(name=x) for x in l])
-assert K.english_version(show,[L('The.Dual.S01E0%d.1080p'%i,'Danish') for i in range(5)])[0]=='no'
-assert K.english_version(show,[L('The.Dual.S01E0%d.DUAL.1080p'%i,'Danish') for i in range(5)])[0]=='yes'
-assert K.english_version(show,[])[0]=='unclear'; print('all good')
+
+d = tempfile.mkdtemp()
+K.HOLD, K.STATE, K.NOTICES = d + '/hold', d + '/s.json', d + '/notices.json'
+f = d + '/Show - S01E01 - x.mkv'
+calls, seen, result, sent = [], [], {'ok': False, 'how': 'no English subtitles'}, {'arr': True}
+show = dict(id=9, title='Show', originalLanguage=dict(name='Danish'), statistics=dict(episodeFileCount=1, sizeOnDisk=0))
+file = dict(id=70, path=f, dateAdded='2999-01-01T00:00:00Z')
+
+
+def arr(app, path, method='GET', data=None, timeout=0):
+    if method != 'GET':
+        return calls.append((method, path))
+    if path == 'series': return [show]
+    if path == 'movie': return []
+    if path.startswith('episodefile'): return [dict(file)]
+    if path.startswith('episode?'): return [dict(id=5, episodeFileId=file['id'], seasonNumber=1, episodeNumber=1)]
+    if path.startswith('history'): return {'records': [dict(id=33, date='2026-01-02T00:00:00Z', episodeId=5)] if sent['arr'] else []}
+    raise Exception(path)
+
+
+def comes():
+    file['id'] += 1
+    show['statistics']['sizeOnDisk'] += 1
+    open(f, 'w').write('x')
+    calls.clear()
+    K.new_files(s)
+
+
+K.arr, K.check = arr, lambda p, o, get=True, must=False: (seen.append((o, must)), dict(result))[1]
+s = K.load()
+comes()
+assert not calls and not s['files'], 'waits until the show is judged'
+s['shows']['9'] = {'english': 'no'}
+K.new_files(s)
+assert calls == [('DELETE', 'episodefile/71'), ('POST', 'history/failed/33')], calls
+assert os.path.exists(K.HOLD + '/' + os.path.basename(f)) and seen[-1] == ('da', False)
+
+# a newer download by Plundarr itself is refused there
+json.dump({'events': [dict(id=2000000001, eventType='grabbed', date='2026-01-03T00:00:00Z', episodeId=5)]}, open(d + '/plundarr.json', 'w'))
+comes()
+assert calls == [('DELETE', 'episodefile/72')] and json.load(open(d + '/refused.json')) == [{'engine': 'sonarr', 'id': 2000000001}], calls
+comes()
+assert len(json.load(open(d + '/refused.json'))) == 2
+assert not s['notices']
+comes()
+assert not calls and len(s['notices']) == 1 and os.path.exists(f), 'kept after three tries'
+K.save(s)
+assert json.load(open(K.NOTICES))[0]['engine'] == 'sonarr'
+n = len(seen)
+K.new_files(s)
+assert len(seen) == n, 'the same file is not judged twice'
+
+s['wanting']['sonarr 5']['next'] = 0
+result = dict(ok=True, how='found')
+K.wanting(s)
+assert not s['notices'] and not s['wanting'], 'the notice goes when subtitles turn up'
+s['shows']['9']['english'] = 'yes'
+comes()
+assert seen[-1] == ('da', True) and not calls
+
+show['title'] = 'The Dual'
+L = lambda t: dict(title=t, seriesId=9, mappedSeriesId=9, languages=[dict(name='Danish')])
+assert K.english_version(show, [L('The.Dual.S01E0%d.1080p' % i) for i in range(5)])[0] == 'no'
+assert K.english_version(show, [L('The.Dual.S01E0%d.DUAL.1080p' % i) for i in range(5)])[0] == 'yes'
+assert K.english_version(show, [])[0] == 'unclear'
+assert K.cues_of_text(K.shift('1\n00:00:01,500 --> 00:00:02,000\nHello\n', 1.25)) == [[2.75, 3.25]]
+print('all good')
