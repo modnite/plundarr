@@ -52,7 +52,7 @@ type Server struct {
 	sources *sources
 	watcher *watcher
 	library *library
-	soons   *soons // shows that wait for Sonarr
+	soons   *soons // titles that wait for Radarr or Sonarr
 	books   books
 	waits   sync.Map // when a torrent last had to wait for someone who is watching the file it replaces
 }
@@ -130,6 +130,8 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("PUT /plundarr/v1/indexers", s.admin(s.saveSources))
 	h("GET /plundarr/v1/watching", s.admin(s.getWatching))
 	h("PUT /plundarr/v1/watching", s.admin(s.saveWatching))
+	h("GET /plundarr/v1/tmdb", s.admin(s.getTMDb))
+	h("PUT /plundarr/v1/tmdb", s.admin(s.saveTMDb))
 	h("GET /plundarr/v1/library", s.admin(s.getLibrary))
 	h("GET /plundarr/v1/arriving", s.known(s.arrivingNow))
 	h("POST /plundarr/v1/arriving/play", s.known(s.playArriving))

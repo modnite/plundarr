@@ -45,7 +45,7 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 			q := r.URL.Query()
 			r = r.WithContext(context.WithValue(r.Context(), spareKey{}, func(w http.ResponseWriter) bool { return s.fromCopy(e, what, q, w) }))
 		}
-		if r.Method == http.MethodPost && what == "series" && e.ID == "sonarr" {
+		if r.Method == http.MethodPost && (what == "series" && e.ID == "sonarr" || what == "movie" && e.ID == "radarr") {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
 			if err != nil {
 				fail(w, http.StatusBadRequest, "Plundarr can't read that.")
@@ -59,9 +59,9 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 				}
 				c, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 				defer cancel()
-				show, err := s.addSoon(c, body)
+				show, err := s.addSoon(c, e, body)
 				if err != nil {
-					log.Print("error: can't keep a show for Sonarr: ", err)
+					log.Printf("error: can't keep a title for %s: %v", e.Name, err)
 					return false
 				}
 				reply(w, http.StatusCreated, show)

@@ -21,12 +21,13 @@ import (
 	"time"
 )
 
-// While Sonarr doesn't answer, a show can still be looked up and added. TVmaze knows the shows and their episodes. Plundarr
-// keeps what was asked for, shows it with the others, and hands it to Sonarr as soon as that is back.
-// The information comes from TVmaze.com, under CC BY-SA.
+// While Radarr or Sonarr doesn't answer, a title can still be looked up and added. TMDB knows the films (see films.go), and
+// TVmaze the shows and their episodes. Plundarr keeps what was asked for, lists it with the others, and hands it over as soon
+// as Radarr or Sonarr is back.
+// What is said about shows comes from TVmaze.com, under CC BY-SA.
 
 const (
-	soonShow    = 1_000_000_000 // a show that Sonarr doesn't have yet has this plus its TVDB id as its number
+	soonTitle   = 1_000_000_000 // a title that waits has this plus its number at TVDB or TMDB as its number
 	soonEpisode = 1_500_000_000 // plus TVmaze's number
 	soonEvery   = 20 * time.Second
 )
@@ -36,13 +37,23 @@ var (
 	lastYearRE = regexp.MustCompile(`^(.+?)\s+\(?((?:19|20)\d\d)\)?$`)
 )
 
-// soon is a show that waits for Sonarr.
+// soon is a title that waits for Radarr or Sonarr.
 type soon struct {
-	TVDb     int               `json:"tvdbId"`
-	Body     json.RawMessage   `json:"body"` // what an app asked Sonarr
+	TVDb     int               `json:"tvdbId,omitempty"` // of a show
+	TMDb     int               `json:"tmdbId,omitempty"` // of a film
+	Body     json.RawMessage   `json:"body"`             // what an app asked
 	Show     json.RawMessage   `json:"show"`
 	Episodes []json.RawMessage `json:"episodes"`
 }
+
+func (x *soon) engine() string {
+	if x.TMDb != 0 {
+		return "radarr"
+	}
+	return "sonarr"
+}
+
+func (x *soon) id() int { return soonTitle + cmp.Or(x.TMDb, x.TVDb) }
 
 type soons struct {
 	mu   sync.Mutex
@@ -54,25 +65,25 @@ func newSoons(dir string) *soons {
 	l := &soons{file: filepath.Join(dir, "shows-to-add.json")}
 	if raw, err := os.ReadFile(l.file); err == nil {
 		if err := json.Unmarshal(raw, &l.list); err != nil {
-			log.Print("error: can't read the shows that wait for Sonarr: ", err)
+			log.Print("error: can't read the titles that wait: ", err)
 		}
 	}
 	return l
 }
 
-func (l *soons) all() []soon {
+func (l *soons) of(engine string) []soon {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return slices.Clone(l.list)
+	return slices.DeleteFunc(slices.Clone(l.list), func(x soon) bool { return x.engine() != engine })
 }
 
-// change drops a show from the list, and adds one when it is given.
-func (l *soons) change(tvdb int, add *soon) error {
+// change drops a title from the list, and adds it anew when asked to.
+func (l *soons) change(old *soon, again bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	list := slices.DeleteFunc(slices.Clone(l.list), func(x soon) bool { return x.TVDb == tvdb })
-	if add != nil {
-		list = append(list, *add)
+	list := slices.DeleteFunc(slices.Clone(l.list), func(x soon) bool { return x.TVDb == old.TVDb && x.TMDb == old.TMDb })
+	if again {
+		list = append(list, *old)
 	}
 	raw, err := json.Marshal(list)
 	if err != nil {
@@ -88,20 +99,23 @@ func (l *soons) change(tvdb int, add *soon) error {
 	return nil
 }
 
-// onto gives a copy of the lists with the shows that wait. Only what people see has them: nothing is searched for or saved
-// for a show before Sonarr has it.
-func (l *soons) onto(h *shelf) *shelf {
-	list := l.all()
+// onto gives a copy of the lists with the titles that wait. Only what people see has them: nothing is searched for or saved
+// for a title before Radarr or Sonarr has it.
+func (l *soons) onto(engine string, h *shelf) *shelf {
+	list := l.of(engine)
 	if len(list) == 0 {
 		return h
 	}
 	n := *h
 	n.Titles, n.Episodes = maps.Clone(h.Titles), maps.Clone(h.Episodes)
-	if n.Episodes == nil {
+	if n.Episodes == nil && engine == "sonarr" {
 		n.Episodes = map[int]*shelfShow{}
 	}
 	for _, x := range list {
-		n.Titles[soonShow+x.TVDb], n.Episodes[soonShow+x.TVDb] = x.Show, &shelfShow{List: x.Episodes}
+		n.Titles[x.id()] = x.Show
+		if engine == "sonarr" {
+			n.Episodes[x.id()] = &shelfShow{List: x.Episodes}
+		}
 	}
 	return &n
 }
@@ -244,112 +258,138 @@ func (s *Server) mazeByTVDb(ctx context.Context, tvdb int) (*mazeSeries, error) 
 	return &x, nil
 }
 
-// addSoon keeps a show for Sonarr, and gives it as Sonarr would.
-func (s *Server) addSoon(ctx context.Context, body []byte) (json.RawMessage, error) {
+func fileSafe(name string) string {
+	return strings.TrimRight(strings.Map(func(r rune) rune {
+		if strings.ContainsRune(`\/:*?"<>|`, r) {
+			return -1
+		}
+		return r
+	}, name), " .")
+}
+
+// addSoon keeps a title for Radarr or Sonarr, and gives it as they would.
+func (s *Server) addSoon(ctx context.Context, e *Engine, body []byte) (json.RawMessage, error) {
 	var ask struct {
-		TVDb    int    `json:"tvdbId"`
-		Title   string `json:"title"`
-		Year    int    `json:"year"`
-		On      *bool  `json:"monitored"`
-		Root    string `json:"rootFolderPath"`
-		Path    string `json:"path"`
-		Options struct {
-			Monitor string `json:"monitor"`
-		} `json:"addOptions"`
+		TVDb  int    `json:"tvdbId"`
+		TMDb  int    `json:"tmdbId"`
+		Title string `json:"title"`
+		Year  int    `json:"year"`
+		Root  string `json:"rootFolderPath"`
+		Path  string `json:"path"`
 	}
 	if err := json.Unmarshal(body, &ask); err != nil {
 		return nil, err
 	}
-	if ask.TVDb <= 0 || ask.Title == "" {
-		return nil, errors.New("it has no title or TVDB number")
+	x := soon{TVDb: ask.TVDb, Body: slices.Clone(body)}
+	if e.ID == "radarr" {
+		x.TVDb, x.TMDb = 0, ask.TMDb
 	}
-	if h := s.library.of("sonarr"); h != nil {
+	if x.id() <= soonTitle || ask.Title == "" {
+		return nil, errors.New("it has no title or number")
+	}
+	if h := s.library.of(e.ID); h != nil {
 		for _, raw := range h.Titles {
-			var have struct {
-				TVDb int `json:"tvdbId"`
-			}
-			if json.Unmarshal(raw, &have) == nil && have.TVDb == ask.TVDb {
+			var have soon
+			if json.Unmarshal(raw, &have) == nil && (x.TMDb != 0 && have.TMDb == x.TMDb || x.TVDb != 0 && have.TVDb == x.TVDb) {
 				return nil, errors.New("it is in the library already")
 			}
 		}
 	}
-	show := map[string]any{}
-	x := soon{TVDb: ask.TVDb, Body: slices.Clone(body), Episodes: []json.RawMessage{}}
-	id, now := soonShow+ask.TVDb, time.Now().UTC()
-	seasons := map[int]int{}
-	m, err := s.mazeByTVDb(ctx, ask.TVDb)
+	var asked map[string]any
+	if err := json.Unmarshal(body, &asked); err != nil {
+		return nil, err
+	}
+	var show, set map[string]any
+	var err error
+	name := fileSafe(ask.Title)
+	if e.ID == "radarr" {
+		show, err = s.soonFilm(ctx, &x, asked)
+		if ask.Year != 0 {
+			name += fmt.Sprintf(" (%d)", ask.Year)
+		}
+		set = map[string]any{"hasFile": false, "movieFileId": 0, "sizeOnDisk": 0}
+	} else {
+		show, set, err = s.soonSeries(ctx, &x, asked)
+	}
+	if err != nil {
+		return nil, err
+	}
+	// What the app asked for goes before what was looked up.
+	maps.Copy(show, asked)
+	maps.Copy(show, set)
+	delete(show, "addOptions")
+	if ask.Path == "" {
+		show["path"] = strings.TrimRight(ask.Root, "/") + "/" + name
+	}
+	show["id"], show["added"] = x.id(), time.Now().UTC()
+	if x.Show, err = json.Marshal(show); err != nil {
+		return nil, err
+	}
+	if err := s.soons.change(&x, true); err != nil {
+		return nil, err
+	}
+	log.Printf("%s doesn't answer, so Plundarr keeps %s for it", e.Name, ask.Title)
+	return x.Show, nil
+}
+
+// soonSeries gives a show and its episodes as they stand in the lists while they wait for Sonarr. The second part goes before
+// what an app asked for.
+func (s *Server) soonSeries(ctx context.Context, x *soon, asked map[string]any) (map[string]any, map[string]any, error) {
+	show, seasons := map[string]any{}, map[int]int{}
+	options, _ := asked["addOptions"].(map[string]any)
+	monitor, _ := options["monitor"].(string)
+	x.Episodes = []json.RawMessage{}
+	m, err := s.mazeByTVDb(ctx, x.TVDb)
 	if err == nil && m != nil {
 		show = m.asSonarr()
 		var l []mazeEpisode
 		if err = s.mazeAsk(ctx, fmt.Sprintf("shows/%d/episodes", m.ID), &l); err == nil {
-			on := (ask.On == nil || *ask.On) && ask.Options.Monitor != "none"
+			on, now := asked["monitored"] != false && monitor != "none", time.Now()
 			for _, e := range l {
 				if e.Number == 0 {
 					continue
 				}
 				seasons[e.Season]++
-				y := map[string]any{"id": soonEpisode + e.ID, "seriesId": id, "tvdbId": 0, "episodeFileId": 0, "seasonNumber": e.Season, "episodeNumber": e.Number, "title": e.Name,
-					"runtime": e.Runtime, "overview": bare(e.Summary), "hasFile": false, "monitored": on && (ask.Options.Monitor != "future" || e.At.After(now))}
+				y := map[string]any{"id": soonEpisode + e.ID, "seriesId": x.id(), "tvdbId": 0, "episodeFileId": 0, "seasonNumber": e.Season, "episodeNumber": e.Number, "title": e.Name,
+					"runtime": e.Runtime, "overview": bare(e.Summary), "hasFile": false, "monitored": on && (monitor != "future" || e.At.After(now))}
 				if e.Day != "" && !e.At.IsZero() {
 					y["airDate"], y["airDateUtc"] = e.Day, e.At.UTC()
 				}
 				raw, err := json.Marshal(y)
 				if err != nil {
-					return nil, err
+					return nil, nil, err
 				}
 				x.Episodes = append(x.Episodes, raw)
 			}
 		}
 	}
 	if err != nil {
-		log.Printf("TVmaze didn't give the episodes of %s: %v", ask.Title, err) // Sonarr finds them later
+		log.Printf("TVmaze didn't give the episodes of %v: %v", asked["title"], err) // Sonarr finds them later
 	}
-	// What the app asked for goes before what TVmaze says.
-	var asked map[string]any
-	if err := json.Unmarshal(body, &asked); err != nil {
-		return nil, err
+	set := map[string]any{"statistics": map[string]any{"seasonCount": len(seasons), "episodeFileCount": 0, "episodeCount": len(x.Episodes), "totalEpisodeCount": len(x.Episodes), "sizeOnDisk": 0, "percentOfEpisodes": 0}}
+	if len(seasons) > 0 {
+		l := []any{}
+		for _, n := range slices.Sorted(maps.Keys(seasons)) {
+			l = append(l, map[string]any{"seasonNumber": n, "monitored": monitor != "none",
+				"statistics": map[string]any{"episodeFileCount": 0, "episodeCount": seasons[n], "totalEpisodeCount": seasons[n], "sizeOnDisk": 0, "percentOfEpisodes": 0}})
+		}
+		set["seasons"] = l
 	}
-	maps.Copy(show, asked)
-	delete(show, "addOptions")
-	l := []any{}
-	for _, n := range slices.Sorted(maps.Keys(seasons)) {
-		l = append(l, map[string]any{"seasonNumber": n, "monitored": ask.Options.Monitor != "none",
-			"statistics": map[string]any{"episodeFileCount": 0, "episodeCount": seasons[n], "totalEpisodeCount": seasons[n], "sizeOnDisk": 0, "percentOfEpisodes": 0}})
-	}
-	if len(l) > 0 {
-		show["seasons"] = l
-	}
-	if ask.Path == "" {
-		name := strings.Map(func(r rune) rune {
-			if strings.ContainsRune(`\/:*?"<>|`, r) {
-				return -1
-			}
-			return r
-		}, ask.Title)
-		show["path"] = strings.TrimRight(ask.Root, "/") + "/" + name
-	}
-	show["id"], show["added"] = id, now
-	show["statistics"] = map[string]any{"seasonCount": len(l), "episodeFileCount": 0, "episodeCount": len(x.Episodes), "totalEpisodeCount": len(x.Episodes), "sizeOnDisk": 0, "percentOfEpisodes": 0}
-	if x.Show, err = json.Marshal(show); err != nil {
-		return nil, err
-	}
-	if err := s.soons.change(x.TVDb, &x); err != nil {
-		return nil, err
-	}
-	log.Printf("Sonarr doesn't answer, so Plundarr keeps %s for it (%d episodes)", ask.Title, len(x.Episodes))
-	return x.Show, nil
+	return show, set, nil
 }
 
-// handOver gives Sonarr the shows that were added while it was away.
+// handOver gives Radarr or Sonarr the titles that were added while it was away.
 func (s *Server) handOver(ctx context.Context, e *Engine) error {
-	list := s.soons.all()
+	list := s.soons.of(e.ID)
 	if len(list) == 0 {
 		return nil
 	}
-	var have []struct {
-		TVDb int `json:"tvdbId"`
+	titles, keys := "series", []string{"qualityProfileId", "languageProfileId", "rootFolderPath", "path", "monitored", "monitorNewItems", "seasonFolder", "seriesType", "tags", "addOptions"}
+	if e.ID == "radarr" {
+		titles, keys = "movie", []string{"qualityProfileId", "rootFolderPath", "path", "monitored", "minimumAvailability", "tags", "addOptions"}
 	}
-	if err := s.arr(ctx, e, "GET", "series", nil, &have); err != nil {
+	var have []soon
+	if err := s.arr(ctx, e, "GET", titles, nil, &have); err != nil {
 		return err
 	}
 	for _, x := range list {
@@ -358,18 +398,18 @@ func (s *Server) handOver(ctx context.Context, e *Engine) error {
 			return err
 		}
 		title := fmt.Sprint(body["title"])
-		if !slices.ContainsFunc(have, func(h struct {
-			TVDb int `json:"tvdbId"`
-		}) bool {
-			return h.TVDb == x.TVDb
-		}) {
-			// Sonarr's own answer has its names and seasons; from the app comes only what someone chose.
+		if !slices.ContainsFunc(have, func(h soon) bool { return x.TMDb != 0 && h.TMDb == x.TMDb || x.TVDb != 0 && h.TVDb == x.TVDb }) {
+			// Their own answer has all names and details; from the app comes only what someone chose.
+			term := "tvdb%3A" + strconv.Itoa(x.TVDb)
+			if e.ID == "radarr" {
+				term = "tmdb%3A" + strconv.Itoa(x.TMDb)
+			}
 			var found []map[string]any
-			if err := s.arr(ctx, e, "GET", "series/lookup?term=tvdb%3A"+strconv.Itoa(x.TVDb), nil, &found); err != nil {
+			if err := s.arr(ctx, e, "GET", titles+"/lookup?term="+term, nil, &found); err != nil {
 				return fmt.Errorf("can't add %s yet: %w", title, err)
 			}
 			if len(found) > 0 {
-				for _, k := range []string{"qualityProfileId", "languageProfileId", "rootFolderPath", "path", "monitored", "monitorNewItems", "seasonFolder", "seriesType", "tags", "addOptions"} {
+				for _, k := range keys {
 					if v, ok := body[k]; ok {
 						found[0][k] = v
 					}
@@ -377,16 +417,16 @@ func (s *Server) handOver(ctx context.Context, e *Engine) error {
 				body = found[0]
 			}
 			delete(body, "id")
-			if err := s.arr(ctx, e, "POST", "series", body, nil); err != nil {
+			if err := s.arr(ctx, e, "POST", titles, body, nil); err != nil {
 				if c := codeOf(err); c != http.StatusBadRequest && c != http.StatusConflict {
 					return fmt.Errorf("can't add %s yet: %w", title, err)
 				}
-				log.Printf("error: Sonarr doesn't want %s, which was added while it was away: %v", title, err)
+				log.Printf("error: %s doesn't want %s, which was added while it was away: %v", e.Name, title, err)
 			} else {
-				log.Printf("Sonarr has %s now, which was added while it was away", title)
+				log.Printf("%s has %s now, which was added while it was away", e.Name, title)
 			}
 		}
-		if err := s.soons.change(x.TVDb, nil); err != nil {
+		if err := s.soons.change(&x, false); err != nil {
 			return err
 		}
 	}

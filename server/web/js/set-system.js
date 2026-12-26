@@ -119,7 +119,9 @@ function overview() {
   return tabs('') + sep('Needs a look', '', 0) + (needs.map(([, a, b, l, h]) => line('info', a, b, l ? bb('', l, { h }) : '')).join('') || para('Nothing right now.', '', 'var(--mut)'))
     + sep('Disk space') + (waiting(...both().map((s) => use(s, 'diskspace', null, 60000))) || dk.map((d) => `<div style="padding: 4px 0 12px"><div style="${flex} margin-bottom: 9px">${t(d.name, 16.5, 500, '', 'flex: 1')}${t(`${bytes(d.freeSpace)} free of ${bytes(d.totalSpace)}`, 15.5, 400)}</div>${bar(100 * (1 - d.freeSpace / d.totalSpace), 6)}</div>`).join(''))
     + sep('Versions', bb('refresh', 'Check again', { f: async () => { await own.get('updates', { fresh: 1 }).catch(() => {}); await stale('plundarr/updates', 'plundarr/status', ...arrList().map((s) => s + '/update')); toast('Checked'); } }), 8) + (waiting(st) || names.map(([a, b, c]) => line(null, a, '', t(`${b} · ${c.replace('*', '')}`, 15.5, c[0] === '*' ? 600 : 400, c[0] === '*' ? 'var(--fg)' : 'var(--lt)'), { min: 42, w: 500, z: 16.5 })).join(''))
-    + para('All five are updated together, after they have been tested as a set. The steps are in the release notes.', 'margin-top: 10px; font-size: 14.5px', 'var(--mut)');
+    + para('All five are updated together, after they have been tested as a set. The steps are in the release notes.', 'margin-top: 10px; font-size: 14.5px', 'var(--mut)')
+    + sep('Credits') + `<div style="display: flex; align-items: center; gap: 18px; padding: 4px 0 14px"><img src="/tmdb.svg" alt="TMDB" width="56" style="flex: none">${para('This product uses the TMDB API but is not endorsed or certified by TMDB.')}</div>`
+    + para('Some show details and episode lists come from TVmaze.com, under CC BY-SA.');
 }
 
 // ---- tasks

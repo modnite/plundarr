@@ -55,6 +55,7 @@ type data struct {
 	Roles       map[string]string      `json:"roles,omitempty"` // Jellyfin user id to role, for people who aren't administrators
 	SetupDone   bool                   `json:"setupDone,omitempty"`
 	JellyfinKey string                 `json:"jellyfinKey,omitempty"` // for backups that run by themselves
+	TMDbKey     string                 `json:"tmdbKey,omitempty"`     // what TMDB gave whoever runs this server
 	BackupEvery string                 `json:"backupEvery,omitempty"` // day, week, month; empty = off
 	LastBackup  time.Time              `json:"lastBackup"`
 	Sharing     []string               `json:"sharing,omitempty"`  // torrents that are saved and still shared

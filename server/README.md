@@ -83,9 +83,11 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **The lists.** Plundarr keeps its own copy of Radarr's and Sonarr's lists and works out the wanted list and the calendar from it. Every hour it compares those with their answers; `GET /plundarr/v1/library` tells an administrator whether they are the same. Radarr and Sonarr stay in charge, but when one of them is down, the apps still get its lists, wanted list and calendar from the copy. Plundarr also looks up the episodes of your shows at [TVmaze](https://www.tvmaze.com) and compares them with Sonarr's. TVmaze gets the shows' TheTVDB numbers.
 
-**Adding a show while Sonarr is down.** The search then answers from TVmaze. Plundarr keeps the show you add, lists it with the others, and hands it to Sonarr as soon as that is back. Nothing is downloaded for it before then. Films can't be added while Radarr is down.
+**Adding something while Radarr or Sonarr is down.** The search then answers from TVmaze for shows, and from [TMDB](https://www.themoviedb.org) for movies. Plundarr keeps what you add, lists it with the others, and hands it over as soon as Radarr or Sonarr is back. Nothing is downloaded for it before then.
 
-Information and pictures from TVmaze are used under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/).
+For movies this needs a TMDB API key of your own, which is free for personal use. Enter it on the website under Settings, Servers, Movie details, or set `PLUNDARR_TMDB_KEY`. The key stays on the server and is never shown again. With a key, Plundarr also asks TMDB about your movies once a day and compares its details with Radarr's.
+
+Information and pictures from TVmaze are used under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 For both:
 

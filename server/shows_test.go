@@ -93,7 +93,7 @@ func TestShowWhileSonarrIsAway(t *testing.T) {
 		Path                 string
 		Seasons              []any
 	}
-	if json.Unmarshal([]byte(b), &made); code != 201 || made.ID != soonShow+77 || made.QualityProfileID != 4 || made.Path != "/shows/The New & Show" || len(made.Seasons) != 2 {
+	if json.Unmarshal([]byte(b), &made); code != 201 || made.ID != soonTitle+77 || made.QualityProfileID != 4 || made.Path != "/shows/The New & Show" || len(made.Seasons) != 2 {
 		t.Fatal(code, b)
 	}
 	if _, b = ask("GET", "series", ""); !strings.Contains(b, "The New") || !strings.Contains(b, "Old") {
@@ -115,7 +115,7 @@ func TestShowWhileSonarrIsAway(t *testing.T) {
 	}
 	// It is kept through a restart, and stays until Sonarr is back.
 	s.soons = newSoons(dir)
-	if err := s.handOver(c, e); err == nil || len(s.soons.all()) != 1 {
+	if err := s.handOver(c, e); err == nil || len(s.soons.of("sonarr")) != 1 {
 		t.Error("the show is gone while Sonarr is away:", err)
 	}
 	away = false
@@ -124,11 +124,11 @@ func TestShowWhileSonarrIsAway(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if len(posted) != 1 || len(s.soons.all()) != 0 || !strings.Contains(posted[0], `"titleSlug":"new-show"`) || !strings.Contains(posted[0], `"qualityProfileId":4`) || !strings.Contains(posted[0], `"monitor":"future"`) || strings.Contains(posted[0], fmt.Sprint(soonShow+77)) {
-		t.Error(posted, s.soons.all())
+	if len(posted) != 1 || len(s.soons.of("sonarr")) != 0 || !strings.Contains(posted[0], `"titleSlug":"new-show"`) || !strings.Contains(posted[0], `"qualityProfileId":4`) || !strings.Contains(posted[0], `"monitor":"future"`) || strings.Contains(posted[0], fmt.Sprint(soonTitle+77)) {
+		t.Error(posted, s.soons.of("sonarr"))
 	}
 	// With Sonarr there, adding goes to Sonarr itself.
-	if code, _ = ask("POST", "series", `{"title":"Third","tvdbId":78}`); code != 201 || len(posted) != 2 || len(s.soons.all()) != 0 {
+	if code, _ = ask("POST", "series", `{"title":"Third","tvdbId":78}`); code != 201 || len(posted) != 2 || len(s.soons.of("sonarr")) != 0 {
 		t.Error(code, posted)
 	}
 }
@@ -169,12 +169,12 @@ func TestLiveShow(t *testing.T) {
 	x["qualityProfileId"], x["rootFolderPath"], x["monitored"] = profiles[0].ID, roots[0].Path, false
 	x["addOptions"] = map[string]any{"monitor": "none", "searchForMissingEpisodes": false}
 	body, _ := json.Marshal(x)
-	if _, err := s.addSoon(c, body); err != nil {
+	if _, err := s.addSoon(c, e, body); err != nil {
 		t.Fatal(err)
 	}
-	waiting := s.soons.all()[0]
+	waiting := s.soons.of("sonarr")[0]
 	t.Logf("%v: %d episodes from TVmaze", x["title"], len(waiting.Episodes))
-	if err := s.handOver(c, e); err != nil || len(s.soons.all()) != 0 {
+	if err := s.handOver(c, e); err != nil || len(s.soons.of("sonarr")) != 0 {
 		t.Fatal(err)
 	}
 	var have []struct {

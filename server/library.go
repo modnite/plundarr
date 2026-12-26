@@ -45,6 +45,7 @@ type shelf struct {
 	Tags     json.RawMessage         `json:"tags,omitempty"`
 	RootsAt  time.Time               `json:"rootsAt"`
 	Dates    map[int]*mazeShow       `json:"dates,omitempty"` // by TVDB id
+	Films    map[int]*filmFacts      `json:"films,omitempty"` // by TMDB id
 }
 
 type shelfShow struct {
@@ -77,6 +78,7 @@ type library struct {
 	mu     sync.Mutex
 	dir    string
 	maze   string
+	tmdb   string
 	shelf  map[string]*shelf
 	report map[string]*comparison
 }
@@ -89,12 +91,12 @@ type comparison struct {
 	Differences []string       `json:"differences"`
 	Dates       map[string]int `json:"dates,omitempty"` // how TVmaze's air dates compare
 	OtherDates  []string       `json:"otherDates,omitempty"`
-	Shows       map[string]int `json:"shows,omitempty"` // whether TVmaze has the same episodes under the same numbers
+	Shows       map[string]int `json:"shows,omitempty"` // whether TVmaze has the same episodes under the same numbers, or TMDB the same details
 	OtherShows  []string       `json:"otherShows,omitempty"`
 }
 
 func newLibrary(dir string) *library {
-	l := &library{dir: dir, maze: mazeURL, shelf: map[string]*shelf{}, report: map[string]*comparison{}}
+	l := &library{dir: dir, maze: mazeURL, tmdb: tmdbURL, shelf: map[string]*shelf{}, report: map[string]*comparison{}}
 	for _, id := range []string{"radarr", "sonarr"} {
 		raw, err := os.ReadFile(l.path(id))
 		if err != nil {
@@ -146,13 +148,10 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 		}
 		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		var err error
-		if e.ID == "sonarr" {
-			err = s.handOver(c, e)
-		}
-		if err == nil {
+		if err = s.handOver(c, e); err == nil {
 			err = s.copyLibrary(c, e)
 		}
-		if e.ID == "sonarr" && len(s.soons.all()) > 0 {
+		if len(s.soons.of(e.ID)) > 0 {
 			wait = soonEvery
 		}
 		if err == nil && time.Since(compared) > compareEvery {
@@ -172,6 +171,8 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 			said = err.Error()
 		} else if e.ID == "sonarr" {
 			s.mazeDates(ctx)
+		} else {
+			s.filmsFacts(ctx)
 		}
 	}
 }
@@ -221,6 +222,7 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 		}
 		n.Titles[x.ID] = raw
 	}
+	n.Films = old.Films
 	if e.ID == "sonarr" {
 		n.Episodes, n.Dates = map[int]*shelfShow{}, old.Dates
 		for id, raw := range n.Titles {
@@ -495,6 +497,11 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 		slices.Sort(got.OtherDates)
 		got.Shows, got.OtherShows = h.againstMaze(now)
 	}
+	source := "TVmaze's episodes"
+	if e.ID == "radarr" && len(h.Films) > 0 {
+		source = "TMDB's details"
+		got.Shows, got.OtherShows = h.againstTMDb()
+	}
 	slices.Sort(got.Differences)
 	s.library.mu.Lock()
 	was := s.library.report[e.ID]
@@ -505,7 +512,7 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 			strings.Join(got.Differences[:min(5, len(got.Differences))], "; "))
 	}
 	if len(got.Shows) > 0 && (was == nil || !maps.Equal(was.Shows, got.Shows) || !slices.Equal(was.OtherShows, got.OtherShows)) {
-		log.Printf("TVmaze's episodes compared with Sonarr's: %d shows the same, %d others, %d unknown, %d not asked yet. %s", got.Shows["same"], got.Shows["other"], got.Shows["unknown"], got.Shows["not asked yet"],
+		log.Printf("%s compared with %s's: %d titles the same, %d others, %d unknown, %d not asked yet. %s", source, e.Name, got.Shows["same"], got.Shows["other"], got.Shows["unknown"], got.Shows["not asked yet"],
 			strings.Join(got.OtherShows, "; "))
 	}
 	return nil
@@ -656,9 +663,7 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 	if h == nil {
 		return false
 	}
-	if e.ID == "sonarr" {
-		h = s.soons.onto(h)
-	}
+	h = s.soons.onto(e.ID, h)
 	raws := func(l []*shelfItem) []json.RawMessage {
 		out := make([]json.RawMessage, 0, len(l))
 		for _, x := range l {
@@ -705,15 +710,40 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 		out = h.Roots
 	case what == "tag" && len(h.Tags) > 0:
 		out = h.Tags
-	case what == "series/lookup" && e.ID == "sonarr":
+	case what == titles+"/lookup" || what == "movie/lookup/tmdb" || what == "movie/lookup/imdb" || what == "credit":
 		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		l, err := s.lookupShow(c, q.Get("term"))
-		if err != nil {
-			log.Print("TVmaze didn't answer a search: ", err)
+		l, err := []map[string]any{}, error(nil)
+		switch {
+		case e.ID == "sonarr" && what == "series/lookup":
+			l, err = s.lookupShow(c, q.Get("term"))
+		case e.ID == "radarr" && what == "credit":
+			var x soon
+			n, _ := strconv.Atoi(q.Get("movieId"))
+			if json.Unmarshal(h.Titles[n], &x) != nil || x.TMDb == 0 {
+				return false
+			}
+			l, err = s.filmPeople(c, x.TMDb)
+		case e.ID == "radarr" && what == titles+"/lookup":
+			l, err = s.lookupFilm(c, q.Get("term"))
+		case e.ID == "radarr":
+			term := "tmdb:" + q.Get("tmdbId")
+			if strings.HasSuffix(what, "imdb") {
+				term = "imdb:" + q.Get("imdbId")
+			}
+			if l, err = s.lookupFilm(c, term); err == nil && len(l) == 0 {
+				return false
+			}
+		default:
 			return false
 		}
-		out = l
+		if err != nil {
+			log.Printf("Nothing else could answer for %s: %v", e.Name, err)
+			return false
+		}
+		if out = l; strings.HasPrefix(what, "movie/lookup/") {
+			out = l[0]
+		}
 	case base == titles || base == one:
 		n, err := strconv.Atoi(id)
 		if base == "episode" && id == "" {
