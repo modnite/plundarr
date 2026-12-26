@@ -24,6 +24,7 @@ import (
 
 const (
 	directWait  = 8 * time.Second
+	directAgain = 2500 * time.Millisecond
 	directFresh = time.Minute      // how long its settings are used without looking again
 	directRest  = 10 * time.Minute // how long an indexer is left to Prowlarr after it failed
 )
@@ -44,6 +45,7 @@ type sources struct {
 	at    time.Time
 	list  map[int]*source
 	rests map[int]time.Time
+	quiet map[int]int     // how often in a row there was no answer at all
 	said  map[string]bool // what was logged, once is enough
 }
 
@@ -164,10 +166,17 @@ func (s *Server) direct(ctx context.Context, near string, q url.Values, to *[]fe
 	}
 	c, cancel := context.WithTimeout(ctx, directWait)
 	defer cancel()
-	l, err := x.ask(c, q)
+	l, err := x.askTwice(c, q)
 	if err != nil {
 		if ctx.Err() != nil {
 			return x, ctx.Err() // nobody waits for it any more
+		}
+		s.sources.mu.Lock()
+		s.sources.quiet[x.id]++
+		again := errors.Is(err, errSilent) && s.sources.quiet[x.id] < 3
+		s.sources.mu.Unlock()
+		if again { // the connection failed, and it would for Prowlarr, which then leaves the indexer alone for a long time
+			return x, err
 		}
 		log.Printf("%s goes through Prowlarr for now: %v", x.name, err)
 		s.sources.mu.Lock()
@@ -175,8 +184,51 @@ func (s *Server) direct(ctx context.Context, near string, q url.Values, to *[]fe
 		s.sources.mu.Unlock()
 		return nil, err
 	}
+	s.sources.mu.Lock()
+	delete(s.sources.quiet, x.id)
+	s.sources.mu.Unlock()
 	*to = l
 	return x, nil
+}
+
+var errSilent = errors.New("no answer")
+
+// askTwice asks again when a connection fails or hangs, as the next one mostly gets through at once.
+func (x *source) askTwice(ctx context.Context, q url.Values) ([]feedItem, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type answer struct {
+		list []feedItem
+		err  error
+	}
+	got := make(chan answer, 2)
+	ask := func() {
+		l, err := x.ask(ctx, q)
+		got <- answer{l, err}
+	}
+	go ask()
+	next, open, tried := time.NewTimer(directAgain), 1, false
+	defer next.Stop()
+	for {
+		select {
+		case <-next.C:
+			if !tried {
+				tried = true
+				open++
+				go ask()
+			}
+		case a := <-got:
+			open--
+			if a.err == nil || !errors.Is(a.err, errSilent) || ctx.Err() != nil {
+				return a.list, a.err
+			}
+			if !tried {
+				next.Reset(200 * time.Millisecond)
+			} else if open == 0 {
+				return nil, a.err
+			}
+		}
+	}
 }
 
 func (x *source) ask(ctx context.Context, q url.Values) ([]feedItem, error) {
@@ -298,7 +350,7 @@ func (x *source) askSubs(ctx context.Context, q url.Values) ([]feedItem, error) 
 }
 
 func newSources() *sources {
-	return &sources{list: map[int]*source{}, rests: map[int]time.Time{}, said: map[string]bool{}}
+	return &sources{list: map[int]*source{}, rests: map[int]time.Time{}, quiet: map[int]int{}, said: map[string]bool{}}
 }
 
 // getSources says whether Plundarr asks the indexers itself, and which ones.
