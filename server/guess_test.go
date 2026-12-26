@@ -104,3 +104,28 @@ func TestGuess(t *testing.T) {
 		t.Error("read without anyone knowing it")
 	}
 }
+
+func TestCheckLook(t *testing.T) {
+	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
+	_, s := newArrWorld(t)
+	s.ledger = newLedger(t.TempDir())
+	e := &Engine{ID: "radarr", Name: "Radarr"}
+	b := newBook(&shelf{At: time.Now(), Formats: raw(`[]`), Profiles: raw(`[]`), Titles: map[int]json.RawMessage{1: raw(`{"id":1,"title":"Megamind","year":2010,"originalLanguage":{"id":1,"name":"English"}}`)}}, true)
+	is := func(id int, quality, format string) importable {
+		return importable{Path: "a.mkv", Movie: &arrMedia{ID: id}, Quality: raw(`{"quality":{"id":1,"name":"` + quality + `"}}`), Formats: []json.RawMessage{raw(format)}}
+	}
+	base := is(1, "Bluray-720p", `{"id":3}`)
+	for _, c := range []struct {
+		o    importable
+		same bool
+	}{{is(1, "Bluray-720p", `{"id":3,"name":"x"}`), true}, {is(2, "Bluray-720p", `{"id":3}`), false}, {is(1, "WEBDL-720p", `{"id":3}`), false}, {is(1, "Bluray-720p", `{"id":4}`), false}} {
+		if why := base.unlike(&c.o); (why == "") != c.same {
+			t.Error(why, c)
+		}
+	}
+	// A file that can't be opened counts as left, with both reasons.
+	s.checkLook(e, b, Sent{Title: "Megamind (2010) [720p] [YTS]"}, []string{"a.mkv"}, []importable{base}, "its group isn't clear")
+	if l := s.ledger.Last; len(l) != 1 || l[0].Why[:22] != "its group isn't clear;" {
+		t.Error(l)
+	}
+}
