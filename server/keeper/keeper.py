@@ -190,7 +190,7 @@ def speech(path, track):
 def heard(path, track):
     """The language spoken in a sound track, from five places in it."""
     import av, numpy as np
-    clips, resample = [], av.AudioResampler(format='s16', layout='mono', rate=RATE)
+    votes, heard_in, resample = {}, 0, av.AudioResampler(format='s16', layout='mono', rate=RATE)
     with av.open(path) as f:
         s, long = f.streams.audio[track], (f.duration or 0) / 1e6
         for at in (.2, .35, .5, .65, .8):
@@ -203,12 +203,13 @@ def heard(path, track):
                 if n >= 30 * RATE:
                     break
             if n > 5 * RATE:
-                clips.append(np.concatenate(got)[:30 * RATE].astype(np.float32) / 32768)
-    votes = {}
-    for c in clips:
-        for l, p in model().detect_language(c)[2][:4]:
-            votes[l] = votes.get(l, 0) + p / len(clips)
-    return max(votes.items(), key=lambda v: v[1]) if votes else ('', 0)
+                heard_in += 1
+                for l, p in model().detect_language(np.concatenate(got)[:30 * RATE].astype(np.float32) / 32768)[2][:4]:
+                    votes[l] = votes.get(l, 0) + p
+                if heard_in == 2 and votes.get('en', 0) > 1.8:
+                    break  # clearly English
+    best = max(votes.items(), key=lambda v: v[1]) if votes else ('', 0)
+    return best[0], best[1] / max(1, heard_in)
 
 
 def cues_inside(path, index):
