@@ -66,7 +66,7 @@ func TestLibrary(t *testing.T) {
 			}
 			fmt.Fprint(w, "["+l+"]")
 		case "/lookup/shows":
-			fmt.Fprint(w, `{"id":70}`)
+			fmt.Fprint(w, `{"id":70,"name":"The Show","premiered":"2020-01-02","averageRuntime":30,"image":{"original":"http://a/b.jpg"}}`)
 		case "/shows/70/episodes":
 			fmt.Fprintf(w, `[{"season":1,"number":1,"airstamp":%q},{"season":1,"number":2,"airstamp":%q}]`, day(-20), day(-14))
 		default:
@@ -100,6 +100,9 @@ func TestLibrary(t *testing.T) {
 	s.compare(c, e)
 	if got = s.library.report["sonarr"]; got.Same || len(got.Differences) != 1 {
 		t.Errorf("a difference isn't seen: %+v", got)
+	}
+	if m := s.library.of("sonarr").Dates[7]; m.About == nil || m.About.Name != "The Show" || m.About.Image.Original == "" || got.Shows["other"] != 1 || len(got.OtherShows) != 1 {
+		t.Errorf("the show isn't compared with TVmaze: %+v %+v", m, got)
 	}
 	// A show that was only just added comes along when it's needed, and the copy that others hold stays as it was.
 	held, before := s.library.of("sonarr"), asked["episode"]
@@ -202,5 +205,13 @@ func TestLiveLibrary(t *testing.T) {
 		for _, d := range r.Differences[:min(25, len(r.Differences))] {
 			t.Log("   ", d)
 		}
+	}
+}
+
+func TestBelow(t *testing.T) {
+	const items = `"cutoff":3,"items":[{"quality":{"id":1},"allowed":false},{"quality":{"id":2},"allowed":true},{"quality":{"id":3},"allowed":true}]`
+	low := (&shelf{Profiles: []byte(`[{"id":1,"upgradeAllowed":true,` + items + `},{"id":2,"upgradeAllowed":false,` + items + `}]`)}).below()
+	if !low[1][1] || !low[1][2] || low[1][3] || !low[2][1] || low[2][2] || low[2][3] {
+		t.Error(low)
 	}
 }
