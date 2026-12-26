@@ -506,7 +506,7 @@ func (b *book) judge(x Sent, video string, pack, sure bool) (*importable, string
 	if in.Seconds < 660 {
 		return nil, "it can be a sample"
 	}
-	if head := "A " + r.Title + " "; must && b.film && slices.ContainsFunc(b.formats, func(f *format) bool { return f.fits(head) }) {
+	if head := "A " + r.Title + " "; must && b.film && slices.ContainsFunc(b.formats, func(f *format) bool { return !f.byLanguage() && f.fits(head, nil, nil) }) {
 		return nil, "a format goes by a word in its title"
 	}
 	out := &importable{Path: video, Group: whole.Group, Kind: "singleEpisode"}
@@ -526,8 +526,14 @@ func (b *book) judge(x Sent, video string, pack, sure bool) (*importable, string
 	}
 	q.Revision = r.Quality.Revision
 	out.Quality, _ = json.Marshal(q)
+	var made json.RawMessage
+	if b.film && release.Movie != nil {
+		made = b.made[release.Movie.ID]
+	} else if release.Series != nil {
+		made = b.made[release.Series.ID]
+	}
 	for _, f := range b.formats {
-		if (of == name || sceneName(of) && whole.Group != "") && f.fits(of) {
+		if (of == name || sceneName(of) && whole.Group != "" || !f.byName()) && f.fits(of, out.Languages, made) {
 			out.Formats = append(out.Formats, f.raw)
 		}
 	}

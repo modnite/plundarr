@@ -96,6 +96,57 @@ func TestBook(t *testing.T) {
 	}
 }
 
+// The rule on cdsrv: English, or what a Japanese or Korean show and a foreign film were made in.
+func TestLanguageFormats(t *testing.T) {
+	raw := func(s string) json.RawMessage { return json.RawMessage(s) }
+	rule := func(value int, negate bool) string {
+		return fmt.Sprintf(`{"implementation":"LanguageSpecification","negate":%t,"required":true,"fields":[{"name":"value","value":%d},{"name":"exceptLanguage","value":false}]}`, negate, value)
+	}
+	formats := func(l ...string) json.RawMessage {
+		for i := range l {
+			l[i] = fmt.Sprintf(`{"id":%d,"name":"%d","specifications":[%s]}`, i+1, i+1, l[i])
+		}
+		return raw("[" + strings.Join(l, ",") + "]")
+	}
+	profile := raw(`[{"id":1,"formatItems":[{"format":1,"score":-10000},{"format":2,"score":10000},{"format":3,"score":10000},{"format":4,"score":25}]}]`)
+	hevc := `{"implementation":"ReleaseTitleSpecification","fields":[{"name":"value","value":"x265"}]}`
+	english := rule(1, true)
+	one := func(id int, title string, language int) json.RawMessage {
+		return raw(fmt.Sprintf(`{"id":%d,"title":%q,"year":2011,"qualityProfileId":1,"seriesType":"standard","originalLanguage":{"id":%d,"name":"x"}}`, id, title, language))
+	}
+	episode := &shelfShow{List: []json.RawMessage{raw(`{"id":1,"seasonNumber":1,"episodeNumber":2}`)}}
+	shows := &shelf{At: time.Now(), Profiles: profile, Titles: map[int]json.RawMessage{1: one(1, "Our Show", 1), 2: one(2, "Demon School", 8), 3: one(3, "Sweet House", 21), 4: one(4, "Le Voleur", 2)},
+		Episodes: map[int]*shelfShow{1: episode, 2: episode, 3: episode, 4: episode},
+		Formats:  formats(english, rule(-2, false)+","+rule(8, false)+","+english, rule(-2, false)+","+rule(21, false)+","+english, hevc)}
+	films := &shelf{At: time.Now(), Profiles: profile, Titles: map[int]json.RawMessage{1: one(1, "Our Film", 1), 2: one(2, "Laberinto", 3)},
+		Formats: formats(english, rule(-2, false)+","+english)}
+	for _, x := range []struct {
+		of    *shelf
+		name  string
+		score int
+	}{
+		{shows, "Our.Show.S01E02.Der.Fall.German.DVDRip.XviD-GRP", -10000},
+		{shows, "Our.Show.S01E02.ITA.DLMux.x265-GRP", -9975},
+		{shows, "Our.Show.S01E02.1080p.WEB-DL.x265-GRP", 25},
+		{shows, "Our.Show.S01E02.ITA.ENG.1080p.WEB-DL.x264-GRP", 0},
+		{shows, "Our.Show.S01E02.Japanese.1080p.WEB-DL.x264-GRP", -10000},
+		{shows, "Demon.School.S01E02.1080p.WEB-DL.x264-GRP", 0},
+		{shows, "Demon.School.S01E02.English.1080p.WEB-DL.x264-GRP", 0},
+		{shows, "Demon.School.S01E02.FRENCH.1080p.WEB-DL.x264-GRP", -10000},
+		{shows, "Sweet.House.S01E02.KOREAN.1080p.WEB-DL.x264-GRP", 0},
+		{shows, "Le.Voleur.S01E02.FRENCH.1080p.WEB-DL.x264-GRP", -10000},
+		{shows, "Le.Voleur.S01E02.ENGLISH.1080p.WEB-DL.x264-GRP", 0},
+		{films, "Our.Film.2011.FRENCH.1080p.BluRay.x264-GRP", -10000},
+		{films, "Our.Film.2011.1080p.BluRay.x264-GRP", 0},
+		{films, "Laberinto.2011.1080p.BluRay.x264-GRP", 0},
+		{films, "Laberinto.2011.FRENCH.1080p.BluRay.x264-GRP", -10000},
+	} {
+		if p := newBook(x.of, x.of == films).read(x.name); p == nil || p.Score != x.score {
+			t.Errorf("%s: %+v", x.name, p)
+		}
+	}
+}
+
 func TestReadQuality(t *testing.T) {
 	for name, want := range map[string][2]string{ // in Radarr's words and in Sonarr's
 		"X.720p.WEB.HEVC.x265-GRP":    {"WEBDL-720p", "WEBDL-720p"},
