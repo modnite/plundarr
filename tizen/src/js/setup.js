@@ -318,7 +318,12 @@ export function settingsPage(view, onChanged) {
       return s;
     })));
     inner.appendChild(heading('Posters')); inner.appendChild(seg(POSTERS, now.posters, (v) => { setLook({ posters: v }); onChanged(); }));
-    inner.appendChild(heading('About')); inner.appendChild(prose('Plundarr ' + APP_VERSION + ' for Samsung TVs. It plays through your own Jellyfin.'));
+    inner.appendChild(heading('About'));
+    // One item for the remote, so that the page can scroll down to it. TMDB's terms ask for its logo and this exact sentence.
+    inner.appendChild(h('div', { class: 'about f', tabindex: '-1' },
+      prose('Plundarr ' + APP_VERSION + ' for Samsung TVs. It plays through your own Jellyfin.'),
+      h('div', { class: 'credit' }, h('img', { src: 'tmdb.svg', alt: 'TMDB' }), prose('This product uses the TMDB API but is not endorsed or certified by TMDB.')),
+      prose('Some show details and episode lists come from TVmaze.com, under CC BY-SA.')));
     fit(title, 0.5);
   };
   const ownPanel = () => {
