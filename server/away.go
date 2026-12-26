@@ -455,6 +455,8 @@ func (s *Server) improves(ctx context.Context, e *Engine, x Sent, p *placing) (s
 		Quality foundQuality      `json:"quality"`
 		Formats []json.RawMessage `json:"customFormats"`
 		Scene   string            `json:"sceneName"`
+
+		Languages json.RawMessage `json:"languages"`
 	}
 	if err := s.know(ctx, e, fmt.Sprintf("%s/%d", p.old.kind, p.old.ID), &was); err != nil {
 		return "", err
@@ -465,7 +467,7 @@ func (s *Server) improves(ctx context.Context, e *Engine, x Sent, p *placing) (s
 			name = was.Scene
 		}
 		for _, f := range b.formats {
-			if f.fits(name) {
+			if f.fits(name, was.Languages, b.made[max(x.Movie, x.Series)]) {
 				was.Formats = append(was.Formats, f.raw)
 			}
 		}

@@ -113,7 +113,8 @@ type book struct {
 	film    bool
 	titles  map[string]*booked // nil when two have the same name
 	formats []*format
-	scores  map[int]map[int]int // of every format, by profile
+	scores  map[int]map[int]int     // of every format, by profile
+	made    map[int]json.RawMessage // the language each title was made in
 }
 
 type booked struct {
@@ -135,10 +136,15 @@ type format struct {
 	want []formatRule
 }
 
+// A rule goes by the name (is) or by a language.
 type formatRule struct {
 	is               *regexp.Regexp
+	language         int
+	except           bool // any language but that one
 	negate, required bool
 }
+
+const languageMade = -2 // the one the title was made in
 
 type books struct {
 	mu   sync.Mutex
@@ -163,7 +169,7 @@ func (s *Server) bookOf(id string) *book {
 }
 
 func newBook(h *shelf, film bool) *book {
-	b := &book{of: h, film: film, titles: map[string]*booked{}, scores: map[int]map[int]int{}}
+	b := &book{of: h, film: film, titles: map[string]*booked{}, scores: map[int]map[int]int{}, made: map[int]json.RawMessage{}}
 	if b.formats = readFormats(h.Formats); b.formats == nil {
 		return b // nothing is read without knowing the formats
 	}
@@ -201,6 +207,7 @@ func newBook(h *shelf, film bool) *book {
 		if json.Unmarshal(raw, &x) != nil {
 			continue
 		}
+		b.made[id] = x.Language
 		t := &booked{id: id, name: plain(x.Title), year: x.Year, profile: x.Profile, odd: !film && x.Type != "standard", language: x.Language, episodes: map[[2]int]int{}, scene: map[[2]int]int{}, seasons: map[int]int{}}
 		t.running = [3]map[int][]parsedEpisode{{}, {}, {}}
 		if l := h.Episodes[id]; l != nil {
@@ -427,8 +434,8 @@ func (b *book) readAs(title string, sure bool) *parsed {
 	}
 	list := []json.RawMessage{}
 	for _, f := range b.formats {
-		yes := f.fits(title)
-		if yes != f.fits("A Title "+rest) { // the title has a word a format looks for
+		yes := f.fits(title, p.Languages, t.language)
+		if yes != f.fits("A Title "+rest, p.Languages, t.language) { // the title has a word a format looks for
 			if sure && !b.film {
 				return nil
 			}
@@ -456,7 +463,7 @@ func (t *booked) same(r *released) bool {
 	return true
 }
 
-// readFormats reads the custom formats that go by the name. With any other kind there are none, as the score wouldn't be right.
+// readFormats reads the custom formats that go by the name or the language. With any other kind there are none, as the score wouldn't be right.
 func readFormats(raw json.RawMessage) []*format {
 	var l []struct {
 		ID    int    `json:"id"`
@@ -479,6 +486,22 @@ func readFormats(raw json.RawMessage) []*format {
 		f := &format{id: x.ID, name: x.Name}
 		f.raw, _ = json.Marshal(map[string]any{"id": x.ID, "name": x.Name})
 		for _, r := range x.Rules {
+			if r.Kind == "LanguageSpecification" {
+				rule, known := formatRule{negate: r.Negate, required: r.Required}, false
+				for _, v := range r.Fields {
+					switch v.Name {
+					case "value":
+						known = json.Unmarshal(v.Value, &rule.language) == nil
+					case "exceptLanguage":
+						json.Unmarshal(v.Value, &rule.except)
+					}
+				}
+				if !known || rule.language == -1 {
+					return nil
+				}
+				f.want = append(f.want, rule)
+				continue
+			}
 			if r.Kind != "ReleaseTitleSpecification" {
 				return nil
 			}
@@ -492,22 +515,50 @@ func readFormats(raw json.RawMessage) []*format {
 			if err != nil || text == "" {
 				return nil
 			}
-			f.want = append(f.want, formatRule{is, r.Negate, r.Required})
+			f.want = append(f.want, formatRule{is: is, negate: r.Negate, required: r.Required})
 		}
 		out = append(out, f)
 	}
 	return out
 }
 
-// fits says whether a name has a format: every required rule, and at least one of them all.
-func (f *format) fits(title string) bool {
-	any := false
+// fits says whether a release has a format. The rules about the name and those about the language each have to agree: every
+// required one, and at least one of them all.
+func (f *format) fits(title string, languages, made json.RawMessage) bool {
+	type language struct {
+		ID int `json:"id"`
+	}
+	var has []language
+	var own language
+	if f.byLanguage() {
+		json.Unmarshal(languages, &has)
+		json.Unmarshal(made, &own)
+	}
+	var asked, met [2]bool
 	for _, r := range f.want {
-		yes := r.is.MatchString(title) != r.negate
-		if !yes && r.required {
+		kind, yes := 0, false
+		if r.is != nil {
+			yes = r.is.MatchString(title)
+		} else {
+			kind = 1
+			want := r.language
+			if want == languageMade {
+				want = own.ID
+			}
+			yes = slices.ContainsFunc(has, func(l language) bool { return (l.ID == want) != r.except })
+		}
+		if yes = yes != r.negate; !yes && r.required {
 			return false
 		}
-		any = any || yes
+		asked[kind], met[kind] = true, met[kind] || yes
 	}
-	return any
+	return asked == met && asked != [2]bool{}
+}
+
+func (f *format) byLanguage() bool {
+	return slices.ContainsFunc(f.want, func(r formatRule) bool { return r.is == nil })
+}
+
+func (f *format) byName() bool {
+	return slices.ContainsFunc(f.want, func(r formatRule) bool { return r.is != nil })
 }
