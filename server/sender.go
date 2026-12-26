@@ -45,6 +45,7 @@ type Sent struct {
 	At      time.Time    `json:"at"`
 	Left    bool         `json:"left,omitempty"` // to Radarr or Sonarr
 	Torrent bool         `json:"torrent,omitempty"`
+	Second  *Second      `json:"second,omitempty"` // a torrent beside it, until one of them can be played
 }
 
 // Event is what happened to a download, in the shape of Radarr's and Sonarr's history.
@@ -408,7 +409,7 @@ func (s *Server) objects(ctx context.Context, t *target, f *found, want *rules) 
 	if err != nil {
 		return err
 	}
-	if no[jobKey(f.Title)] || no[jobKey(f.as)] || no[jobKey(f.as)+strconv.FormatInt(f.Size, 10)] {
+	if refused(no, f) {
 		return errors.New("it failed or was blocked before")
 	}
 	if busy, err := s.taken(ctx, t, f, want); err != nil {
@@ -419,8 +420,12 @@ func (s *Server) objects(ctx context.Context, t *target, f *found, want *rules) 
 	return nil
 }
 
-// sent writes down what a download client was given.
-func (s *Server) sent(t *target, f *found, it Sent, about map[string]string) {
+func refused(no map[string]bool, f *found) bool {
+	return no[jobKey(f.Title)] || no[jobKey(f.as)] || no[jobKey(f.as)+strconv.FormatInt(f.Size, 10)]
+}
+
+// sentAs fills in what a download is.
+func sentAs(t *target, f *found, it Sent) Sent {
 	it.Engine, it.Movie, it.Series, it.Season = t.Engine, t.Movie, t.Series, t.Season
 	if len(f.eps) == 1 {
 		it.Episode = f.eps[0]
@@ -428,7 +433,17 @@ func (s *Server) sent(t *target, f *found, it Sent, about map[string]string) {
 		it.Group, it.Whole = f.eps, f.whole
 	}
 	it.Title, it.Indexer, it.Size, it.Quality, it.At = f.as, f.Indexer, f.Size, f.Quality, time.Now().UTC()
+	return it
+}
+
+func grabAbout(f *found, about map[string]string) map[string]string {
 	about["indexer"], about["nzbInfoUrl"], about["size"], about["publishedDate"] = f.Indexer, f.Info, strconv.FormatInt(f.Size, 10), f.Published.UTC().Format(time.RFC3339)
+	return about
+}
+
+// sent writes down what a download client was given.
+func (s *Server) sent(t *target, f *found, it Sent, about map[string]string) {
+	it, about = sentAs(t, f, it), grabAbout(f, about)
 	events := it.events("grabbed", about)
 	for n := range events {
 		events[n].Languages = f.Languages
@@ -608,13 +623,14 @@ func (s *Server) getEvents(w http.ResponseWriter, r *http.Request) {
 // sentLoop follows what Plundarr sent until it is in the library. Films and shows each have their own loop, because saving
 // one can take a few seconds and Radarr or Sonarr would be first with the other.
 func (s *Server) sentLoop(ctx context.Context, engine string) {
-	said, missing := "", map[string]int{}
+	said, missing, wait := "", map[string]int{}, time.Second
 	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Second):
+		case <-time.After(wait):
 		}
+		wait = time.Second
 		var usenet, torrents []Sent
 		s.store.Read(func(d *data) {
 			for _, x := range d.Sent {
@@ -622,6 +638,9 @@ func (s *Server) sentLoop(ctx context.Context, engine string) {
 				case x.Engine != engine:
 				case x.Torrent:
 					torrents = append(torrents, x)
+					if x.Second != nil {
+						wait = secondLook
+					}
 				default:
 					usenet = append(usenet, x)
 				}
@@ -634,6 +653,9 @@ func (s *Server) sentLoop(ctx context.Context, engine string) {
 		}
 		if torrents != nil {
 			err = errors.Join(err, s.followTorrents(c, engine, torrents, missing))
+		}
+		if engine == "radarr" { // one of the two loops is enough
+			err = errors.Join(err, s.dropped(c))
 		}
 		cancel()
 		if err != nil && err.Error() != said {
@@ -699,7 +721,12 @@ func (s *Server) follow(ctx context.Context, engine string, list []Sent, missing
 }
 
 func (s *Server) done(x Sent) {
-	s.store.Change(func(d *data) { delete(d.Sent, x.ID) })
+	s.store.Change(func(d *data) {
+		if now := d.Sent[x.ID]; now.Second != nil {
+			d.Drop = append(d.Drop, now.Second.ID)
+		}
+		delete(d.Sent, x.ID)
+	})
 }
 
 // failed writes down that a download failed and looks for another release, like Radarr and Sonarr do for theirs.

@@ -287,13 +287,21 @@ func (s *Server) sendTorrent(ctx context.Context, t *target, f *found, want *rul
 		log.Printf("error: can't send %s to qBittorrent: %v", f.Title, err)
 		return errLeave
 	}
+	// Radarr and Sonarr write these numbers in capitals.
+	id := strings.ToUpper(x.file.hash)
+	s.sent(t, f, Sent{ID: id, Torrent: true, Try: try}, torrentAbout(f))
+	if t.others != nil {
+		go s.second(t, f, id, t.others)
+	}
+	return nil
+}
+
+func torrentAbout(f *found) map[string]string {
 	about := map[string]string{"downloadClient": "qBittorrent", "downloadClientName": "qBittorrent", "protocol": "2"}
 	if f.Seeders != nil {
 		about["seeders"] = strconv.Itoa(*f.Seeders)
 	}
-	// Radarr and Sonarr write these numbers in capitals.
-	s.sent(t, f, Sent{ID: strings.ToUpper(x.file.hash), Torrent: true, Try: try}, about)
-	return nil
+	return about
 }
 
 var torrentDone = []string{"uploading", "stalledUP", "queuedUP", "forcedUP", "stoppedUP", "pausedUP"}
@@ -313,6 +321,14 @@ func (s *Server) followTorrents(ctx context.Context, engine string, list []Sent,
 	for _, x := range list {
 		ids = append(ids, x.ID)
 	}
+	for _, x := range list {
+		if x.Second != nil { // what follows is about one torrent
+			if err := s.race(ctx, w, x, missing); err != nil {
+				return err
+			}
+		}
+	}
+	list = slices.DeleteFunc(slices.Clone(list), func(x Sent) bool { return x.Second != nil })
 	have, err := w.q.torrents(ctx, ids...)
 	if err != nil {
 		return err

@@ -62,9 +62,10 @@ type arrWorld struct {
 	group  string
 	old    string // the file the film has now
 	bin    string
-	quick  bool   // Radarr saves it too, at the same moment
-	seen   string // what Jellyfin plays
-	qb     string // what qBittorrent says about its torrents
+	quick  bool          // Radarr saves it too, at the same moment
+	seen   string        // what Jellyfin plays
+	qb     string        // what qBittorrent says about its torrents
+	many   *manyTorrents // or a qBittorrent that knows more than one
 }
 
 func (a *arrWorld) did(what string) bool {
@@ -87,6 +88,8 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 		movie := fmt.Sprintf(`{"id":4,"title":"Plan 9","year":1957,"path":%q,"hasFile":%v,"movieFile":{"id":9},"qualityProfileId":1,"monitored":false}`, a.root+"/movies/Plan 9 (1957)", a.have)
 		to := a.root + "/movies/Plan 9 (1957)/Plan 9 (1957) Bluray-1080p.mkv"
 		switch {
+		case a.many != nil && strings.HasPrefix(p, "/api/v2/torrents/"):
+			a.many.answer(w, r, body)
 		case p == "torrent":
 			io.WriteString(w, testTorrent)
 		case p == "magnet":

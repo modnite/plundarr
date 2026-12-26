@@ -58,8 +58,10 @@ type target struct {
 	files           []hadFile
 	early           bool // not everything has been on yet
 	want            *rules
-	off, showOff    bool // not monitored
-	daily, anything bool // daily shows go by date, which only Sonarr knows how to ask for
+	waited          bool     // by someone, so that it has to start soon
+	others          []*found // what else can be started when it doesn't
+	off, showOff    bool     // not monitored
+	daily, anything bool     // daily shows go by date, which only Sonarr knows how to ask for
 }
 
 // hadFile is what a title has now.
@@ -1251,6 +1253,7 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), time.Minute)
 	defer cancel()
+	b.waited = true
 	got, err := s.get(ctx, &b, 1)
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
@@ -1264,6 +1267,9 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 	l, err := s.find(ctx, b, true)
 	if err != nil {
 		log.Printf("Leaving the search to %s: %v", b.Engine, err)
+	}
+	if b.waited && (b.Movie != 0 || b.Episode != 0) {
+		b.others = l
 	}
 	why, handed := "", 0
 	var weak *found

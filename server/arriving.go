@@ -37,6 +37,7 @@ type Arriving struct {
 const (
 	arrivingKeep  = ".plundarr" // Jellyfin skips a folder that is completely empty, and would keep showing what was in it
 	arrivingFront = 12 << 20    // how much of the start has to be there before playing
+	arrivingQuick = 4 << 20     // the same when all of it comes within minutes
 
 	arrivingLinger = 3 * time.Minute // how long to wait for Jellyfin to find the saved copy
 )
@@ -392,6 +393,9 @@ func arrivingState(it *arrivingItem, g *growing) string {
 	front, end := g.front()
 	need := min(int64(arrivingFront), it.Size)
 	left := it.Size - int64(it.Progress*float64(it.Size))
+	if it.Speed > 0 && left/it.Speed < 10*60 {
+		need = min(need, arrivingQuick)
+	}
 	switch {
 	case it.Progress >= 1:
 		return "ready"
