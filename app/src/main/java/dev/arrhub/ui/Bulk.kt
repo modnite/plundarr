@@ -130,7 +130,11 @@ fun BulkBar(picks: Picks, modifier: Modifier = Modifier) {
 
 /** The phone's Select button, the height of the button it stands beside. */
 @Composable
-fun SelectButton(onClick: () -> Unit, modifier: Modifier = Modifier) = ActionButton("Select", Glyph.Check, onClick, modifier)
+fun SelectButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    // With a large system font on a small phone the page's name needs the room of the tick.
+    val c = androidx.compose.ui.platform.LocalConfiguration.current
+    ActionButton("Select", if (c.screenWidthDp / c.fontScale < 290) null else Glyph.Check, onClick, modifier)
+}
 
 /**
  * The TV's Select button. The remote returns to it when picking ends. [toFirst] moves the remote to the first thing

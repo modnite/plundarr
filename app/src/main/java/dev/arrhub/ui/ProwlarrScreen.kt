@@ -174,7 +174,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
             "Prowlarr" + when { known == null -> ""; failing > 0 -> " · $failing ${if (failing == 1) "is" else "are"} failing"; else -> " · ${known.size} indexer${if (known.size == 1) "" else "s"}" },
         )
         ButtonRow(Modifier.readableWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp)) {
-            ActionButton("Add", Glyph.Download, onAdd)
+            ActionButton("Add", Glyph.Download, onAdd, pad = 11.dp)
             ActionButton(if (testing) "Testing…" else "Test all", Glyph.Check, {
                 testing = true
                 scope.launch {
@@ -189,7 +189,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                     reloadAll()
                     snackbar.showSnackbar(msg)
                 }
-            }, enabled = !testing)
+            }, enabled = !testing, pad = 11.dp)
             ActionButton(if (syncing) "Syncing…" else "Sync apps", Glyph.Devices, {
                 syncing = true
                 scope.launch {
@@ -197,7 +197,7 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                     syncing = false
                     snackbar.showSnackbar(msg)
                 }
-            }, enabled = !syncing)
+            }, enabled = !syncing, pad = 11.dp)
         }
         Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
             LoadContent(loader) { list ->

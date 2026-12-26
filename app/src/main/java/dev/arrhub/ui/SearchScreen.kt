@@ -93,6 +93,12 @@ fun SearchScreen(clients: List<ArrClient>, library: (ArrClient) -> List<MediaIte
         }
     }
     VoiceListeningDialog(voice)
+    // The listening sheet hands the focus back to the field when it goes, and the keyboard would cover what was found.
+    var spoke by remember { mutableStateOf(false) }
+    LaunchedEffect(voice.listening) {
+        if (voice.listening) spoke = true
+        else if (spoke) { spoke = false; kotlinx.coroutines.delay(350); focus.clearFocus() }
+    }
     val fieldFocus = remember { androidx.compose.ui.focus.FocusRequester() }
     // Opened from the bar's field: straight to the keyboard (not when it opened to listen, or to show results).
     LaunchedEffect(Unit) { if (term.isEmpty() && pending == null) runCatching { fieldFocus.requestFocus() } }
