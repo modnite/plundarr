@@ -30,7 +30,7 @@ func (m *mazeShow) episodes() map[epNumber]epFact {
 	for k, name := range m.Names {
 		var n epNumber
 		if _, err := fmt.Sscanf(k, "%dx%d", &n.Season, &n.Number); err == nil && n.Season > 0 {
-			out[n] = epFact{name, m.Dates[k]}
+			out[n] = epFact{Name: name, Aired: m.Dates[k]}
 		}
 	}
 	return out
@@ -44,12 +44,13 @@ func (x *shelfShow) own() map[epNumber]epFact {
 	}
 	for _, raw := range x.List {
 		var e struct {
+			ID     int        `json:"id"`
 			Season int        `json:"seasonNumber"`
 			Number int        `json:"episodeNumber"`
 			Title  string     `json:"title"`
 			Aired  *time.Time `json:"airDateUtc"`
 		}
-		if json.Unmarshal(raw, &e) == nil && e.Season > 0 {
+		if json.Unmarshal(raw, &e) == nil && e.Season > 0 && e.ID < newEpisode {
 			f := epFact{Name: e.Title}
 			if e.Aired != nil {
 				f.Aired = *e.Aired
@@ -58,6 +59,14 @@ func (x *shelfShow) own() map[epNumber]epFact {
 		}
 	}
 	return out
+}
+
+// on says whether an episode is followed.
+func (x *shelfShow) on(n epNumber) bool {
+	return slices.ContainsFunc(x.List, func(raw json.RawMessage) bool {
+		var e shelfItem
+		return json.Unmarshal(raw, &e) == nil && e.Season == n.Season && e.Number == n.Number && e.On
+	})
 }
 
 // renumber finds for each of TVmaze's episodes the number it has in the copy, and the numbers of those that aren't there yet.
@@ -123,6 +132,7 @@ type foreseen struct {
 	At   time.Time `json:"at"`
 	Name string    `json:"name"`
 	Date time.Time `json:"date"`
+	On   *bool     `json:"on,omitempty"` // followed
 }
 
 // foresee writes down new episodes before Sonarr has them, and looks what became of the earlier ones.
@@ -158,7 +168,8 @@ func (s *Server) foresee() {
 		_, ahead := renumber(own, m.episodes())
 		keep := map[string]foreseen{}
 		for n, f := range ahead {
-			keep[fmt.Sprintf("%dx%d", n.Season, n.Number)] = foreseen{now, f.Name, f.Aired}
+			on, _ := follows(fieldsOf(raw), n.Season)
+			keep[fmt.Sprintf("%dx%d", n.Season, n.Number)] = foreseen{now, f.Name, f.Aired, &on}
 		}
 		for k, f := range h.Foreseen[id] {
 			var n epNumber
@@ -172,6 +183,10 @@ func (s *Server) foresee() {
 				keep[k] = again
 			case there:
 				right := plain(e.Name) == plain(f.Name) || !e.Aired.IsZero() && e.Aired.Sub(f.Date).Abs() <= sameDay
+				if f.On != nil && right && *f.On != h.Episodes[id].on(n) {
+					news = append(news, outcome{fmt.Sprintf("%s S%02dE%02d", t.Title, n.Season, n.Number), false, fmt.Sprintf("Plundarr would follow it: %v, Sonarr: %v", *f.On, !*f.On)})
+					continue
+				}
 				news = append(news, outcome{fmt.Sprintf("%s S%02dE%02d", t.Title, n.Season, n.Number), right,
 					fmt.Sprintf("Plundarr expected %s on %s, Sonarr has %s on %s", f.Name, f.Date.Format(time.DateOnly), e.Name, e.Aired.Format(time.DateOnly))})
 			}

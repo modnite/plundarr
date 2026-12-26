@@ -162,7 +162,7 @@ func (s *Server) spot(ctx context.Context, e *Engine) ([]spotted, error) {
 	if film {
 		what = "movie"
 	}
-	if err := s.arr(ctx, e, "GET", what, nil, &lib); err != nil {
+	if err := s.know(ctx, e, what, &lib); err != nil {
 		return nil, err
 	}
 	names, follow := map[string]bool{}, map[int]bool{}
@@ -334,7 +334,7 @@ func (s *Server) readName(ctx context.Context, e *Engine, title string) (*readNa
 // newest asks every indexer for its newest releases. Usenet has many, so it is read back to the last round.
 func (s *Server) newest(ctx context.Context, e *Engine, last time.Time) ([]*found, error) {
 	var list []indexer
-	if err := s.arr(ctx, e, "GET", "indexer", nil, &list); err != nil {
+	if err := s.know(ctx, e, "indexer", &list); err != nil {
 		return nil, err
 	}
 	var mu sync.Mutex

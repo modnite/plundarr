@@ -53,6 +53,7 @@ type Server struct {
 	watcher *watcher
 	library *library
 	ledger  *ledger
+	away    awayList
 	changes *changes // that wait for Radarr or Sonarr
 	soons   *soons   // titles that wait for Radarr or Sonarr
 	books   books

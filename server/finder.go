@@ -150,6 +150,7 @@ type profileItem struct {
 // rules is what someone wants, as set in Radarr or Sonarr.
 type rules struct {
 	rank     map[int]int // place of every wanted quality, the best is highest
+	order    map[int]int // and of every quality, as a file can have one that isn't wanted
 	minScore int
 	size     map[int][2]float64 // smallest and largest MB a minute
 	usenet   bool               // preferred over torrents
@@ -210,7 +211,7 @@ func (s *Server) indexers(ctx context.Context, e *Engine) ([]indexer, error) {
 		return c.list, nil
 	}
 	var l []indexer
-	if err := s.arr(ctx, e, "GET", "indexer", nil, &l); err != nil {
+	if err := s.know(ctx, e, "indexer", &l); err != nil {
 		return nil, err
 	}
 	l = slices.DeleteFunc(l, func(i indexer) bool { return !i.Interactive })
@@ -237,7 +238,7 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 				Score   int          `json:"customFormatScore"`
 			} `json:"movieFile"`
 		}
-		if err := s.arr(ctx, e, "GET", "movie/"+strconv.Itoa(t.Movie), nil, &m); err != nil {
+		if err := s.know(ctx, e, "movie/"+strconv.Itoa(t.Movie), &m); err != nil {
 			return err
 		}
 		t.title, t.year, t.imdb, t.tmdb, t.runtime, t.profile = m.Title, m.Year, m.IMDb, m.TMDb, m.Runtime, m.Profile
@@ -267,14 +268,14 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 	var list []episode
 	if t.Episode != 0 {
 		var one episode
-		if err := s.arr(ctx, e, "GET", "episode/"+strconv.Itoa(t.Episode), nil, &one); err != nil {
+		if err := s.know(ctx, e, "episode/"+strconv.Itoa(t.Episode), &one); err != nil {
 			return err
 		}
 		t.Series, t.Season, t.number, t.called = one.Series, one.Season, one.Number, one.Title
 		t.have = one.HasFile
 		t.off = !one.On
 		list = []episode{one}
-	} else if err := s.arr(ctx, e, "GET", fmt.Sprintf("episode?seriesId=%d&seasonNumber=%d", t.Series, t.Season), nil, &list); err != nil {
+	} else if err := s.know(ctx, e, fmt.Sprintf("episode?seriesId=%d&seasonNumber=%d", t.Series, t.Season), &list); err != nil {
 		return err
 	}
 	if t.group != nil {
@@ -295,7 +296,7 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 			Scene int    `json:"sceneSeasonNumber"`
 		} `json:"alternateTitles"`
 	}
-	if err := s.arr(ctx, e, "GET", "series/"+strconv.Itoa(t.Series), nil, &show); err != nil {
+	if err := s.know(ctx, e, "series/"+strconv.Itoa(t.Series), &show); err != nil {
 		return err
 	}
 	t.title, t.year, t.tvdb, t.profile, t.daily = show.Title, show.Year, show.TVDb, show.Profile, show.Type == "daily"
@@ -359,19 +360,27 @@ func (s *Server) rules(ctx context.Context, e *Engine, profile int) (*rules, err
 	}
 	var wg sync.WaitGroup
 	var errs [2]error
-	wg.Go(func() { errs[0] = s.arr(ctx, e, "GET", "qualityprofile/"+strconv.Itoa(profile), nil, &p) })
-	wg.Go(func() { errs[1] = s.arr(ctx, e, "GET", "qualitydefinition", nil, &sizes) })
-	wg.Go(func() { s.arr(ctx, e, "GET", "delayprofile", nil, &delay) })
+	wg.Go(func() { errs[0] = s.know(ctx, e, "qualityprofile/"+strconv.Itoa(profile), &p) })
+	wg.Go(func() { errs[1] = s.know(ctx, e, "qualitydefinition", &sizes) })
+	wg.Go(func() { s.know(ctx, e, "delayprofile", &delay) })
 	var limits struct {
 		Most int64 `json:"maximumSize"` // MB
 	}
-	wg.Go(func() { s.arr(ctx, e, "GET", "config/indexer", nil, &limits) })
+	wg.Go(func() { s.know(ctx, e, "config/indexer", &limits) })
 	wg.Wait()
 	if err := errors.Join(errs[:]...); err != nil {
 		return nil, err
 	}
-	r := &rules{rank: map[int]int{}, minScore: p.MinScore, size: map[int][2]float64{}, usenet: true, upgrades: p.Upgrades, enough: p.Enough, most: limits.Most << 20}
+	r := &rules{rank: map[int]int{}, order: map[int]int{}, minScore: p.MinScore, size: map[int][2]float64{}, usenet: true, upgrades: p.Upgrades, enough: p.Enough, most: limits.Most << 20}
 	for n, i := range p.Items { // from worst to best, and a group counts as one
+		if i.Quality != nil {
+			r.order[i.Quality.ID] = n + 1
+		}
+		for _, x := range i.Items {
+			if x.Quality != nil {
+				r.order[x.Quality.ID] = n + 1
+			}
+		}
 		if !i.Allowed {
 			continue
 		}
@@ -906,7 +915,7 @@ func weigh(f *found, t *target, want *rules) {
 		no("%.1f GB is too big, maximum size is %.1f GB", float64(f.Size)/(1<<30), float64(want.most)/(1<<30))
 	}
 	for _, h := range t.files { // of a season, one that is good enough speaks against it
-		now := want.rank[h.quality]
+		now := max(want.rank[h.quality], want.order[h.quality])
 		if !want.upgrades {
 			no("Existing file on disk and upgrades are off in the profile")
 		} else if want.cutoff > 0 && now >= want.cutoff && h.score >= want.enough {
@@ -1395,7 +1404,7 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 			cmd = map[string]any{"name": "SeasonSearch", "seriesId": b.Series, "seasonNumber": b.Season}
 		}
 	}
-	if err := s.arr(ctx, s.engine(b.Engine), "POST", "command", cmd, nil); err != nil {
+	if err := s.arr(ctx, s.engine(b.Engine), "POST", "command", cmd, nil); err != nil && !s.gone(ctx, s.engine(b.Engine), err) {
 		return nil, err
 	}
 	return map[string]any{"result": "searching", "found": len(l), "why": why}, nil

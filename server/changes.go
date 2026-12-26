@@ -169,13 +169,20 @@ func (c *change) known() bool {
 // apply makes a change in a copy of the lists. The answer is what Radarr or Sonarr would say. The shelf itself stays as it is,
 // because others may be reading it.
 func (h *shelf) apply(c change) (*shelf, any, error) {
-	if !c.known() {
+	if !c.known() && c.Method != takeIn {
 		return nil, nil, errNotOurs
 	}
 	n := *h
 	n.Titles = maps.Clone(h.Titles)
 	if h.Episodes != nil {
 		n.Episodes = maps.Clone(h.Episodes)
+	}
+	if c.Method == takeIn {
+		var t taken
+		if err := json.Unmarshal(c.Body, &t); err != nil {
+			return nil, nil, err
+		}
+		return &n, map[string]any{}, n.takeFiles(&t)
 	}
 	kind, id, _ := strings.Cut(c.What, "/")
 	nr, _ := strconv.Atoi(id)
@@ -391,7 +398,7 @@ func (h *shelf) follow(which func(*shelfItem) bool, on bool) (done []json.RawMes
 		}
 		if list != nil {
 			x := *show
-			x.List = list
+			x.List, x.Mark = list, 0 // read again next time
 			h.Episodes[id] = &x
 		}
 	}
@@ -422,22 +429,6 @@ func (h *shelf) files(c change) (ids []int) {
 
 // fileless takes files off the titles that have them, and says which titles those are.
 func (h *shelf) fileless(files []int) (ids []int) {
-	less := func(raw json.RawMessage, n, size int) json.RawMessage {
-		f := fieldsOf(raw)
-		if f == nil {
-			return raw
-		}
-		var have, all, bytes int
-		json.Unmarshal(f["episodeFileCount"], &have)
-		json.Unmarshal(f["episodeCount"], &all)
-		json.Unmarshal(f["sizeOnDisk"], &bytes)
-		have = max(0, have-n)
-		f["episodeFileCount"], f["sizeOnDisk"] = toRaw(have), toRaw(max(0, bytes-size))
-		if all > 0 {
-			f["percentOfEpisodes"] = toRaw(float64(have) * 100 / float64(all))
-		}
-		return toRaw(f)
-	}
 	if h.Episodes == nil {
 		for id, raw := range h.Titles {
 			var m struct {
@@ -455,9 +446,8 @@ func (h *shelf) fileless(files []int) (ids []int) {
 		return ids
 	}
 	for id, show := range h.Episodes {
-		type gone struct{ n, size int }
 		var list []json.RawMessage
-		seasons, all, sized := map[int]gone{}, gone{}, map[int]bool{}
+		count, size, sized := map[int]int{}, map[int]int{}, map[int]bool{}
 		for i, raw := range show.List {
 			var e struct {
 				Season int `json:"seasonNumber"`
@@ -480,36 +470,16 @@ func (h *shelf) fileless(files []int) (ids []int) {
 				e.File.Size = 0
 			}
 			sized[e.FileID] = true
-			g := seasons[e.Season]
-			seasons[e.Season] = gone{g.n + 1, g.size + e.File.Size}
-			if e.Season > 0 { // specials aren't counted for the whole show
-				all.n++
-			}
-			all.size += e.File.Size
+			count[e.Season]--
+			size[e.Season] -= e.File.Size
 		}
 		if list == nil {
 			continue
 		}
 		x := *show
-		x.List = list
+		x.List, x.Mark = list, 0 // read again next time
 		h.Episodes[id] = &x
-		if t := fieldsOf(h.Titles[id]); t != nil {
-			var l []fields
-			json.Unmarshal(t["seasons"], &l)
-			for _, one := range l {
-				n, _ := strconv.Atoi(string(one["seasonNumber"]))
-				if g, ok := seasons[n]; ok && one["statistics"] != nil {
-					one["statistics"] = less(one["statistics"], g.n, g.size)
-				}
-			}
-			if l != nil {
-				t["seasons"] = toRaw(l)
-			}
-			if t["statistics"] != nil {
-				t["statistics"] = less(t["statistics"], all.n, all.size)
-			}
-			h.Titles[id] = toRaw(t)
-		}
+		h.Titles[id] = recount(h.Titles[id], count, size)
 		ids = append(ids, id)
 	}
 	return ids
@@ -653,6 +623,37 @@ func (s *Server) tellChanges(ctx context.Context, e *Engine) error {
 
 func (s *Server) tellMore(ctx context.Context, e *Engine) error {
 	for _, c := range s.changes.of(e.ID) {
+		if c.Method == takeIn {
+			var t taken
+			if json.Unmarshal(c.Body, &t) == nil {
+				if err := s.tellTaken(ctx, e, &t); err != nil && codeOf(err) == 0 && s.gone(ctx, e, err) {
+					return fmt.Errorf("can't tell it of a file yet: %w", err)
+				} else if err != nil {
+					log.Printf("error: %s hasn't taken in %s: %v", e.Name, t.Sent.Title, err)
+					s.ledger.left(e.ID, leftSave, t.Sent.Title, "it came while "+e.Name+" was away: "+err.Error())
+				} else {
+					log.Printf("%s knows of %s now, which came while it was away", e.Name, t.Sent.Title)
+					s.checkTaken(ctx, e, &t)
+				}
+			}
+			if err := s.changes.took(e.ID, 0, 0); err != nil {
+				return err
+			}
+			continue
+		}
+		if e.ID == "sonarr" {
+			var err error
+			if c.Body, err = s.realNumbers(ctx, e, c.Body); err != nil {
+				return err
+			}
+			if kind, id, _ := strings.Cut(c.What, "/"); kind == "episode" {
+				raw, err := s.realNumbers(ctx, e, json.RawMessage(id))
+				if err != nil {
+					return err
+				}
+				c.What = kind + "/" + string(raw)
+			}
+		}
 		body := any(c.Body)
 		if len(c.Body) == 0 {
 			body = nil

@@ -33,7 +33,7 @@ type oldFile struct {
 // oldFile is the file a title has now. One that holds more than this title isn't Plundarr's to replace.
 func (s *Server) oldFile(ctx context.Context, e *Engine, kind string, id int, mine func(int) bool, all ...shelfEpisode) (*oldFile, error) {
 	f := oldFile{kind: kind}
-	if err := s.arr(ctx, e, "GET", kind+"/"+strconv.Itoa(id), nil, &f); err != nil {
+	if err := s.know(ctx, e, kind+"/"+strconv.Itoa(id), &f); err != nil {
 		return nil, err
 	}
 	if f.ID != id || id == 0 || !path.IsAbs(f.Path) {
@@ -93,7 +93,13 @@ func (s *Server) replace(ctx context.Context, e *Engine, old *oldFile, video, to
 	if err := os.Link(video, coming); err != nil {
 		return errors.New("the new file can't be put next to the old one")
 	}
-	if err := s.arr(ctx, e, "DELETE", old.kind+"/"+strconv.Itoa(old.ID), nil, nil); err != nil {
+	err := s.arr(ctx, e, "DELETE", old.kind+"/"+strconv.Itoa(old.ID), nil, nil)
+	if s.gone(ctx, e, err) && os.Rename(coming, to) == nil { // the new one is there before the old one goes
+		if err = nil; old.Path != to {
+			err = os.Remove(old.Path)
+		}
+	}
+	if err != nil {
 		if _, gone := os.Lstat(old.Path); gone == nil {
 			os.Remove(coming)
 			return errors.New("the old file can't be removed: " + err.Error())
@@ -103,7 +109,7 @@ func (s *Server) replace(ctx context.Context, e *Engine, old *oldFile, video, to
 		os.Remove(coming)
 		return errors.New("the old file is still there")
 	}
-	if err := os.Rename(coming, to); err != nil {
+	if err := os.Rename(coming, to); err != nil && !(errors.Is(err, os.ErrNotExist) && s.away.is(e.ID)) {
 		os.Remove(coming)
 		return errors.New("the new file can't get its name")
 	}
