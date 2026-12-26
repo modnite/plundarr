@@ -58,6 +58,7 @@ type data struct {
 	TMDbKey     string                 `json:"tmdbKey,omitempty"`     // what TMDB gave whoever runs this server
 	BackupEvery string                 `json:"backupEvery,omitempty"` // day, week, month; empty = off
 	LastBackup  time.Time              `json:"lastBackup"`
+	Drop        []string               `json:"drop,omitempty"`     // torrents that another one was quicker than, still to be removed
 	Sharing     []string               `json:"sharing,omitempty"`  // torrents that are saved and still shared
 	Torrents    *TorrentClient         `json:"torrents,omitempty"` // for playing downloads before they finish
 	Arriving    map[string]Arriving    `json:"arriving,omitempty"` // by the token in the stand-in's address
