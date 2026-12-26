@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/url"
 	"os"
@@ -38,6 +39,8 @@ type growing struct {
 	states []int
 	asked  time.Time
 	paths  []string
+
+	times, stutters bool // whether it has been looked at for display times, and lacks them
 }
 
 func openGrowing(ctx context.Context, q *qbit, hash string, index int) (*growing, error) {
@@ -123,6 +126,50 @@ func (g *growing) open() (*os.File, error) {
 		}
 	}
 	return nil, errors.New("Plundarr can't see the download's folder")
+}
+
+// arrived reads only what is there.
+type arrived struct {
+	g *growing
+	f *os.File
+}
+
+var errNotThere = errors.New("it isn't there yet")
+
+func (a arrived) ReadAt(b []byte, at int64) (int, error) {
+	for n := (a.g.offset + at) / a.g.piece; n <= (a.g.offset+at+int64(len(b))-1)/a.g.piece; n++ {
+		if !a.g.ready(a.f, n) {
+			return 0, errNotThere
+		}
+	}
+	return a.f.ReadAt(b, at)
+}
+
+// choppy says whether it would stutter, and whether that can be told already. The answer is kept once there is one.
+func (g *growing) choppy() (bad, sure bool) {
+	if videoKind(g.file.Name) != "video/mp4" || g.piece == 0 {
+		return false, true
+	}
+	g.mu.Lock()
+	sure, bad = g.times, g.stutters
+	g.mu.Unlock()
+	if sure {
+		return bad, true
+	}
+	f, err := g.open()
+	if err != nil {
+		return false, true
+	}
+	defer f.Close()
+	if bad, err = choppy(arrived{g, f}, g.file.Size); errors.Is(err, errNotThere) {
+		return false, false
+	}
+	if g.mu.Lock(); bad {
+		log.Printf("%s has no display times, so it can't be watched before it is saved", g.file.Name)
+	}
+	g.times, g.stutters = true, bad
+	g.mu.Unlock()
+	return bad, true
 }
 
 func (g *growing) done(n int64) bool { return n >= 0 && n < int64(len(g.states)) && g.states[n] == 2 }

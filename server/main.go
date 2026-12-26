@@ -53,6 +53,7 @@ func main() {
 	go srv.sentLoop(ctx, "sonarr")
 	go srv.shareLoop(ctx)
 	go srv.watchLoop(ctx)
+	go srv.timesLoop(ctx)
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := srv.engine(id); e != nil {
 			go srv.importLoop(ctx, e)
