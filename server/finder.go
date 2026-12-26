@@ -27,7 +27,7 @@ import (
 
 const (
 	findWait  = 4 * time.Second // who hasn't answered by then is left out
-	findShort = 2 * time.Second // for one that didn't answer a moment ago
+	findShort = 4 * time.Second // for a Usenet one that didn't answer a moment ago
 	findLong  = 9 * time.Second // while nothing suits
 	findKeep  = 30 * time.Minute
 	findTry   = 4               // how many releases to offer before leaving it to Radarr or Sonarr
@@ -572,6 +572,12 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 		if short {
 			brief += 2
 		}
+		soon, over := soon, soon
+		if short { // it goes on when the search is over, as that shows whether it is quick again
+			c, cancel := context.WithTimeout(context.WithoutCancel(ctx), findLong)
+			soon = c
+			time.AfterFunc(findLong+time.Second, cancel)
+		}
 		put := func(q url.Values, first bool) {
 			var x struct {
 				Items []feedItem `xml:"channel>item"`
@@ -603,7 +609,14 @@ func (s *Server) find(ctx context.Context, t *target, quick bool) ([]*found, err
 					got = append(got, f)
 				}
 			}
-			s.finder.unhush(i.Name)
+			if d := time.Since(at); d <= findShort {
+				s.finder.unhush(i.Name)
+			} else if short {
+				log.Printf("%s took %.1f s to answer", i.Name, d.Seconds())
+			}
+			if over.Err() != nil {
+				return
+			}
 			s.judge(ctx, e, t, got)
 			answers <- batch{got, first, quiet, short}
 		}
