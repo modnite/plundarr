@@ -29,7 +29,14 @@ const (
 )
 
 // alsoKept are the settings that aren't lists of titles, which searching and saving go by.
-var alsoKept = []string{"downloadclient", "indexer", "qualitydefinition", "delayprofile", "config/naming", "config/mediamanagement", "config/downloadclient", "config/indexer"}
+var alsoKept = []string{"downloadclient", "indexer", "qualitydefinition", "delayprofile", "config/naming", "config/mediamanagement", "config/downloadclient", "config/indexer", "config/importlist", "importlist"}
+
+func alsoOf(engine string) []string {
+	if engine == "radarr" {
+		return append([]string{"collection", "exclusions"}, alsoKept...)
+	}
+	return append([]string{"importlistexclusion"}, alsoKept...)
+}
 
 type awayList struct {
 	mu   sync.Mutex
@@ -146,7 +153,7 @@ var secretField = re(`key|pass|cookie|token|secret|user`)
 // keepAlso copies the settings that searching and saving go by, without anything secret.
 func (s *Server) keepAlso(ctx context.Context, e *Engine, old map[string]json.RawMessage) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
-	for _, what := range alsoKept {
+	for _, what := range alsoOf(e.ID) {
 		var raw json.RawMessage
 		if s.arr(ctx, e, "GET", what, nil, &raw) != nil {
 			if old[what] != nil {
@@ -155,7 +162,7 @@ func (s *Server) keepAlso(ctx context.Context, e *Engine, old map[string]json.Ra
 			continue
 		}
 		var l []fields
-		if json.Unmarshal(raw, &l) == nil && (what == "indexer" || what == "downloadclient") {
+		if json.Unmarshal(raw, &l) == nil && (what == "indexer" || what == "downloadclient" || what == "importlist") {
 			for _, x := range l {
 				var f []fields
 				json.Unmarshal(x["fields"], &f)
@@ -335,10 +342,8 @@ func recount(raw json.RawMessage, count, size map[int]int) json.RawMessage {
 	}
 	if t["statistics"] != nil {
 		files, bytes := 0, 0
-		for n := range count {
-			if n > 0 { // specials aren't counted for the whole show
-				files += count[n]
-			}
+		for _, n := range count {
+			files += n
 		}
 		for _, b := range size {
 			bytes += b

@@ -48,6 +48,7 @@ type shelf struct {
 	Also     map[string]json.RawMessage  `json:"also,omitempty"`     // settings
 	Foreseen map[int]map[string]foreseen `json:"foreseen,omitempty"` // by show
 	Films    map[int]*filmFacts          `json:"films,omitempty"`    // by TMDB id
+	Sets     map[int]*setFacts           `json:"sets,omitempty"`     // collections, by TMDB id
 }
 
 type shelfShow struct {
@@ -88,6 +89,8 @@ type library struct {
 
 // comparison says how the copy does against Radarr or Sonarr.
 type comparison struct {
+	Sets        int            `json:"sets,omitempty"` // collections that hold the same at TMDB
+	OtherSets   []string       `json:"otherSets,omitempty"`
 	At          time.Time      `json:"at"`
 	Counts      map[string]int `json:"counts"`
 	Same        bool           `json:"same"`
@@ -177,16 +180,15 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 		said = ""
 		if err != nil {
 			said = err.Error()
-			if s.gone(ctx, e, err) && e.ID == "sonarr" {
-				s.mazeDates(ctx)
-				s.foresee()
-				s.growWhileAway()
+			if s.gone(ctx, e, err) {
+				s.keepUp(ctx, e)
 			}
 		} else if e.ID == "sonarr" {
 			s.mazeDates(ctx)
 			s.foresee()
 		} else {
 			s.filmsFacts(ctx)
+			s.setsFacts(ctx)
 		}
 		s.ledger.save()
 	}
@@ -221,7 +223,7 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 	}
 	// Reading the folders makes the disks look through them, so that isn't done each time.
 	n.Roots, n.Tags, n.RootsAt, n.Also = old.Roots, old.Tags, old.RootsAt, old.Also
-	if time.Since(n.RootsAt) > copyEpisodes || n.Also == nil {
+	if time.Since(n.RootsAt) > copyEpisodes || len(n.Also) < len(alsoOf(e.ID)) {
 		n.Also = s.keepAlso(ctx, e, old.Also)
 		var roots, tags json.RawMessage
 		if s.arr(ctx, e, "GET", "rootfolder", nil, &roots) == nil && s.arr(ctx, e, "GET", "tag", nil, &tags) == nil {
@@ -238,7 +240,7 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 		}
 		n.Titles[x.ID] = raw
 	}
-	n.Films, n.Foreseen = old.Films, old.Foreseen
+	n.Films, n.Foreseen, n.Sets = old.Films, old.Foreseen, old.Sets
 	if e.ID == "sonarr" {
 		n.Episodes, n.Dates = map[int]*shelfShow{}, old.Dates
 		for id, raw := range n.Titles {
@@ -523,6 +525,11 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 			}
 		}
 		slices.Sort(got.OtherDates)
+		for id, raw := range h.Titles {
+			if show := h.Episodes[id]; show != nil && fieldsOf(raw)["statistics"] != nil && !sameJSON(raw, tally(raw, show.List, h.At)) {
+				got.Differences = append(got.Differences, titleOf(raw)+": its episodes are counted in another way")
+			}
+		}
 		got.Shows, got.OtherShows = h.againstMaze(now)
 	}
 	log.Printf("%s: Plundarr %s", e.Name, s.ledger.today(e.ID))
@@ -530,6 +537,8 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 	if e.ID == "radarr" && len(h.Films) > 0 {
 		source = "TMDB's details"
 		got.Shows, got.OtherShows = h.againstTMDb()
+		got.Sets, got.OtherSets = h.againstSets()
+		log.Printf("TMDB's collections compared with Radarr's: %d the same, %d others %s", got.Sets, len(got.OtherSets), strings.Join(got.OtherSets[:min(5, len(got.OtherSets))], "; "))
 	}
 	slices.Sort(got.Differences)
 	s.library.mu.Lock()
@@ -733,6 +742,14 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 			l = append(l, h.Titles[id])
 		}
 		out = l
+	case slices.Contains([]string{"indexer", "downloadclient", "importlist"}, base):
+		return false // they can't be changed here, and it would look as if a key is missing
+	case strings.HasPrefix(what, "config/") && h.Also[configOf(what)] != nil:
+		out = h.Also[configOf(what)]
+	case what == "collection" && q.Get("tmdbId") != "":
+		var l []json.RawMessage
+		json.Unmarshal(h.Also[what], &l)
+		out = slices.DeleteFunc(l, func(raw json.RawMessage) bool { return string(fieldsOf(raw)["tmdbId"]) != q.Get("tmdbId") })
 	case h.settings(base) != nil && len(*h.settings(base)) > 0 && id == "":
 		out = *h.settings(base)
 	case h.settings(base) != nil:
