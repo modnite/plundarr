@@ -35,6 +35,19 @@ async function editServer(id) {
     } }) + outl('refresh', 'Test', { f: test }) + cancel(),
   }));
 }
+/** The key for movie details. The server never gives it back, so the field stays empty. */
+async function filmKey() {
+  const had = (await need('plundarr', 'tmdb')).set;
+  let key = '';
+  const save = async (k, word) => { await own.put('tmdb', { key: k }); await stale('plundarr/tmdb'); close(); toast(word); };
+  dialog(() => ({
+    title: 'Movie details', w: 500,
+    body: para('With a key from TMDB, you can find and add movies even when Radarr is down.') + gap(12)
+      + inp('TMDB API key', key, (v) => { key = v; }, { pw: true, ph: had ? 'Saved on the server' : '', help: 'Free for personal use. Make an account at themoviedb.org, then look under Settings, API.' }),
+    foot: primary('check', 'Save', { f: async () => { if (!key.trim()) { toast(had ? 'Type a new key, or close this' : 'Type the key first'); return; } await save(key.trim(), 'Saved. TMDB accepts the key'); } })
+      + (had ? outl('', 'Remove', { f: () => save('', 'Key removed') }) : '') + cancel(),
+  }));
+}
 /** Which apps Prowlarr hands its indexers to. */
 function apps() {
   const LEVEL = [['fullSync', 'Add, change and remove'], ['addOnly', 'Add and remove only'], ['disabled', 'Off']];
@@ -65,6 +78,7 @@ function hardware(now) {
 export const servers = {
   view() {
     use('plundarr', 'engines');
+    const tm = use('plundarr', 'tmdb', null, 60000);
     const e = use('plundarr', 'status', null, 60000), list = e.data ? e.data.servers : [];
     const jfUp = (list.find((x) => x.id === 'jellyfin') || {}).ok, lib = jfUp ? use('jellyfin', 'Library/VirtualFolders', null, 60000) : {}, enc = jfUp ? use('jellyfin', 'System/Configuration/encoding', null, 60000) : {}, libs = (lib.data || []).filter((x) => ['movies', 'tvshows', undefined].includes(x.CollectionType)), hw = enc.data && String(enc.data.HardwareAccelerationType || 'none').toLowerCase();
     const scan = async (x) => { await jf.post(`Items/${x.ItemId}/Refresh`, undefined, { Recursive: true, ImageRefreshMode: 'Default', MetadataRefreshMode: 'Default', ReplaceAllImages: false, ReplaceAllMetadata: false }); toast(`Jellyfin is scanning ${x.Name}`); };
@@ -73,6 +87,7 @@ export const servers = {
         const x = list.find((y) => y.id === id) || {}, no = !x.off && !x.ok;
         return line(g, s, `${NAMES[id]} · ${x.off ? 'Not used' : x.ok ? 'Connected' : x.error || 'Not connected'}`, '', { f: () => editServer(id), sc: no ? 'var(--bad)' : '', min: 66, a: x.version ? ` title="${esc(NAMES[id])} ${esc(vers(x.version))}"` : '' });
       }).join(''))
+      + (tm.data && linked('radarr') ? line('info', 'Movie details', `TMDB · ${tm.data.set ? 'Connected' : 'No key yet'}`, '', tm.data.fixed ? { min: 66 } : { f: filmKey, min: 66 }) : '')
       + (jfUp ? sep('Jellyfin libraries') + (waiting(lib) || libs.map((x) => { const live = x.LibraryOptions && x.LibraryOptions.EnableRealtimeMonitor; return line(null, x.Name, live ? `Updates when ${x.CollectionType === 'tvshows' ? 'an episode' : 'a movie'} is added` : 'Updates with the daily scan', bb('refresh', 'Scan now', { l: `Scan ${x.Name} now`, tip: (x.Locations || []).join(', '), f: () => scan(x) })); }).join(''))
         + (enc.data ? line(null, 'Hardware video conversion', 'Uses the graphics chip when a browser cannot play the original', '', { v: (HW.find((x) => x[0] === hw) || [0, hw])[1], f: () => hardware(enc.data) }) : '') : '');
   },
