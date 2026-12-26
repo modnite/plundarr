@@ -459,12 +459,17 @@ func sureOfGroup(name, group string, film bool) bool {
 
 // look judges a finished file. Without a result it says why Radarr or Sonarr have to.
 func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
-	name := strings.TrimSuffix(path.Base(video), path.Ext(video))
-	release, file := b.read(x.Title), b.read(name)
+	return b.judge(x, video, pack, true)
+}
+
+// judge does the same, and when it needn't be sure of what Radarr and Sonarr would say, it goes by what is most likely.
+func (b *book) judge(x Sent, video string, pack, sure bool) (*importable, string) {
+	name, must := strings.TrimSuffix(path.Base(video), path.Ext(video)), sure
+	release, file := b.readAs(x.Title, sure), b.readAs(name, sure)
 	switch {
 	case release == nil:
 		return nil, "its name isn't clear"
-	case file == nil && (pack || !noName.MatchString(name) || episodeHead.MatchString(name)):
+	case file == nil && (pack || sure && !noName.MatchString(name) || sure && episodeHead.MatchString(name)):
 		return nil, "the file's name isn't clear"
 	}
 	edition := ""
@@ -473,7 +478,7 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 		if edition = said; file != nil && sure {
 			said, sure = editionOf(name)
 		}
-		if !sure || !strings.EqualFold(said, edition) {
+		if must && (!sure || !strings.EqualFold(said, edition)) {
 			return nil, "it can be a special edition"
 		}
 	}
@@ -482,7 +487,7 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 		file, of = release, x.Title
 	}
 	r, whole := readRelease(of, b.film), readRelease(x.Title, b.film)
-	if !sureOfGroup(x.Title, whole.Group, b.film) {
+	if must && !sureOfGroup(x.Title, whole.Group, b.film) {
 		return nil, "its group isn't clear"
 	}
 	if of != name && (r.Quality.Quality.Name == "Unknown" || r.Quality.Quality.Name == "") {
@@ -491,7 +496,7 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 	if !pack && whole.Whole {
 		return nil, "it is one file for a season"
 	}
-	if !pack && (r.Source != whole.Source || r.Version != whole.Version || string(file.Languages) != string(release.Languages)) || pack && r.Group != whole.Group {
+	if must && (!pack && (r.Source != whole.Source || r.Version != whole.Version || string(file.Languages) != string(release.Languages)) || pack && r.Group != whole.Group) {
 		return nil, "the file's name says something else"
 	}
 	in, err := readInside(video)
@@ -501,15 +506,21 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 	if in.Seconds < 660 {
 		return nil, "it can be a sample"
 	}
-	if head := "A " + r.Title + " "; b.film && slices.ContainsFunc(b.formats, func(f *format) bool { return f.fits(head) }) {
+	if head := "A " + r.Title + " "; must && b.film && slices.ContainsFunc(b.formats, func(f *format) bool { return f.fits(head) }) {
 		return nil, "a format goes by a word in its title"
 	}
 	out := &importable{Path: video, Group: whole.Group, Kind: "singleEpisode"}
 	if out.Languages, err = in.languages(of, b.film, file.Languages); err != nil {
-		return nil, "its languages aren't clear"
+		if must {
+			return nil, "its languages aren't clear"
+		}
+		out.Languages = file.Languages
 	}
 	quality, ok := in.quality(of, r, b.film)
 	q, known := qualityNamed(quality, b.film)
+	if !must && (!ok || !known || q.Quality.ID == 0) {
+		q, ok, known = r.Quality, true, true
+	}
 	if !ok || !known || q.Quality.ID == 0 {
 		return nil, "its quality isn't clear"
 	}

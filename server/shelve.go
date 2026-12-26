@@ -193,6 +193,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 // examine looks at the files, itself when it can be certain, and otherwise by asking Radarr or Sonarr what they make of them.
 func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, videos []string, own bool) ([]*placing, error) {
 	var seen []importable
+	reason := ""
 	if own {
 		if err := s.copyOne(ctx, e, max(x.Movie, x.Series), false); err != nil {
 			log.Printf("can't add %s to the copy of %s's lists: %v", x.Title, e.Name, err)
@@ -204,7 +205,7 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 			i, why := b.look(x, video, x.Group != nil && len(videos) > 1)
 			if i == nil {
 				log.Printf("%s looks inside %s: %s", e.Name, x.Title, why)
-				own = false
+				reason, own = why, false
 				break
 			}
 			seen = append(seen, *i)
@@ -215,6 +216,9 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		q := url.Values{"folder": {cmp.Or(dir, videos[0])}, "filterExistingFiles": {"true"}}
 		if err := s.arr(ctx, e, "GET", "manualimport?"+q.Encode(), nil, &seen); err != nil {
 			return nil, err
+		}
+		if reason != "" {
+			s.checkLook(e, b, x, videos, seen, reason)
 		}
 	}
 	// The release's name has to go along, as it decides the score. They only take one with a group in it.
@@ -294,6 +298,59 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		l = append(l, p)
 	}
 	return l, nil
+}
+
+// checkLook compares what Plundarr would have made of files it wasn't certain of with what Radarr or Sonarr make of them.
+func (s *Server) checkLook(e *Engine, b *book, x Sent, videos []string, seen []importable, reason string) {
+	for _, video := range videos {
+		n := slices.IndexFunc(seen, func(i importable) bool { return i.Path == video })
+		if n < 0 {
+			continue
+		}
+		mine, why := b.judge(x, video, x.Group != nil && len(videos) > 1, false)
+		if mine != nil {
+			why = mine.unlike(&seen[n])
+		}
+		if why != "" {
+			s.ledger.left(e.ID, leftLook, x.Title, reason+"; "+why)
+			return
+		}
+	}
+	s.ledger.own(e.ID, "files looked at, checked")
+}
+
+// unlike says what matters that two judgements of a file don't have in common.
+func (i *importable) unlike(o *importable) string {
+	about := func(i *importable) (string, string, string) {
+		var q foundQuality
+		json.Unmarshal(i.Quality, &q)
+		var ids, formats []int
+		if i.Movie != nil {
+			ids = append(ids, i.Movie.ID)
+		}
+		for _, ep := range i.Episodes {
+			ids = append(ids, ep.ID)
+		}
+		for _, raw := range i.Formats {
+			var f struct{ ID int }
+			json.Unmarshal(raw, &f)
+			formats = append(formats, f.ID)
+		}
+		slices.Sort(ids)
+		slices.Sort(formats)
+		return fmt.Sprint(ids), q.Quality.Name, fmt.Sprint(formats)
+	}
+	what, quality, formats := about(i)
+	what2, quality2, formats2 := about(o)
+	switch {
+	case what != what2:
+		return "Plundarr takes it for something else"
+	case quality != quality2:
+		return "Plundarr says " + cmp.Or(quality, "nothing") + ", not " + cmp.Or(quality2, "nothing")
+	case formats != formats2:
+		return "Plundarr sees other formats in it"
+	}
+	return ""
 }
 
 // sceneName says whether Radarr and Sonarr keep a name with the file.

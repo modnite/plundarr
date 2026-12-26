@@ -444,6 +444,7 @@ func grabAbout(f *found, about map[string]string) map[string]string {
 // sent writes down what a download client was given.
 func (s *Server) sent(t *target, f *found, it Sent, about map[string]string) {
 	it, about = sentAs(t, f, it), grabAbout(f, about)
+	s.ledger.own(t.Engine, "downloads started")
 	events := it.events("grabbed", about)
 	for n := range events {
 		events[n].Languages = f.Languages
@@ -708,12 +709,14 @@ func (s *Server) follow(ctx context.Context, engine string, list []Sent, missing
 			at := time.Now()
 			if err := s.save(ctx, c, x, h.Storage); err != nil {
 				log.Printf("%s saves %s: %v", s.engine(engine).Name, x.Title, err)
+				s.ledger.left(engine, leftSave, x.Title, err.Error())
 				x.Left = true
 				s.store.Change(func(d *data) { d.Sent[x.ID] = x })
 				go s.poke(engine)
 				continue
 			}
 			log.Printf("Saved %s to the library in %.1f s", x.Title, time.Since(at).Seconds())
+			s.ledger.own(engine, "saved")
 			s.done(x)
 		}
 	}

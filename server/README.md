@@ -85,6 +85,10 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **Adding something while Radarr or Sonarr is down.** The search then answers from TVmaze for shows, and from [TMDB](https://www.themoviedb.org) for movies. Plundarr keeps what you add, lists it with the others, and hands it over as soon as Radarr or Sonarr is back. Nothing is downloaded for it before then.
 
+**Changing something while Radarr or Sonarr is down.** Following a title, season or episode, its quality, folder and tags, and removing a title also work then. Plundarr makes the change in its copy and passes it on when that server is back.
+
+**Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
+
 For movies this needs a TMDB API key of your own, which is free for personal use. Enter it on the website under Settings, Servers, Movie details, or set `PLUNDARR_TMDB_KEY`. The key stays on the server and is never shown again. With a key, Plundarr also asks TMDB about your movies once a day and compares its details with Radarr's.
 
 Information and pictures from TVmaze are used under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/). This product uses the TMDB API but is not endorsed or certified by TMDB.

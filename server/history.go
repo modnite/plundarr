@@ -68,6 +68,16 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 				return true
 			}))
 		}
+		if c := (change{At: time.Now().UTC(), Engine: e.ID, Method: r.Method, What: what, Query: queryOf(r.URL)}); c.known() {
+			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 8<<20))
+			if err != nil || len(body) > 0 && !json.Valid(body) {
+				fail(w, http.StatusBadRequest, "Plundarr can't read that.")
+				return
+			}
+			r.Body, r.ContentLength, c.Body = io.NopCloser(bytes.NewReader(body)), int64(len(body)), body
+			s.changing(e, c, next, w, r)
+			return
+		}
 		switch {
 		case r.Method == http.MethodGet && slices.Contains([]string{"history", "history/since", "history/movie", "history/series", "blocklist"}, what):
 			k := &kept{head: http.Header{}, code: 200}
