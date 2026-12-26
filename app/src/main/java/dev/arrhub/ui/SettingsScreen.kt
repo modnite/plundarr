@@ -551,6 +551,8 @@ private fun AboutText(modifier: Modifier = Modifier) {
             SlimText("Plundarr", 34.sp, androidx.compose.ui.text.font.FontWeight.Normal)
             if (version.isNotBlank()) SlimText("Version $version", 16.5.sp, androidx.compose.ui.text.font.FontWeight.Normal, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(top = 4.dp, bottom = 18.dp))
             Prose(words, size = 17.sp)
+            SlimHeading("Credits", top = 26.dp, bottom = 8.dp)
+            Credits(16.sp)
         }
         return
     }
@@ -558,5 +560,17 @@ private fun AboutText(modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth().tvFocusable().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(words, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (version.isNotBlank()) SlimText("Version $version", 14.sp, androidx.compose.ui.text.font.FontWeight.SemiBold, MaterialTheme.colorScheme.onSurfaceVariant)
+        Credits(14.sp)
     }
+}
+
+/** Where movie and show details come from. TMDB's terms ask for its logo and this exact sentence, smaller than our own name. */
+@Composable
+private fun Credits(size: androidx.compose.ui.unit.TextUnit) {
+    val grey = MaterialTheme.colorScheme.onSurfaceVariant
+    androidx.compose.foundation.layout.Row(Modifier.padding(vertical = 4.dp), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(dev.arrhub.R.drawable.tmdb), "TMDB", Modifier.size(52.dp, 37.5.dp).tvPicture())
+        Prose("This product uses the TMDB API but is not endorsed or certified by TMDB.", Modifier.weight(1f), size, grey)
+    }
+    Prose("Some show details and episode lists come from TVmaze.com, under CC BY-SA.", Modifier.padding(top = 6.dp), size, grey)
 }

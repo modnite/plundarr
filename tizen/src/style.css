@@ -556,7 +556,11 @@ video::cue { font: 500 48px 'Albert Sans', sans-serif; color: #fff; background: 
 .sidebody > .side2 { margin-top: 20px; }
 .about { margin: 0 -24px 16px; padding: 10px 24px; border-radius: 28px; }
 .about p { margin: 4px 0 0; }
-.about:focus p { color: #444; }
+.about:focus p { color: var(--hsub); }
+.spane .about { margin: 0 0 24px 4px; padding: 14px 24px; }
+.spane .about .prose { margin: 0; }
+.credit { display: flex; align-items: center; margin: 18px 0; }
+.credit img { width: 92px; height: 66px; flex: none; margin-right: 28px; }
 .lists > .prose { margin-left: 0; }
 #toast.corner { left: auto; right: 96px; top: 56px; bottom: auto; max-width: 860px; transform: translate(0, -20px); }
 #toast.corner.show { transform: none; }
