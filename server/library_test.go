@@ -207,3 +207,11 @@ func TestLiveLibrary(t *testing.T) {
 		}
 	}
 }
+
+func TestBelow(t *testing.T) {
+	const items = `"cutoff":3,"items":[{"quality":{"id":1},"allowed":false},{"quality":{"id":2},"allowed":true},{"quality":{"id":3},"allowed":true}]`
+	low := (&shelf{Profiles: []byte(`[{"id":1,"upgradeAllowed":true,` + items + `},{"id":2,"upgradeAllowed":false,` + items + `}]`)}).below()
+	if !low[1][1] || !low[1][2] || low[1][3] || !low[2][1] || low[2][2] || low[2][3] {
+		t.Error(low)
+	}
+}

@@ -338,7 +338,8 @@ func (h *shelf) items() []*shelfItem {
 	return out
 }
 
-// below says for every profile that allows upgrades which qualities aren't good enough yet.
+// below says for every profile which qualities aren't good enough yet. A profile without upgrades is content with anything it
+// allows, as in Radarr.
 func (h *shelf) below() map[int]map[int]bool {
 	var l []struct {
 		ID       int           `json:"id"`
@@ -349,12 +350,9 @@ func (h *shelf) below() map[int]map[int]bool {
 	json.Unmarshal(h.Profiles, &l)
 	out := map[int]map[int]bool{}
 	for _, p := range l {
-		if !p.Upgrades {
-			continue
-		}
 		low := map[int]bool{}
 		for _, i := range p.Items { // from worst to best
-			if i.ID != 0 && i.ID == p.Cutoff || i.Quality != nil && i.Quality.ID == p.Cutoff {
+			if !p.Upgrades && i.Allowed || p.Upgrades && (i.ID != 0 && i.ID == p.Cutoff || i.Quality != nil && i.Quality.ID == p.Cutoff) {
 				break
 			}
 			if i.Quality != nil {
@@ -485,6 +483,10 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 	if was == nil || !slices.Equal(was.Differences, got.Differences) {
 		log.Printf("%s's lists compared with Plundarr's copy: %d titles, %d wanted, %d on the calendar, %d differences %s", e.Name, len(h.Titles), got.Counts["wanted"], got.Counts["calendar"], len(got.Differences),
 			strings.Join(got.Differences[:min(5, len(got.Differences))], "; "))
+	}
+	if len(got.Shows) > 0 && (was == nil || !maps.Equal(was.Shows, got.Shows) || !slices.Equal(was.OtherShows, got.OtherShows)) {
+		log.Printf("TVmaze's episodes compared with Sonarr's: %d shows the same, %d others, %d unknown, %d not asked yet. %s", got.Shows["same"], got.Shows["other"], got.Shows["unknown"], got.Shows["not asked yet"],
+			strings.Join(got.OtherShows, "; "))
 	}
 	return nil
 }
