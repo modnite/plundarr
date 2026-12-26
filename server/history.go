@@ -8,6 +8,7 @@ import (
 	"log"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -85,6 +86,20 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 			body := k.body.Bytes()
 			if k.code == 200 {
 				body = s.addOwn(r.Context(), e, what, r.URL.Query(), body)
+			}
+			for n, v := range k.head {
+				w.Header()[n] = v
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(k.code)
+			w.Write(body)
+		case r.Method == http.MethodGet && what == "health":
+			r.Header.Del("Accept-Encoding")
+			k := &kept{head: http.Header{}, code: 200}
+			next.ServeHTTP(k, r)
+			body := k.body.Bytes()
+			if k.code == 200 {
+				body = addNotices(filepath.Dir(s.store.path), e.ID, body)
 			}
 			for n, v := range k.head {
 				w.Header()[n] = v
