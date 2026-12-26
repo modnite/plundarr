@@ -85,7 +85,7 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **Adding something while Radarr or Sonarr is down.** The search then answers from TVmaze for shows, and from [TMDB](https://www.themoviedb.org) for movies. Plundarr keeps what you add, lists it with the others, and hands it over as soon as Radarr or Sonarr is back. Nothing is downloaded for it before then.
 
-**Changing something while Radarr or Sonarr is down.** Following a title, season or episode, its quality, folder and tags, and removing a title also work then. Plundarr makes the change in its copy and passes it on when that server is back.
+**Changing something while Radarr or Sonarr is down.** Following a title, season or episode, its quality, folder and tags, removing a title or its files, and quality profiles, formats, tags and root folders can still be changed then. Plundarr makes the change in its copy and passes it on when that server is back.
 
 **Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
 

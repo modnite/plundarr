@@ -722,12 +722,16 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 			l = append(l, h.Titles[id])
 		}
 		out = l
-	case what == "qualityprofile":
-		out = h.Profiles
-	case what == "rootfolder" && len(h.Roots) > 0:
-		out = h.Roots
-	case what == "tag" && len(h.Tags) > 0:
-		out = h.Tags
+	case h.settings(base) != nil && len(*h.settings(base)) > 0 && id == "":
+		out = *h.settings(base)
+	case h.settings(base) != nil:
+		var l []json.RawMessage
+		json.Unmarshal(*h.settings(base), &l)
+		n := slices.IndexFunc(l, func(raw json.RawMessage) bool { return string(fieldsOf(raw)["id"]) == id })
+		if n < 0 {
+			return false
+		}
+		out = l[n]
 	case what == titles+"/lookup" || what == "movie/lookup/tmdb" || what == "movie/lookup/imdb" || what == "credit":
 		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()

@@ -32,6 +32,24 @@ type change struct {
 	What   string          `json:"what"` // such as movie/12
 	Query  string          `json:"query,omitempty"`
 	Body   json.RawMessage `json:"body,omitempty"`
+	New    int             `json:"new,omitempty"` // the number of something new until Radarr or Sonarr gives it one
+}
+
+const newNumber = 1_900_000_000
+
+// settings are the lists that aren't titles, by how Radarr and Sonarr call one of them.
+func (h *shelf) settings(kind string) *json.RawMessage {
+	switch kind {
+	case "qualityprofile":
+		return &h.Profiles
+	case "tag":
+		return &h.Tags
+	case "customformat":
+		return &h.Formats
+	case "rootfolder":
+		return &h.Roots
+	}
+	return nil
 }
 
 type fields = map[string]json.RawMessage
@@ -44,7 +62,28 @@ type changes struct {
 	telling sync.Mutex
 	path    string
 	list    []change
+	count   map[string]int // of the changes that came in, by engine
 }
+
+// another says that a change came in, and how many there were.
+func (l *changes) another(engine string) int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.count == nil {
+		l.count = map[string]int{}
+	}
+	l.count[engine]++
+	return l.count[engine]
+}
+
+// crossed says whether others came in since, so that a difference can be theirs.
+func (l *changes) crossed(engine string, n int) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.count[engine] != n
+}
+
+const uncheckable = "changes too close together to check"
 
 func newChanges(dir string) *changes {
 	l := &changes{path: filepath.Join(dir, "changes.json")}
@@ -79,15 +118,24 @@ func (l *changes) add(c change) error {
 	return l.set(append(slices.Clone(l.list), c))
 }
 
-// took removes the oldest one of an engine.
-func (l *changes) took(engine string) error {
+// took removes the oldest one of an engine. What it made has another number now, also in the changes after it.
+func (l *changes) took(engine string, was, is int) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	n := slices.IndexFunc(l.list, func(c change) bool { return c.Engine == engine })
 	if n < 0 {
 		return nil
 	}
-	return l.set(slices.Delete(slices.Clone(l.list), n, n+1))
+	next := slices.Delete(slices.Clone(l.list), n, n+1)
+	if is != 0 {
+		for i, c := range next {
+			if c.Engine == engine {
+				next[i].What = strings.ReplaceAll(c.What, strconv.Itoa(was), strconv.Itoa(is))
+				next[i].Body = bytes.ReplaceAll(c.Body, []byte(strconv.Itoa(was)), []byte(strconv.Itoa(is)))
+			}
+		}
+	}
+	return l.set(next)
 }
 
 func toRaw(v any) json.RawMessage { raw, _ := json.Marshal(v); return raw }
@@ -110,8 +158,10 @@ func (c *change) known() bool {
 		return (one || id == "editor") && (put || del)
 	case "episode":
 		return c.Engine == "sonarr" && put && (one || id == "monitor")
-	case "qualityprofile", "tag", "customformat":
-		return one && (put || del)
+	case "qualityprofile", "tag", "customformat", "rootfolder":
+		return one && (put && kind != "rootfolder" || del) || id == "" && c.Method == http.MethodPost
+	case map[string]string{"radarr": "moviefile", "sonarr": "episodefile"}[c.Engine]:
+		return del && (one || id == "bulk")
 	}
 	return false
 }
@@ -181,9 +231,34 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 		}
 		return &n, done, nil
 	}
-	list := map[string]*json.RawMessage{"qualityprofile": &n.Profiles, "tag": &n.Tags, "customformat": &n.Formats}[kind]
+	if kind == "moviefile" || kind == "episodefile" {
+		if len(n.fileless(h.files(c))) == 0 {
+			return nil, nil, &statusError{code: http.StatusNotFound}
+		}
+		return &n, map[string]any{}, nil
+	}
+	list := n.settings(kind)
 	var l []json.RawMessage
 	json.Unmarshal(*list, &l)
+	if c.Method == http.MethodPost {
+		if body == nil {
+			return nil, nil, errors.New("it can't be read")
+		}
+		same := map[string]string{"tag": "label", "rootfolder": "path"}[kind]
+		for _, raw := range l {
+			if same != "" && strings.EqualFold(string(fieldsOf(raw)[same]), string(body[same])) {
+				return &n, raw, nil
+			}
+		}
+		body["id"] = toRaw(c.New)
+		*list = toRaw(append(slices.Clone(l), toRaw(body)))
+		if kind == "customformat" {
+			n.scoring(func(items []fields) []fields {
+				return append([]fields{{"format": body["id"], "name": body["name"], "score": toRaw(0)}}, items...)
+			})
+		}
+		return &n, toRaw(body), nil
+	}
 	at := slices.IndexFunc(l, func(raw json.RawMessage) bool {
 		var x struct{ ID int }
 		return json.Unmarshal(raw, &x) == nil && x.ID == nr
@@ -193,7 +268,9 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 	}
 	if c.Method == http.MethodDelete {
 		if kind == "customformat" {
-			return nil, nil, errNotOurs // it is also in every profile
+			n.scoring(func(items []fields) []fields {
+				return slices.DeleteFunc(items, func(f fields) bool { return string(f["format"]) == strconv.Itoa(nr) })
+			})
 		}
 		for _, raw := range n.Titles {
 			var x struct {
@@ -321,6 +398,123 @@ func (h *shelf) follow(which func(*shelfItem) bool, on bool) (done []json.RawMes
 	return done
 }
 
+// scoring changes in every profile which formats it has points for.
+func (h *shelf) scoring(change func([]fields) []fields) {
+	var l []fields
+	json.Unmarshal(h.Profiles, &l)
+	for _, p := range l {
+		var items []fields
+		json.Unmarshal(p["formatItems"], &items)
+		p["formatItems"] = toRaw(change(items))
+	}
+	h.Profiles = toRaw(l)
+}
+
+// files are the numbers of the files a change removes.
+func (h *shelf) files(c change) (ids []int) {
+	kind, id, _ := strings.Cut(c.What, "/")
+	if nr, err := strconv.Atoi(id); err == nil {
+		return []int{nr}
+	}
+	json.Unmarshal(fieldsOf(c.Body)[map[string]string{"moviefile": "movieFileIds", "episodefile": "episodeFileIds"}[kind]], &ids)
+	return ids
+}
+
+// fileless takes files off the titles that have them, and says which titles those are.
+func (h *shelf) fileless(files []int) (ids []int) {
+	less := func(raw json.RawMessage, n, size int) json.RawMessage {
+		f := fieldsOf(raw)
+		if f == nil {
+			return raw
+		}
+		var have, all, bytes int
+		json.Unmarshal(f["episodeFileCount"], &have)
+		json.Unmarshal(f["episodeCount"], &all)
+		json.Unmarshal(f["sizeOnDisk"], &bytes)
+		have = max(0, have-n)
+		f["episodeFileCount"], f["sizeOnDisk"] = toRaw(have), toRaw(max(0, bytes-size))
+		if all > 0 {
+			f["percentOfEpisodes"] = toRaw(float64(have) * 100 / float64(all))
+		}
+		return toRaw(f)
+	}
+	if h.Episodes == nil {
+		for id, raw := range h.Titles {
+			var m struct {
+				File struct{ ID int } `json:"movieFile"`
+			}
+			if json.Unmarshal(raw, &m) != nil || m.File.ID == 0 || !slices.Contains(files, m.File.ID) {
+				continue
+			}
+			f := fieldsOf(raw)
+			delete(f, "movieFile")
+			f["hasFile"], f["movieFileId"], f["sizeOnDisk"] = toRaw(false), toRaw(0), toRaw(0)
+			h.Titles[id] = toRaw(f)
+			ids = append(ids, id)
+		}
+		return ids
+	}
+	for id, show := range h.Episodes {
+		type gone struct{ n, size int }
+		var list []json.RawMessage
+		seasons, all, sized := map[int]gone{}, gone{}, map[int]bool{}
+		for i, raw := range show.List {
+			var e struct {
+				Season int `json:"seasonNumber"`
+				FileID int `json:"episodeFileId"`
+				File   struct {
+					Size int `json:"size"`
+				} `json:"episodeFile"`
+			}
+			if json.Unmarshal(raw, &e) != nil || e.FileID == 0 || !slices.Contains(files, e.FileID) {
+				continue
+			}
+			if list == nil {
+				list = slices.Clone(show.List)
+			}
+			f := fieldsOf(raw)
+			delete(f, "episodeFile")
+			f["hasFile"], f["episodeFileId"] = toRaw(false), toRaw(0)
+			list[i] = toRaw(f)
+			if sized[e.FileID] { // one file with two episodes
+				e.File.Size = 0
+			}
+			sized[e.FileID] = true
+			g := seasons[e.Season]
+			seasons[e.Season] = gone{g.n + 1, g.size + e.File.Size}
+			if e.Season > 0 { // specials aren't counted for the whole show
+				all.n++
+			}
+			all.size += e.File.Size
+		}
+		if list == nil {
+			continue
+		}
+		x := *show
+		x.List = list
+		h.Episodes[id] = &x
+		if t := fieldsOf(h.Titles[id]); t != nil {
+			var l []fields
+			json.Unmarshal(t["seasons"], &l)
+			for _, one := range l {
+				n, _ := strconv.Atoi(string(one["seasonNumber"]))
+				if g, ok := seasons[n]; ok && one["statistics"] != nil {
+					one["statistics"] = less(one["statistics"], g.n, g.size)
+				}
+			}
+			if l != nil {
+				t["seasons"] = toRaw(l)
+			}
+			if t["statistics"] != nil {
+				t["statistics"] = less(t["statistics"], all.n, all.size)
+			}
+			h.Titles[id] = toRaw(t)
+		}
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // touched are the titles a change is about.
 func (h *shelf) touched(c change) (ids []int) {
 	kind, id, _ := strings.Cut(c.What, "/")
@@ -332,6 +526,10 @@ func (h *shelf) touched(c change) (ids []int) {
 			return []int{nr}
 		}
 		json.Unmarshal(body[map[string]string{"movie": "movieIds", "series": "seriesIds"}[kind]], &ids)
+	case "moviefile", "episodefile":
+		n := *h
+		n.Titles, n.Episodes = maps.Clone(h.Titles), maps.Clone(h.Episodes)
+		return n.fileless(h.files(c))
 	case "episode":
 		eps := []int{nr}
 		if err != nil {
@@ -374,13 +572,17 @@ func unlike(a, b *shelf, id int) []string {
 			out = append(out, k)
 		}
 	}
-	on := func(h *shelf) map[int]bool {
-		m := map[int]bool{}
+	has := func(raw json.RawMessage) (f struct{ HasFile bool }) { json.Unmarshal(raw, &f); return }
+	if has(a.Titles[id]) != has(b.Titles[id]) {
+		out = append(out, "its file")
+	}
+	on := func(h *shelf) map[int][2]bool {
+		m := map[int][2]bool{}
 		if h.Episodes[id] != nil {
 			for _, raw := range h.Episodes[id].List {
 				var e shelfItem
 				if json.Unmarshal(raw, &e) == nil {
-					m[e.ID] = e.On
+					m[e.ID] = [2]bool{e.On, e.Have}
 				}
 			}
 		}
@@ -409,6 +611,9 @@ func (s *Server) keepChange(e *Engine, c change) (any, error) {
 		if h == nil {
 			return nil, errNotOurs
 		}
+		if c.Method == http.MethodPost {
+			c.New = newNumber + int(time.Now().UnixMilli()%200_000_000)
+		}
 		next, answer, err := h.apply(c)
 		if err == nil {
 			err = s.changes.add(c)
@@ -432,6 +637,21 @@ func (s *Server) keepChange(e *Engine, c change) (any, error) {
 func (s *Server) tellChanges(ctx context.Context, e *Engine) error {
 	s.changes.telling.Lock()
 	defer s.changes.telling.Unlock()
+	if len(s.changes.of(e.ID)) == 0 {
+		return nil
+	}
+	err := s.tellMore(ctx, e)
+	s.library.mu.Lock() // the copy has numbers that only Plundarr gave out
+	if h := s.library.shelf[e.ID]; h != nil {
+		n := *h
+		n.RootsAt = time.Time{}
+		s.library.shelf[e.ID] = &n
+	}
+	s.library.mu.Unlock()
+	return err
+}
+
+func (s *Server) tellMore(ctx context.Context, e *Engine) error {
 	for _, c := range s.changes.of(e.ID) {
 		body := any(c.Body)
 		if len(c.Body) == 0 {
@@ -454,7 +674,12 @@ func (s *Server) tellChanges(ctx context.Context, e *Engine) error {
 				return err
 			}
 		}
-		if err := s.arr(ctx, e, c.Method, p, body, nil); err != nil {
+		var made struct{ ID int }
+		var out any
+		if c.New != 0 {
+			out = &made
+		}
+		if err := s.arr(ctx, e, c.Method, p, body, out); err != nil {
 			if n := codeOf(err); n < 400 || n >= 500 || n == http.StatusUnauthorized {
 				return fmt.Errorf("can't make a change it missed yet: %w", err)
 			}
@@ -465,21 +690,32 @@ func (s *Server) tellChanges(ctx context.Context, e *Engine) error {
 		} else {
 			log.Printf("%s made a change it missed: %s %s", e.Name, c.Method, c.What)
 		}
-		if err := s.changes.took(e.ID); err != nil {
+		if err := s.changes.took(e.ID, c.New, made.ID); err != nil {
 			return err
+		}
+		if made.ID != 0 { // what follows may be about it
+			return s.tellMore(ctx, e)
 		}
 	}
 	return nil
 }
 
 // checkChange looks whether Plundarr would have come to the same as Radarr or Sonarr.
-func (s *Server) checkChange(e *Engine, c change, before *shelf) {
+func (s *Server) checkChange(e *Engine, c change, before *shelf, nth int) {
 	if before == nil {
 		return
 	}
 	ids := before.touched(c)
 	mine, _, err := before.apply(c)
-	if errors.Is(err, errNotOurs) || len(ids) == 0 {
+	kind, _, _ := strings.Cut(c.What, "/")
+	if errors.Is(err, errNotOurs) {
+		return
+	}
+	if before.settings(kind) != nil {
+		s.checkSetting(e, c, kind, mine, err, nth)
+		return
+	}
+	if len(ids) == 0 {
 		return
 	}
 	what := func(id int) string {
@@ -515,13 +751,88 @@ func (s *Server) checkChange(e *Engine, c change, before *shelf) {
 		}
 	}
 	for _, id := range ids {
-		if d := differ[id]; len(d) > 0 {
+		if d := differ[id]; len(d) > 0 && s.changes.crossed(e.ID, nth) {
+			s.ledger.own(e.ID, uncheckable)
+		} else if len(d) > 0 {
 			log.Printf("%s made something else of a change to %s than Plundarr: %s", e.Name, what(id), strings.Join(d, ", "))
 			s.ledger.left(e.ID, leftSetting, what(id), c.Method+" "+c.What+": other "+strings.Join(d, ", "))
 		} else {
 			s.ledger.own(e.ID, "changes checked")
 		}
 	}
+}
+
+// checkSetting does so for profiles, formats, tags and folders, and renews those in the copy.
+func (s *Server) checkSetting(e *Engine, c change, kind string, mine *shelf, wrong error, nth int) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	time.Sleep(changeSettles)
+	fresh := map[string]json.RawMessage{kind: nil}
+	if kind == "customformat" {
+		fresh["qualityprofile"] = nil
+	}
+	for k := range fresh {
+		var raw json.RawMessage
+		if s.arr(ctx, e, "GET", k, nil, &raw) != nil {
+			return
+		}
+		fresh[k] = raw
+	}
+	why := ""
+	if wrong != nil {
+		why = "Plundarr: " + wrong.Error()
+	}
+	l := s.library
+	l.mu.Lock()
+	n := *l.shelf[e.ID]
+	for k, raw := range fresh {
+		if wrong == nil && !alike(*mine.settings(k), raw) {
+			why = "other " + k
+		}
+		*n.settings(k) = raw
+	}
+	l.shelf[e.ID] = &n
+	l.mu.Unlock()
+	if why == "" {
+		s.ledger.own(e.ID, "changes checked")
+		return
+	}
+	if s.changes.crossed(e.ID, nth) {
+		s.ledger.own(e.ID, uncheckable)
+		return
+	}
+	log.Printf("%s made something else of %s %s than Plundarr: %s", e.Name, c.Method, c.What, why)
+	s.ledger.left(e.ID, leftSetting, c.Method+" "+c.What, why)
+}
+
+// alike compares two lists of settings by what they are called, whatever number a new one has. The space on a disk changes by itself.
+func alike(a, b json.RawMessage) bool {
+	list := func(raw json.RawMessage) []string {
+		var l []fields
+		json.Unmarshal(raw, &l)
+		out := []string{}
+		for _, f := range l {
+			delete(f, "id")
+			delete(f, "freeSpace")
+			delete(f, "unmappedFolders")
+			delete(f, "accessible")
+			delete(f, "totalSpace")
+			var items []fields
+			if json.Unmarshal(f["formatItems"], &items) == nil && items != nil {
+				for _, i := range items {
+					delete(i, "format")
+				}
+				slices.SortFunc(items, func(a, b fields) int { return bytes.Compare(a["name"], b["name"]) })
+				f["formatItems"] = toRaw(items)
+			}
+			var v any
+			json.Unmarshal(toRaw(f), &v)
+			out = append(out, string(toRaw(v)))
+		}
+		slices.Sort(out)
+		return out
+	}
+	return slices.Equal(list(a), list(b))
 }
 
 var changeSettles = 2 * time.Second
@@ -554,14 +865,18 @@ func (s *Server) changing(e *Engine, c change, next http.Handler, w http.Respons
 	if len(s.changes.of(e.ID)) > 0 { // the older ones first, or they would undo this one
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
 		err := s.tellChanges(ctx, e)
+		if err == nil {
+			err = s.copyLibrary(ctx, e)
+		}
 		cancel()
 		if err != nil {
 			if answer, err := s.keepChange(e, c); err == nil {
-				reply(w, http.StatusAccepted, answer)
+				reply(w, c.done(), answer)
 				return
 			}
 		}
 	}
+	nth := s.changes.another(e.ID)
 	before := s.library.of(e.ID)
 	asked, kept := r.Context(), false
 	r = r.WithContext(context.WithValue(asked, spareKey{}, func(w http.ResponseWriter) bool {
@@ -576,18 +891,25 @@ func (s *Server) changing(e *Engine, c change, next http.Handler, w http.Respons
 			return false
 		}
 		kept = true
-		code := http.StatusOK
-		if c.Method == http.MethodPut {
-			code = http.StatusAccepted
-		}
-		reply(w, code, answer)
+		reply(w, c.done(), answer)
 		return true
 	}))
 	k := &codeKeeper{ResponseWriter: w, code: http.StatusOK}
 	next.ServeHTTP(k, r)
 	if !kept && k.code < 300 {
-		go s.checkChange(e, c, before)
+		go s.checkChange(e, c, before, nth)
 	}
+}
+
+// done is how they say that a change was made.
+func (c *change) done() int {
+	switch c.Method {
+	case http.MethodPut:
+		return http.StatusAccepted
+	case http.MethodPost:
+		return http.StatusCreated
+	}
+	return http.StatusOK
 }
 
 type codeKeeper struct {
