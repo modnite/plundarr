@@ -103,6 +103,7 @@ type filmFacts struct {
 	Digital  *time.Time `json:"digitalRelease,omitempty"`
 	Physical *time.Time `json:"physicalRelease,omitempty"`
 	Poster   string     `json:"poster,omitempty"`
+	Details  fields     `json:"details,omitempty"`
 }
 
 var errNoKey = errors.New("there is no TMDB key")
@@ -354,7 +355,7 @@ func (s *Server) filmsFacts(ctx context.Context) {
 		s.library.mu.Lock()
 		have := s.library.shelf["radarr"].Films[x.TMDb]
 		s.library.mu.Unlock()
-		if have != nil && time.Since(have.At) < filmFresh {
+		if have != nil && time.Since(have.At) < filmFresh && (have.Gone || have.Details != nil) {
 			continue
 		}
 		c, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -363,6 +364,7 @@ func (s *Server) filmsFacts(ctx context.Context) {
 		f := &filmFacts{At: time.Now().UTC(), Gone: true}
 		if film != nil {
 			f = film.facts()
+			f.Details = film.detailsOf(f.At)
 		} else if codeOf(err) != http.StatusNotFound {
 			if ctx.Err() == nil {
 				log.Printf("TMDB didn't give the details of %s: %v", x.Title, err)
@@ -447,6 +449,14 @@ func (h *shelf) againstTMDb() (map[string]int, []string) {
 		}
 		if f.Poster == "" && poster != "" || !strings.HasSuffix(poster, f.Poster) {
 			l = append(l, "poster")
+		}
+		if f.Details != nil && len(l) == 0 {
+			have := fieldsOf(raw)
+			for _, k := range otherDetails(raw, f.Details, h.At) {
+				if string(have[k]) != `""` && have[k] != nil { // what Radarr doesn't have is only more
+					l = append(l, k)
+				}
+			}
 		}
 		if len(l) == 0 {
 			count["same"]++

@@ -49,7 +49,33 @@ func (h *shelf) settings(kind string) *json.RawMessage {
 	case "rootfolder":
 		return &h.Roots
 	}
+	if h.Also[kind] != nil && (slices.Contains(alsoLists, kind) || strings.HasPrefix(kind, "config/")) {
+		raw := h.Also[kind]
+		return &raw
+	}
 	return nil
+}
+
+// put changes a setting that isn't one of the shelf's own fields.
+func (h *shelf) put(kind string, raw json.RawMessage) {
+	if h.Also[kind] != nil {
+		h.Also = maps.Clone(h.Also)
+		h.Also[kind] = raw
+	}
+}
+
+// configOf leaves out the number that settings without a list have as well.
+func configOf(what string) string {
+	l := strings.Split(what, "/")
+	return strings.Join(l[:min(2, len(l))], "/")
+}
+
+func (c *change) kind() (kind, id string) {
+	if strings.HasPrefix(c.What, "config/") {
+		return configOf(c.What), ""
+	}
+	kind, id, _ = strings.Cut(c.What, "/")
+	return kind, id
 }
 
 type fields = map[string]json.RawMessage
@@ -154,6 +180,16 @@ func (c *change) known() bool {
 	put, del := c.Method == http.MethodPut, c.Method == http.MethodDelete
 	titles := map[string]string{"radarr": "movie", "sonarr": "series"}[c.Engine]
 	switch kind {
+	case "collection":
+		return c.Engine == "radarr" && one && put
+	case "qualitydefinition":
+		return put && (one || id == "update")
+	case "delayprofile":
+		return put && one
+	case "config":
+		return put && slices.Contains(alsoKept, configOf(c.What))
+	case map[string]string{"radarr": "exclusions", "sonarr": "importlistexclusion"}[c.Engine]:
+		return one && del || id == "" && c.Method == http.MethodPost
 	case titles:
 		return (one || id == "editor") && (put || del)
 	case "episode":
@@ -184,9 +220,12 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 		}
 		return &n, map[string]any{}, n.takeFiles(&t)
 	}
-	kind, id, _ := strings.Cut(c.What, "/")
+	kind, id := c.kind()
 	nr, _ := strconv.Atoi(id)
 	body := fieldsOf(c.Body)
+	if id == "update" {
+		return n.sizes(kind, c.Body)
+	}
 	if c.Method == http.MethodPut && body == nil {
 		return nil, nil, errors.New("it can't be read")
 	}
@@ -245,6 +284,14 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 		return &n, map[string]any{}, nil
 	}
 	list := n.settings(kind)
+	if list == nil {
+		return nil, nil, errNotOurs
+	}
+	defer func() { n.put(kind, *list) }()
+	if strings.HasPrefix(kind, "config/") {
+		*list = toRaw(over(fieldsOf(*list), body))
+		return &n, *list, nil
+	}
 	var l []json.RawMessage
 	json.Unmarshal(*list, &l)
 	if c.Method == http.MethodPost {
@@ -291,11 +338,42 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 		*list = toRaw(slices.Delete(slices.Clone(l), at, at+1))
 		return &n, map[string]any{}, nil
 	}
-	body["id"] = toRaw(nr)
+	if body["id"] = toRaw(nr); slices.Contains(alsoLists, kind) {
+		body = over(fieldsOf(l[at]), body)
+	}
 	l = slices.Clone(l)
 	l[at] = toRaw(body)
 	*list = toRaw(l)
 	return &n, l[at], nil
+}
+
+// over gives what something is after a change that may not name everything.
+func over(old, now fields) fields {
+	out := maps.Clone(old)
+	maps.Copy(out, now)
+	return out
+}
+
+// sizes changes several quality sizes at once.
+func (h *shelf) sizes(kind string, body json.RawMessage) (*shelf, any, error) {
+	var now, l []fields
+	list := h.settings(kind)
+	if list == nil {
+		return nil, nil, errNotOurs
+	}
+	if err := json.Unmarshal(body, &now); err != nil {
+		return nil, nil, err
+	}
+	json.Unmarshal(*list, &l)
+	for i, old := range l {
+		for _, x := range now {
+			if sameJSON(old["id"], x["id"]) {
+				l[i] = over(old, x)
+			}
+		}
+	}
+	h.put(kind, toRaw(l))
+	return h, l, nil
 }
 
 // What someone can choose for a title. The rest is about the title itself, and an app may have an older version of that.
@@ -708,7 +786,7 @@ func (s *Server) checkChange(e *Engine, c change, before *shelf, nth int) {
 	}
 	ids := before.touched(c)
 	mine, _, err := before.apply(c)
-	kind, _, _ := strings.Cut(c.What, "/")
+	kind, _ := c.kind()
 	if errors.Is(err, errNotOurs) {
 		return
 	}
@@ -790,7 +868,10 @@ func (s *Server) checkSetting(e *Engine, c change, kind string, mine *shelf, wro
 		if wrong == nil && !alike(*mine.settings(k), raw) {
 			why = "other " + k
 		}
-		*n.settings(k) = raw
+		if p := n.settings(k); p != nil {
+			*p = raw
+		}
+		n.put(k, raw)
 	}
 	l.shelf[e.ID] = &n
 	l.mu.Unlock()
@@ -810,7 +891,9 @@ func (s *Server) checkSetting(e *Engine, c change, kind string, mine *shelf, wro
 func alike(a, b json.RawMessage) bool {
 	list := func(raw json.RawMessage) []string {
 		var l []fields
-		json.Unmarshal(raw, &l)
+		if json.Unmarshal(raw, &l) != nil {
+			l = []fields{fieldsOf(raw)}
+		}
 		out := []string{}
 		for _, f := range l {
 			delete(f, "id")
@@ -818,6 +901,7 @@ func alike(a, b json.RawMessage) bool {
 			delete(f, "unmappedFolders")
 			delete(f, "accessible")
 			delete(f, "totalSpace")
+			delete(f, "missingMovies")
 			var items []fields
 			if json.Unmarshal(f["formatItems"], &items) == nil && items != nil {
 				for _, i := range items {

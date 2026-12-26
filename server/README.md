@@ -89,6 +89,8 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **When Radarr or Sonarr is away.** Searching, downloading and saving go on with what the copy of their lists and settings says (no keys or passwords are in it). A finished file gets the same name and folder as they would give it, and replaces an older one only when it is better by the title's quality profile. New episodes come from TVmaze, under the number Sonarr would give them. Once the server is back it is told what came. While it is there it decides, and Plundarr counts whether it would have done the same.
 
+A film that comes out or an episode that is on counts as such right away. After six hours the details of titles are renewed as well, from TMDB and TVmaze, and films that are new in a followed collection are added. Following a collection, naming, quality sizes, the delay profile and excluded titles can be changed all the time; the server hears of it later. Import lists wait until it is back.
+
 **Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
 
 For movies this needs a TMDB API key of your own, which is free for personal use. Enter it on the website under Settings, Servers, Movie details, or set `PLUNDARR_TMDB_KEY`. The key stays on the server and is never shown again. With a key, Plundarr also asks TMDB about your movies once a day and compares its details with Radarr's.
