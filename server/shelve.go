@@ -150,7 +150,10 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 			events = []Event{x.event("downloadFolderImported", about)}
 		}
 		for i := range events {
-			json.Unmarshal(p.look.Quality, &events[i].Quality)
+			// Into a new one: reading over the old one would spoil the text that the download itself still uses.
+			var q foundQuality
+			json.Unmarshal(p.look.Quality, &q)
+			events[i].Quality = q
 			events[i].Languages = p.look.Languages
 		}
 		s.store.Change(func(d *data) { d.note(events...) })

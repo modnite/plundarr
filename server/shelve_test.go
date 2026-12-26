@@ -127,6 +127,7 @@ func newShowWorld(t *testing.T) (*showWorld, *Server) {
 	s.engines = []*Engine{{ID: "sonarr", Name: "Sonarr", API: "v3", URL: b.URL, Key: realKey}}
 	const name = "The.Show.S01.1080p.WEB-GRP"
 	f := &found{Title: name, as: name, Protocol: "usenet", near: b.URL + "/api/v3/nzb", engine: "sonarr", eps: []int{31, 32, 33}, whole: true}
+	f.Quality.Revision = []byte(`{"version": 1, "real": 0, "isRepack": false}`)
 	if err := s.send(context.Background(), &target{Engine: "sonarr", Series: 3, Season: 1}, f, nil, 1, false, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +175,10 @@ func TestSeason(t *testing.T) {
 	}
 	if len(b.told) != 3 || b.told["The Show - S01E01 - Part of 1 WEBDL-1080p.mkv"] != "The.Show.S01E01.WEB-GRP" || b.told["The Show - S01E03 - Part of 3 WEBDL-1080p.mkv"] != "" {
 		t.Error(b.told)
+	}
+	// What was found stays as it was when the files turn out to be something else. Otherwise nothing can be written down any more.
+	if err := s.store.Change(func(*data) {}); err != nil {
+		t.Error(err)
 	}
 	if _, err := os.Stat(b.dir); err == nil {
 		t.Error("the download's folder is still there")
