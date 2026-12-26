@@ -62,7 +62,7 @@ func TestForesee(t *testing.T) {
 	dir := t.TempDir()
 	s.library, s.ledger = newLibrary(dir), newLedger(dir)
 	ep := func(n int, name string, at time.Time) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"seasonNumber":1,"episodeNumber":%d,"title":%q,"airDateUtc":%q}`, n, name, at.Format(time.RFC3339)))
+		return json.RawMessage(fmt.Sprintf(`{"seasonNumber":1,"episodeNumber":%d,"title":%q,"airDateUtc":%q,"monitored":true}`, n, name, at.Format(time.RFC3339)))
 	}
 	m := &mazeShow{ID: 7, Names: map[string]string{}, Dates: map[string]time.Time{}}
 	for i := range 4 {

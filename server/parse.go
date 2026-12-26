@@ -149,7 +149,7 @@ const bookOld = 20 * time.Minute // a copy that isn't kept up can't be trusted
 
 func (s *Server) bookOf(id string) *book {
 	h := s.library.of(id)
-	if h == nil || time.Since(h.At) > bookOld {
+	if h == nil || time.Since(h.At) > bookOld && !s.away.is(id) {
 		return nil
 	}
 	s.books.mu.Lock()

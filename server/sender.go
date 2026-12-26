@@ -97,7 +97,7 @@ type arrClient struct {
 }
 
 func (s *Server) clients(ctx context.Context, engine string) (l []arrClient, err error) {
-	err = s.arr(ctx, s.engine(engine), "GET", "downloadclient", nil, &l)
+	err = s.know(ctx, s.engine(engine), "downloadclient", &l)
 	return l, err
 }
 
@@ -285,7 +285,7 @@ func (s *Server) taken(ctx context.Context, t *target, f *found, want *rules) (b
 			Quality foundQuality `json:"quality"`
 		} `json:"records"`
 	}
-	if err := s.arr(ctx, s.engine(t.Engine), "GET", "queue?pageSize="+strconv.Itoa(importListed), nil, &q); err != nil {
+	if err := s.know(ctx, s.engine(t.Engine), "queue?pageSize="+strconv.Itoa(importListed), &q); err != nil {
 		return false, err
 	}
 	for _, r := range q.Records {
@@ -309,7 +309,7 @@ func (s *Server) blocked(ctx context.Context, t *target) (map[string]bool, error
 			Series int    `json:"seriesId"`
 		} `json:"records"`
 	}
-	if err := s.arr(ctx, s.engine(t.Engine), "GET", "blocklist?page=1&pageSize=1000&sortKey=date&sortDirection=descending", nil, &b); err != nil {
+	if err := s.know(ctx, s.engine(t.Engine), "blocklist?page=1&pageSize=1000&sortKey=date&sortDirection=descending", &b); err != nil {
 		return nil, err
 	}
 	no := map[string]bool{}
@@ -484,7 +484,7 @@ func (s *Server) dropTwins(ctx context.Context, it Sent) {
 			Title    string `json:"title"`
 		} `json:"records"`
 	}
-	if s.arr(ctx, e, "GET", "queue?pageSize="+strconv.Itoa(importListed), nil, &q) != nil {
+	if s.know(ctx, e, "queue?pageSize="+strconv.Itoa(importListed), &q) != nil {
 		return
 	}
 	about := fmt.Sprintf("history/movie?movieId=%d&eventType=grabbed", it.Movie)
@@ -581,7 +581,7 @@ func (s *Server) events(ctx context.Context, engine string, since time.Time) []E
 		p += "/" + strconv.Itoa(id)
 		if _, ok := seen[p]; !ok {
 			var raw json.RawMessage
-			s.arr(ctx, s.engine(engine), "GET", p, nil, &raw)
+			s.know(ctx, s.engine(engine), p, &raw)
 			seen[p] = raw
 		}
 		return seen[p]
@@ -745,7 +745,7 @@ func (s *Server) failed(ctx context.Context, c *sabClient, x Sent, why string) {
 	var how struct {
 		Again bool `json:"autoRedownloadFailed"`
 	}
-	if s.arr(ctx, s.engine(x.Engine), "GET", "config/downloadclient", nil, &how) != nil || !how.Again || x.Try >= sendTries {
+	if s.know(ctx, s.engine(x.Engine), "config/downloadclient", &how) != nil || !how.Again || x.Try >= sendTries {
 		return
 	}
 	ids := x.episodes()

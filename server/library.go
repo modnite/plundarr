@@ -45,6 +45,7 @@ type shelf struct {
 	Tags     json.RawMessage             `json:"tags,omitempty"`
 	RootsAt  time.Time                   `json:"rootsAt"`
 	Dates    map[int]*mazeShow           `json:"dates,omitempty"`    // by TVDB id
+	Also     map[string]json.RawMessage  `json:"also,omitempty"`     // settings
 	Foreseen map[int]map[string]foreseen `json:"foreseen,omitempty"` // by show
 	Films    map[int]*filmFacts          `json:"films,omitempty"`    // by TMDB id
 }
@@ -176,6 +177,11 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 		said = ""
 		if err != nil {
 			said = err.Error()
+			if s.gone(ctx, e, err) && e.ID == "sonarr" {
+				s.mazeDates(ctx)
+				s.foresee()
+				s.growWhileAway()
+			}
 		} else if e.ID == "sonarr" {
 			s.mazeDates(ctx)
 			s.foresee()
@@ -214,8 +220,9 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 		old = &shelf{}
 	}
 	// Reading the folders makes the disks look through them, so that isn't done each time.
-	n.Roots, n.Tags, n.RootsAt = old.Roots, old.Tags, old.RootsAt
-	if time.Since(n.RootsAt) > copyEpisodes {
+	n.Roots, n.Tags, n.RootsAt, n.Also = old.Roots, old.Tags, old.RootsAt, old.Also
+	if time.Since(n.RootsAt) > copyEpisodes || n.Also == nil {
+		n.Also = s.keepAlso(ctx, e, old.Also)
 		var roots, tags json.RawMessage
 		if s.arr(ctx, e, "GET", "rootfolder", nil, &roots) == nil && s.arr(ctx, e, "GET", "tag", nil, &tags) == nil {
 			n.Roots, n.Tags, n.RootsAt = roots, tags, n.At
@@ -250,6 +257,10 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 	s.library.mu.Lock()
 	s.library.shelf[e.ID] = n
 	s.library.mu.Unlock()
+	s.away.set(e.ID, false)
+	if e.ID == "sonarr" {
+		s.settle(n)
+	}
 	return s.library.save(e.ID)
 }
 

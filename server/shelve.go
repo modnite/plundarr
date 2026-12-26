@@ -61,7 +61,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 	var hands struct {
 		Import bool `json:"enableCompletedDownloadHandling"`
 	}
-	if err := errors.Join(s.arr(ctx, e, "GET", "config/downloadclient", nil, &hands), s.arr(ctx, e, "GET", "config/naming", nil, &n), s.arr(ctx, e, "GET", "config/mediamanagement", nil, &how)); err != nil {
+	if err := errors.Join(s.know(ctx, e, "config/downloadclient", &hands), s.know(ctx, e, "config/naming", &n), s.know(ctx, e, "config/mediamanagement", &how)); err != nil {
 		return err
 	}
 	if !hands.Import {
@@ -83,9 +83,14 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 	if x.Movie != 0 {
 		rescan, files, id = "RescanMovie", "moviefile?movieId=", x.Movie
 	}
+	verdict := func(error) {}
 	for own := true; ; own = false {
 		var err error
-		if l, err = s.examine(ctx, e, x, dir, videos, own); err != nil {
+		l, err = s.examine(ctx, e, x, dir, videos, own)
+		if !own {
+			verdict(err)
+		}
+		if err != nil {
 			return err
 		}
 		if x.Movie != 0 {
@@ -96,10 +101,19 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		if err == nil && !(l[0].own && slices.ContainsFunc(l, func(p *placing) bool { return p.old != nil })) {
 			break
 		}
+		if err == nil && s.away.is(e.ID) { // nobody else can say whether it is better
+			if why, err := s.improve(ctx, e, x, l); err != nil || why != "" {
+				return cmp.Or(err, errors.New(why))
+			}
+			break
+		}
 		if !own || !l[0].own {
 			return err
 		}
-		// Whether it is better than what is there is for Radarr or Sonarr to say.
+		// Whether it is better than what is there is for Radarr or Sonarr to say, and Plundarr sees if it would say the same.
+		if why, bad := s.improve(ctx, e, x, l); err == nil && bad == nil {
+			verdict = func(theirs error) { s.checkVerdict(e, x, why, theirs) }
+		}
 	}
 	if _, err := os.Stat(root); err != nil { // the disk may be gone, so it isn't made
 		return errors.New("Plundarr can't reach the library's folder")
@@ -176,10 +190,17 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		s.toldJellyfin(ctx, s.jellyKey(), p.to, "Created")
 	}
 	placed := time.Now()
-	if err := s.enlist(ctx, e, rescan, files, id, x, l); err != nil {
+	mine := s.takenOf(e, x, l)
+	if err := s.enlist(ctx, e, rescan, files, id, x, l); err != nil && s.gone(ctx, e, err) {
+		if err := s.takeAlone(e, x, l); err != nil {
+			log.Printf("error: can't put %s in the copy of %s's lists: %v", x.Title, e.Name, err)
+		}
+	} else if err != nil {
 		log.Printf("error: %s hasn't taken in %s yet: %v", e.Name, x.Title, err)
 	} else if err := s.copyOne(ctx, e, id, true); err != nil {
 		log.Printf("can't renew %s in the copy of %s's lists: %v", x.Title, e.Name, err)
+	} else {
+		s.checkTaken(ctx, e, &mine)
 	}
 	if t := time.Since(placed); t > 3*time.Second {
 		log.Printf("%s took %.1f s to take in %s", e.Name, t.Seconds(), x.Title)
@@ -215,7 +236,17 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		seen = nil
 		q := url.Values{"folder": {cmp.Or(dir, videos[0])}, "filterExistingFiles": {"true"}}
 		if err := s.arr(ctx, e, "GET", "manualimport?"+q.Encode(), nil, &seen); err != nil {
-			return nil, err
+			if b == nil || !s.gone(ctx, e, err) {
+				return nil, err
+			}
+			for _, video := range videos {
+				i, why := b.judge(x, video, x.Group != nil && len(videos) > 1, false)
+				if i == nil {
+					return nil, errors.New(why)
+				}
+				seen = append(seen, *i)
+			}
+			own, reason = true, ""
 		}
 		if reason != "" {
 			s.checkLook(e, b, x, videos, seen, reason)
@@ -233,7 +264,7 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		Formats json.RawMessage `json:"customFormats"`
 	}
 	if own {
-		p, r := b.read(x.Title), readRelease(x.Title, b.film)
+		p, r := b.guess(x.Title), readRelease(x.Title, b.film)
 		told.Formats, told.Episode.Whole, told.Episode.Group = p.Formats, r.Whole, r.Group
 		if b.film {
 			told.Movie.Edition, _ = editionOf(x.Title)
@@ -374,7 +405,7 @@ func (s *Server) nameFilm(ctx context.Context, e *Engine, n *naming, x Sent, p *
 		Have  bool             `json:"hasFile"`
 		File  struct{ ID int } `json:"movieFile"`
 	}
-	if err := s.arr(ctx, e, "GET", "movie/"+strconv.Itoa(x.Movie), nil, &m); err != nil {
+	if err := s.know(ctx, e, "movie/"+strconv.Itoa(x.Movie), &m); err != nil {
 		return "", err
 	}
 	if m.Have {
@@ -401,7 +432,7 @@ func (s *Server) nameEpisodes(ctx context.Context, e *Engine, n *naming, x Sent,
 		Type    string `json:"seriesType"`
 		Folders bool   `json:"seasonFolder"`
 	}
-	if err := errors.Join(s.arr(ctx, e, "GET", "episode?seriesId="+strconv.Itoa(x.Series), nil, &all), s.arr(ctx, e, "GET", "series/"+strconv.Itoa(x.Series), nil, &show)); err != nil {
+	if err := errors.Join(s.know(ctx, e, "episode?seriesId="+strconv.Itoa(x.Series), &all), s.know(ctx, e, "series/"+strconv.Itoa(x.Series), &show)); err != nil {
 		return "", err
 	}
 	if !n.RenameShows || show.Path == "" || show.Type == "daily" {

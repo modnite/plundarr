@@ -87,6 +87,8 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **Changing something while Radarr or Sonarr is down.** Following a title, season or episode, its quality, folder and tags, removing a title or its files, and quality profiles, formats, tags and root folders can still be changed then. Plundarr makes the change in its copy and passes it on when that server is back.
 
+**When Radarr or Sonarr is away.** Searching, downloading and saving go on with what the copy of their lists and settings says (no keys or passwords are in it). A finished file gets the same name and folder as they would give it, and replaces an older one only when it is better by the title's quality profile. New episodes come from TVmaze, under the number Sonarr would give them. Once the server is back it is told what came. While it is there it decides, and Plundarr counts whether it would have done the same.
+
 **Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
 
 For movies this needs a TMDB API key of your own, which is free for personal use. Enter it on the website under Settings, Servers, Movie details, or set `PLUNDARR_TMDB_KEY`. The key stays on the server and is never shown again. With a key, Plundarr also asks TMDB about your movies once a day and compares its details with Radarr's.
