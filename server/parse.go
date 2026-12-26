@@ -4,9 +4,11 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -49,10 +51,60 @@ func (s *Server) parse(ctx context.Context, e *Engine, title string) (p parsed, 
 		}
 	}
 	err = s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(title), nil, &p)
-	if err == nil && (p.Movie != nil || p.Series != nil && len(p.Episodes) > 0) { // otherwise it is nothing in the library
-		s.ledger.left(e.ID, leftName, title, "its name isn't clear")
+	var mine *parsed
+	if b := s.bookOf(e.ID); b != nil && !(err == nil && p.Movie == nil && p.Series == nil) {
+		mine = b.guess(title)
+	}
+	switch {
+	case err != nil:
+		if ctx.Err() == nil && codeOf(err) == 0 && mine != nil { // it doesn't answer
+			s.ledger.own(e.ID, "names read")
+			return *mine, nil
+		}
+	case p.Movie == nil && len(p.Episodes) == 0: // nothing in the library
+	case mine == nil:
+		s.ledger.left(e.ID, leftName, title, "Plundarr can't read it")
+	default:
+		if d := mine.unlike(&p); d != "" {
+			s.ledger.left(e.ID, leftName, title, d)
+		} else {
+			s.ledger.own(e.ID, "names read, checked")
+		}
 	}
 	return p, err
+}
+
+// unlike says what matters that two readings of a name don't have in common.
+func (p *parsed) unlike(o *parsed) string {
+	about := func(p *parsed) (string, string) {
+		i, id := p.MovieInfo, 0
+		if p.Series != nil {
+			i, id = p.ShowInfo, p.Series.ID
+		} else if p.Movie != nil {
+			id = p.Movie.ID
+		}
+		var eps []int
+		for _, e := range p.Episodes {
+			eps = append(eps, e.ID)
+		}
+		slices.Sort(eps)
+		quality := ""
+		if i != nil {
+			quality = i.Quality.Quality.Name
+		}
+		return fmt.Sprint(id, eps), quality
+	}
+	what, quality := about(p)
+	what2, quality2 := about(o)
+	switch {
+	case what != what2:
+		return "Plundarr takes it for something else: " + what + ", not " + what2
+	case quality != quality2:
+		return "Plundarr reads " + quality + ", not " + quality2
+	case p.Score != o.Score:
+		return fmt.Sprintf("Plundarr gives it %d points, not %d", p.Score, o.Score)
+	}
+	return ""
 }
 
 // book finds titles of the library by name. It is made from the copy of Radarr's or Sonarr's lists.
@@ -213,18 +265,94 @@ var (
 // Fansub names have their own habits.
 var fansub = regexp.MustCompile(`^\s*[\[【]`)
 
-func (b *book) read(title string) *parsed {
-	if b.formats == nil || b.film && fansub.MatchString(title) {
+// read reads a name when it's clear what Radarr and Sonarr make of it.
+func (b *book) read(title string) *parsed { return b.readAs(title, true) }
+
+// guess reads a name as Plundarr sees it, also when they may see it in another way.
+func (b *book) guess(title string) *parsed { return b.readAs(title, false) }
+
+// find looks for the title in the other ways people write one: in two languages, or with its year.
+func (b *book) find(name string, r *released) *released {
+	knows := func(r *released) bool {
+		if b.titles[plain(r.Title)] != nil {
+			return true
+		}
+		bare := titleYear.ReplaceAllString(r.Title, "")
+		if t := b.titles[plain(bare)]; bare != "" && t != nil {
+			if y, _ := strconv.Atoi(strings.Trim(r.Title[len(bare):], " ()[]")); y != 0 {
+				r.Title, r.Year = bare, y
+			}
+			return true
+		}
+		return false
+	}
+	if m := titleNumber.FindStringSubmatch(name); m != nil && !b.film && len(r.Episodes) == 0 && !r.Whole {
+		x := *r
+		x.Title, x.Season, x.Running = tidyTitle(m[2]), -1, 0
+		if n, _ := strconv.Atoi(m[5]); n > 0 && (n < 1900 || n > 2100) && knows(&x) {
+			if x.Running = n; m[3]+m[4] != "" {
+				x.Season, _ = strconv.Atoi(m[3] + m[4])
+				x.Running, x.Episodes = 0, []int{n}
+			}
+			x.Group = cmp.Or(m[1], x.Group)
+			return &x
+		}
+	}
+	if knows(r) {
+		return r
+	}
+	end := len(name) // where the title stops
+	for _, is := range []*regexp.Regexp{nameYear, titleSeason} {
+		if m := is.FindStringIndex(name); m != nil && m[0] > 0 {
+			end = min(end, m[0])
+		}
+	}
+	whole := func(x *released) *released { // what it is made of stands elsewhere in the name
+		x.Quality, x.Source, x.Group = r.Quality, r.Source, cmp.Or(x.Group, r.Group)
+		return x
+	}
+	for at := end; at > 0; { // the last of the names is mostly the English one
+		if at = strings.LastIndexAny(name[:at], "/|("); at < 0 {
+			break
+		}
+		if x := readRelease(strings.ReplaceAll(strings.TrimSpace(name[at+1:]), "/", "-"), b.film); knows(x) {
+			return whole(x)
+		}
+		x := readRelease(strings.TrimSpace(name[:at])+" "+strings.ReplaceAll(name[end:], "/", "-"), b.film)
+		if knows(x) {
+			return whole(x)
+		}
+	}
+	if tag := nameTag.FindStringIndex(name); tag != nil && tag[0] == 0 {
+		if x := readRelease(strings.TrimLeft(name[tag[1]:], " ._-"), b.film); knows(x) {
+			x.Group = strings.Trim(name[:tag[1]], "[]-_. ")
+			return x
+		}
+	}
+	return r
+}
+
+var (
+	titleYear   = regexp.MustCompile(`[-_. ]*[\[(]?(?:19|20)\d\d[\])]?$`)
+	titleNumber = re(`^(?:\[([^\]]*)\][-_. ]*)?(.+?)(?:[-_. ]+(?:s(\d{1,2})|(\d)(?:st|nd|rd|th)[-_. ]season))?[-_. ]+(\d{2,4})(?:v\d)?(?:[-_. ]+end)?(?:[-_. ]*[\[(].*|\.[a-z0-9]{2,4})?$`)
+	titleSeason = re(`[-_. (\[,]s\d{1,3}[-_. ]?(?:e\d|[-_. \])]|$)|[-_. (\[]season[-_. ]\d`)
+)
+
+func (b *book) readAs(title string, sure bool) *parsed {
+	if b.formats == nil || sure && b.film && fansub.MatchString(title) {
 		return nil
 	}
 	r := readRelease(title, b.film)
-	if strings.Contains(strings.ToLower(title), "[web]") && r.Quality.Quality.Name == "WEBDL-480p" {
+	if !sure {
+		r = b.find(title, r)
+	}
+	if sure && strings.Contains(strings.ToLower(title), "[web]") && r.Quality.Quality.Name == "WEBDL-480p" {
 		return nil
 	}
-	if r.Odd || oddName.MatchString(title) || b.film && oddFilm.MatchString(title) || !b.film && oddShow.MatchString(title) || oddLow.MatchString(title) {
+	if sure && (r.Odd || oddName.MatchString(title) || b.film && oddFilm.MatchString(title) || !b.film && oddShow.MatchString(title) || oddLow.MatchString(title)) {
 		return nil
 	}
-	if fansub.MatchString(title) && r.Title != "" && strings.ContainsAny(r.Title[len(r.Title)-1:], "0123456789") {
+	if sure && fansub.MatchString(title) && r.Title != "" && strings.ContainsAny(r.Title[len(r.Title)-1:], "0123456789") {
 		return nil
 	}
 	t := b.titles[plain(r.Title)]
@@ -233,13 +361,13 @@ func (b *book) read(title string) *parsed {
 			return nil
 		}
 	}
-	if t == nil || t.odd {
+	if t == nil || sure && t.odd {
 		return nil
 	}
 	i := &parsedInfo{Quality: r.Quality, Year: r.Year, FullSeason: r.Whole, Season: max(0, r.Season), Episodes: r.Episodes}
 	p := &parsed{own: true}
 	if b.film {
-		if r.Year != t.year {
+		if d := r.Year - t.year; d != 0 && (sure || r.Year != 0 && d != 1 && d != -1) {
 			return nil
 		}
 		p.MovieInfo, p.Movie = i, &struct{ ID int }{t.id}
@@ -252,7 +380,7 @@ func (b *book) read(title string) *parsed {
 		if group := strings.ToLower(r.Group); t.torn && r.Running == 0 {
 			if slices.Contains(t.own, group) {
 				scene = nil
-			} else if !t.same(r) {
+			} else if sure && !t.same(r) {
 				return nil
 			}
 		}
@@ -265,7 +393,7 @@ func (b *book) read(title string) *parsed {
 		}
 		if r.Running > 0 {
 			for _, l := range t.running {
-				if p.Episodes = l[r.Running]; len(p.Episodes) > 0 {
+				if p.Episodes = l[r.Running]; len(p.Episodes) == 1 || sure && len(p.Episodes) > 0 {
 					break
 				}
 			}
@@ -294,14 +422,14 @@ func (b *book) read(title string) *parsed {
 		return nil
 	}
 	rest, own := afterTitle(title, r.Title), false
-	if p.Languages, own = readLanguages(rest, b.film, t.language); !own && strings.Contains(rest, "_") {
+	if p.Languages, own = readLanguages(rest, b.film, t.language); sure && !own && strings.Contains(rest, "_") {
 		return nil // an underscore is a letter to some of their words and not to others
 	}
 	list := []json.RawMessage{}
 	for _, f := range b.formats {
 		yes := f.fits(title)
 		if yes != f.fits("A Title "+rest) { // the title has a word a format looks for
-			if !b.film {
+			if sure && !b.film {
 				return nil
 			}
 			yes = !yes

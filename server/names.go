@@ -39,8 +39,8 @@ var (
 		is   *regexp.Regexp
 	}{
 		{2160, mark(`2160[pi]|3840x2160`)},
-		{1080, mark(`1080[pi]|1920x1080|1440p|fhd|4kto1080p`)},
-		{720, mark(`720[pi]|1280x720|960p`)},
+		{1080, mark(`(?:bd)?1080[pi]|1920x1080|1440p|fhd|4kto1080p`)},
+		{720, mark(`(?:bd)?720[pi]|1280x720|960p`)},
 		{576, mark(`576[pi]`)},
 		{540, mark(`540p`)},
 		{480, mark(`480[pi]|640x480|848x480`)},
@@ -50,7 +50,7 @@ var (
 		source string
 		is     *regexp.Regexp
 	}{
-		{"bluray", mark(`blu-?ray|hd-?dvd|hddvd-?rip|bd|bdiso|uhd2bd|bd(?:25|50|66|100)`)},
+		{"bluray", mark(`blu-?ray|bd(?:1080|720)p|hd-?dvd|hddvd-?rip|bd|bdiso|uhd2bd|bd(?:25|50|66|100)`)},
 		{"webdl", mark(`web[-_. ]?dl(?:mux)?|webhd|(?:amazon|amzn|nf|dsnp|atvp|hmax|hulu|pcok|itunes|netflix)hd|(?:amzn|nf|dp|dsnp|atvp|hmax|cr|hulu|pcok|max|pmtp|stan|it|adn|ip|atv)[-_. ]web(?:[-_. ]?dl)?`)},
 		{"webrip", mark(`web-?rip|web[-_. ]?mux`)},
 		{"hdtv", mark(`hdtv|hd[-_. ]tv`)},
@@ -273,10 +273,8 @@ func readRelease(name string, film bool) *released {
 	name = strings.TrimSpace(nameEnding.ReplaceAllString(strings.TrimSpace(name), ""))
 	name = nameSite.ReplaceAllString(name, "")
 	r := &released{Season: -1, Version: 1}
-	if r.Quality, r.Source = readQuality(name, film); r.Quality.Quality.Name == "BR-DISK" {
-		r.Odd = true
-		return r
-	}
+	r.Quality, r.Source = readQuality(name, film)
+	odd := r.Quality.Quality.Name == "BR-DISK"
 	if nameProper.MatchString(name) {
 		r.Version = 2
 	}
@@ -304,7 +302,7 @@ func readRelease(name string, film bool) *released {
 	if m := nameRunning.FindStringSubmatch(name); m != nil && !film {
 		r.Title, r.Group = tidyTitle(m[2]), m[1]
 		r.Running, _ = strconv.Atoi(m[3])
-		r.Odd = r.Title == "" || r.Running == 0 || r.Quality.Quality.ID == 0 || nameEpisode.MatchString(name) || nameSeason.MatchString(name) || nameCross.MatchString(name) || nameDate.MatchString(name) || nameTimes.MatchString(m[2])
+		r.Odd = odd || r.Title == "" || r.Running == 0 || r.Quality.Quality.ID == 0 || nameEpisode.MatchString(name) || nameSeason.MatchString(name) || nameCross.MatchString(name) || nameDate.MatchString(name) || nameTimes.MatchString(m[2])
 		return r
 	}
 
@@ -312,8 +310,7 @@ func readRelease(name string, film bool) *released {
 	if film {
 		all := nameYear.FindAllStringSubmatchIndex(body, -1)
 		if len(all) > 1 && all[0][2] > 1 || strings.Contains(body, "/") || nameBare.MatchString(name) {
-			r.Odd = true
-			return r
+			odd = true
 		}
 		for n := len(all) - 1; n >= 0; n-- { // "2012 (2009)": the last one is the year
 			if all[n][2] == 0 {
@@ -323,7 +320,7 @@ func readRelease(name string, film bool) *released {
 			r.Title = tidyTitle(nameEdit.ReplaceAllString(tidyTitle(body[:all[n][2]]), ""))
 			break
 		}
-		r.Odd = r.Title == "" || r.Quality.Quality.ID == 0 && nameFile.MatchString(whole)
+		r.Odd = odd || r.Title == "" || r.Quality.Quality.ID == 0 && nameFile.MatchString(whole)
 		return r
 	}
 	if m := nameEpisode.FindStringSubmatch(body); m != nil {
@@ -350,7 +347,7 @@ func readRelease(name string, film bool) *released {
 		r.Title, r.Whole = tidyTitle(m[1]), true
 		r.Season, _ = strconv.Atoi(m[2])
 	}
-	r.Odd = r.Title == "" || r.Season > 100 || len(r.Episodes) > 1 && !slices.IsSorted(r.Episodes) || nameDate.MatchString(body) ||
+	r.Odd = odd || r.Title == "" || r.Season > 100 || len(r.Episodes) > 1 && !slices.IsSorted(r.Episodes) || nameDate.MatchString(body) ||
 		r.Season < 0 || r.Quality.Quality.ID == 0 && (r.Whole || nameFile.MatchString(whole)) || r.Whole && nameNotAll.MatchString(body) || nameTwo.MatchString(body) || nameCount.MatchString(r.Title) || strings.Contains(body, "/")
 	if m := nameYear.FindStringSubmatchIndex(r.Title); m != nil && m[3] >= len(r.Title)-1 && m[2] > 1 {
 		r.Year, _ = strconv.Atoi(r.Title[m[2]:m[3]])
