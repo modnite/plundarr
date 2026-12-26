@@ -157,6 +157,9 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 			events[i].Languages = p.look.Languages
 		}
 		s.store.Change(func(d *data) { d.note(events...) })
+		if at, err := os.Stat(p.to); err == nil {
+			s.register.add(e.ID, max(x.Movie, x.Series), x.Season, p, at.Size())
+		}
 		if p.old != nil && p.old.Path == p.to {
 			s.toldJellyfin(ctx, s.jellyKey(), p.to, "Modified")
 			continue
@@ -166,8 +169,14 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		}
 		s.toldJellyfin(ctx, s.jellyKey(), p.to, "Created")
 	}
+	placed := time.Now()
 	if err := s.enlist(ctx, e, rescan, files, id, x, l); err != nil {
 		log.Printf("error: %s hasn't taken in %s yet: %v", e.Name, x.Title, err)
+	} else if err := s.copyOne(ctx, e, id, true); err != nil {
+		log.Printf("can't renew %s in the copy of %s's lists: %v", x.Title, e.Name, err)
+	}
+	if t := time.Since(placed); t > 3*time.Second {
+		log.Printf("%s took %.1f s to take in %s", e.Name, t.Seconds(), x.Title)
 	}
 	if moved < len(l) {
 		return fmt.Errorf("%d of %d files are left", len(l)-moved, len(l))
@@ -179,7 +188,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, videos []string, own bool) ([]*placing, error) {
 	var seen []importable
 	if own {
-		if err := s.copyOne(ctx, e, max(x.Movie, x.Series)); err != nil {
+		if err := s.copyOne(ctx, e, max(x.Movie, x.Series), false); err != nil {
 			log.Printf("can't add %s to the copy of %s's lists: %v", x.Title, e.Name, err)
 		}
 	}
@@ -522,6 +531,9 @@ func (s *Server) enlist(ctx context.Context, e *Engine, rescan, files string, id
 			} else if p.look.Kind != "" {
 				f["releaseType"], _ = json.Marshal(p.look.Kind)
 			}
+			var size int64
+			json.Unmarshal(f["size"], &size)
+			s.register.known(e.ID, at, size)
 			told = append(told, f)
 			delete(left, at)
 			ids = append(ids, n)

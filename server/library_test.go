@@ -104,11 +104,11 @@ func TestLibrary(t *testing.T) {
 	// A show that was only just added comes along when it's needed, and the copy that others hold stays as it was.
 	held, before := s.library.of("sonarr"), asked["episode"]
 	for range 2 {
-		if err := s.copyOne(c, e, 2); err != nil {
+		if err := s.copyOne(c, e, 2, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	s.copyOne(c, e, 1)
+	s.copyOne(c, e, 1, false)
 	if h := s.library.of("sonarr"); h.Titles[2] == nil || h.Titles[1] == nil || len(h.Episodes[2].List) != 5 || held.Titles[2] != nil || asked["episode"] != before+1 {
 		t.Error("a new show isn't added to the copy:", asked["episode"]-before)
 	}
@@ -116,6 +116,16 @@ func TestLibrary(t *testing.T) {
 	if l := newLibrary(s.library.dir); len(l.of("sonarr").Episodes[1].List) != 5 || l.of("sonarr").Dates[7].ID != 70 {
 		t.Error("the copy wasn't kept")
 	}
+	// A file that was only just put in place is there before Sonarr knows.
+	g := httptest.NewRecorder()
+	fresh := &placing{to: "/shows/The Show/Season 1/x.mkv", look: importable{Quality: json.RawMessage(`{}`), Languages: json.RawMessage(`[]`)}}
+	fresh.look.Episodes = []struct{ ID int }{{12}}
+	s.register.add("sonarr", 1, 1, fresh, 5)
+	s.withOwn(e, proxyFor(e)).ServeHTTP(g, httptest.NewRequest("GET", "/sonarr/api/v3/episode?seriesId=1", nil))
+	if got := g.Body.String(); strings.Count(got, `"hasFile":true`) != 3 || !strings.Contains(got, `"episodeFileId":1000000001`) {
+		t.Error(g.Code, got)
+	}
+	s.register.known("sonarr", fresh.to, 5)
 	// Sonarr is down: its lists come from the copy, and changes don't seem to work.
 	down = true
 	h := s.withOwn(e, proxyFor(e))

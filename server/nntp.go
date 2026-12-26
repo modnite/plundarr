@@ -134,17 +134,21 @@ func (n *newsNames) find(host string) (string, error) {
 }
 
 func dialNews(s newsServer, names *newsNames) (*newsConn, error) {
-	ip, err := names.find(s.Host)
-	if err != nil {
-		return nil, err
-	}
-	c, err := net.DialTimeout("tcp", net.JoinHostPort(ip, s.Port), 6*time.Second)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errNewsAway, err)
+	var c net.Conn
+	for try := range 3 { // one of its addresses can be out of reach for a moment
+		ip, err := names.find(s.Host)
+		if err != nil {
+			return nil, err
+		}
+		if c, err = net.DialTimeout("tcp", net.JoinHostPort(ip, s.Port), 4*time.Second); err == nil {
+			break
+		} else if try == 2 {
+			return nil, fmt.Errorf("%w: %w", errNewsAway, err)
+		}
 	}
 	if s.TLS {
 		t := tls.Client(c, &tls.Config{ServerName: s.Host})
-		c.SetDeadline(time.Now().Add(10 * time.Second))
+		c.SetDeadline(time.Now().Add(5 * time.Second))
 		if err := t.Handshake(); err != nil {
 			c.Close()
 			return nil, fmt.Errorf("%w: %w", errNewsAway, err)
@@ -152,6 +156,7 @@ func dialNews(s newsServer, names *newsNames) (*newsConn, error) {
 		c = t
 	}
 	n := &newsConn{c: c, r: bufio.NewReaderSize(c, 128<<10)}
+	var err error
 	if err = n.command("", 200); newsCode(err) == 201 {
 		err = nil
 	}
@@ -211,13 +216,13 @@ func (p *newsPool) rest() {
 }
 
 // fetch gets one article. While SABnzbd fills the line, a single connection can hang for seconds, so when an answer is late
-// it asks again over another one and takes what comes first.
+// it asks again over another one, and a third, and takes what comes first.
 func (p *newsPool) fetch(id string) (*yencPart, error) {
 	type answer struct {
 		part *yencPart
 		err  error
 	}
-	got := make(chan answer, 2)
+	got := make(chan answer, 3)
 	ask := func() {
 		defer func() { <-p.slots }()
 		part, err := p.ask(id)
@@ -227,7 +232,7 @@ func (p *newsPool) fetch(id string) (*yencPart, error) {
 	go ask()
 	late := time.NewTimer(newsLate)
 	defer late.Stop()
-	for waiting := 1; ; {
+	for waiting, more := 1, 2; ; {
 		select {
 		case a := <-got:
 			if waiting--; a.err == nil || waiting == 0 {
@@ -238,6 +243,9 @@ func (p *newsPool) fetch(id string) (*yencPart, error) {
 			case p.slots <- struct{}{}:
 				waiting++
 				go ask()
+				if more--; more > 0 {
+					late.Reset(newsLate)
+				}
 			default: // everything is in use, so another one would only be slower
 			}
 		}

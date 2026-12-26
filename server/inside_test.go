@@ -56,6 +56,22 @@ func testMP4(w, h int, seconds uint32, sound string) string {
 		track("vide", 0x55c4, strings.Repeat("\x00", 40)+size+strings.Repeat("\x00", 40)), track("soun", code, strings.Repeat("\x00", 60)))
 }
 
+func testAVI(w, h int, seconds uint32) string {
+	n := func(v ...uint32) (s string) {
+		for _, x := range v {
+			s += string(binary.LittleEndian.AppendUint32(nil, x))
+		}
+		return s
+	}
+	box := func(kind, body string) string { return kind + n(uint32(len(body))) + body }
+	track := func(kind, about string, scale, rate, length uint32) string {
+		return box("LIST", "strl"+box("strh", kind+n(0, 0, 0, 0, scale, rate, 0, length, 0, 0))+box("strf", about))
+	}
+	head := box("avih", strings.Repeat("\x00", 56)) + track("vids", n(40, uint32(w), uint32(h), 0), 1001, 24000, seconds*24000/1001+1) + track("auds", strings.Repeat("\x00", 18), 1, 1, seconds)
+	all := "AVI " + box("LIST", "hdrl"+head) + box("LIST", "movi"+strings.Repeat("x", 50))
+	return "RIFF" + n(uint32(len(all))) + all
+}
+
 func TestReadInside(t *testing.T) {
 	d := t.TempDir()
 	for name, want := range map[string]struct {
@@ -66,10 +82,11 @@ func TestReadInside(t *testing.T) {
 		"a.mkv": {testMatroska(1920, 800, 1500, false, "jpn", "eng"), 1920, 800, []string{"jpn", "eng"}},
 		"b.mkv": {testMatroska(1280, 720, 1500, true, ""), 1280, 720, []string{"eng"}},
 		"c.mp4": {testMP4(720, 480, 1500, "fra"), 720, 480, []string{"fra"}},
+		"d.avi": {testAVI(640, 352, 1500), 640, 352, []string{""}},
 	} {
 		os.WriteFile(d+"/"+name, []byte(want.raw), 0o644)
 		in, err := readInside(d + "/" + name)
-		if err != nil || in.Width != want.w || in.Height != want.h || in.Seconds != 1500 || !slices.Equal(in.Sound, want.sound) {
+		if err != nil || in.Width != want.w || in.Height != want.h || int(in.Seconds) != 1500 || !slices.Equal(in.Sound, want.sound) {
 			t.Errorf("%s: %+v %v", name, in, err)
 		}
 		for n := range len(want.raw) - 1 { // a file that isn't whole, or is broken, is no reason to fall over
