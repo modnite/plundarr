@@ -158,6 +158,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		if p.done { // they were first with this one
 			continue
 		}
+		s.mendSaved(p.to)
 		bring(subs, p, x.Torrent)
 		var events []Event
 		about := map[string]string{"importedPath": p.to, "droppedPath": p.video, "downloadClient": client, "downloadClientName": client, "indexer": x.Indexer, "releaseGroup": p.look.Group}

@@ -694,6 +694,12 @@ func (v *newsVideo) whole() error {
 	}
 	if ext := strings.ToLower(path.Ext(v.Name)); v.crypt != nil && (ext == ".mkv" && !bytes.HasPrefix(b, []byte("\x1a\x45\xdf\xa3")) || (ext == ".mp4" || ext == ".m4v") && string(b[4:8]) != "ftyp") {
 		return errLocked
+	} else if ext == ".mp4" || ext == ".m4v" {
+		if bad, err := choppy(v, v.Size); bad {
+			return errChoppy
+		} else if err != nil {
+			log.Printf("can't see whether %s has display times: %v", v.Name, err)
+		}
 	}
 	return nil
 }

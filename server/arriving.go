@@ -390,6 +390,18 @@ func arrivingVideos(engine string, rec []arrivingRecord, files []qbFile) []*arri
 }
 
 func arrivingState(it *arrivingItem, g *growing) string {
+	state := howFar(it, g)
+	if state == "ready" || state == "slow" {
+		if bad, sure := g.choppy(); bad {
+			return "waiting" // until it is saved, as it is repaired then
+		} else if !sure {
+			return "soon"
+		}
+	}
+	return state
+}
+
+func howFar(it *arrivingItem, g *growing) string {
 	front, end := g.front()
 	need := min(int64(arrivingFront), it.Size)
 	left := it.Size - int64(it.Progress*float64(it.Size))
