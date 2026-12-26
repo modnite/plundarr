@@ -1,20 +1,21 @@
-// The player: one card at the bottom with the title, the seek line and the buttons, and a panel on the right for tracks and options.
+// The player: the title and a few words on top, the seek line and the buttons at the bottom, and a small panel above the button that opened it.
 import { draw, drawn, esc, on, toast, clock, bytes, layers, pad } from './ui.js';
-import { ic, play, pause, flex, t, cut, B, sw, bar, grow, seg, h3, icb, linkb, primary, small, key, tint, ask, back, loading } from './kit.js';
+import { ic, flex, t, cut, B, sw, bar, big, bb, mrow, line, step, seg, ask, back, loading, prose, GL } from './kit.js';
 import { jf } from './api.js';
 import { S, TICKS, jfItem, jfImage, episodeAfter, loadMatches, loadSessions, can } from './data.js';
-import { pref } from './prefs.js';
+import { pref, palette, zoom } from './prefs.js';
 import { QUALITIES, download } from './play.js';
 import { shortcuts } from './shortcuts.js';
 import { RATES, language, speaks, memory, rememberTrack, delayKey, blocked, playbackInfo, subtitleTracks, report, searchSubtitles, downloadSubtitle, deleteSubtitle, cues, segments } from './stream.js';
 import { sync, openLine, letGo, groups, create, join, leave, setQueue, askPause, askPlay, askSeek, ready, buffering } from './sync.js';
 import { cast, loadCast, pickDevice, castItem, stopCast } from './cast.js';
 
-const F = '#F4F4F6', D = 'rgba(11,11,16,0.85)', G = 'rgba(255,255,255,0.1)', LINE = 'rgba(255,255,255,0.3)', SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], TAIL = 15;
-const video = document.createElement('video'), subs = document.createElement('div');
+const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], TAIL = 15;
+const video = document.createElement('video'), shade = document.createElement('div'), subs = document.createElement('div');
 video.playsInline = true; video.preload = 'auto'; video.disableRemotePlayback = true;
 video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain;display:block';
-subs.style.cssText = 'position:absolute;left:0;right:0;pointer-events:none;text-align:center;font-weight:600;line-height:1.32;padding:0 6%';
+shade.style.cssText = 'position:absolute;inset:0;pointer-events:none';
+subs.style.cssText = 'position:absolute;left:0;right:0;pointer-events:none;text-align:center;font-weight:600;line-height:1.32;padding:0 4%';
 
 /** Everything about what is on now. A new object for each visit, so late answers from an old one are ignored. */
 let P = null, hls = null, Hls = null, speed = 1;
@@ -44,8 +45,9 @@ async function begin(id, at) {
   } catch (e) { if (P === me) fail(e.message); }
 }
 const title = () => (P.item.seriesName || P.item.name);
-const subtitleLine = () => [episode() ? [P.item.code, P.item.name].filter(Boolean).join(' ') : P.item.year, speed !== 1 ? speed + '×' : '', episode() && pref.autoSkip ? 'Auto skip' : '', sync.group ? 'Watching together' : '', P.casting && cast.on ? 'On ' + cast.name : ''].filter(Boolean).join(' · ');
-function fail(msg) { P.error = msg || 'This video can’t be played in this browser.'; P.waiting = false; P.up = true; draw(); }
+const subtitleLine = () => [episode() ? [P.item.season != null ? `Season ${P.item.season}` : '', P.item.episode != null ? `episode ${P.item.episode}` : ''].filter(Boolean).join(', ') : '', !episode() || (innerWidth / (scale() * zoom()) > 1090 && speed === 1 && !sync.group) ? '<span id="ends"></span>' : '', speed !== 1 ? speed + '× speed' : '', sync.group ? 'Watching together' : ''].filter(Boolean).join(' · ');
+const NO = 'Try a lower streaming quality, or play it on another device.';
+function fail(msg) { P.error = !msg || /can’t be played in this browser/.test(msg) ? NO : msg; P.waiting = false; P.up = true; P.panel = ''; draw(); }
 
 function unload() {
   if (hls) { hls.destroy(); hls = null; }
@@ -91,7 +93,7 @@ function broken() {
     const keep = { audio: P.info.audioIndex, sub: P.info.subIndex, convert: true, reencode: P.info.method === 'Transcode' };
     report('stop', P.info, P.item, at, false);
     load(at, keep).catch((e) => fail(e.message));
-  } else fail('This video can’t be played in this browser.');
+  } else fail();
 }
 /** A track that needs another stream restarts it at the same spot. */
 function again(o) { const at = pos(); report('stop', P.info, P.item, at, false); return load(at, { audio: P.info.audioIndex, sub: P.info.subIndex, ...o }).catch((e) => fail(e.message)); }
@@ -127,7 +129,7 @@ function setSpeed(i) {
   if (sync.group) { toast('Speed stays at 1× while watching together.'); return; }
   speed = SPEEDS[Math.max(0, Math.min(SPEEDS.length - 1, i))]; video.playbackRate = speed; draw();
 }
-function volume(v) { pref.muted = false; pref.volume = Math.max(0, Math.min(1, Math.round(v * 100) / 100)); sound(); }
+function volume(v) { P.loud = Date.now(); pref.muted = false; pref.volume = Math.max(0, Math.min(1, Math.round(v * 100) / 100)); sound(); }
 function sound() { video.volume = pref.volume; video.muted = pref.muted; if (P && P.casting && cast.on) { cast.player.volumeLevel = pref.volume; cast.ctl.setVolumeLevel(); if (cast.player.isMuted !== pref.muted) cast.ctl.muteOrUnmute(); } wake(); }
 function full() { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }
 function pip() { if (document.pictureInPictureElement) document.exitPictureInPicture(); else if (video.requestPictureInPicture) return video.requestPictureInPicture(); else toast('This browser has no picture in picture.'); }
@@ -164,15 +166,16 @@ async function showSubs() {
 function paintSubs() {
   const s = track();
   let html = '', top = false;
-  if (s && P.lines.length && !P.casting) {
+  if (s && P.lines.length && !P.casting && !P.error) {
     const at = video.currentTime - delayOf(s), now = P.lines.filter((c) => at >= c.from && at < c.to);
     top = now.length > 0 && now.every((c) => c.top); html = now.map((c) => c.html).join('<br>');
   }
-  const size = [0.034, 0.044, 0.056, 0.07][pref.subSize] * Math.min(innerHeight, innerWidth * 0.5625), up = controls(), sig = [html, top, size, pref.subStyle, up, P.panel ? 1 : 0].join('|');
+  const size = [0.034, 0.044, 0.056, 0.07][pref.subSize] * Math.min(innerHeight, innerWidth * 0.5625), up = controls(), sig = [html, top, size, pref.subStyle, up, P.panel, innerWidth].join('|');
   if (sig === P.shown) return;
   P.shown = sig;
-  subs.style.fontSize = size + 'px'; subs.style.right = P.panel ? '400px' : '0';
-  subs.style.top = top ? '6%' : 'auto'; subs.style.bottom = top ? 'auto' : up ? '236px' : '6%';
+  const u = scale();
+  subs.style.fontSize = size / zoom() + 'px'; subs.style.left = LEFT[P.panel] != null ? (LEFT[P.panel] + 340) * u + 'px' : '0'; subs.style.right = P.panel && LEFT[P.panel] == null ? 360 * u + 'px' : '0';
+  subs.style.top = top ? '6%' : 'auto'; subs.style.bottom = top ? 'auto' : up ? 192 * u + 'px' : '6%';
   subs.style.color = pref.subStyle === 'yellow' ? '#FFE14D' : '#FFF';
   subs.style.textShadow = pref.subStyle === 'boxed' ? 'none' : '0 0 3px #000, 0 0 3px #000, 0 2px 6px rgba(0,0,0,.9)';
   subs.innerHTML = html && pref.subStyle === 'boxed' ? `<span style="background:rgba(0,0,0,.75);padding:.1em .4em;border-radius:.2em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${html}</span>` : html;
@@ -219,7 +222,7 @@ function pickSub(s) {
 const change = (o) => (P.casting ? sendToTv(pos(), { audio: P.info.audioIndex, sub: P.info.subIndex, ...o }) : again(o));
 async function removeSub(s) {
   const p = P.info, id = P.item.id;
-  if (!(await ask('Delete this subtitle file?', 'It is removed from the server, for every app. Use this for a download that is out of sync or for another cut.', 'Delete'))) return;
+  if (!(await ask('Delete this subtitle file?', 'It is removed from the server, for every app. Use this for a download that is out of sync or for another cut.', ['trash', 'Delete'], { keep: 'Keep it' }))) return;
   await deleteSubtitle(id, s.index);
   const k = 'dl:' + id + ':' + s.path, from = s.path && memory.get(k);
   if (from) { memory.set('blocked:' + id, [...new Set([...blocked(id), from])]); memory.set(k, null); }
@@ -362,16 +365,20 @@ function peek(sec) {
 const spot = (e) => { const r = el('seek').getBoundingClientRect(); return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)); };
 
 // ---- drawing
-const controls = () => !!P && (P.up || paused() || !!P.panel || !!P.error || P.drag != null);
+/** The player is drawn for a window of 960 wide and grows a little with a larger one. */
+const scale = () => Math.max(0.5, Math.min(innerWidth / 960, Math.max(innerHeight / 540, 0.8), 1.35 * zoom())) / zoom();
+const controls = () => !!P && ((P.up && !(P.prompt && P.prompt.next && !paused())) || paused() || !!P.panel || !!P.error || P.drag != null);
 let idle = 0;
 function wake(e) {
   if (!P) return;
   if (!P.up) { P.up = true; draw(); }
   document.documentElement.style.cursor = '';
   clearTimeout(idle);
-  const over = e && e.target.closest && e.target.closest('[data-key="card"]');
+  const over = e && e.target.closest && e.target.closest('[data-key^="card"]');
   if (!over) idle = setTimeout(() => { if (P && !layers.length && !P.panel) { P.up = false; if (!controls()) document.documentElement.style.cursor = 'none'; draw(); } }, 3000);
 }
+/** What is left, in words. */
+const leftOf = (s) => { const m = Math.round(s / 60), h = Math.floor(m / 60); return s < 60 ? `${Math.max(0, Math.round(s))} s left` : h ? `${h}h ${m % 60}m left` : `${m} min left`; };
 function paint() {
   const line = el('seek');
   if (!line || !P.item) return;
@@ -379,103 +386,112 @@ function paint() {
   el('played').style.width = pc + '%'; el('knob').style.left = pc + '%';
   line.setAttribute('aria-valuenow', Math.round(at)); line.setAttribute('aria-valuetext', tm(at));
   const set = (id, v) => { const x = el(id); if (x && x.textContent !== v) x.textContent = v; };
-  set('at', tm(at)); set('togo', d ? '−' + tm(d - at) : '');
-  set('ends', d ? `${clock(Date.now())} · Ends at ${clock(Date.now() + (d - at) * 1000 / (speed || 1))}` : clock(Date.now()));
+  set('at', tm(at)); set('togo', d ? leftOf(d - at) : '');
+  set('ends', d ? `Ends at ${clock(Date.now() + (d - at) * 1000 / (speed || 1))}` : '');
 }
-const c = (g, l, f, o = {}) => B(/^[−+]\d/.test(g) ? esc(g) : g === 'pause' ? pause(26) : g === 'play' ? play(24) : ic(g, 22), `width: ${o.s || 48}px; height: ${o.s || 48}px; flex-shrink: 0; border-radius: 50%; ${flex} justify-content: center; color: ${o.on ? '#0B0B10' : F}; background: ${o.on ? F : G}; font-size: 15px; font-weight: 700`, { l, tip: l, f, dis: o.dis });
-const pb = (g, s, f, isOn) => B(`${ic(g, 20)}<span>${esc(s)}</span>`, `${flex} gap: 9px; height: 48px; padding: 0 20px 0 16px; border-radius: 10px; ${isOn ? `background: ${F}; color: #0B0B10` : `background: ${G}; color: ${F}`}; font-size: 15px; font-weight: 600; white-space: nowrap; flex-shrink: 0`, { f });
+/** A button of the player: a picture with its word under it, without a box. */
+const k1 = (g, s, f, o = {}) => B(`${ic(g, o.is || 26, '', '', 1.6)}<span style="font-size: 14px; font-weight: ${o.on ? 600 : 500}; white-space: nowrap">${esc(s)}</span>`, `flex-shrink: 0; min-width: 48px; ${o.w ? `width: ${o.w}px; ` : ''}height: ${o.h || 74}px; padding: 0 ${o.w ? 0 : 8}px; border-radius: ${o.w ? 21 : 14}px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: ${o.w ? 5 : 8}px; ${o.on ? 'background: var(--accent); color: var(--on)' : ''}`, { f, l: o.l, a: o.p ? ` aria-expanded="${P.panel === o.p}"` : '' });
+const q1 = (g, s, f, o = {}) => B(`${ic(g, 17)}<span>${esc(s)}</span>`, `${flex} flex-shrink: 0; gap: 7px; height: 42px; padding: 0 6px; border-radius: 13px; font-size: 15.5px; font-weight: 500; white-space: nowrap`, { f, a: o.p ? ` aria-expanded="${P.panel === o.p}"` : '' });
 const show = (name) => () => { P.panel = P.panel === name ? '' : name; if (P.panel) enterPanel(P.panel); draw(); };
 function enterPanel(n) { if (n === 'cast') { loadCast(); loadSessions().then(draw, () => {}); } if (n === 'together') refreshGroups(); }
 
-function card() {
-  const r = P.panel ? 432 : 32, tracksOn = ['subs', 'audio', 'timing', 'find'].includes(P.panel), narrow = !!P.panel, v = pref.muted ? 0 : pref.volume;
-  return `<div data-key="card" style="position: absolute; left: 32px; right: ${r}px; bottom: 28px; height: 184px; box-sizing: border-box; padding: 22px 28px 0; border-radius: 24px; background: ${D}; color: ${F}"><div style="${flex} gap: 14px; height: 32px">${cut(title(), 22, 700, F, 'flex-shrink: 0; max-width: 60%')}${cut(subtitleLine(), 15, 500, '#C9CBD6')}${grow}${narrow ? '' : `<span id="ends" style="font-size: 15px; font-weight: 600; white-space: nowrap"></span>`}</div>
-<div style="${flex} gap: 16px; height: 46px; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums"><span id="at"></span><span id="seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="${Math.round(dur())}" style="position: relative; flex-grow: 1; height: 30px; ${flex} cursor: pointer; touch-action: none; border-radius: 6px"><span style="position: relative; width: 100%; height: 6px; border-radius: 3px; background: ${LINE}"><span id="played" style="position: absolute; left: 0; top: 0; height: 6px; border-radius: 3px; background: var(--accent)"></span></span><span id="knob" aria-hidden="true" style="position: absolute; left: 0; top: 7px; width: 16px; height: 16px; margin-left: -8px; border-radius: 50%; background: var(--accent)"></span><span id="peek" style="display: none; position: absolute; left: 0; bottom: 32px; transform: translateX(-50%); flex-direction: column; align-items: center; gap: 6px; padding: 6px 6px 8px; border-radius: 12px; background: #0B0B10; pointer-events: none"><span id="peekpic" aria-hidden="true" style="display: none"></span><span id="peektime" style="font-size: 14px; font-weight: 700; padding: 0 8px"></span></span></span><span id="togo"></span></div>
-<div style="${flex} gap: 10px; padding-top: 2px">${c('−' + pref.skipBack, `Back ${pref.skipBack} seconds`, () => skip(-pref.skipBack))}${c(paused() ? 'play' : 'pause', paused() ? 'Play' : 'Pause', toggle, { s: 56, on: 1 })}${c('+' + pref.skipForward, `Forward ${pref.skipForward} seconds`, () => skip(pref.skipForward))}${P.next ? c('next', 'Next episode', () => nextEpisode()) : ''}<span style="${flex} gap: 10px; margin-left: 10px">${B(ic(pref.muted || !pref.volume ? 'mute' : 'volume', 22), `width: 40px; height: 40px; ${flex} justify-content: center; color: ${F}`, { l: pref.muted ? 'Sound on' : 'Mute', tip: pref.muted ? 'Sound on' : 'Mute', f: () => { pref.muted = !pref.muted; sound(); } })}<span id="vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(v * 100)}" style="width: ${narrow ? 60 : 110}px; height: 30px; ${flex} cursor: pointer; touch-action: none">${bar(v * 100, 5, LINE)}</span></span>${grow}${pb('subs', 'Audio & subtitles', () => { P.panel = tracksOn ? '' : P.tab || 'subs'; }, tracksOn)}${pb('sliders', 'Options', () => { P.panel = ['options', 'together', 'quality', 'download'].includes(P.panel) ? '' : 'options'; }, ['options', 'together', 'quality', 'download'].includes(P.panel))}${narrow ? '' : c('cast', 'Cast to', show('cast'))}${c(document.fullscreenElement ? 'unfull' : 'full', document.fullscreenElement ? 'Leave full screen' : 'Full screen', full)}</div></div>`;
+const topBar = () => P.error ? `<div style="position: absolute; left: 48px; top: 30px">${bb('back', 'Back', { f: () => leavePage() })}</div>` : `<div data-key="card" style="position: absolute; left: 48px; right: 48px; top: 30px; ${flex} gap: 9px">${q1('back', 'Back', () => leavePage())}<div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px">${P.item ? cut(title(), 27, 500) : ''}<span class="cut" style="font-size: 16px; color: var(--lt); white-space: nowrap">${P.item ? subtitleLine() : ''}</span></div>${(P.next ? q1('next', 'Next episode', () => nextEpisode()) : '') + (document.pictureInPictureEnabled && !P.casting ? q1('pip', 'Picture in picture', pip) : '') + q1('download', 'Download', show('download'), { p: 'download' })}${q1(document.fullscreenElement ? 'unfull' : 'full', document.fullscreenElement ? 'Leave full screen' : 'Full screen', full)}</div>`;
+function bottomBar() {
+  const off = pref.muted || !pref.volume, loud = P.loud && Date.now() - P.loud < 1500, still = paused();
+  return `<div data-key="card2" style="position: absolute; left: 40px; right: 40px; bottom: 38px"><div style="margin: 0 8px"><span id="seek" role="slider" tabindex="0" aria-label="Position" aria-valuemin="0" aria-valuemax="${Math.round(dur())}" style="position: relative; display: block; height: 30px; margin: -12px 0; cursor: pointer; touch-action: none; border-radius: 6px"><span style="position: absolute; left: 0; right: 0; top: 12px; height: 6px; border-radius: 3px; background: #FFFFFF4A"><span id="played" style="position: absolute; left: 0; top: 0; height: 6px; border-radius: 3px; background: var(--accent)"></span></span><span id="knob" aria-hidden="true" style="position: absolute; left: 0; top: 6px; width: 18px; height: 18px; margin-left: -9px; border-radius: 50%; background: var(--accent)"></span><span id="peek" style="display: none; position: absolute; left: 0; bottom: 34px; transform: translateX(-50%); flex-direction: column; align-items: center; gap: 6px; padding: 6px 6px 8px; border-radius: 14px; background: var(--sg); pointer-events: none"><span id="peekpic" aria-hidden="true" style="display: none"></span><span id="peektime" style="font-size: 14.5px; font-weight: 500; padding: 0 8px"></span></span></span><div style="${flex} justify-content: space-between; margin-top: 9px; font-size: 14.5px; font-weight: 500; font-variant-numeric: tabular-nums"><span id="at"></span><span id="togo"></span></div></div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; margin-top: 22px"><div style="${flex}">${k1('subs', 'Subtitles', show('subs'), { p: 'subs' })}${k1('vol', 'Audio', show('audio'), { p: 'audio' })}${k1('speed', 'Speed', show('speed'), { p: 'speed' })}${k1('film', 'Quality', show('quality'), { p: 'quality', l: 'Streaming quality' })}</div><div style="${flex} gap: 10px">${k1('restart', 'Back ' + pref.skipBack, () => skip(-pref.skipBack), { w: 88, h: 78, is: 28 })}${k1(still ? 'play' : 'pause', still ? 'Play' : 'Pause', toggle, { w: 92, h: 78, is: 34, on: !P.panel && !P.prompt })}${k1('fwd', 'Forward ' + pref.skipForward, () => skip(pref.skipForward), { w: 88, h: 78, is: 28 })}</div><div style="${flex} justify-content: flex-end">${k1(off ? 'mute' : 'speaker', loud ? Math.round((off ? 0 : pref.volume) * 100) + '%' : off ? 'Muted' : 'Volume', show('volume'), { p: 'volume', l: 'Volume' })}${episode() ? k1('fwd', pref.autoSkip ? 'Auto skip on' : 'Auto skip off', flipSkip) : ''}${k1('people', 'Together', show('together'), { p: 'together' })}${k1('cast', 'Cast', show('cast'), { p: 'cast' })}</div></div></div>`;
 }
-const x = () => icb('x', 'Close', { f: () => { P.panel = ''; }, x: 'margin-right: -10px' });
-const hd = (s, to) => `<div style="${flex} height: 44px; flex-shrink: 0; margin-bottom: 6px">${to ? icb('back', 'Back', { f: () => { P.panel = to; }, x: 'margin-left: -10px' }) : ''}${t(s, 20, 700)}${grow}${x()}</div>`;
-const r = (g, s, f, right = '', o = {}) => { const words = `${g ? ic(g, 20, 'color: var(--mut)') : ''}<span style="${flex} gap: 9px; min-width: 0">${cut(s, 16, 600)}${o.tag ? t(o.tag, 13, 600, 'var(--mut)') : ''}</span>`, st = `${flex} gap: 12px; flex-grow: 1; min-width: 0; height: 100%; text-align: left`; return `<div style="${flex} gap: 10px; min-height: ${o.h || 54}px; height: ${o.h || 54}px; flex-shrink: 0; ${o.last ? '' : 'border-bottom: 1px solid var(--line)'}">${f ? B(words + (o.in ? grow + right : ''), st, { f, a: o.a }) : `<div style="${st}">${words}</div>`}${o.in ? '' : right}</div>`; };
-const tick2 = ic('check', 20, 'color: var(--acc)'), go = ic('right', 18, 'color: var(--mut)'), note = (s, m = '18px 0 0') => `<p style="margin: ${m}; font-size: 14px; line-height: 21px; color: var(--sub)">${esc(s)}</p>`;
-const st = (s, f, l) => B(esc(s), `${flex} justify-content: center; height: 40px; border-radius: 10px; background: var(--soft); font-size: 14px; font-weight: 600; white-space: nowrap`, { f, l });
-const inner = { in: 1 };
+/** Where the left panels start, over their own button. The others hang from the right. */
+const LEFT = { subs: 48, timing: 48, find: 48, audio: 130, speed: 170, quality: 230 }, WIDE = { speed: 280, quality: 280, together: 312, cast: 292, volume: 292, download: 312 };
+const NAME = { subs: 'Subtitles', timing: 'Timing and size', audio: 'Audio', speed: 'Speed', quality: 'Streaming quality', together: 'Watch together', cast: 'Cast to', volume: 'Volume', download: 'Download' };
+function panelBox() {
+  const n = P.panel, dl = n === 'download', lang = language(pref.subtitleLanguage), u = scale() * zoom();
+  return `<div data-key="panel" role="region" aria-label="${NAME[n] || 'Subtitles'}" style="backdrop-filter: blur(26px) saturate(1.5); pointer-events: auto; position: absolute; ${P.error ? 'left: 50%; margin-left: -146px' : LEFT[n] != null ? `left: ${LEFT[n]}px` : 'right: 48px'}; ${P.error ? 'top: calc(34% + 172px)' : dl ? 'top: 88px' : 'bottom: 188px'}; width: ${WIDE[n] || 340}px; max-height: ${Math.floor(innerHeight / u - (dl ? 280 : 208))}px; box-sizing: border-box; padding: 14px 10px 10px; border-radius: 22px; ${GL}; display: flex; flex-direction: column"><div style="flex-shrink: 0; padding: 0 14px 8px; font-size: 18.5px; line-height: 1.25; font-weight: 500">${n === 'find' ? `Find ${lang ? lang.name : ''} subtitles` : NAME[n]}</div><div class="scroll" style="min-height: 0">${panels[n]()}</div></div>`;
+}
+const r = (g, s, f, o = {}) => mrow(g, s, o.r ? t(o.r, 15, 400, 'inherit', 'opacity: .75; flex-shrink: 0') : '', { h2: 44, ...o, f });
+/** Track names, with what tells two of the same name apart behind them. */
+const named = (l, f) => l.map((x) => { const n = f(x); return l.filter((y) => f(y) === n).length > 1 ? `${n}, ${x.tag}` : n; });
+const sound1 = (a) => { const c = /(\d\.\d)$/.exec(a.tag); return c ? `${a.name} ${{ '2.0': 'stereo', '1.0': 'mono' }[c[1]] || c[1]}` : a.name; };
+const in14 = (s) => `<div style="padding: 0 14px">${s}</div>`, note = (s) => prose(s, 'color: var(--lt); margin: 0 0 10px', 15), note1 = (s) => `<div style="padding: 10px 14px 8px">${t(s, 14.5, 400, 'var(--lt)')}</div>`;
 const closeAnd = (f) => () => { P.panel = ''; return f(); };
+let quick = 0, quickAt = 0;
 
 const panels = {
   subs() {
-    const p = P.info, cur = p && track(), lang = language(pref.subtitleLanguage);
-    if (!p) return tabs('subs') + loading();
-    const list = [r(null, 'Off', closeAnd(() => pickSub(null)), cur ? '' : tick2, inner), ...p.subtitles.map((s) => r(null, s.name, closeAnd(() => pickSub(s)), s === cur ? tick2 : '', { tag: s.tag, in: 1 }))];
-    const more = [r('globe', `Find ${lang ? lang.name : ''} subtitles online`, () => { P.panel = 'find'; look(); }, go, inner), cur && cur.url ? r('sliders', 'Timing and look', () => { P.panel = 'timing'; }, go, inner) : r('sliders', 'Look', () => { P.panel = 'timing'; }, go, inner), cur && cur.external && can('admin') ? r('trash', 'Delete this subtitle file', () => removeSub(cur)) : ''].filter(Boolean);
-    return tabs('subs') + list.join('') + lastRow(more);
+    const p = P.info, cur = p && track();
+    if (!p) return loading();
+    const h2 = 39, names = named(p.subtitles, (s) => s.name);
+    return r(null, 'Off', closeAnd(() => pickSub(null)), { on: !cur, h2 }) + p.subtitles.map((s, i) => r(null, names[i], closeAnd(() => pickSub(s)), { on: s === cur, h2 })).join('') + r('search', 'Find more online', () => { P.panel = 'find'; look(); }, { h2 }) + r('speed', 'Timing and size', () => { P.panel = 'timing'; }, { h2 });
   },
   audio() {
     const p = P.info;
-    if (!p) return tabs('audio') + loading();
-    return tabs('audio') + (p.audio.length ? lastRow(p.audio.map((a) => r(null, a.name, closeAnd(() => { const l = language(a.language); if (l) rememberTrack(P.item, 'audio', l.code); if (a.index !== p.audioIndex) return change({ audio: a.index }); }), a.index === p.audioIndex ? tick2 : '', { tag: a.tag, in: 1 }))) : note('This video has no sound.'));
+    if (!p) return loading();
+    const names = named(p.audio, sound1);
+    return p.audio.map((a, i) => r(null, names[i], closeAnd(() => { const l = language(a.language); if (l) rememberTrack(P.item, 'audio', l.code); if (a.index !== p.audioIndex) return change({ audio: a.index }); }), { on: a.index === p.audioIndex })).join('') || in14(note('This video has no sound.'));
   },
   timing() {
-    const s = track(), ok = s && s.url, d = ok ? delayOf(s) : 0, move = (by) => () => { const v = by == null ? 0 : Math.max(-60, Math.min(60, Math.round((d + by) * 10) / 10)); memory.set(delayKey(P.item.id, s), v); P.shown = ''; };
-    return hd('Timing and look', 'subs') + (ok ? `<div style="${flex} height: 48px">${t('Delay', 14, 600, 'var(--mut)')}${grow}${linkb('Reset', { f: move(null) })}</div><div style="display: grid; grid-template-columns: 1fr 1fr 1.2fr 1fr 1fr; gap: 6px; align-items: center">${st('−1 s', move(-1), 'One second earlier')}${st('−0.1', move(-0.1), 'A tenth of a second earlier')}<span style="text-align: center">${t((d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(1) + ' s', 17, 700)}</span>${st('+0.1', move(0.1), 'A tenth of a second later')}${st('+1 s', move(1), 'One second later')}</div>` : note('Subtitles that are pictures keep their own timing and look.', '8px 0 0'))
-      + h3('Size', 'margin-top: 24px') + seg([[0, 'Small'], [1, 'Normal'], [2, 'Large'], [3, 'Huge']], pref.subSize, (v) => { pref.subSize = v; }) + h3('Style', 'margin-top: 24px') + seg([['white', 'White'], ['yellow', 'Yellow'], ['boxed', 'Boxed']], pref.subStyle, (v) => { pref.subStyle = v; });
+    const s = track(), ok = s && s.url, d = ok ? delayOf(s) : 0;
+    // Pressing quickly many times takes larger steps, so a minute off isn't six hundred presses.
+    const move = (dir) => () => { quick = Date.now() - quickAt < 600 ? quick + 1 : 0; quickAt = Date.now(); const by = dir * (quick > 20 ? 1 : quick > 8 ? 0.5 : 0.1), v = dir ? Math.max(-60, Math.min(60, Math.round((d + by) * 10) / 10)) : 0; memory.set(delayKey(P.item.id, s), v); P.shown = ''; };
+    return in14(`<div style="${flex} height: 46px; margin-bottom: 6px">${ok ? `${t('Timing', 16.5, 500, '', 'flex: 1')}${d ? B('Reset', 'height: 40px; padding: 0 10px; font-size: 15px; font-weight: 600', { f: move(0) }) : ''}${step((d > 0 ? '+' : d < 0 ? '−' : '') + Math.abs(d).toFixed(1) + ' s', d > -60 ? move(-1) : null, d < 60 ? move(1) : null, { w: 52, l: 'Timing' })}` : t(s ? 'These keep their own timing' : 'Turn subtitles on for their timing', 16, 400, 'var(--lt)')}</div>`
+      + seg([[0, 'S'], [1, 'M'], [2, 'L'], [3, 'XL']], pref.subSize, (v) => { pref.subSize = v; }, { h: 36, l: 'Size' }) + '<div style="height: 8px"></div>' + seg([['white', 'White'], ['yellow', 'Yellow'], ['boxed', 'Boxed']], pref.subStyle, (v) => { pref.subStyle = v; }, { h: 36, l: 'Look' }));
   },
   find() {
-    const lang = language(pref.subtitleLanguage), f = P.found;
-    return hd(`${lang ? lang.name : 'Find'} subtitles`, 'subs') + (!f || f.busy ? loading('Searching') : f.error ? note(f.error, '8px 0 0') : !f.list.length ? note('Nothing found for this title.', '8px 0 0') : lastRow(f.list.slice(0, 40).map((s) => `<div style="${flex} gap: 12px; min-height: 68px; flex-shrink: 0; border-bottom: 1px solid var(--line)"><span style="flex-grow: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px">${cut(s.name, 14, 600)}${cut([s.release ? 'Same release' : s.hash ? 'Matches this file' : '', s.forced ? 'Forced' : '', s.deaf ? 'SDH' : '', `${s.downloads.toLocaleString('en-US')} downloads`].filter(Boolean).join(' · '), 13, 500, s.good ? 'var(--acc)' : 'var(--mut)')}</span>${icb('download', 'Use these subtitles', { g: 20, f: () => fetchSub(P.info, P.item, s, s.forced, pref.subtitleLanguage) })}</div>`)));
+    const f = P.found, cur = track(), now = cur && cur.path && memory.get('dl:' + P.item.id + ':' + cur.path);
+    const list = !f || f.busy ? loading('Searching') : f.error ? in14(note(f.error)) : !f.list.length ? in14(note('Nothing found for this title.')) : f.list.slice(0, 40).map((s) => `<div title="${esc(s.name)}">${r(null, s.forced ? 'Foreign parts only' : s.hash ? 'Matches the file' : s.release ? 'Same release' : s.name, () => fetchSub(P.info, P.item, s, s.forced, pref.subtitleLanguage), { h2: 56, on: s.id === now, sub: [`${s.downloads.toLocaleString('en-US')} downloads`, s.deaf ? 'SDH' : '', s.forced || s.hash || s.release ? s.name : ''].filter(Boolean).join(' · ') })}</div>`).join('');
+    return list + (cur && cur.external && can('admin') ? r(null, 'Delete this subtitle file', () => removeSub(cur), { h2: 42 }) : '');
   },
-  options() {
-    const i = SPEEDS.indexOf(speed), b = (g, l, f, dis) => B(ic(g, 18), `width: 44px; height: 40px; border-radius: 10px; background: var(--soft); ${flex} justify-content: center`, { l, f, dis }), H = { h: 60 };
-    return hd('Options') + `<div style="${flex} gap: 12px; height: 60px; flex-shrink: 0; border-bottom: 1px solid var(--line)">${ic('speed', 20, 'color: var(--mut)')}${t('Speed', 16, 600)}${grow}${b('minus', 'Slower', () => setSpeed(i - 1), i === 0)}<span style="width: 52px; text-align: center">${t(speed + '×', 16, 700)}</span>${b('plus', 'Faster', () => setSpeed(i + 1), i === SPEEDS.length - 1)}</div>`
-      + (episode() ? r('skip', 'Auto skip', () => flipSkip(), sw(pref.autoSkip, 'Auto skip', () => flipSkip()), H) : '') + r('sliders', 'Streaming quality', () => { P.panel = 'quality'; }, `<span style="${flex} gap: 6px; flex-shrink: 0">${t(rateName(), 15, 500, 'var(--mut)')}${go}</span>`, { h: 60, in: 1 }) + r('download', 'Download', () => { P.panel = 'download'; }, go, { h: 60, in: 1 }) + r('pip', 'Picture in picture', closeAnd(pip), '', H) + r('people', 'Watch together', () => { P.panel = 'together'; refreshGroups(); }, go, { h: 60, in: 1 }) + r('keyb', 'Keyboard shortcuts', () => { shortcuts(); }, key('?'), { h: 60, last: 1, in: 1 });
-  },
-  quality: () => hd('Streaming quality', 'options') + lastRow(RATES.map(([v, s]) => r(null, s, () => { P.panel = ''; if (v === pref.quality) return; pref.quality = v; if (!P.casting) return again({}); }, v === pref.quality ? tick2 : '', { tag: v ? '' : 'Direct play when possible', in: 1 }))),
+  speed: () => SPEEDS.map((v, i) => r(null, v === 1 ? 'Normal' : v + '×', closeAnd(() => setSpeed(i)), { on: v === speed, h2: 36 })).join(''),
+  quality: () => RATES.map(([v, s]) => r(null, s, closeAnd(() => { if (v === pref.quality) return; pref.quality = v; if (!P.casting) return again({}); }), { on: v === pref.quality, h2: 36 })).join(''),
+  volume: () => in14(`<div style="${flex} gap: 14px; height: 44px"><span id="vol" role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round((pref.muted ? 0 : pref.volume) * 100)}" style="flex: 1; height: 36px; ${flex} cursor: pointer; touch-action: none">${bar(pref.muted ? 0 : pref.volume * 100, 6)}</span>${t(Math.round((pref.muted ? 0 : pref.volume) * 100) + '%', 16, 500, '', 'width: 46px; text-align: right')}</div>${line(null, 'Mute', '', sw(pref.muted, 'Mute', (v) => { pref.muted = v; sound(); }), { min: 48 })}`),
   download() {
-    const p = P.info, name = [title(), P.item.code].filter(Boolean).join(' '), all = [['Original', p && p.size ? bytes(p.size) : '', null], ...QUALITIES.filter((q) => !p || !p.height || q[1] <= p.height + 40).map((q) => [`${q[0]}, ${q[2]} Mbps`, bytes((q[2] + 0.2) * 1e6 / 8 * dur()), q])];
-    return hd('Download', 'options') + note('Saved by your browser, so you can watch it without a connection.', '0 0 8px') + lastRow(all.map(([s, z, q]) => r('download', s, () => { P.panel = ''; download(P.item, q, name); }, t(z, 14, 500, 'var(--mut)'), { h: 60, in: 1 })));
+    const p = P.info, name = [title(), P.item.code].filter(Boolean).join(' '), all = [['Original', p && p.size ? bytes(p.size) : '', null], ...QUALITIES.filter((q) => !p || !p.height || q[1] <= p.height + 40).map((q) => [q[0], bytes((q[2] + 0.2) * 1e6 / 8 * dur()), q])];
+    return all.map(([s, z, q]) => r(null, s, closeAnd(() => download(P.item, q, name)), { r: z })).join('') + note1('Your browser saves it to this computer.');
   },
   together() {
-    const g = sync.group;
-    if (g) return hd('Watch together', 'options') + note('Friends can join from any Jellyfin app on the same server. Play, pause and seeking stay in sync.', '0 0 16px') + `<div data-key="leave" style="display: grid">${primary('', 'Leave the group', { f: () => leave().then(() => sync.on.left('')) })}</div>` + `<div style="padding-top: 22px">${t(g.name, 14, 600, 'var(--mut)')}</div>` + lastRow(g.people.map((n) => r('user', n, null, '', { h: 54 })));
-    return hd('Watch together', 'options') + note('Friends can join from any Jellyfin app on the same server. Play, pause and seeking stay in sync.', '0 0 16px') + `<div data-key="begin" style="display: grid">${primary(ic('plus', 20), 'Start a group', { f: () => create(`${S.me.user}’s group`) })}</div>` + `<div style="${flex} padding-top: 22px; flex-shrink: 0">${t('Open groups', 14, 600, 'var(--mut)')}${grow}${icb('refresh', 'Refresh', { g: 20, f: refreshGroups })}</div>` + (P.groups && P.groups.length ? lastRow(P.groups.map((q) => r('people', q.name, null, small('Join', { f: () => join(q.id) }), { h: 64 }))) : note(P.groups ? 'No one has a group open right now.' : 'Looking for groups', '8px 0 0'));
+    const g = sync.group, words = note('Play, pause and seeking stay in step for everyone.'), main = (i, s, f) => big(i, s, { on: 1, s: 48, x: 'width: 100%; margin-bottom: 8px', f });
+    if (g) return in14(words + main('logout', 'Leave the group', () => leave().then(() => sync.on.left(''))) + g.people.map((n) => line('user', n, '', '', { min: 44 })).join(''));
+    return in14(words + main('people', 'Start a group', () => create(`${S.me.user}’s group`)) + (P.groups || []).map((q) => line(null, q.name, (q.people || []).join(', '), bb('', 'Join', { l: 'Join ' + q.name, f: () => join(q.id) }), { min: 56 })).join(''));
   },
   cast() {
-    const me = S.me.deviceId, list = S.sessions.filter((s) => s.SupportsRemoteControl && s.DeviceId !== me && (s.PlayableMediaTypes || []).includes('Video'));
-    const rows2 = [cast.ready ? (P.casting && cast.on ? r('tv', 'Stop casting to ' + cast.name, () => { P.panel = ''; stopCast(); }, '', { h: 60 }) : r('cast', 'Chromecast or Google TV', toChromecast, go, { h: 60, in: 1 })) : '', ...list.map((s) => r(/phone|android(?!.*tv)|iphone|ios/i.test(s.DeviceName + ' ' + s.Client) ? 'phone' : /web|chrome|firefox|edge|safari/i.test(s.Client) ? 'screen' : 'tv', s.DeviceName, () => toDevice(s), go, { h: 60, in: 1 }))].filter(Boolean);
-    return hd('Cast to') + lastRow(rows2) + note((rows2.length ? '' : 'No other device is signed in right now. ') + 'Casting works in Chrome and Edge when Plundarr is opened over HTTPS. In other browsers, use Play on another device to send it to a Jellyfin app.', rows2.length ? '18px 0 0' : '0');
+    const me = S.me.deviceId, on2 = P.casting && cast.on, list = S.sessions.filter((s) => s.SupportsRemoteControl && s.DeviceId !== me && (s.PlayableMediaTypes || []).includes('Video'));
+    return (P.error ? '' : r(null, 'This browser', closeAnd(() => { if (on2) stopCast(); }), { on: !on2 })) + (on2 ? r(null, cast.name, closeAnd(() => {}), { on: true }) : '') + list.map((s) => r(null, s.DeviceName, () => toDevice(s))).join('') + (cast.ready && !on2 ? r(null, 'Chromecast or Google TV', toChromecast) : '') + note1('Casting works in Chrome and Edge.');
   },
 };
-const rateName = () => (RATES.find((q) => q[0] === pref.quality) || RATES[0])[1];
 const flipSkip = () => { pref.autoSkip = !pref.autoSkip; if (pref.autoSkip) { P.skipped = {}; P.stay = false; } };
 const refreshGroups = () => groups().then((g) => { if (P) { P.groups = g; draw(); } }, (e) => { if (P) { P.groups = []; draw(); toast(e.message); } });
-/** The last row of a list has no line under it. */
-const lastRow = (a) => { const i = a.length - 1; return a.map((h, k) => (k === i ? h.replace('border-bottom: 1px solid var(--line)', '') : h)).join(''); };
-const tabs = (v) => { P.tab = v; return `<div style="${flex} gap: 8px; margin-bottom: 8px; flex-shrink: 0">${seg([['subs', 'Subtitles'], ['audio', 'Audio']], v, (k) => { P.panel = k; }, { x: 'flex-grow: 1' })}${x()}</div>`; };
 function look() {
   const me = P, f = (P.found = { busy: true });
   searchSubtitles(P.item.id, pref.subtitleLanguage, P.info.file).then((l) => { f.list = l; }, (e) => { f.error = e.code === 403 ? 'Your account isn’t allowed to download subtitles.' : 'Jellyfin has no subtitle provider that answers. An admin can add one, like Open Subtitles, in Jellyfin’s plugins.'; }).then(() => { f.busy = false; if (P === me) draw(); });
 }
 function promptBox() {
-  const p = P.prompt, bottom = controls() ? 236 : 48, right = P.panel ? 448 : 48;
+  const p = P.prompt;
   if (!p) return '';
-  if (!p.next) return `<div data-key="prompt" style="position: absolute; right: ${right}px; bottom: ${bottom}px">${B(`<span>${esc(p.label)}</span>${key('Enter')}`, `${flex} gap: 12px; height: 48px; padding: 0 12px 0 22px; border-radius: 10px; background: ${F}; color: #0B0B10; font-size: 16px; font-weight: 700; white-space: nowrap`, { f: accept })}</div>`;
-  return `<div data-key="prompt" style="position: absolute; right: ${right}px; bottom: ${bottom}px; ${flex} gap: 18px; width: 460px; box-sizing: border-box; padding: 14px 18px 14px 14px; border-radius: 24px; background: ${D}; color: ${F}"><span class="wide" style="position: relative; overflow: hidden; width: 160px; height: 90px; border-radius: 14px; flex-shrink: 0; background: ${tint(p.next.name)}"><img src="${jfImage(p.next.id, 'Primary', 180)}" alt=""></span><span style="min-width: 0; flex-grow: 1; display: flex; flex-direction: column; gap: 4px">${t('Next episode in ' + p.seconds, 13, 600, '#C9CBD6')}${cut([p.next.code, p.next.name].filter(Boolean).join(' '), 16, 700, F)}<span style="${flex} gap: 8px; margin-top: 6px">${B('Play now', `height: 36px; padding: 0 16px; border-radius: 10px; background: ${F}; color: #0B0B10; font-size: 14px; font-weight: 700; white-space: nowrap`, { f: accept })}${B(p.credits ? 'Watch credits' : 'Cancel', `height: 36px; padding: 0 16px; border-radius: 10px; background: ${G}; color: ${F}; font-size: 14px; font-weight: 600; white-space: nowrap`, { f: () => { P.stay = true; } })}</span></span></div>`;
+  if (!p.next) return `<div data-key="prompt" style="position: absolute; right: 48px; bottom: ${controls() ? 192 : 48}px">${big('fwd', p.label, { on: 1, z: 17.5, p: 22, tip: 'Enter', f: accept })}</div>`;
+  const n = p.next, bar2 = controls(), name = [n.episode != null ? n.episode + '.' : '', n.name].filter(Boolean).join(' ');
+  return `<div data-key="prompt" style="position: absolute; right: 48px; width: 340px; ${bar2 ? 'bottom: 192px' : 'top: 50%; transform: translateY(-50%)'}">${bar2 ? '' : `<span class="wide" style="display: block; position: relative; overflow: hidden; height: 190px; border-radius: 18px; background: #26262B"><img src="${jfImage(n.id, 'Primary', 380)}" alt=""></span>`}<div style="margin-top: 14px; font-size: 17px; font-weight: 500; color: var(--lt)">Next episode in ${p.seconds}</div>${cut(name, 28, 500, 'var(--fg)', 'margin-bottom: 14px')}<div style="${flex} gap: 10px">${big('play', 'Play now', { on: 1, x: 'flex: 1', f: accept })}${big('', p.credits ? 'Watch credits' : 'Cancel', { x: 'flex: 1', f: () => { P.stay = true; } })}</div></div>`;
 }
+const mid = (inner) => `<div style="position: absolute; left: 0; right: 0; top: 34%; display: flex; flex-direction: column; align-items: center; text-align: center; pointer-events: auto">${inner}</div>`;
+const SHADE = 'linear-gradient(#000A, #0000 26%, #0000 48%, #0008 70%, #000D)';
 function view() {
   if (!P) return '';
-  const up = controls();
-  return `<div id="stage" data-keep="stage" style="position: fixed; inset: 0; background: #000"></div><div data-key="over" style="position: fixed; inset: 0; color: ${F}; pointer-events: none">
-${P.casting && cast.on ? `<div style="position: absolute; inset: 0; ${flex} justify-content: center; gap: 14px; color: ${F}">${ic('cast', 34)}${t('Playing on ' + cast.name, 24, 700, F)}</div>` : ''}
-${P.waiting && !P.error ? `<div role="status" aria-label="Loading" style="position: absolute; left: 50%; top: 50%; margin: -24px 0 0 -24px">${ic('refresh', 48, `color: ${F}; opacity: .85`, 'spin')}</div>` : ''}
-${sync.group && P.group === 'Waiting' && !P.waiting ? `<div style="position: absolute; left: 0; right: 0; top: 44%; text-align: center">${t('Waiting for everyone to be ready', 18, 600, F, 'text-shadow: 0 0 6px #000')}</div>` : ''}
-${P.error ? `<div role="alert" style="position: absolute; left: 0; right: 0; top: 34%; display: flex; flex-direction: column; align-items: center; gap: 16px; pointer-events: auto">${t(P.error, 18, 600, F)}${primary(ic('refresh', 20), 'Try again', { f: () => (P.item ? load(P.startAt, {}).catch((e) => fail(e.message)) : begin(P.id, 'resume')) })}</div>` : ''}
-<div style="pointer-events: auto; ${up ? '' : 'visibility: hidden'}"><div style="position: absolute; left: 32px; top: 28px; ${flex} gap: 12px">${B(ic('back', 22), `width: 48px; height: 48px; border-radius: 50%; background: ${D}; color: ${F}; ${flex} justify-content: center`, { l: 'Back', tip: 'Back', f: () => leavePage() })}</div>${P.item ? card() : ''}</div>
-<div style="pointer-events: auto">${P.item ? promptBox() : ''}</div>
-${P.panel ? `<div data-key="panel" class="scroll" role="region" aria-label="Player settings" style="pointer-events: auto; position: absolute; top: 0; right: 0; bottom: 0; width: 400px; box-sizing: border-box; padding: 24px; background: var(--bg); color: var(--fg); border-left: 1px solid var(--line); display: flex; flex-direction: column">${panels[P.panel]()}</div>` : ''}</div>`;
+  const up = controls(), v = palette('amoled', /^#[0-9a-f]{6}$/i.test(pref.accent) ? pref.accent : '#FFFFFF'), vars = Object.keys(v).map((k) => `--${k}: ${v[k]}`).join('; ');
+  return `<div id="stage" data-keep="stage" style="position: fixed; inset: 0; background: #000"></div><div data-key="over" style="position: fixed; inset: 0; zoom: ${scale()}; ${vars}; color: var(--fg); pointer-events: none">
+${P.casting && cast.on && !P.error ? mid(ic('cast', 60, '', '', 1.2) + t('Playing on ' + cast.name, 28, 400, '', 'margin-top: 18px')) : ''}
+${P.waiting && !P.error ? `<div role="status" aria-label="Loading" style="position: absolute; left: 50%; top: 45%; margin: -24px 0 0 -24px">${ic('refresh', 48, 'opacity: .85', 'spin')}</div>` : ''}
+${sync.group && P.group === 'Waiting' && !P.waiting ? mid(t('Waiting for everyone to be ready', 20, 500, '', 'text-shadow: 0 0 6px #000')) : ''}
+${P.error ? `<div role="alert">${mid(t(P.error === NO ? 'This won’t play in this browser' : 'This won’t play right now', 32, 400) + `<p style="margin: 8px 40px 26px; font-size: 18px; color: var(--lt)">${esc(P.error)}</p><div style="${flex} gap: 12px">${big('restart', 'Try again', { on: 1, x: 'width: 170px', f: () => (P.item ? load(P.startAt, {}).catch((e) => fail(e.message)) : begin(P.id, 'resume')) })}${P.item ? big('tv', 'Another device', { x: 'width: 190px', f: show('cast') }) : ''}</div>`)}</div>` : ''}
+<div style="pointer-events: auto; ${up ? '' : 'visibility: hidden'}">${topBar()}${P.item && !P.error ? bottomBar() : ''}</div>
+<div style="pointer-events: auto">${P.item && !P.error ? promptBox() : ''}</div>
+${P.panel ? panelBox() : ''}</div>`;
 }
 function attach() {
   const s = el('stage');
-  if (s && video.parentNode !== s) { s.append(video, subs); }
-  if (P) paint();
+  if (s && video.parentNode !== s) { s.append(video, shade, subs); }
+  if (!P) return;
+  const next = P.prompt && P.prompt.next;
+  shade.style.background = P.error ? `linear-gradient(#000000A6, #000000C4)${P.item ? `, url("${jfImage(P.item.id, P.item.type === 'Episode' ? 'Primary' : 'Backdrop', 720)}") center / cover` : ''}` : next ? 'linear-gradient(90deg, #0003, #0007 55%, #000C)' : controls() ? SHADE : 'none';
+  paint();
 }
 
 // ---- the video's own events
@@ -516,7 +532,7 @@ const move = (e) => {
   wake(e);
   if (grab === 'seek') { P.drag = spot(e) * dur(); peek(P.drag); paint(); } else if (grab === 'vol') setVol(e); else if (e.target.closest && e.target.closest('#seek')) peek(spot(e) * dur()); else if (el('peek')) el('peek').style.display = 'none';
 };
-const up = () => { if (!P) return; if (grab === 'seek' && P.drag != null) { const to = P.drag; P.drag = null; seek(to, false); el('peek').style.display = 'none'; } grab = ''; if (document.activeElement && document.activeElement.closest('[data-key="card"],[data-key="panel"]') && !document.activeElement.matches('input')) document.activeElement.blur(); };
+const up = () => { if (!P) return; if (grab === 'seek' && P.drag != null) { const to = P.drag; P.drag = null; seek(to, false); el('peek').style.display = 'none'; } grab = ''; if (document.activeElement && document.activeElement.closest('[data-key^="card"],[data-key="panel"]') && !document.activeElement.matches('input')) document.activeElement.blur(); };
 let tapped = 0;
 const click = (e) => { if (!P || !e.target.closest('#stage') || layers.length) return; if (P.panel) { P.panel = ''; draw(); return; } clearTimeout(tapped); tapped = setTimeout(() => { if (P) { toggle(); wake(); } }, 220); };
 const dbl = (e) => { if (P && e.target.closest('#stage')) { clearTimeout(tapped); full(); } };
@@ -532,7 +548,7 @@ export const playerPage = {
     if (P && P.item && P.item.id === id && !start) return;
     if (P) { if (P.info) report('stop', P.info, P.item, pos(), false); unload(); } else {
       document.documentElement.style.overflow = 'hidden';
-      addEventListener('pointerdown', down); addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('click', click); addEventListener('dblclick', dbl); addEventListener('pagehide', gone); document.addEventListener('fullscreenchange', redraw); document.addEventListener('visibilitychange', tabHidden);
+      addEventListener('pointerdown', down); addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('click', click); addEventListener('dblclick', dbl); addEventListener('pagehide', gone); document.addEventListener('fullscreenchange', redraw); document.addEventListener('visibilitychange', tabHidden); addEventListener('resize', redraw);
       timers = [setInterval(tick, 250), setInterval(() => { if (P && P.info && !paused()) report('progress', P.info, P.item, pos(), false); }, 10000)];
       wireSync(); openLine(); loadCast();
       video.volume = pref.volume; video.muted = pref.muted; speed = 1;
@@ -549,7 +565,7 @@ export const playerPage = {
     if (P && P.casting && cast.on) stopCast();
     P = null;
     timers.forEach(clearInterval); clearTimeout(idle); clearTimeout(gather); clearTimeout(due);
-    removeEventListener('pointerdown', down); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('click', click); removeEventListener('dblclick', dbl); removeEventListener('pagehide', gone); document.removeEventListener('fullscreenchange', redraw); document.removeEventListener('visibilitychange', tabHidden);
+    removeEventListener('pointerdown', down); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('click', click); removeEventListener('dblclick', dbl); removeEventListener('pagehide', gone); document.removeEventListener('fullscreenchange', redraw); document.removeEventListener('visibilitychange', tabHidden); removeEventListener('resize', redraw);
     document.documentElement.style.overflow = ''; document.documentElement.style.cursor = '';
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
@@ -560,7 +576,7 @@ export const playerPage = {
   },
   view() { const h = view(); drawn1(); return h; },
   esc() {
-    if (P.panel) { P.panel = { timing: 'subs', find: 'subs', quality: 'options', download: 'options', together: 'options' }[P.panel] || ''; return true; }
+    if (P.panel) { P.panel = { timing: 'subs', find: 'subs' }[P.panel] || ''; return true; }
     if (P.prompt && P.prompt.next) { P.stay = true; return true; }
     if (P.up && !paused() && P.info) { P.up = false; return true; }
     leavePage();
@@ -573,8 +589,8 @@ export const playerPage = {
     if (k === 'Enter') { if (P.prompt && !inPanel) { accept(); return true; } return false; }
     if (k === ' ' && inPanel) return false;
     const f = {
-      ' ': toggle, k: toggle, ArrowLeft: () => skip(-pref.skipBack), ArrowRight: () => skip(pref.skipForward), ArrowUp: () => volume(pref.volume + 0.05), ArrowDown: () => volume(pref.volume - 0.05), m: () => { pref.muted = !pref.muted; sound(); }, f: full,
-      c: show(P.panel === 'audio' ? 'audio' : 'subs'), o: show('options'), '<': () => setSpeed(SPEEDS.indexOf(speed) - 1), '>': () => setSpeed(SPEEDS.indexOf(speed) + 1), n: () => nextEpisode(), MediaPlayPause: toggle, Home: () => seek(0), '?': shortcuts,
+      ' ': toggle, k: toggle, ArrowLeft: () => skip(-pref.skipBack), ArrowRight: () => skip(pref.skipForward), ArrowUp: () => volume(pref.volume + 0.05), ArrowDown: () => volume(pref.volume - 0.05), m: () => { P.loud = Date.now(); pref.muted = !pref.muted; sound(); }, f: full,
+      c: show('subs'), a: show('audio'), o: show('quality'), '<': () => setSpeed(SPEEDS.indexOf(speed) - 1), '>': () => setSpeed(SPEEDS.indexOf(speed) + 1), n: () => nextEpisode(), MediaPlayPause: toggle, Home: () => seek(0), '/': () => { location.hash = '#/search'; }, '?': shortcuts,
     }[k.length === 1 ? k.toLowerCase() : k];
     if (!f) return false;
     f(); wake(); draw();

@@ -15,7 +15,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 /** What is on at another player, for the strip above the library. */
-data class PlayingElsewhere(val sessionId: String, val device: String, val title: String, val picture: String, val progress: Float)
+data class PlayingElsewhere(val sessionId: String, val device: String, val title: String, val picture: String, val progress: Float, val detail: String = "")
 
 /**
  * Another Jellyfin player (a TV, a browser) with something on right now that the remote can control, or null.
@@ -38,10 +38,11 @@ fun rememberPlayingElsewhere(): PlayingElsewhere? {
                     (on.firstOrNull { it.userName != null && it.userName == c.userName } ?: on.firstOrNull())?.let { s ->
                         val now = s.nowPlaying!!
                         PlayingElsewhere(
-                            s.id, s.deviceName, now.shortTitle,
+                            s.id, s.deviceName, now.title,
                             // Episodes have a wide still; films a wide backdrop.
                             if (now.seriesName != null) client.imageUrl(now.id) else client.backdropUrl(now.id),
                             now.runTimeTicks?.takeIf { it > 0 }?.let { s.positionTicks.toFloat() / it } ?: 0f,
+                            if (now.season != null && now.episode != null) "Season ${now.season}, episode ${now.episode}" else "",
                         )
                     }
                 } catch (e: CancellationException) {

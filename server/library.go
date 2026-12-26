@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -203,6 +204,46 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 	s.library.shelf[e.ID] = n
 	s.library.mu.Unlock()
 	return s.library.save(e.ID)
+}
+
+// copyOne adds a title to the copy that came after the last round.
+func (s *Server) copyOne(ctx context.Context, e *Engine, id int) error {
+	what := "series"
+	if e.ID == "radarr" {
+		what = "movie"
+	}
+	knows := func(h *shelf) bool {
+		return h == nil || h.Titles[id] != nil && (e.ID == "radarr" || h.Episodes[id] != nil && len(h.Episodes[id].List) > 0)
+	}
+	if knows(s.library.of(e.ID)) {
+		return nil
+	}
+	var raw json.RawMessage
+	if err := s.arr(ctx, e, "GET", fmt.Sprintf("%s/%d", what, id), nil, &raw); err != nil {
+		return err
+	}
+	// Without a mark, the next round reads the episodes again.
+	x := &shelfShow{At: time.Now().UTC()}
+	if e.ID == "sonarr" {
+		if err := s.arr(ctx, e, "GET", fmt.Sprintf("episode?seriesId=%d&includeEpisodeFile=true", id), nil, &x.List); err != nil {
+			return err
+		}
+	}
+	s.library.mu.Lock()
+	defer s.library.mu.Unlock()
+	old := s.library.shelf[e.ID]
+	if knows(old) {
+		return nil
+	}
+	n := *old
+	n.Titles = maps.Clone(old.Titles)
+	n.Titles[id] = raw
+	if e.ID == "sonarr" {
+		n.Episodes = maps.Clone(old.Episodes)
+		n.Episodes[id] = x
+	}
+	s.library.shelf[e.ID] = &n
+	return nil
 }
 
 // shelfItem is what the wanted list and the calendar need to know of a film or an episode.

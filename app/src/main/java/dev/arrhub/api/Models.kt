@@ -27,6 +27,9 @@ data class CalendarEntry(
     val service: dev.arrhub.auth.ArrService,
     /** The movie or show it belongs to, in the library. */
     val titleId: Int?,
+    val picture: String? = null,
+    /** An episode in words ("Episode 8", "Season finale", "Season 3 begins"); the phone's calendar shows this instead of [detail]. */
+    val words: String? = null,
 )
 
 data class QualityProfile(val id: Int, val name: String)

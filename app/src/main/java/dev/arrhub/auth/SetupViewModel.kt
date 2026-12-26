@@ -346,8 +346,13 @@ class SetupViewModel(
 
     /** Tests every enabled server that hasn't passed yet, then saves if all pass. */
     fun save(onDone: () -> Unit, force: Boolean = false) {
+        if (_state.value.saving) return
+        // A server nobody filled in is one they don't use.
+        _state.value.enabledForms.filter { it.host.isBlank() && it.apiKey.isBlank() }.let { empty ->
+            if (_state.value.enabledForms.any { it.service.isLibrary && it !in empty }) empty.forEach { f -> setForm(f.service) { it.copy(enabled = false) } }
+            else if (_state.value.enabledForms.all { it in empty }) { _state.update { it.copy(error = "Add Radarr, Sonarr or both first.") }; return }
+        }
         val s = _state.value
-        if (s.saving) return
         if (s.enabledForms.none { it.service.isLibrary }) {
             _state.update { it.copy(error = "Turn on Radarr, Sonarr or both. Prowlarr is an extra.") }
             return

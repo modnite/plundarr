@@ -22,6 +22,44 @@ class Release(raw: JsonObject) {
     val why = raw.rejectionTexts()
     internal val weight = raw.int("releaseWeight") ?: Int.MAX_VALUE
     val source get() = if (!torrent) "Usenet" else "Torrent" + (seeders?.let { ", $it seeding" } ?: "")
+    /** "1080p Blu-ray, x265": what the copy is, without the file name's code. */
+    val friendly: String get() {
+        val q = quality ?: return title
+        val size = Regex("(\\d{3,4})p").find(q)?.value?.replace("2160p", "4K")
+        val kind = when {
+            "remux" in q.lowercase() -> "Blu-ray, full size"
+            "bluray" in q.lowercase() || "br-disk" in q.lowercase() -> "Blu-ray"
+            "web" in q.lowercase() -> "web copy"
+            "hdtv" in q.lowercase() || "sdtv" in q.lowercase() -> "TV recording"
+            "dvd" in q.lowercase() -> "DVD"
+            "telesync" in q.lowercase() || "telecine" in q.lowercase() -> "telesync copy"
+            "cam" in q.lowercase() -> "cam copy"
+            else -> return q
+        }
+        val codec = if (Regex("(?i)[xh]\\.?265|hevc").containsMatchIn(title)) "x265" else null
+        val spoken = languages.filter { it != "English" && it != "Unknown" && it != "Original" }.take(2)
+        return (listOf(listOfNotNull(size, kind).joinToString(" ").replaceFirstChar { it.uppercase() }) + listOfNotNull(codec) + spoken).joinToString(", ")
+    }
+    private val languages = raw["languages"]?.objects().orEmpty().mapNotNull { it.str("name") }
+    /** "9.8 GB · 214 seeders · 3 days old". */
+    val line: String get() = listOf(formatBytes(size), if (!torrent) "Usenet" else seeders?.let { if (it == 1) "1 seeder" else "$it seeders" } ?: "Torrent", if (hours < 24) "New today" else "$age old").joinToString(" · ")
+    /** Why it was turned down, in plain words where the server's own are known. */
+    val plainWhy: List<String> get() = why.map { w ->
+        val t = w.lowercase()
+        when {
+            "larger than" in t || "maximum allowed" in t -> "Bigger than your limit"
+            "smaller than" in t || "minimum allowed" in t -> "Smaller than your limit"
+            "not wanted in profile" in t || "quality profile" in t && "not" in t -> "Not a quality you want"
+            "language" in t && ("wanted" in t || "not" in t) -> "Not in the language you want"
+            "existing file" in t || "cutoff" in t || "already" in t && "queue" !in t -> "You have one as good"
+            "queue" in t -> "Already downloading"
+            "blocklist" in t || "blacklist" in t -> "Blocked before"
+            "custom format" in t -> "Not the kind you prefer"
+            "seeders" in t -> "Too few seeders"
+            "sample" in t -> "Only a sample"
+            else -> w
+        }
+    }.distinct()
     val age: String get() {
         fun n(v: Double, one: String) = v.let(Math::round).let { "$it $one" + if (it == 1L) "" else "s" }
         return when {

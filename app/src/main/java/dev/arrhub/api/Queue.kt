@@ -52,6 +52,10 @@ data class QueueEntry(
     val posterUrl: String?
         get() = ((raw["movie"] as? JsonObject) ?: (raw["series"] as? JsonObject))?.posterUrl()
 
+    /** The movie's or series' wide picture. */
+    val fanartUrl: String?
+        get() = ((raw["movie"] as? JsonObject) ?: (raw["series"] as? JsonObject))?.fanartUrl()
+
     /** "Harbour S02E04" for an episode, the movie's title otherwise. */
     val rowTitle: String
         get() = Regex("^S\\d+E\\d+").find(detail)?.let { "$title ${it.value}" } ?: title.replace(Regex(" \\(\\d{4}\\)$"), "")
@@ -61,6 +65,8 @@ data class QueueEntry(
             QueuePhase.IMPORT_BLOCKED, QueuePhase.IMPORT_PENDING, QueuePhase.WARNING, QueuePhase.COMPLETED, QueuePhase.FAILED_PENDING,
         )
 }
+
+internal fun JsonObject.fanartUrl(): String? = MediaItem(null, "", null, null, null, "", false, false, false, this).facts().fanartUrl
 
 data class RemoveOptions(
     val removeFromClient: Boolean = true,

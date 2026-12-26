@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -37,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.graphics.vector.ImageVector
+import dev.arrhub.api.facts
 import dev.arrhub.api.ArrClient
 import dev.arrhub.auth.ArrService
 import dev.arrhub.auth.CredentialStore
@@ -44,7 +46,6 @@ import dev.arrhub.auth.BackupScreen
 import dev.arrhub.auth.SetupScreen
 import dev.arrhub.AppGraph
 import dev.arrhub.jellyfin.JellyfinRemoteScreen
-import dev.arrhub.jellyfin.JellyfinSetupScreen
 
 enum class Tab(val title: String, val icon: ImageVector) {
     LIBRARY("Library", dev.arrhub.ui.Glyph.Jellyfin),
@@ -54,7 +55,7 @@ enum class Tab(val title: String, val icon: ImageVector) {
     SETTINGS("Settings", dev.arrhub.ui.Glyph.Settings),
 }
 
-private enum class Overlay { NONE, JELLYFIN_SETUP, JELLYFIN_REMOTE }
+private enum class Overlay { NONE, JELLYFIN_REMOTE }
 
 /** Decides between first-run setup and the main app, based on what's saved in the credential store. */
 @Composable
@@ -96,18 +97,11 @@ fun AppRoot(store: CredentialStore) {
     when {
         current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
         current.isEmpty() -> SetupScreen(store = store, onDone = { overlay = Overlay.NONE })
-        // From the remote. Everything else about servers is inside Settings.
-        overlay == Overlay.JELLYFIN_SETUP -> {
-            val back = { overlay = Overlay.JELLYFIN_REMOTE }
-            BackHandler { back() }
-            JellyfinSetupScreen(store = AppGraph.jellyfinStore, onDone = back, onBack = back)
-        }
         overlay == Overlay.JELLYFIN_REMOTE && jellyfin?.isReady == true -> {
             BackHandler { overlay = Overlay.NONE }
             JellyfinRemoteScreen(
                 config = jellyfin!!,
                 onBack = { overlay = Overlay.NONE },
-                onEditSetup = { overlay = Overlay.JELLYFIN_SETUP },
             )
         }
         // Coming back from the remote lands on the same tab, View and scroll position.
@@ -118,16 +112,27 @@ fun AppRoot(store: CredentialStore) {
                 onTab = { tab = it },
                 onOpenRemote = if (jellyfin?.isReady == true) ({ overlay = Overlay.JELLYFIN_REMOTE }) else null,
                 offline = offlineUser != null,
-                settings = {
+                settings = { sample ->
                     SettingsScreen(
+                        sample = sample,
                         store = store, configs = current, jellyfin = jellyfin,
                         onBack = { tab = Tab.LIBRARY }, onLoggedOut = { homeState.removeState("home"); overlay = Overlay.NONE; tab = Tab.LIBRARY },
                     )
                 },
+                details = details,
             )
-            DetailsHostOverlay(details)
         } }
     }
+    // Once for each sign-in the server turned away; after that it stays under Settings, Servers.
+    val rejected = rememberSignedOut(jellyfin)
+    var told by rememberSaveable { mutableStateOf<Int?>(null) }
+    if (rejected && current?.isNotEmpty() == true && overlay == Overlay.NONE && told != jellyfin?.token.hashCode()) AppSheet(
+        { told = jellyfin?.token.hashCode() }, "Jellyfin signed you out",
+        foot = { sheet ->
+            MainButton("Sign in", { sheet.close { PendingSettings.jellyfin.value = true; tab = Tab.SETTINGS } }, icon = Glyph.People)
+            SideButton("Later", { sheet.close {} })
+        },
+    ) { Prose("Sign in again to keep watching. Everything else still works.") }
     }
     }
     }
@@ -142,12 +147,15 @@ private fun Home(
     onOpenRemote: (() -> Unit)? = null,
     /** This device can keep downloads (a phone signed in to Jellyfin as a user): Activity gets its Downloads tab. */
     offline: Boolean = false,
-    settings: @Composable () -> Unit,
+    settings: @Composable (sample: dev.arrhub.api.MediaItem?) -> Unit,
+    details: DetailsHost,
 ) {
     val available = ArrService.entries.filter { it in configs && it != ArrService.PROWLARR }
     var selected by rememberSaveable { mutableStateOf(available.first()) }
     if (selected !in configs) selected = available.first()
     val tabStates = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
+    val openQueue by PendingSettings.queue.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(openQueue) { if (openQueue) { PendingSettings.queue.value = false; onTab(Tab.QUEUE) } }
     // Search and add opens over the tabs; the TV remote's search button or a voice "search Plundarr for …" opens it too.
     var searching by rememberSaveable { mutableStateOf(false) }
     val pendingSearch by dev.arrhub.tv.PendingSearch.request.collectAsState()
@@ -180,29 +188,35 @@ private fun Home(
     val activityLabel = "Activity" + if (queueCount > 0) ", $queueCount in queue" else ""
     // Back from Search, Activity or Settings goes to the library first, then leaves the app.
     BackHandler(enabled = searching || tab != Tab.LIBRARY) { searching = false; onTab(Tab.LIBRARY) }
-    fun go(t: Tab) { searching = false; onTab(t) }
+    fun go(t: Tab) { details.current?.onDismiss?.invoke(); searching = false; onTab(t) }
     // The bar makes way for the keyboard.
     val typing = androidx.compose.foundation.layout.WindowInsets.isImeVisible
     // And for the bar with what can be done to the picked things (BulkBar), on whichever page that is.
     val bulkBars = remember { androidx.compose.runtime.mutableIntStateOf(0) }
-    val barShown = !typing && bulkBars.intValue == 0
+    val pages = remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    // A movie's page has the screen to itself; a show's keeps the bar.
+    val barShown = !typing && bulkBars.intValue == 0 && pages.intValue == 0 && details.current.let { it == null || it.client.service == ArrService.SONARR && it.item.inLibrary }
 
-    androidx.compose.runtime.CompositionLocalProvider(LocalBulkBars provides bulkBars) {
-    androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-    Box(Modifier.weight(1f).fillMaxSize().then(if (!barShown) Modifier else Modifier.consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars))) {
-    if (searching) androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-        ScreenHeader("Search and add", null)
-        Box(Modifier.weight(1f)) { tabStates.SaveableStateProvider("search") { SearchScreen(clientList) } }
-    } else when (tab) {
-        Tab.SETTINGS -> Box(Modifier.fillMaxSize()) { tabStates.SaveableStateProvider("settings") { settings() } }
+    val under = androidx.compose.foundation.layout.WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val navSpace = if (barShown) PhoneBarHeight - 6.dp + under else if (bulkBars.intValue > 0) 176.dp + under else if (typing) 0.dp else under
+    // Pages opened inside Settings and Activity hide what is above them; a tap on their place in the bar goes back to its start.
+    var again by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+
+    androidx.compose.runtime.CompositionLocalProvider(LocalBulkBars provides bulkBars, LocalNavSpace provides navSpace, LocalPages provides pages) {
+    Box(Modifier.fillMaxSize()) {
+    Box(Modifier.fillMaxSize().consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.navigationBars)) {
+    if (searching) tabStates.SaveableStateProvider("search") { SearchScreen(clientList) { c -> ((if (c === radarrClient) radarrLib else sonarrLib)?.state as? Load.Ok)?.value } }
+    else when (tab) {
+        Tab.SETTINGS -> androidx.compose.runtime.key(again) { tabStates.SaveableStateProvider("settings$again") { settings(remember(library.state) { (library.state as? Load.Ok)?.value?.firstOrNull { it.facts().fanartUrl != null } }) } }
         Tab.QUEUE, Tab.CALENDAR, Tab.DOWNLOADS -> androidx.compose.foundation.layout.Column(Modifier.fillMaxSize()) {
-            ScreenHeader("Activity", null) {
-                if (onOpenRemote != null) PlainIconButton(dev.arrhub.ui.Glyph.Remote, "Jellyfin remote", onOpenRemote)
+            // While picking, the page's own header says how many instead.
+            if (bulkBars.intValue == 0) ScreenHeader("Activity", null) {
+                if (onOpenRemote != null) ActionButton("TV remote", Glyph.Remote, onOpenRemote)
             }
-            TextTabs(
+            if (bulkBars.intValue == 0) TextTabs(
                 activityTabs.map { if (it == Tab.QUEUE && queueCount > 0) "Queue $queueCount" else it.title },
                 activityTabs.indexOf(activityTab), { onTab(activityTabs[it]) },
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 6.dp),
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp),
             )
             Box(Modifier.weight(1f).fillMaxSize().readableWidth(960.dp)) {
                 tabStates.SaveableStateProvider(activityTab.name) {
@@ -214,26 +228,27 @@ private fun Home(
                 }
             }
         }
-        // Keeps each server's saved state (filter, scroll position) while you visit other screens.
+        // Keeps each server's saved state (what is shown, scroll position) while you visit other screens.
         Tab.LIBRARY -> tabStates.SaveableStateProvider(Tab.LIBRARY.name + selected.name) {
             LibraryScreen(
                 client, library,
-                titleBar = { tools -> LibraryHeader({ TitleSwitch(available, selected, { selected = it }) }, tools) },
                 onOpenRemote = onOpenRemote,
                 onOpenDownloads = if (offline) ({ onTab(Tab.DOWNLOADS) }) else null,
+                onSearch = { searching = true },
                 downloading = (if (selected == ArrService.RADARR) radarrSummary else sonarrSummary)?.percent.orEmpty(),
             )
         }
     }
     }
+    DetailsHostOverlay(details)
     if (barShown) PhoneBottomBar(
-        listOf(
-            BarItem("Library", Glyph.Film) { go(Tab.LIBRARY) },
-            BarItem("Search", Glyph.Search, "Search and add") { searching = true },
+        available.map { s -> BarItem(s.label(), if (s == ArrService.RADARR) Glyph.Film else Glyph.Tv) { selected = s; go(Tab.LIBRARY) } } + listOf(
             BarItem("Activity", ActivityIcon, activityLabel, { QueueBadges(queueBadges) }) { go(Tab.QUEUE) },
-            BarItem("Settings", Glyph.Settings) { go(Tab.SETTINGS) },
+            BarItem("Search", Glyph.Search, "Search and add") { details.current?.onDismiss?.invoke(); searching = true },
+            BarItem("Settings", Glyph.Settings) { if (tab == Tab.SETTINGS && !searching) again++; go(Tab.SETTINGS) },
         ),
-        selected = if (searching) 1 else when (tab) { Tab.LIBRARY -> 0; Tab.SETTINGS -> 3; else -> 2 },
+        selected = if (searching) available.size + 1 else when (tab) { Tab.LIBRARY -> available.indexOf(selected); Tab.SETTINGS -> available.size + 2; else -> available.size },
+        modifier = Modifier.align(Alignment.BottomCenter),
     )
     }
     }
@@ -270,6 +285,12 @@ private fun NotificationsWhileOpen() {
 /** Set by a notification tap that should land in Settings (e.g. "Plundarr X is out"). */
 object PendingSettings {
     val open = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Which page [open] goes to on a TV. */
+    var page = SettingsPage.UPDATES
     /** Set by a download notification tap: open the Downloads page. */
     val downloads = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Set by "See the download" on a title's page: open the queue. */
+    val queue = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Set by "Jellyfin signed you out": open its page in Settings. */
+    val jellyfin = kotlinx.coroutines.flow.MutableStateFlow(false)
 }

@@ -137,13 +137,13 @@ export function close(layer) {
 }
 export const closeAll = () => { while (layers.length) { const l = layers.pop(); if (l.closed) l.closed(); } draw(); };
 
-/** Where a menu goes: under the button that opened it, kept on the page. */
+/** Where a menu goes: under the button that opened it, kept on the page. Measures are in the page's own pixels, before the text size enlarges them. */
 export function under(el, w, align = 'left') {
-  const r = el.getBoundingClientRect(), W = document.documentElement.clientWidth;
+  const z = Number(getComputedStyle(document.documentElement).getPropertyValue('--z')) || 1, b = el.getBoundingClientRect(), r = { left: b.left / z, right: b.right / z, top: b.top / z, bottom: b.bottom / z }, W = document.documentElement.clientWidth / z, H = innerHeight / z;
   let x = align === 'right' ? r.right - w : r.left;
   x = Math.max(12, Math.min(x, W - w - 12));
-  const below = innerHeight - r.bottom, up = below < 280 && r.top > below;
-  return { x: Math.round(x + scrollX), y: Math.round((up ? r.top - 8 : r.bottom + 8) + scrollY), up, max: Math.round((up ? r.top : below) - 24), w };
+  const below = H - r.bottom, up = below < 280 && r.top > below;
+  return { x: Math.round(x + scrollX / z), y: Math.round((up ? r.top - 8 : r.bottom + 8) + scrollY / z), up, max: Math.round((up ? r.top : below) - 24), w };
 }
 
 // ---- small helpers
@@ -162,13 +162,11 @@ export const clock = (d) => new Date(d).toLocaleTimeString('en-US', { hour: 'num
 export const dayStart = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 export const daysAgo = (d) => Math.round((dayStart(Date.now()) - dayStart(d)) / 864e5);
 export function date(d, year) { const x = new Date(d); if (!d || isNaN(x)) return ''; return `${x.getDate()} ${MON[x.getMonth()]}` + (year || x.getFullYear() !== new Date().getFullYear() ? ' ' + x.getFullYear() : ''); }
+/** "Today, 8:10 PM", "Yesterday, 11:20 PM", "23 Dec, 6:40 PM". */
 export function when(d, short) {
   if (!d) return '';
-  const n = daysAgo(d);
-  if (n === 0) return short ? 'Today' : 'Today ' + clock(d);
-  if (n === 1 && !short) return 'Yesterday ' + clock(d);
-  if (n > 0 && n < 7 && !short) return DAY[new Date(d).getDay()] + ' ' + clock(d);
-  return date(d);
+  const n = daysAgo(d), day = n === 0 ? 'Today' : n === 1 ? 'Yesterday' : date(d);
+  return short || n > 300 ? day : day + ', ' + clock(d);
 }
 export function ago(d) {
   const s = (Date.now() - new Date(d)) / 1000;

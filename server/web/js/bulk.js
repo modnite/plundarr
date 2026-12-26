@@ -1,20 +1,23 @@
 // Doing one thing to several titles or episodes: the Select button, the bar with what can be done, and the work itself.
 import { plural, toast, close, bytes, draw } from './ui.js';
-import { ic, flex, sw, grow, primary, outl, small, icb, h1, line, menu, rows, dialog, cancel, pick, cols, ask } from './kit.js';
+import { flex, sw, bb, primary, h1, panel, line, menu, rows, dialog, cancel, pick, cols, gap, ask } from './kit.js';
 import { S, can, arrOf, serverOf, serverName, jfFor, loadLibrary, loadMatches, loadQueue } from './data.js';
 import { need, stale, radarr, sonarr, jf } from './api.js';
 
 /** The button that starts selecting. It always says so in words. */
-export const selectButton = (f, o = {}) => outl(ic('select', 18), 'Select', { s: 38, p: 14, f, ...o });
+export const selectButton = (f, o = {}) => bb('check', 'Select', { f, ...o });
 
-/** The bar shown while selecting; it stays in sight while the page scrolls. acts: [icon, label, what it does, {menu, dis}] */
-export const bulkBar = (n, acts, o) => `<header style="${flex} flex-wrap: wrap; gap: 10px; min-height: 88px; box-sizing: border-box; padding: 12px ${o.inset == null ? 48 : o.inset}px; position: sticky; top: 0; z-index: 5; background: var(--bg)">${icb('x', 'Stop selecting', { f: o.done, x: 'margin-left: -10px' })}${h1(n ? n + ' selected' : o.hint || 'Pick some titles', 24)}<span style="width: 4px"></span>${small(o.allName || 'All', { f: o.all })}${small('None', { f: o.none, dis: !n })}${grow}${acts.filter(Boolean).map(([g, s, f, x = {}]) => outl(ic(g, 18), s, { s: 38, p: 14, f, dis: !n || x.dis, danger: x.danger }) + '').join('')}</header>`;
+/** The line at the top while selecting, and at the bottom of the window what can be done. acts: [icon, label, what it does, {dis}] */
+export const bulkBar = (n, acts, o) => `<header data-key="picking" style="${flex} gap: 10px; min-height: 42px; padding: 22px 48px; position: sticky; top: 0; z-index: 5; background: var(--bg)"><div style="flex: 1; min-width: 0">${h1(n ? n + ' chosen' : o.hint || 'Choose some titles', 25).replace('font-weight: 400', 'font-weight: 500')}</div>${o.right || ''}${bb('', o.allName || 'All', { f: o.all })}${bb('', 'None', { f: o.none, dis: !n })}${bb('check', 'Done', { on: !o.right, f: o.done })}</header>`
+  + (acts.filter(Boolean).length ? `<div data-key="acts" style="position: fixed; left: 0; right: 0; bottom: 20px; z-index: 6; display: flex; justify-content: center; pointer-events: none">${panel(acts.filter(Boolean).map(([g, s, f, x = {}]) => [g, s, { f, dis: !n || x.dis }]), 'pointer-events: auto; width: 820px; background: var(--bar); backdrop-filter: blur(26px) saturate(1.5)', { pad: 7 })}</div>` : '');
+/** Room at the end of a page for that panel. */
+export const bulkRoom = gap(110);
 
 const kinds = (items) => ['movie', 'show'].map((k) => [k, items.filter((x) => x.kind === k)]).filter((x) => x[1].length);
 const names = (items) => { const [[k, l], other] = kinds(items); return other ? plural(items.length, 'title') : items.length === 1 ? l[0].title : plural(l.length, k); };
 
 export async function searchMany(items) {
-  if (items.length > 10 && !(await ask(`Search for ${names(items)}?`, 'Every indexer is asked about each one. Some indexers only allow so many searches a day.', 'Search'))) return false;
+  if (items.length > 10 && !(await ask(`Search for ${names(items)}?`, 'Every indexer is asked about each one. Some indexers only allow so many searches a day.', ['search', 'Search']))) return false;
   let failed = 0;
   for (const [k, l] of kinds(items)) {
     if (k === 'movie') await radarr.post('command', { name: 'MoviesSearch', movieIds: l.map((x) => x.id) });
@@ -42,21 +45,21 @@ export async function watchedMany(items, v) {
   const l = items.filter(jfFor), failed = await markWatched(l.map((x) => jfFor(x).id), v), off = items.length - l.length;
   toast(`Marked ${names(l)} as ${v ? 'watched' : 'not watched'}` + (off ? `. ${off} not in Jellyfin.` : '') + (failed ? `. ${failed} couldn’t be changed.` : ''));
 }
-export const watchedMenu = (el, f) => menu(el, 240, () => rows([['check', 'Watched', () => f(true)], ['x', 'Not watched', () => f(false)]]), { align: 'right' });
-export const monitorMenu = (el, f) => menu(el, 240, () => rows([['bookmark', 'Monitor', () => f(true)], ['x', 'Stop monitoring', () => f(false)]]), { align: 'right' });
+export const watchedMenu = (el, f) => menu(el, 240, () => rows([['eye', 'Watched', () => f(true)], ['x', 'Not watched', () => f(false)]]), { align: 'right' });
+export const monitorMenu = (el, f) => menu(el, 240, () => rows([['markf', 'Monitor', () => f(true)], ['x', 'Stop monitoring', () => f(false)]]), { align: 'right' });
 
 async function qualityMany(items, done) {
   const l = kinds(items), lists = await Promise.all(l.map(([k]) => Promise.all([need(serverOf(k), 'qualityprofile'), need(serverOf(k), 'rootfolder')])));
   const want = l.map(() => ({ profile: 0, root: '' }));
   dialog(() => ({
-    title: 'Quality and folder', sub: names(items), w: 480,
-    body: cols(1, l.map(([k], i) => pick(l.length > 1 ? serverName(k) + ' quality profile' : 'Quality profile', want[i].profile, [[0, 'Leave as they are'], ...lists[i][0].map((x) => [x.id, x.name])], (v) => { want[i].profile = v; })
+    title: `Quality and folder for ${names(items)}`,
+    body: cols(1, l.map(([k], i) => pick(l.length > 1 ? serverName(k) + ' quality' : 'Quality', want[i].profile, [[0, 'Leave as they are'], ...lists[i][0].map((x) => [x.id, x.name])], (v) => { want[i].profile = v; })
       + pick(l.length > 1 ? serverName(k) + ' folder' : 'Folder', want[i].root, [['', 'Leave as they are'], ...lists[i][1].map((x) => [x.path, x.path])], (v) => { want[i].root = v; }, { help: 'Changing the folder moves the files.' })).join('')),
-    foot: grow + cancel() + primary('', 'Save', { dis: !want.some((w) => w.profile || w.root), f: async () => {
+    foot: primary('check', 'Save', { dis: !want.some((w) => w.profile || w.root), f: async () => {
       const at = (k) => want[l.findIndex((x) => x[0] === k)], part = items.filter((x) => at(x.kind).profile || at(x.kind).root);
       await edit(part, (k) => { const w = at(k); return { ...(w.profile ? { qualityProfileId: w.profile } : {}), ...(w.root ? { rootFolderPath: w.root, moveFiles: true } : {}) }; });
       close(); toast(want.some((w) => w.root) ? 'Saved. The files are being moved.' : 'Changed ' + names(part)); done();
-    } }),
+    } }) + cancel(),
   }));
 }
 
@@ -65,11 +68,11 @@ export function titleActs(items, done, o) {
   const low = items.filter((x) => x.low), seen = items.some(jfFor);
   return [
     can('add') && ['search', 'Search', async () => { if (await searchMany(items)) done(); }],
-    can('admin') && ['bookmark', 'Monitor', (e, el) => monitorMenu(el, async (v) => { await monitorMany(items, v); done(); })],
-    can('admin') && ['sliders', 'Quality and folder', () => qualityMany(items, done)],
-    can('admin') && low.length && ['upgrade', `Upgrade (${low.length})`, () => { done(); o.upgrade(low); }],
+    can('admin') && items.some((x) => x.kind === 'movie') && ['upgrade', 'Upgrade', () => { done(); o.upgrade(low); }, { dis: !low.length }],
+    can('admin') && ['markf', 'Monitor', (e, el) => monitorMenu(el, async (v) => { await monitorMany(items, v); done(); })],
+    can('admin') && ['film', 'Quality', () => qualityMany(items, done)],
     S.me.linked.jellyfin && ['eye', 'Watched', (e, el) => watchedMenu(el, async (v) => { await watchedMany(items, v); done(); }), { dis: !seen }],
-    can('admin') && ['trash', 'Remove', () => o.remove(items), { danger: 1 }],
+    can('admin') && ['trash', 'Remove', () => o.remove(items)],
   ];
 }
 
@@ -100,9 +103,9 @@ export async function addMany(items, then) {
     then();
   };
   dialog(() => ({
-    title: 'Add ' + names(items), sub: items.length > 1 ? items.map((x) => x.title).slice(0, 6).join(', ') + (items.length > 6 ? ` and ${items.length - 6} more` : '') : '', w: 520,
-    body: cols(1, l.map(([k], i) => pick(l.length > 1 ? (k === 'movie' ? 'Movies: ' : 'Shows: ') + 'quality profile' : 'Quality profile', want[i].profile, lists[i][0].map((x) => [x.id, x.name]), (v) => { want[i].profile = v; })
-      + pick(l.length > 1 ? (k === 'movie' ? 'Movies: ' : 'Shows: ') + 'folder' : 'Folder', want[i].root, lists[i][1].map((x) => [x.path, x.path, x.freeSpace ? bytes(x.freeSpace) + ' free' : '']), (v) => { want[i].root = v; })).join('')) + '<div style="height: 10px"></div>' + line(null, 'Start searching now', '', sw(now, 'Start searching now', (v) => { now = v; }), { min: 52, last: 1 }),
-    foot: grow + cancel() + primary(ic('plus', 20), at ? `Adding ${at} of ${items.length}` : 'Add ' + items.length, { dis: at > 0, f: add }),
+    title: 'Add ' + names(items),
+    body: cols(1, l.map(([k], i) => pick(l.length > 1 ? (k === 'movie' ? 'Movies: ' : 'Shows: ') + 'quality' : 'Quality', want[i].profile, lists[i][0].map((x) => [x.id, x.name]), (v) => { want[i].profile = v; })
+      + pick(l.length > 1 ? (k === 'movie' ? 'Movies: ' : 'Shows: ') + 'folder' : 'Folder', want[i].root, lists[i][1].map((x) => [x.path, x.path, x.freeSpace ? bytes(x.freeSpace) + ' free' : '']), (v) => { want[i].root = v; })).join('')) + gap(8) + line(null, 'Start searching now', '', sw(now, 'Start searching now', (v) => { now = v; })),
+    foot: primary('plus', at ? `Adding ${at} of ${items.length}` : 'Add ' + names(items), { dis: at > 0, f: add }) + cancel(),
   }));
 }

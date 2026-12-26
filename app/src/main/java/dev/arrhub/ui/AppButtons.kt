@@ -35,15 +35,15 @@ private fun greyColors(content: androidx.compose.ui.graphics.Color = MaterialThe
 /** The button corner: rounded rectangles, never pills. */
 @Composable
 @ReadOnlyComposable
-fun appButtonShape(): Shape = if (dev.arrhub.tv.LocalIsTv.current) RoundedCornerShape(dev.arrhub.tv.TvCorner) else RoundedCornerShape(12.dp)
+fun appButtonShape(): Shape = if (dev.arrhub.tv.LocalIsTv.current) RoundedCornerShape(dev.arrhub.tv.TvCorner) else RoundedCornerShape(16.dp)
 
 /** Phone buttons are a comfortable 44 dp tall at least (full width in a sheet's action slot); TV keeps Material's size. */
 @Composable
 @ReadOnlyComposable
 private fun Modifier.appButtonSize(): Modifier = when {
     dev.arrhub.tv.LocalIsTv.current -> this
-    LocalDialogSlot.current == DialogSlot.CONFIRM -> this.fillMaxWidth().defaultMinSize(minHeight = 52.dp)
-    LocalDialogSlot.current == DialogSlot.DISMISS -> this.fillMaxWidth().defaultMinSize(minHeight = 48.dp)
+    LocalDialogSlot.current == DialogSlot.CONFIRM -> this.defaultMinSize(minHeight = 54.dp)
+    LocalDialogSlot.current == DialogSlot.DISMISS -> this.defaultMinSize(minHeight = 54.dp)
     else -> this.defaultMinSize(minHeight = 44.dp)
 }
 
@@ -104,8 +104,8 @@ fun FilledTonalButton(
 ) = OutlinedButton(onClick, modifier, enabled, shape, colors, elevation, border, contentPadding, interactionSource, content)
 
 /**
- * Text button. In a sheet's action slot it becomes the full-width filled action (confirm) or the
- * outline Cancel (dismiss), so every sheet ends the same way; elsewhere it is Material's text button.
+ * Text button. In a sheet's action slot it becomes one of its two buttons: white for the answer that is safe or asked
+ * for, glass for the other. For something that deletes, the white one is the one that keeps it. Elsewhere it is a small glass button.
  */
 @Composable
 fun TextButton(
@@ -118,19 +118,26 @@ fun TextButton(
     border: BorderStroke? = null,
     contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
     interactionSource: MutableInteractionSource? = null,
-    /** Deletes or removes something: the filled action turns red. Its text is a [DangerLabel]. */
+    /** Deletes or removes something: it is never the white button. Its text is a [DangerLabel]. */
     danger: Boolean = false,
     content: @Composable RowScope.() -> Unit,
 ) = when (LocalDialogSlot.current) {
-    DialogSlot.CONFIRM -> Button(onClick, modifier, enabled, appButtonShape(), if (!danger) mainColors() else if (dev.arrhub.tv.LocalIsTv.current) greyColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
-    DialogSlot.DISMISS -> OutlinedButton(onClick, modifier, enabled, appButtonShape(), interactionSource = interactionSource, content = content)
+    DialogSlot.CONFIRM -> if (!dev.arrhub.tv.LocalIsTv.current) SheetSlotButton(onClick, modifier, enabled, white = !danger, content) else Button(onClick, modifier, enabled, appButtonShape(), if (!danger) mainColors() else if (dev.arrhub.tv.LocalIsTv.current) greyColors(MaterialTheme.colorScheme.error) else ButtonDefaults.buttonColors(MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.onError), null, null, ButtonDefaults.ContentPadding, interactionSource, content)
+    DialogSlot.SAFE -> SheetSlotButton(onClick, modifier, enabled, white = true, content)
+    DialogSlot.DISMISS -> if (!dev.arrhub.tv.LocalIsTv.current) SheetSlotButton(onClick, modifier, enabled, white = false, content) else OutlinedButton(onClick, modifier, enabled, appButtonShape(), interactionSource = interactionSource, content = content)
     DialogSlot.NONE -> androidx.compose.material3.TextButton(
         onClick = onClick, modifier = modifier.defaultMinSize(minHeight = 40.dp), enabled = enabled, shape = shape, colors = colors,
         elevation = elevation, border = border, contentPadding = contentPadding, interactionSource = interactionSource, content = content,
     )
 }
 
+@Composable
+private fun SheetSlotButton(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, white: Boolean, content: @Composable RowScope.() -> Unit) = androidx.compose.material3.Button(
+    onClick, modifier.defaultMinSize(minHeight = 54.dp), enabled, RoundedCornerShape(16.dp), contentPadding = PaddingValues(horizontal = 10.dp), content = content,
+    colors = if (white) ButtonDefaults.buttonColors() else MaterialTheme.colorScheme.let { cs -> ButtonDefaults.buttonColors(cs.glass, cs.onSurface, cs.glass, cs.onSurface.copy(alpha = 0.4f)) },
+)
+
 /** The words of a [TextButton] that deletes or removes: red on its own, the button's own text colour once the button is filled. */
 @Composable
 fun DangerLabel(text: String) =
-    if (LocalDialogSlot.current == DialogSlot.CONFIRM) ButtonLabel(text) else ButtonLabel(text, color = MaterialTheme.colorScheme.error)
+    if (LocalDialogSlot.current == DialogSlot.CONFIRM || !dev.arrhub.tv.LocalIsTv.current) ButtonLabel(text) else ButtonLabel(text, color = MaterialTheme.colorScheme.error)

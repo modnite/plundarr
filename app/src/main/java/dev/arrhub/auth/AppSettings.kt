@@ -16,8 +16,9 @@ import kotlinx.serialization.json.longOrNull
 object AppSettings {
     /** Prefs file to the keys (or key prefixes ending in '*') that are backed up. */
     private val FILES = mapOf(
-        "plundarr_appearance" to listOf("mode", "accent", "customHue", "customShade"),
-        "library_layout" to listOf("view", "size_*"),
+        "plundarr_appearance" to listOf("mode", "accent", "customHue", "customShade", "textSize"),
+        "look" to listOf("manage"),
+        "library_layout" to listOf("view", "size_*", "look_*"),
         "notifications" to listOf("master", "on_*"),
         // Without this a copied server at a home name would be refused by the new device.
         dev.arrhub.api.ServerTrust.PREFS to listOf("ca:*", "tv:*"),
@@ -64,6 +65,7 @@ object AppSettings {
         }
         // Pick up the restored theme straight away, and match background checks to the restored switches.
         dev.arrhub.ui.ThemePrefs.init(context)
+        dev.arrhub.ui.ManageButtons.reload(context)
         dev.arrhub.api.ServerTrust.load(context)
         runCatching { dev.arrhub.notify.Notifier.schedule(context) }
     }

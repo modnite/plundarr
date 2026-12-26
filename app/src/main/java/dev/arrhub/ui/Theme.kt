@@ -42,7 +42,7 @@ fun ArrService.label(): String = when (this) {
 /** True when the current theme is dark (dark or AMOLED, or system dark). */
 val LocalIsDark = staticCompositionLocalOf { true }
 
-internal fun onColorFor(c: Color) = if (c.luminance() > 0.45f) Color(0xFF15120A) else Color.White
+internal fun onColorFor(c: Color) = if (c.luminance() > 0.45f) Color(0xFF0A0A0A) else Color.White
 
 /**
  * Mixes [t] of [a] into [b] channel by channel in plain sRGB, exactly like the mockups' mix(). Compose's
@@ -55,12 +55,12 @@ fun mix(a: Color, b: Color, t: Float): Color = Color(
     alpha = 1f,
 )
 
-/** Inter, the mockups' typeface (SIL Open Font License 1.1), in the four weights they use. */
-val Inter = androidx.compose.ui.text.font.FontFamily(
-    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_400, FontWeight.Normal),
-    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_500, FontWeight.Medium),
-    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_600, FontWeight.SemiBold),
-    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.inter_700, FontWeight.Bold),
+/** Albert Sans, the typeface of the design (SIL Open Font License 1.1, see licenses/). Nothing is heavier than 600. */
+val AlbertSans = androidx.compose.ui.text.font.FontFamily(
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.albert_400, FontWeight.Normal),
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.albert_500, FontWeight.Medium),
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.albert_600, FontWeight.SemiBold),
+    androidx.compose.ui.text.font.Font(dev.arrhub.R.font.albert_600, FontWeight.Bold),
 )
 
 /**
@@ -80,12 +80,13 @@ private fun schemeFrom(accent: Color, mode: ThemeMode, dark: Boolean): ColorSche
         val chip = if (amoled) mix(seed, Color(0xFF1A1A20), 0.16f) else mix(seed, Color(0xFF22222B), 0.22f)
         val high = if (amoled) mix(seed, Color(0xFF22222A), 0.16f) else mix(seed, Color(0xFF2A2A34), 0.22f)
         val line = if (amoled) mix(seed, Color(0xFF24242C), 0.14f) else mix(seed, Color(0xFF2A2A36), 0.18f)
-        val primary = if (white) Color(0xFFF5F5F5) else seed
+        val primary = if (white) Color.White else seed
         val tinted = darkColorScheme(
             primary = primary, onPrimary = onColorFor(primary),
             primaryContainer = seed.copy(alpha = 0.24f).compositeOver(soft), onPrimaryContainer = lerp(primary, Color.White, 0.7f),
             secondary = lerp(seed, Color(0xFFB8BAC6), 0.55f), onSecondary = Color(0xFF15161B),
             secondaryContainer = chip, onSecondaryContainer = Color(0xFFF4F4F6),
+            error = Color(0xFFFF93A8), onError = Color(0xFF0A0A0A),
             tertiary = Color(0xFFB794F6), onTertiary = Color(0xFF1E1233),
             background = bg, onBackground = Color(0xFFF4F4F6),
             surface = bg, onSurface = Color(0xFFF4F4F6),
@@ -101,13 +102,13 @@ private fun schemeFrom(accent: Color, mode: ThemeMode, dark: Boolean): ColorSche
         // Black and white: plain greys with no blue in them.
         if (!white) tinted else {
             val card = if (amoled) Color(0xFF1C1C1C) else Color(0xFF202020)
-            val button = if (amoled) Color(0xFF262626) else Color(0xFF2C2C2C)
+            val button = if (amoled) Color(0xFF2B2B2D) else Color(0xFF343437)
             val raised = if (amoled) Color(0xFF303030) else Color(0xFF363636)
             tinted.copy(
                 primaryContainer = Color(0xFF383838), onPrimaryContainer = Color(0xFFF5F5F5),
-                secondary = Color(0xFFA3A3A3), secondaryContainer = button, onSecondaryContainer = Color(0xFFF5F5F5),
+                secondary = Color(0xFFA6A6A6), secondaryContainer = button, onSecondaryContainer = Color(0xFFF5F5F5),
                 background = if (amoled) Color.Black else Color(0xFF121212), surface = if (amoled) Color.Black else Color(0xFF121212), surfaceDim = if (amoled) Color.Black else Color(0xFF121212),
-                onBackground = Color(0xFFF5F5F5), onSurface = Color(0xFFF5F5F5), onSurfaceVariant = Color(0xFFA3A3A3),
+                onBackground = Color(0xFFF5F5F5), onSurface = Color(0xFFF5F5F5), onSurfaceVariant = Color(0xFFA6A6A6),
                 surfaceVariant = button, surfaceContainerLowest = if (amoled) Color.Black else Color(0xFF0C0C0C),
                 surfaceContainerLow = card, surfaceContainer = card, surfaceContainerHigh = button, surfaceContainerHighest = raised, surfaceBright = raised,
                 outline = Color(0xFF4A4A4A), outlineVariant = Color(0xFF303030), inverseSurface = Color(0xFFF5F5F5), inverseOnSurface = Color(0xFF111111),
@@ -144,7 +145,7 @@ private fun schemeFrom(accent: Color, mode: ThemeMode, dark: Boolean): ColorSche
 val LocalAccent = staticCompositionLocalOf { Color(0xFFFFC230) }
 
 /** Overview and body copy: between full-strength text and the muted grey (the mockups' "sub"). */
-val ColorScheme.subText: Color get() = if (onSurface.luminance() > 0.5f) Color(0xFFC9CBD6) else Color(0xFF3A3D48)
+val ColorScheme.subText: Color get() = if (onSurface.luminance() > 0.5f) Color(0xFFD2D2D6) else Color(0xFF3A3D48)
 
 private val PlundarrShapes = Shapes(
     extraSmall = RoundedCornerShape(10.dp),   // text fields, menus
@@ -156,26 +157,25 @@ private val PlundarrShapes = Shapes(
 
 private fun typography(): Typography {
     val t = Typography()
-    fun androidx.compose.ui.text.TextStyle.inter(size: Int, weight: FontWeight, spacing: Float = 0f, line: Float = 1.3f) =
-        copy(fontFamily = Inter, fontSize = size.sp, fontWeight = weight, letterSpacing = (size * spacing).sp, lineHeight = (size * line).sp)
-    // The mockups' type scale (Inter): 32 bold page titles, 24 bold screen titles, 16 medium rows,
-    // 15 semibold item titles, 14 body, 13 chips and small labels, 12 captions.
+    fun androidx.compose.ui.text.TextStyle.albert(size: Float, weight: FontWeight, spacing: Float = 0f, line: Float = 1.25f) =
+        copy(fontFamily = AlbertSans, fontSize = size.sp, fontWeight = weight, letterSpacing = spacing.sp, lineHeight = (size * line).sp)
+    // The drawings' type scale: light 38 and 30 titles, 23 sheet titles, 17 rows, 16.5 buttons, 15.5 text, 14.5 captions.
     return t.copy(
-        displayLarge = t.displayLarge.inter(40, FontWeight.Bold, -0.02f, 1.15f),
-        displayMedium = t.displayMedium.inter(36, FontWeight.Bold, -0.02f, 1.15f),
-        displaySmall = t.displaySmall.inter(32, FontWeight.Bold, -0.02f, 1.15f),
-        headlineLarge = t.headlineLarge.inter(30, FontWeight.Bold, -0.02f, 1.2f),
-        headlineMedium = t.headlineMedium.inter(28, FontWeight.Bold, -0.015f, 1.2f),
-        headlineSmall = t.headlineSmall.inter(24, FontWeight.Bold, -0.01f, 1.25f),
-        titleLarge = t.titleLarge.inter(20, FontWeight.Bold, -0.01f, 1.25f),
-        titleMedium = t.titleMedium.inter(16, FontWeight.SemiBold),
-        titleSmall = t.titleSmall.inter(15, FontWeight.SemiBold),
-        bodyLarge = t.bodyLarge.inter(16, FontWeight.Normal, 0f, 1.45f),
-        bodyMedium = t.bodyMedium.inter(14, FontWeight.Normal, 0f, 1.45f),
-        bodySmall = t.bodySmall.inter(13, FontWeight.Normal, 0f, 1.4f),
-        labelLarge = t.labelLarge.inter(14, FontWeight.SemiBold),
-        labelMedium = t.labelMedium.inter(13, FontWeight.Medium),
-        labelSmall = t.labelSmall.inter(12, FontWeight.Medium),
+        displayLarge = t.displayLarge.albert(42f, FontWeight.Normal, -1f),
+        displayMedium = t.displayMedium.albert(38f, FontWeight.Normal, -0.9f),
+        displaySmall = t.displaySmall.albert(34f, FontWeight.Normal, -0.6f),
+        headlineLarge = t.headlineLarge.albert(30f, FontWeight.Normal, -0.5f),
+        headlineMedium = t.headlineMedium.albert(27f, FontWeight.Normal, -0.5f),
+        headlineSmall = t.headlineSmall.albert(23f, FontWeight.Medium),
+        titleLarge = t.titleLarge.albert(20f, FontWeight.Medium),
+        titleMedium = t.titleMedium.albert(16.5f, FontWeight.Medium),
+        titleSmall = t.titleSmall.albert(15.5f, FontWeight.Medium),
+        bodyLarge = t.bodyLarge.albert(16.5f, FontWeight.Normal, 0f, 1.5f),
+        bodyMedium = t.bodyMedium.albert(15.5f, FontWeight.Normal, 0f, 1.5f),
+        bodySmall = t.bodySmall.albert(14.5f, FontWeight.Normal, 0f, 1.4f),
+        labelLarge = t.labelLarge.albert(16.5f, FontWeight.Medium),
+        labelMedium = t.labelMedium.albert(14.5f, FontWeight.Medium),
+        labelSmall = t.labelSmall.albert(12.5f, FontWeight.Medium),
     )
 }
 

@@ -1,5 +1,8 @@
 package dev.arrhub.ui
 
+import dev.arrhub.tv.LocalIsTv
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.material.icons.filled.SearchOff
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -106,9 +109,18 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit, onServer: () -> Uni
     var notice by remember { mutableStateOf<String?>(null) }
     var editing by rememberSaveable { mutableStateOf<Int?>(null) }
 
-    val refocus = dev.arrhub.tv.LocalPaneRefocus.current
-    var shown by remember { mutableStateOf(editing to adding) }
-    LaunchedEffect(editing, adding) { if (shown != (editing to adding)) { shown = editing to adding; refocus() } }
+    // A TV keeps the list, and shows an indexer in a panel over it.
+    if (dev.arrhub.tv.LocalIsTv.current) {
+        FullPage(onBack) { TvIndexers(client, version, notice, { notice = null }, onEdit = { editing = it }, onAdd = { adding = true }, onServer = onServer) }
+        editing?.let { id ->
+            EditIndexerScreen(client, id, { editing = null }, { name -> editing = null; version++; notice = "Saved $name" }, { name -> editing = null; version++; notice = "Removed $name" })
+        }
+        if (adding) {
+            val have by androidx.compose.runtime.produceState(emptyList<String>(), client) { value = runCatching { client.indexers().map { it.name } }.getOrDefault(emptyList()) }
+            TvAddIndexer(client, have, { adding = false }) { name -> adding = false; version++; notice = "Added $name" }
+        }
+        return
+    }
 
     editing?.let { id ->
         BackHandler { editing = null }
@@ -122,8 +134,9 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit, onServer: () -> Uni
     }
     if (adding) {
         BackHandler { adding = false }
+        val have by androidx.compose.runtime.produceState(emptyList<String>(), client) { value = runCatching { client.indexers().map { it.name } }.getOrDefault(emptyList()) }
         AddIndexerScreen(
-            client,
+            client, have,
             onBack = { adding = false },
             onAdded = { name -> adding = false; version++; notice = "Added $name" },
         )
@@ -131,20 +144,15 @@ fun ProwlarrScreen(config: ServerConfig, onBack: () -> Unit, onServer: () -> Uni
     }
     LaunchedEffect(notice) { notice?.let { snackbar.showSnackbar(it); notice = null } }
     Box(Modifier.fillMaxSize()) {
-        Column(Modifier.fillMaxSize()) {
-            BackHeader("Prowlarr", onBack)
-            Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
-                IndexerList(client, version, snackbar, onEdit = { editing = it }, onAdd = { adding = true }, onServer = onServer)
-            }
-        }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 140.dp))
+        IndexerList(client, version, snackbar, onBack, onEdit = { editing = it }, onAdd = { adding = true }, onServer = onServer)
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 12.dp + LocalNavSpace.current))
     }
 }
 
 // ---- Indexer list ----
 
 @Composable
-private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onEdit: (Int) -> Unit, onAdd: () -> Unit, onServer: () -> Unit) {
+private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: SnackbarHostState, onBack: () -> Unit, onEdit: (Int) -> Unit, onAdd: () -> Unit, onServer: () -> Unit) {
     val loader = rememberLoader(client, version) { client.indexers() }
     val health = rememberLoader(client, version) { runCatching { client.health() }.getOrDefault(emptyList()) }
     val apps = rememberLoader(client) { runCatching { client.apps() }.getOrDefault(emptyList()) }
@@ -156,34 +164,51 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
     val cs = MaterialTheme.colorScheme
 
     fun reloadAll() { loader.reload(); health.reload(); apps.reload() }
+    val known = (loader.state as? Load.Ok)?.value
+    val failing = known?.count { it.disabledTill != null || tests[it.id]?.ok == false } ?: 0
 
-    // The mockup: a status line, the indexers as switch rows, then Add / Test all / Sync apps at the bottom.
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f)) {
+        WithoutBar()
+        ScreenHeader(
+            "Indexers", onBack, "Servers",
+            "Prowlarr" + when { known == null -> ""; failing > 0 -> " · $failing ${if (failing == 1) "is" else "are"} failing"; else -> " · ${known.size} indexer${if (known.size == 1) "" else "s"}" },
+        )
+        ButtonRow(Modifier.readableWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp)) {
+            ActionButton("Add", Glyph.Download, onAdd, pad = 11.dp)
+            ActionButton(if (testing) "Testing…" else "Test all", Glyph.Check, {
+                testing = true
+                scope.launch {
+                    val msg = runCatching { client.testAll() }.fold(
+                        { r ->
+                            tests.clear(); r.forEach { tests[it.id] = it }
+                            testWords(r)
+                        },
+                        { "Test failed: ${it.message}" },
+                    )
+                    testing = false
+                    reloadAll()
+                    snackbar.showSnackbar(msg)
+                }
+            }, enabled = !testing, pad = 11.dp)
+            ActionButton(if (syncing) "Syncing…" else "Sync apps", Glyph.Devices, {
+                syncing = true
+                scope.launch {
+                    val msg = runCatching { client.syncApps() }.fold({ "Sync started" }, { "Sync failed: ${it.message}" })
+                    syncing = false
+                    snackbar.showSnackbar(msg)
+                }
+            }, enabled = !syncing, pad = 11.dp)
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
             LoadContent(loader) { list ->
                 val appNames = apps.state.let { if (it is Load.Ok) it.value else emptyList() }.map { it.name }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 16.dp)) {
-                    item {
-                        val failing = list.count { it.disabledTill != null || tests[it.id]?.ok == false }
-                        Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(8.dp).background(if (failing > 0) StatusColors.warn else LocalAccent.current, CircleShape))
-                            Spacer(Modifier.width(10.dp))
-                            Text(
-                                "${list.size} indexer${if (list.size == 1) "" else "s"}" + if (failing > 0) " · $failing failing" else "",
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, fontWeight = FontWeight.Medium), modifier = Modifier.weight(1f),
-                            )
-                            RoundButton("Refresh", { reloadAll() }, size = 36.dp) { Icon(dev.arrhub.ui.Glyph.Refresh, null, Modifier.size(18.dp)) }
-                        }
-                    }
-                    item { SlimRow("Change server", onServer, sub = "Address, port and API key", chevron = true) }
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 16.dp + LocalNavSpace.current)) {
                     val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
-                    items(warnings) { h ->
-                        Text(h.message, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, modifier = Modifier.padding(vertical = 4.dp))
-                    }
-                    if (list.isEmpty()) item { Text("No indexers yet.", Modifier.padding(vertical = 16.dp), color = cs.onSurfaceVariant) }
-                    itemsIndexed(list, key = { _, it -> it.id }) { i, ix ->
+                    items(warnings) { h -> Prose(h.message, Modifier.padding(bottom = 8.dp), 14.5.sp, cs.error) }
+                    if (list.isEmpty()) item { Prose("No indexers yet. Add the sites you want Plundarr to search.", Modifier.padding(vertical = 12.dp)) }
+                    itemsIndexed(list, key = { _, it -> it.id }) { _, ix ->
                         IndexerRow(
-                            ix, tests[ix.id], busy = busyIds[ix.id] == true, apps = appNames,
+                            ix, tests[ix.id], busy = busyIds[ix.id] == true,
                             onToggle = { on ->
                                 busyIds[ix.id] = true
                                 scope.launch {
@@ -194,96 +219,126 @@ private fun IndexerList(client: ProwlarrClient, version: Int, snackbar: Snackbar
                                 }
                             },
                             onEdit = { onEdit(ix.id) },
-                            divider = i < list.lastIndex,
                         )
                     }
+                    item {
+                        Prose(
+                            "These are the sites Plundarr searches. Press a name to change it." +
+                                if (appNames.isEmpty()) "" else " Sync apps sends them to ${appNames.joinToString(" and ")}.",
+                            Modifier.padding(top = 10.dp, bottom = 6.dp), 15.sp,
+                        )
+                    }
+                    item { SlimRow("Change server", onServer, sub = "Address, port and API key", chevron = true, divider = false) }
                 }
             }
         }
-        Column(
-            Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            // A TV is wide and low: all three share one row, which leaves the height to the list.
-            val isTv = dev.arrhub.tv.LocalIsTv.current
-            if (!isTv) Button(onClick = onAdd, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
-            ButtonRow(gap = 10.dp) {
-                if (isTv) Button(onClick = onAdd, modifier = Modifier.height(48.dp), contentPadding = ButtonPadding) { ButtonLabel("Add indexer") }
-                OutlinedButton(
-                    enabled = !testing, contentPadding = ButtonPadding, modifier = Modifier.height(48.dp),
-                    onClick = {
+    }
+}
+
+/** The indexers on a TV: a page of its own, with the buttons beside the title and a panel for each indexer. */
+@Composable
+private fun TvIndexers(client: ProwlarrClient, version: Int, notice: String?, onNoticed: () -> Unit, onEdit: (Int) -> Unit, onAdd: () -> Unit, onServer: () -> Unit) {
+    val loader = rememberLoader(client, version) { client.indexers() }
+    val health = rememberLoader(client, version) { runCatching { client.health() }.getOrDefault(emptyList()) }
+    val tests = remember(client) { mutableStateMapOf<Int, IndexerTest>() }
+    var testing by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val cs = MaterialTheme.colorScheme
+    val snackbar = remember { SnackbarHostState() }
+    LaunchedEffect(notice) { notice?.let { snackbar.showSnackbar(it); onNoticed() } }
+    val start = remember { FocusRequester() }
+    val loaded = loader.state is Load.Ok
+    var placed by remember { mutableStateOf(false) }
+    LaunchedEffect(loaded) { if (loaded && !placed) repeat(6) { kotlinx.coroutines.delay(60); if (runCatching { start.requestFocus() }.isSuccess) { placed = true; return@LaunchedEffect } } }
+    Box(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(top = 36.dp)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 48.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                SlimText("Indexers", 30.sp, FontWeight.Normal, modifier = Modifier.weight(1f), fit = true)
+                ActionButton("Add indexer", Glyph.Plus, onAdd)
+                ActionButton(if (testing) "Testing…" else "Test all", Glyph.Check, {
+                    if (!testing) {
                         testing = true
                         scope.launch {
                             val msg = runCatching { client.testAll() }.fold(
-                                { r ->
-                                    tests.clear(); r.forEach { tests[it.id] = it }
-                                    val bad = r.count { !it.ok }
-                                    if (r.isEmpty()) "No indexer is turned on." else if (r.size == 1 && bad == 0) "The indexer passed" else if (bad == 0) "All ${r.size} indexers passed" else "$bad of ${r.size} failed"
-                                },
-                                { "Test failed: ${it.message}" },
+                                { r -> tests.clear(); r.forEach { tests[it.id] = it }; testWords(r) }, { "Test failed: ${it.message}" },
                             )
                             testing = false
-                            reloadAll()
+                            loader.refresh(); health.reload()
                             snackbar.showSnackbar(msg)
                         }
-                    },
-                ) { ButtonLabel(if (testing) "Testing…" else "Test all") }
-                OutlinedButton(
-                    enabled = !syncing, contentPadding = ButtonPadding, modifier = Modifier.height(48.dp),
-                    onClick = {
+                    }
+                })
+                ActionButton(if (syncing) "Syncing…" else "Sync apps", Glyph.Devices, {
+                    if (!syncing) {
                         syncing = true
                         scope.launch {
                             val msg = runCatching { client.syncApps() }.fold({ "Sync started" }, { "Sync failed: ${it.message}" })
                             syncing = false
                             snackbar.showSnackbar(msg)
                         }
-                    },
-                ) { ButtonLabel(if (syncing) "Syncing…" else "Sync apps") }
+                    }
+                })
+                ActionButton("Refresh", Glyph.Restart, { loader.refresh(); health.reload() })
+            }
+            LoadContent(loader) { list ->
+                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 41.dp, end = 41.dp, top = 26.dp, bottom = 24.dp)) {
+                    val warnings = health.state.let { if (it is Load.Ok) it.value else emptyList() }
+                    itemsIndexed(list, key = { _, it -> it.id }) { i, ix ->
+                        val (sub, bad) = indexerWords(ix, tests[ix.id], true)
+                        SlimRow(
+                            ix.name, { onEdit(ix.id) }, if (i == 0) Modifier.focusRequester(start) else Modifier, sub = sub, subColor = if (bad) cs.error else Color.Unspecified,
+                            value = if (ix.enabled) "On" else "Off", chevron = true, height = 76.dp, tvSize = 19.sp,
+                        )
+                    }
+                    items(warnings) { h -> Prose(h.message, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), 15.sp, cs.error) }
+                    if (list.isEmpty()) item { Prose("No indexers yet. Add the sites you want Plundarr to search.", Modifier.padding(14.dp), 17.sp) }
+                    item { SlimRow("Change server", onServer, if (list.isEmpty()) Modifier.focusRequester(start) else Modifier, sub = "Address, port and API key", chevron = true, height = 76.dp, tvSize = 19.sp) }
+                }
             }
         }
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
     }
 }
 
-private val timeFmt = DateTimeFormatter.ofPattern("EEE HH:mm").withZone(ZoneId.systemDefault())
+/** "All 14 indexers passed", or how many didn't. */
+private fun testWords(r: List<IndexerTest>): String {
+    val bad = r.count { !it.ok }
+    return if (r.isEmpty()) "No indexer is turned on." else if (r.size == 1 && bad == 0) "The indexer passed" else if (bad == 0) "All ${r.size} indexers passed" else "$bad of ${r.size} failed"
+}
 
+/** How an indexer is doing, and whether that is bad. */
 @Composable
-private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, apps: List<String>, onToggle: (Boolean) -> Unit, onEdit: () -> Unit, divider: Boolean) {
-    val cs = MaterialTheme.colorScheme
-    Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 65.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            // The name and details open the edit page (which also removes it); the switch turns it on or off.
-            Column(
-                Modifier.weight(1f).softTap(Modifier.clickable(enabled = !busy, onClickLabel = "Edit", onClick = onEdit)).padding(vertical = 10.dp, horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    ix.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    color = if (ix.enabled) cs.onSurface else cs.onSurfaceVariant,
-                )
-                Text(
-                    listOfNotNull(
-                        ix.privacy?.let { privacyLabel(it) },
-                        apps.takeIf { it.isNotEmpty() }?.let { "Synced to ${it.joinToString(", ")}" } ?: ix.protocol.replaceFirstChar { it.uppercase() },
-                    ).joinToString(" · "),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fitWidth(0.75f),
-                )
-                when {
-                    test?.ok == false && test.problem != null -> Text(test.problem!!, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.error, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    ix.disabledTill != null -> Text("Errors, back ${timeFmt.format(ix.disabledTill)}", Modifier.fitWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant)
-                }
-            }
-            when {
-                test?.ok == false -> Text("Test failed", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = StatusColors.warn)
-                ix.disabledTill != null -> Text("Paused", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = StatusColors.warn)
-                test?.ok == true -> Text("Passed", style = MaterialTheme.typography.labelLarge.copy(fontSize = 14.sp, fontWeight = FontWeight.SemiBold), color = cs.onSurfaceVariant)
-            }
-            Box(Modifier.size(width = 56.dp, height = 48.dp), contentAlignment = Alignment.Center) {
+private fun indexerWords(ix: ProwlarrIndexer, test: IndexerTest?, tv: Boolean): Pair<String, Boolean> {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val kind = listOfNotNull(ix.privacy?.let { privacyLabel(it) }, "Usenet".takeIf { ix.protocol.equals("usenet", true) }).joinToString(" · ")
+    return when {
+        test?.ok == false -> (test.problem ?: "The test failed") to true
+        ix.disabledTill != null -> {
+            val soon = java.time.Duration.between(java.time.Instant.now(), ix.disabledTill).toHours() < 20
+            "Paused after errors until " + android.text.format.DateUtils.formatDateTime(
+                ctx, ix.disabledTill.toEpochMilli(), android.text.format.DateUtils.FORMAT_SHOW_TIME or if (soon) 0 else android.text.format.DateUtils.FORMAT_SHOW_WEEKDAY or android.text.format.DateUtils.FORMAT_ABBREV_WEEKDAY,
+            ) to true
+        }
+        else -> listOfNotNull(if (!ix.enabled) (if (tv) "Not used" else "Off") else "Passed".takeIf { test?.ok == true }, kind.ifBlank { null }).joinToString(" · ").ifBlank { "Torrents" } to false
+    }
+}
+
+/** The name and how it is doing open its page (which also removes it); the switch turns it on or off. */
+@Composable
+private fun IndexerRow(ix: ProwlarrIndexer, test: IndexerTest?, busy: Boolean, onToggle: (Boolean) -> Unit, onEdit: () -> Unit) {
+    val (sub, bad) = indexerWords(ix, test, false)
+    SlimRow(
+        ix.name, onEdit, enabled = !busy, height = 72.dp, size = 18.sp, divider = true,
+        sub = sub,
+        subColor = if (bad) MaterialTheme.colorScheme.error else Color.Unspecified, subSize = 15.sp,
+        trailing = {
+            Box(Modifier.size(width = 50.dp, height = 48.dp), contentAlignment = Alignment.Center) {
                 if (busy) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
                 else AppSwitch(checked = ix.enabled, onCheckedChange = onToggle)
             }
-        }
-        if (divider) HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-    }
+        },
+    )
 }
 
 private fun privacyLabel(p: String) = when (p) {
@@ -296,44 +351,19 @@ private fun privacyLabel(p: String) = when (p) {
 // ---- Edit an indexer ----
 
 /** Prowlarr's edit dialog on one page: name, on/off, priority, sync profile, download client, tags and the site's own fields. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditIndexerScreen(client: ProwlarrClient, id: Int, onBack: () -> Unit, onSaved: (String) -> Unit, onRemoved: (String) -> Unit) {
     val loader = rememberLoader(client, id) { client.editInfo(id) }
-    val title = (loader.state as? Load.Ok)?.value?.name ?: "Edit indexer"
-    var removing by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    Column(Modifier.fillMaxSize().imePadding()) {
-        BackHeader(title, onBack, actions = {
-            // Removing lives here, so the list stays one switch per indexer.
-            HeaderIconButton(dev.arrhub.ui.Glyph.Trash, "Remove $title") { removing = true }
-        })
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 20.dp)) }
-        Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
-            LoadContent(loader) { edit -> EditIndexerForm(client, edit, onSaved) }
-        }
+    val edit = (loader.state as? Load.Ok)?.value
+    if (edit != null) EditIndexerForm(client, edit, onBack, onSaved, onRemoved)
+    else Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Indexer", onBack, "Indexers")
+        Box(Modifier.weight(1f).fillMaxWidth().readableWidth()) { LoadContent(loader) { } }
     }
-    if (removing) AlertDialog(
-        onDismissRequest = { removing = false },
-        title = { Text("Remove $title?") },
-        text = { Text("Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.") },
-        confirmButton = {
-            TextButton(danger = true, contentPadding = TextButtonPadding, onClick = {
-                removing = false
-                scope.launch {
-                    runCatching { client.deleteIndexer(id) }.fold({ onRemoved(title) }, { error = "Couldn't remove $title: ${it.message}" })
-                }
-            }) { DangerLabel("Remove") }
-        },
-        dismissButton = { TextButton(onClick = { removing = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-    )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: (String) -> Unit) {
-    val cs = MaterialTheme.colorScheme
+private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onBack: () -> Unit, onSaved: (String) -> Unit, onRemoved: (String) -> Unit) {
     val shown = remember(edit) {
         edit.fields.filter { !it.hidden && (it.type in TEXT_TYPES || it.type == "checkbox" || it.type == "select" || it.type == "info") }
     }
@@ -355,7 +385,6 @@ private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: 
     // Prowlarr refused because its test failed: offer to save without the test, as its own page does.
     var canForce by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    val nameSrc = remember { MutableInteractionSource() }
     val prio = priority.trim().toIntOrNull()
     val prioOk = prio != null && prio in 1..50
 
@@ -375,47 +404,45 @@ private fun EditIndexerForm(client: ProwlarrClient, edit: IndexerEdit, onSaved: 
         }
     }
 
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).imePadding().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        listOfNotNull(edit.definition?.takeIf { !it.equals(edit.name, ignoreCase = true) }, edit.description).joinToString(" · ").ifBlank { null }?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+    var removing by remember { mutableStateOf(false) }
+
+    SlimPage(edit.name, onBack, "Indexers", foot = {
+        MainButton(if (saving) "Saving…" else if (enabled) "Test and save" else "Save", { save(force = false) }, icon = Glyph.Check, enabled = !saving)
+        if (canForce && !saving) SideButton("Save anyway", { save(force = true) })
+        SideButton("Remove", { removing = true }, icon = Glyph.Trash, enabled = !saving)
+    }) {
+        val tv = LocalIsTv.current
+        SlimSwitchRow("Enabled", enabled, { enabled = it }, sub = if (tv) null else "Radarr and Sonarr use it", height = if (tv) 46.dp else 62.dp, tvSize = 17.sp)
+        if (tv) TvTextRow("Name", name) { name = it } else {
+            if (edit.supportsRedirect) SlimSwitchRow("Send grabs straight to the site", redirect, { redirect = it }, height = 62.dp)
+            Field("Name", name, { name = it }, Modifier.padding(top = 6.dp))
         }
-        dev.arrhub.ui.AppField(
-            value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true,
-            keyboardOptions = tvKeyboard(KeyboardOptions()),
-            modifier = Modifier.fillMaxWidth().tvTextInput(nameSrc), interactionSource = nameSrc,
-        )
-        SwitchRow("Enabled", "Off keeps it in Prowlarr but stops searches and syncing it to Radarr and Sonarr.", enabled) { enabled = it }
-        if (edit.supportsRedirect) {
-            SwitchRow("Redirect", "Send grabs straight to the site instead of through Prowlarr.", redirect) { redirect = it }
-        }
-        PriorityField(priority, prioOk) { priority = it }
-        if (edit.profiles.size > 1) Choice("Sync profile", edit.profiles, profileId) { profileId = it }
-        if (edit.downloadClients.isNotEmpty()) {
-            Choice("Download client", listOf(0 to "Prowlarr's default") + edit.downloadClients, clientId) { clientId = it }
-        }
-        if (edit.allTags.isNotEmpty()) TagChoice(edit.allTags, tags)
-        HorizontalDivider()
         shown.filter { !it.advanced }.forEach { f -> EditField(f, f.name in secrets, values[f.name]) { values[f.name] = it } }
+        PriorityRow(prio ?: 25) { priority = it.toString() }
+        if (tv && edit.supportsRedirect) SlimSwitchRow("Straight to the site", redirect, { redirect = it }, height = 46.dp, tvSize = 17.sp)
+        if (edit.profiles.size > 1) Choice("Sync profile", edit.profiles, profileId) { profileId = it }
+        if (edit.downloadClients.isNotEmpty()) Choice("Download client", listOf(0 to "Prowlarr's default") + edit.downloadClients, clientId) { clientId = it }
+        if (edit.allTags.isNotEmpty()) TagChoice(edit.allTags, tags)
         if (shown.any { it.advanced }) {
-            SwitchRow("Show advanced settings", null, advanced) { advanced = it }
+            MoreRow("Advanced settings", advanced) { advanced = !advanced }
             if (advanced) shown.filter { it.advanced }.forEach { f -> EditField(f, f.name in secrets, values[f.name]) { values[f.name] = it } }
         }
-        error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodyMedium) }
-        Button(enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth(), onClick = { save(force = false) }) {
-            if (saving) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); ButtonLabel("Saving") }
-            else ButtonLabel(if (enabled) "Test and save" else "Save")
-        }
-        if (canForce && !saving) {
-            FilledTonalButton(contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth(), onClick = { save(force = true) }) {
-                ButtonLabel("Save anyway")
-            }
-        }
-        Spacer(Modifier.padding(bottom = 16.dp))
+        error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+        listOfNotNull(edit.definition?.takeIf { !it.equals(edit.name, ignoreCase = true) }, edit.description).joinToString(". ").ifBlank { null }?.let { Prose(it, Modifier.padding(top = 12.dp), 14.5.sp) }
+    }
+    if (removing) Ask(
+        "Remove ${edit.name}?", "Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.", "Remove", danger = true, icon = Glyph.Trash, no = "Keep it",
+        onDismiss = { removing = false },
+    ) {
+        scope.launch { runCatching { client.deleteIndexer(edit.id) }.fold({ onRemoved(edit.name) }, { error = "Couldn't remove ${edit.name}: ${it.message}" }) }
     }
 }
+
+/** A row that shows the rest of a page under it, or hides it again. */
+@Composable
+private fun MoreRow(title: String, open: Boolean, onClick: () -> Unit) = SlimRow(title, onClick, height = if (LocalIsTv.current) 46.dp else 52.dp, tvSize = 17.sp, trailing = {
+    Icon(if (open) Glyph.ChevronUp else Glyph.ChevronDown, if (open) "Close" else "Open", Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+})
 
 @Composable
 private fun EditField(f: TemplateField, secret: Boolean, value: JsonElement?, onChange: (JsonElement) -> Unit) {
@@ -423,60 +450,82 @@ private fun EditField(f: TemplateField, secret: Boolean, value: JsonElement?, on
     FieldInput(f.copy(helpText = help), value, onChange)
 }
 
+/** A switch with its help: short help sits in the row, longer help under it, never cut off. */
 @Composable
 private fun SwitchRow(label: String, help: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Column {
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 56.dp).softTap(Modifier.clickable { onChange(!checked) }).padding(vertical = if (help != null) 8.dp else 0.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(label, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium))
-                help?.let { Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            }
-            Spacer(Modifier.width(16.dp))
-            AppSwitch(checked = checked, onCheckedChange = null)
-        }
-        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+    if (LocalIsTv.current) {
+        SlimSwitchRow(label, checked, onChange, height = 46.dp, tvSize = 17.sp)
+        if (help != null) Prose(help, Modifier.padding(bottom = 8.dp), 14.sp, MaterialTheme.colorScheme.onSurfaceVariant)
+        return
     }
+    val short = help != null && help.length <= 44
+    SlimSwitchRow(label, checked, onChange, sub = help.takeIf { short }, height = if (short) 62.dp else 52.dp)
+    if (help != null && !short) Prose(help, Modifier.padding(bottom = 10.dp), 14.sp, MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
-private fun Choice(label: String, options: List<Pair<Int, String>>, selected: Int?, onPick: (Int) -> Unit) {
-    ChoiceRow(label, options.firstOrNull { it.first == selected }?.second ?: "Choose", options, { it.second }, { onPick(it.first) }, divider = true)
+private fun <T> Choice(label: String, options: List<Pair<T, String>>, selected: T?, onPick: (T) -> Unit) {
+    var picking by remember { mutableStateOf(false) }
+    val at = options.indexOfFirst { it.first == selected }
+    SlimRow(label, { picking = true }, value = options.getOrNull(at)?.second ?: "Choose", chevron = true, height = if (LocalIsTv.current) 46.dp else 52.dp, tvSize = 17.sp)
+    if (picking) PickSheet(label, options.map { it.second }, at, { picking = false }) { onPick(options[it].first) }
 }
 
+/** On a TV a text is a row with what it says; OK opens the field to type in. */
 @Composable
-private fun PriorityField(value: String, ok: Boolean, onChange: (String) -> Unit) {
-    val src = remember { MutableInteractionSource() }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        dev.arrhub.ui.AppField(
-            value = value, onValueChange = { onChange(it.filter(Char::isDigit).take(2)) },
-            label = { Text("Priority") }, singleLine = true, isError = !ok,
-            keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number)),
-            modifier = Modifier.fillMaxWidth().tvTextInput(src), interactionSource = src,
+private fun TvTextRow(label: String, value: String, help: String? = null, secret: Boolean = false, type: KeyboardType = KeyboardType.Text, onChange: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    SlimRow(label, { open = true }, value = if (value.isEmpty()) (if (secret && help?.startsWith("Saved") == true) "Saved" else "Empty") else if (secret) "••••••••" else value, chevron = true, height = 46.dp, tvSize = 17.sp)
+    if (!open) return
+    var typed by remember { mutableStateOf(value) }
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    val keys = remember { dev.arrhub.tv.TvTyping() }
+    LaunchedEffect(Unit) { kotlinx.coroutines.delay(200); keys.start() }
+    AppSheet({ open = false }, label, foot = { sheet ->
+        MainButton("Done", { sheet.close { onChange(typed) } }, icon = Glyph.Check)
+        SideButton("Cancel", { sheet.close {} })
+    }) { sheet ->
+        AppField(
+            typed, { typed = it }, Modifier.fillMaxWidth().focusRequester(sheet.start).tvTextInput(source, control = keys), placeholder = { Text("Press OK to type") }, interactionSource = source,
+            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None, keyboardOptions = tvKeyboard(KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else type)),
         )
-        Text("1 to 50. Lower wins when two indexers have the same release; 25 is the default.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (help != null) Prose(help, Modifier.padding(top = 8.dp), 14.5.sp, MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Priority on a TV: a row, and the numbers to pick from. */
 @Composable
-private fun TagChoice(all: List<Pair<Int, String>>, picked: androidx.compose.runtime.snapshots.SnapshotStateMap<Int, Boolean>) = Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    Text("Tags", style = MaterialTheme.typography.labelLarge)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        all.forEach { (tid, label) ->
-            PillChip(label, selected = picked[tid] == true, onClick = { if (picked[tid] == true) picked.remove(tid) else picked[tid] = true })
-        }
+private fun TvPriority(value: Int, onChange: (Int) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    SlimRow("Priority", { open = true }, value = "$value", chevron = true, height = 46.dp, tvSize = 17.sp)
+    if (open) PickSheet("Priority", (1..50).map { "$it" }, value - 1, { open = false }, note = "The lowest number wins.") { onChange(it + 1) }
+}
+
+@Composable
+private fun PriorityRow(value: Int, onChange: (Int) -> Unit) = if (LocalIsTv.current) TvPriority(value, onChange) else Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        SlimText("Priority", 15.sp, FontWeight.Medium, MaterialTheme.colorScheme.soft)
+        SlimText("1 to 50, lower wins", 14.sp, FontWeight.Normal, MaterialTheme.colorScheme.onSurfaceVariant, fit = true)
     }
-    Text("Tags link the indexer to a proxy (such as FlareSolverr) or limit which apps get it.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Stepper("$value", { onChange((value - 1).coerceAtLeast(1)) }, { onChange((value + 1).coerceAtMost(50)) }, value > 1, value < 50, "Priority")
+}
+
+@Composable
+private fun TagChoice(all: List<Pair<Int, String>>, picked: androidx.compose.runtime.snapshots.SnapshotStateMap<Int, Boolean>) {
+    var open by remember { mutableStateOf(false) }
+    val chosen = all.filter { picked[it.first] == true }
+    SlimRow("Tags", { open = true }, value = if (chosen.isEmpty()) "None" else chosen.joinToString(", ") { it.second }, chevron = true, height = if (LocalIsTv.current) 46.dp else 52.dp, tvSize = 17.sp)
+    if (open) AppSheet({ open = false }, "Tags", foot = { sheet -> MainButton("Done", { sheet.close {} }, icon = Glyph.Check) }) {
+        all.forEach { (id, name) -> SlimSwitchRow(name, picked[id] == true, { if (it) picked[id] = true else picked.remove(id) }) }
+        Prose("Tags link the indexer to a proxy, such as FlareSolverr, or limit which apps get it.", Modifier.padding(top = 10.dp), 15.sp)
+    }
 }
 
 // ---- Add an indexer ----
 
 /** Pick one of Prowlarr's indexer definitions, fill in what it needs, then test and save it. */
 @Composable
-private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded: (String) -> Unit) {
+private fun AddIndexerScreen(client: ProwlarrClient, have: List<String>, onBack: () -> Unit, onAdded: (String) -> Unit) {
     val templates = rememberLoader(client) { client.indexerTemplates() }
     var filter by rememberSaveable { mutableStateOf("") }
     var picked by remember { mutableStateOf<IndexerTemplate?>(null) }
@@ -486,39 +535,60 @@ private fun AddIndexerScreen(client: ProwlarrClient, onBack: () -> Unit, onAdded
         IndexerForm(client, t, onBack = { picked = null }, onAdded = onAdded)
         return
     }
+    val all = (templates.state as? Load.Ok)?.value
     Column(Modifier.fillMaxSize().imePadding()) {
-        BackHeader("Add indexer", onBack)
+        WithoutBar()
+        ScreenHeader("Add an indexer", onBack, "Indexers", all?.let { "${it.size} to choose from" })
         Column(Modifier.weight(1f).fillMaxWidth().readableWidth()) {
-            val findSrc = remember { MutableInteractionSource() }
-            dev.arrhub.ui.AppField(
-                value = filter, onValueChange = { filter = it }, label = { Text("Find an indexer") },
-                placeholder = { Text("Search by name") }, singleLine = true,
-                keyboardOptions = tvKeyboard(KeyboardOptions()),
-                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp).tvTextInput(findSrc), interactionSource = findSrc,
-            )
-            LoadContent(templates) { all ->
+            BarSearchField(filter, { filter = it }, Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 8.dp), "Search by name", height = 52.dp)
+            LoadContent(templates) { found ->
                 val q = filter.trim()
-                val shown = if (q.isEmpty()) all else all.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true }
-                if (shown.isEmpty()) EmptyBox("No indexer matches \"$q\".", dev.arrhub.ui.Glyph.Search)
-                else LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp)) {
+                val shown = if (q.isEmpty()) found else found.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true }
+                if (shown.isEmpty()) MessagePage("Nothing found", "No indexer matches “$q”.", glyph = Glyph.Search)
+                else LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, bottom = 16.dp + LocalNavSpace.current)) {
                     items(shown) { t ->
-                        Column(Modifier.fillMaxWidth().heightIn(min = 60.dp).softTap(Modifier.clickable { picked = t }).padding(vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(t.name, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 16.sp, fontWeight = FontWeight.Medium), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(
-                                listOfNotNull(
-                                    t.protocol.replaceFirstChar { it.uppercase() }.ifBlank { null },
-                                    t.privacy?.let { privacyLabel(it) }, t.language,
-                                ).joinToString(" · "),
-                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
+                        SlimRow(
+                            t.name, { picked = t }, chevron = true, height = 68.dp, size = 18.sp, subSize = 15.sp,
+                            sub = templateWords(t, have),
+                        )
                     }
                 }
             }
         }
     }
 }
+
+/** Adding one on a TV: a panel with every site Prowlarr knows and a box to type part of the name, then what the site needs. */
+@Composable
+private fun TvAddIndexer(client: ProwlarrClient, have: List<String>, onBack: () -> Unit, onAdded: (String) -> Unit) {
+    val templates = rememberLoader(client) { client.indexerTemplates() }
+    var filter by rememberSaveable { mutableStateOf("") }
+    var picked by remember { mutableStateOf<IndexerTemplate?>(null) }
+    val source = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
+    AppSheet(onBack, "Add an indexer") { sheet ->
+        AppField(
+            filter, { filter = it }, Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(sheet.start).tvTextInput(source), placeholder = { Text("Press OK to type a name") }, leadingIcon = Glyph.Search,
+            keyboardOptions = tvKeyboard(), interactionSource = source,
+        )
+        Box(Modifier.height(366.dp)) {
+            LoadContent(templates) { found ->
+                val q = filter.trim()
+                val shown = remember(found, q) { if (q.isEmpty()) found else found.filter { it.name.contains(q, true) || it.description?.contains(q, true) == true } }
+                if (shown.isEmpty()) Prose("No indexer matches “$q”.", Modifier.padding(top = 10.dp), 17.sp)
+                else LazyColumn(Modifier.fillMaxSize()) {
+                    items(shown) { t -> SlimRow(t.name, { picked = t }, chevron = true, height = 62.dp, sub = templateWords(t, have)) }
+                }
+            }
+        }
+    }
+    picked?.let { t -> IndexerForm(client, t, onBack = { picked = null }, onAdded = onAdded) }
+}
+
+/** "Public · In your list". */
+private fun templateWords(t: IndexerTemplate, have: List<String>): String = listOfNotNull(
+    t.privacy?.let { privacyLabel(it) }, "Usenet".takeIf { t.protocol.equals("usenet", true) }, t.language?.takeIf { !it.startsWith("en", true) },
+    "In your list".takeIf { have.any { it.equals(t.name, true) } },
+).joinToString(" · ").ifBlank { "Torrents" }
 
 private val TEXT_TYPES = setOf("textbox", "password", "number", "url")
 
@@ -543,7 +613,6 @@ private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBac
     val tags = remember(template) { mutableStateMapOf<Int, Boolean>() }
     val prioOk = priority.toIntOrNull() in 1..50
     val scope = rememberCoroutineScope()
-    val nameSrc = remember { MutableInteractionSource() }
 
     fun add(force: Boolean) {
         if (!prioOk) { error = "Priority must be a number from 1 to 50."; return }
@@ -556,52 +625,33 @@ private fun IndexerForm(client: ProwlarrClient, template: IndexerTemplate, onBac
         }
     }
 
-    Column(Modifier.fillMaxSize().imePadding()) {
-        BackHeader(template.name, onBack)
-        Column(
-            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            template.description?.let { Text(it, style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp), color = MaterialTheme.colorScheme.onSurfaceVariant) }
-            dev.arrhub.ui.AppField(
-                value = name, onValueChange = { name = it }, label = { Text("Name") }, placeholder = { Text("Shown in your list") }, singleLine = true,
-                keyboardOptions = tvKeyboard(KeyboardOptions()),
-                modifier = Modifier.fillMaxWidth().tvTextInput(nameSrc), interactionSource = nameSrc,
-            )
-            fields.filter { !it.advanced }.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
-            SwitchRow("Show more settings", null, more) { more = it }
-            if (more) {
-                PriorityField(priority, prioOk) { priority = it }
-                if (profiles.size > 1) Choice("Sync profile", profiles, profile ?: profiles.first().first) { profile = it }
-                if (allTags.isNotEmpty()) TagChoice(allTags, tags)
-                fields.filter { it.advanced }.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
-            }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+    SlimPage("Add ${template.name}", onBack, "Indexers", foot = {
+        MainButton(if (saving) "Testing…" else "Test and add", { add(force = false) }, icon = Glyph.Check, enabled = !saving)
+        if (canForce && !saving) SideButton("Add anyway", { add(force = true) })
+        SideButton("Cancel", onBack, enabled = !saving)
+    }) {
+        fields.filter { !it.advanced }.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
+        if (profiles.size > 1) Choice("Sync profile", profiles, profile ?: profiles.first().first) { profile = it }
+        MoreRow("More settings", more) { more = !more }
+        if (more) {
+            if (LocalIsTv.current) TvTextRow("Name", name, "Shown in your list") { name = it } else Field("Name", name, { name = it }, placeholder = "Shown in your list")
+            PriorityRow(priority.toIntOrNull() ?: 25) { priority = it.toString() }
+            if (allTags.isNotEmpty()) TagChoice(allTags, tags)
+            fields.filter { it.advanced }.forEach { f -> FieldInput(f, values[f.name]) { values[f.name] = it } }
         }
-        Column(Modifier.navigationBarsPadding().readableWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (canForce && !saving) OutlinedButton(contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = { add(force = true) }) { ButtonLabel("Add anyway") }
-            Button(
-                enabled = !saving, contentPadding = ButtonPadding, modifier = Modifier.fillMaxWidth().height(52.dp), onClick = { add(force = false) },
-            ) {
-                if (saving) { CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp); Spacer(Modifier.width(8.dp)); ButtonLabel("Testing") }
-                else ButtonLabel("Test and add")
-            }
-        }
+        error?.let { Prose(it, Modifier.padding(top = 10.dp), 15.sp, MaterialTheme.colorScheme.error) }
+        template.description?.let { Prose(it, Modifier.padding(top = 12.dp), 14.5.sp) }
     }
 }
 
 @Composable
 private fun FieldInput(f: TemplateField, value: JsonElement?, onChange: (JsonElement) -> Unit) {
-    val cs = MaterialTheme.colorScheme
     when (f.type) {
-        "info" -> Text(dev.arrhub.api.plainText(value.text()).ifBlank { f.helpText ?: f.label }, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+        "info" -> Prose(dev.arrhub.api.plainText(value.text()).ifBlank { f.helpText ?: f.label }, Modifier.padding(bottom = 12.dp), 14.5.sp)
         "checkbox" -> SwitchRow(f.label, f.helpText, (value as? JsonPrimitive)?.booleanOrNull == true) { onChange(JsonPrimitive(it)) }
-        "select" -> if (f.options.isEmpty()) TextInput(f, value, onChange) else Column {
-            ChoiceRow(f.label, f.options.firstOrNull { it.second == value }?.first ?: "Choose", f.options, { it.first }, { onChange(it.second) }, divider = f.helpText == null)
-            f.helpText?.let {
-                Text(it, style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp))
-                HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-            }
+        "select" -> if (f.options.isEmpty()) TextInput(f, value, onChange) else {
+            Choice(f.label, f.options.map { it.second to it.first }, value) { onChange(it) }
+            f.helpText?.let { Prose(it, Modifier.padding(bottom = 10.dp), 14.sp, MaterialTheme.colorScheme.onSurfaceVariant) }
         }
         else -> TextInput(f, value, onChange)
     }
@@ -610,33 +660,19 @@ private fun FieldInput(f: TemplateField, value: JsonElement?, onChange: (JsonEle
 @Composable
 private fun TextInput(f: TemplateField, value: JsonElement?, onChange: (JsonElement) -> Unit) {
     val isNumber = f.type == "number"
-    val isPassword = f.type == "password"
-    val src = remember { MutableInteractionSource() }
-    // Help goes underneath as plain text, lined up with the other fields' help (supportingText is indented).
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    dev.arrhub.ui.AppField(
-        value = value.text(),
-        onValueChange = { t ->
-            onChange(
-                if (!isNumber) JsonPrimitive(t)
-                // A cleared number goes back as "not set" (Prowlarr's default); seed ratios can have decimals.
-                else if (t.isBlank()) kotlinx.serialization.json.JsonNull
-                else t.trim().toIntOrNull()?.let { JsonPrimitive(it) } ?: t.trim().toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(t)
-            )
-        },
-        label = { Text(f.label) },
-        singleLine = true,
-        visualTransformation = if (isPassword) PasswordVisualTransformation() else VisualTransformation.None,
-        keyboardOptions = tvKeyboard(
-            KeyboardOptions(keyboardType = when {
-                isNumber -> KeyboardType.Number
-                isPassword -> KeyboardType.Password
-                f.type == "url" -> KeyboardType.Uri
-                else -> KeyboardType.Text
-            })
-        ),
-        modifier = Modifier.fillMaxWidth().tvTextInput(src), interactionSource = src,
-    )
-    f.helpText?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    if (LocalIsTv.current) {
+        TvTextRow(f.label, value.text(), f.helpText, f.type == "password", when { isNumber -> KeyboardType.Number; f.type == "url" -> KeyboardType.Uri; else -> KeyboardType.Text }) { onChange(typed(it, isNumber)) }
+        return
     }
+    Field(
+        f.label, value.text(), help = f.helpText, secret = f.type == "password", placeholder = if (f.type == "password") "Paste it here" else null,
+        type = when { isNumber -> KeyboardType.Number; f.type == "url" -> KeyboardType.Uri; else -> KeyboardType.Text },
+        onChange = { t -> onChange(typed(t, isNumber)) },
+    )
 }
+
+/** What goes back to Prowlarr. A cleared number is "not set" (Prowlarr's default); seed ratios can have decimals. */
+private fun typed(t: String, number: Boolean): JsonElement =
+    if (!number) JsonPrimitive(t)
+    else if (t.isBlank()) kotlinx.serialization.json.JsonNull
+    else t.trim().toIntOrNull()?.let { JsonPrimitive(it) } ?: t.trim().toDoubleOrNull()?.let { JsonPrimitive(it) } ?: JsonPrimitive(t)

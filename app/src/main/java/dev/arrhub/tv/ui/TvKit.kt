@@ -1,5 +1,11 @@
 package dev.arrhub.tv.ui
 
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.text.font.FontWeight
+import dev.arrhub.ui.glassSource
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,14 +71,12 @@ import dev.arrhub.ui.posterStatus
 import dev.arrhub.api.MediaItem
 import dev.arrhub.ui.ButtonLabel
 
-/** TV sizes, in dp (a 1080p TV is 960 x 540 dp). */
+/** TV sizes, in dp (a 1080p TV is 960 x 540 dp), as drawn. */
 object TvDims {
-    val posterW = 129.dp
-    val posterH = 193.5.dp
-    val rowGap = 18.dp
+    val posterW = 134.dp
+    val posterH = 200.dp
+    val gap = 12.dp
     val edge = 48.dp
-    /** How far the white card of a highlighted poster reaches past it. */
-    val card = 8.dp
 }
 
 /**
@@ -89,6 +93,8 @@ fun FocusBox(
     clipContent: Boolean = true,
     outset: Dp = 0.dp,
     enabled: Boolean = true,
+    /** The content shows by itself where the remote is. */
+    plain: Boolean = false,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     val source = remember { MutableInteractionSource() }
@@ -109,7 +115,7 @@ fun FocusBox(
         modifier
             .onPlaced { self[0] = it }
             .drawWithContent {
-                if (!focused) { drawContent(); return@drawWithContent }
+                if (!focused || plain) { drawContent(); return@drawWithContent }
                 val o = outset.toPx()
                 val outline = shape.createOutline(androidx.compose.ui.geometry.Size(size.width + o * 2, size.height + o * 2), layoutDirection, this)
                 val item = androidx.compose.ui.graphics.Path().apply { addPath(when (outline) { is androidx.compose.ui.graphics.Outline.Rectangle -> androidx.compose.ui.graphics.Path().apply { addRect(outline.rect) }; is androidx.compose.ui.graphics.Outline.Rounded -> androidx.compose.ui.graphics.Path().apply { addRoundRect(outline.roundRect) }; is androidx.compose.ui.graphics.Outline.Generic -> outline.path }); translate(androidx.compose.ui.geometry.Offset(-o, -o)) }
@@ -125,8 +131,8 @@ fun FocusBox(
 }
 
 /**
- * Button for TV: a flat dark rectangle with a white label; white with a dark label when the remote is on it.
- * Every button looks the same at rest, the page's main one ([primary]) too, so white always means "the remote is here".
+ * Button for TV: glass with a white label; white with a dark label when the remote is on it. Every button looks the same
+ * at rest, the page's main one ([primary]) too, so white always means "the remote is here". From 50 high it is the big one.
  */
 @Composable
 fun TvButton(
@@ -134,71 +140,56 @@ fun TvButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     icon: ImageVector? = null,
-    /** A colour for the label, e.g. red for something that deletes. */
-    color: Color? = null,
-    /** The page's main action (Play/Resume): bold label. */
+    /** The page's main action (Play/Resume): a little larger. */
     primary: Boolean = false,
-    height: Dp = 40.dp,
+    height: Dp = 42.dp,
     enabled: Boolean = true,
+    after: ImageVector? = null,
+    pad: Dp? = null,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val fg = color ?: cs.onSurface
-    FocusBox(onClick, modifier, enabled = enabled) { _ ->
-        CompositionLocalProvider(LocalContentColor provides fg) {
-            Row(
-                Modifier.background(cs.surfaceVariant).height(height).padding(horizontal = if (height > 44.dp) 22.dp else 16.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (icon != null) Icon(icon, null, Modifier.size(17.dp))
-                ButtonLabel(
-                    label, color = fg,
-                    style = MaterialTheme.typography.titleSmall.copy(
-                        fontSize = if (height > 44.dp) 16.5.sp else 15.sp,
-                        fontWeight = if (primary) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold,
-                    ),
-                )
-            }
-        }
-    }
+    val big = height >= 50.dp
+    dev.arrhub.ui.GlassButton(
+        label, onClick, modifier, icon, false, enabled, height, if (big) 16.dp else 13.dp,
+        if (!big) 15.5.sp else if (primary) 18.sp else 17.sp, if (big) 20.dp else 17.dp, if (big && pad == null) 10.dp else 7.dp, pad ?: if (big) 18.dp else 14.dp, after,
+    )
 }
 
-/** One of several pages or seasons: plain text, the current one bright with a line under it. */
+/** One of several pages or seasons: plain words, the current one white and bolder. */
 @Composable
-fun TvTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, icon: ImageVector? = null, size: androidx.compose.ui.unit.TextUnit = 16.sp, pad: Dp = 12.dp, after: (@Composable () -> Unit)? = null) {
+fun TvTab(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, size: androidx.compose.ui.unit.TextUnit = 17.sp, pad: Dp = 14.dp, quiet: Color = MaterialTheme.colorScheme.onSurfaceVariant, after: (@Composable () -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
-    val fg = if (selected) cs.onSurface else cs.onSurfaceVariant
-    val line = dev.arrhub.ui.LocalAccent.current
-    FocusBox(onClick, modifier, clipContent = false) { focused ->
+    FocusBox(onClick, modifier, shape = RoundedCornerShape(13.dp), clipContent = false) { focused ->
         Row(
-            Modifier.drawBehind { if (selected && !focused) drawRect(line, androidx.compose.ui.geometry.Offset(0f, this.size.height - 3.dp.toPx()), androidx.compose.ui.geometry.Size(this.size.width, 3.dp.toPx())) }
-                .height(if (size.value > 17f) 42.dp else 40.dp).padding(horizontal = pad)
-                .semantics { this.selected = selected },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            Modifier.height(42.dp).padding(horizontal = pad).semantics { this.selected = selected },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (icon != null) Icon(icon, null, Modifier.size(18.dp), tint = fg)
-            // Highlighted, every tab is full strength.
-            ButtonLabel(
-                label, color = if (focused) cs.onSurface else fg,
-                style = MaterialTheme.typography.titleSmall.copy(fontSize = size, fontWeight = if (selected) androidx.compose.ui.text.font.FontWeight.Bold else androidx.compose.ui.text.font.FontWeight.SemiBold),
-            )
+            // Highlighted, every word is full strength.
+            SteadyLabel(label, size, selected || focused, if (focused || selected) cs.onSurface else quiet)
             after?.invoke()
         }
     }
 }
 
-/** Small grey heading over a part of a TV page ("Downloading", "Coming up", "Add"). */
+/** A word that keeps its width when it gets bolder. */
 @Composable
-fun TvLabel(text: String, modifier: Modifier = Modifier) = Text(
-    text, modifier, maxLines = 1, overflow = TextOverflow.Ellipsis,
-    style = MaterialTheme.typography.titleSmall.copy(fontSize = 15.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold),
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-)
+fun SteadyLabel(text: String, size: androidx.compose.ui.unit.TextUnit, bold: Boolean, color: Color = LocalContentColor.current, modifier: Modifier = Modifier) {
+    val style = MaterialTheme.typography.labelLarge.copy(fontSize = size)
+    Box(modifier, contentAlignment = Alignment.Center) {
+        ButtonLabel(text, Modifier.graphicsLayer { alpha = 0f }.clearAndSetSemantics {}, style = style.copy(fontWeight = FontWeight.SemiBold))
+        ButtonLabel(text, color = color, style = style.copy(fontWeight = if (bold) FontWeight.SemiBold else FontWeight.Medium))
+    }
+}
+
+/** Heading over a part of a TV page ("Downloading", "Recently added"). */
+@Composable
+fun TvLabel(text: String, modifier: Modifier = Modifier) =
+    dev.arrhub.ui.SlimText(text, 17.sp, FontWeight.Medium, modifier = modifier, fit = true)
 
 /** "2024 · Downloaded": the line under a poster. */
 fun posterStatus(item: MediaItem): String =
     listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), posterStatus(item)).joinToString(" · ")
 
-/** Poster card with title under it. [badge] draws over the poster (e.g. a status dot). */
+/** Poster card with title under it. [badge] draws over the poster (e.g. a tick). */
 @Composable
 fun PosterCard(
     item: MediaItem,
@@ -207,60 +198,133 @@ fun PosterCard(
     onFocused: (() -> Unit)? = null,
     badge: (@Composable () -> Unit)? = null,
     width: Dp = TvDims.posterW,
-    height: Dp = width * 1.5f,
-    /** Grey line under the title (year and status); none when null. */
+    height: Dp = TvDims.posterH,
+    /** Line under the title; none when null. */
     status: String? = null,
-    /** The status in the accent colour, while it downloads. */
-    highlight: Boolean = false,
+) = PictureCard(item.posterUrl, item.title, status.orEmpty(), width, height, onClick, modifier, onFocused, badge = badge)
+
+/**
+ * A picture with its name and a line under it. With the remote on it the three sit on a white card, and the picture
+ * grows to the card's edges. [progress] draws how far it was watched over the picture's foot.
+ */
+@Composable
+fun PictureCard(
+    url: String?, title: String, sub: String, width: Dp, height: Dp, onClick: () -> Unit, modifier: Modifier = Modifier,
+    onFocused: (() -> Unit)? = null, progress: Float? = null, label: String = title, badge: (@Composable () -> Unit)? = null,
 ) {
-    // Performance on slow TVs (Chromecast): no clipping and no fill under the picture. The rounded corners
-    // are painted into the poster once when it loads (BakedPoster), so each frame draws one opaque image per
-    // poster; clipping every poster to rounded corners cost the Chromecast's GPU about 2 ms a frame.
     val cs = MaterialTheme.colorScheme
-    // Picture and words are one thing to the remote: highlighted, they sit on a white card.
-    FocusBox(onClick, modifier.width(width), shape = RoundedCornerShape(14.dp), onFocused = onFocused, clipContent = false, outset = TvDims.card) { Column {
-        Box(Modifier.width(width).height(height)) {
-            BakedImage(item.posterUrl, width, height, 9.dp, item.title)
-            badge?.let { Box(Modifier.fillMaxSize()) { it() } }
+    val wide = width > height
+    val out = if (width > 220.dp) 10.dp else 8.dp
+    val up = 8.dp
+    val fill = dev.arrhub.tv.tvHighlight(cs)
+    val ink = if (fill.luminance() > 0.5f) Color(0xFF0A0A0A) else Color.White
+    val quiet = if (fill.luminance() > 0.5f) Color(0xFF444444) else Color(0xFFD2D2D6)
+    val loud = sub.startsWith("Downloading") || sub == "Missing" || sub.endsWith("left")
+    FocusBox(onClick, modifier.width(width), onFocused = onFocused, clipContent = false, plain = true) { focused ->
+        Column(if (!focused) Modifier else Modifier.drawBehind {
+            drawRoundRect(fill, androidx.compose.ui.geometry.Offset(-out.toPx(), -up.toPx()), androidx.compose.ui.geometry.Size(size.width + 2 * out.toPx(), size.height + up.toPx() + 9.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()))
+        }) {
+            Box(Modifier.size(width, height)) {
+                CardPicture(url, width, height, if (wide) 14.dp else 12.dp, label, focused, out, up)
+                if (progress != null) dev.arrhub.ui.SlimBar(progress, Modifier.align(Alignment.BottomCenter).padding(horizontal = 12.dp, vertical = 9.dp), 5.dp)
+                badge?.let { Box(Modifier.fillMaxSize()) { it() } }
+            }
+            Spacer(Modifier.height(8.dp))
+            dev.arrhub.ui.SlidingName(title, if (width > 220.dp) 18.sp else if (wide) 17.sp else 15.5.sp, color = if (focused) ink else cs.onSurface, weight = if (focused) FontWeight.SemiBold else FontWeight.Medium, run = focused)
+            if (sub.isNotEmpty()) dev.arrhub.ui.SlimText(sub, if (wide) 15.sp else 14.sp, FontWeight.Normal, if (focused) quiet else if (loud) cs.onSurface else cs.onSurfaceVariant, Modifier.padding(top = 1.dp), fit = true)
         }
-        Spacer(Modifier.height(8.dp))
-        dev.arrhub.ui.SlimText(item.title, 14.5.sp, androidx.compose.ui.text.font.FontWeight.SemiBold, modifier = Modifier.fitWidth(0.75f))
-        if (!status.isNullOrEmpty()) dev.arrhub.ui.SlimText(
-            status, 12.5.sp, androidx.compose.ui.text.font.FontWeight.Medium, if (highlight) cs.primary else cs.onSurfaceVariant, Modifier.padding(top = 2.dp), fit = true,
-        )
-    } }
+    }
 }
 
 /**
- * A picture at exactly this size with its rounded corners painted in when it loads (see [BakedPoster]), so a
- * slow TV draws one opaque image and clips nothing. Without a picture: [label] on the panel colour.
+ * The picture of a [PictureCard]. Performance on slow TVs (Chromecast): nothing is clipped at rest. The corners are painted
+ * over in the page's colour, so each frame draws one opaque picture and four small corners.
  */
 @Composable
-fun BakedImage(url: String?, width: Dp, height: Dp, corner: Dp, label: String = "", big: Boolean = false) {
-    val bg = MaterialTheme.colorScheme.background
-    val fill = MaterialTheme.colorScheme.surfaceVariant
+private fun CardPicture(url: String?, width: Dp, height: Dp, corner: Dp, label: String, focused: Boolean, out: Dp, up: Dp) {
+    val cs = MaterialTheme.colorScheme
+    val bg = cs.background
     val density = androidx.compose.ui.platform.LocalDensity.current
     val ctx = androidx.compose.ui.platform.LocalContext.current
-    if (url == null) {
-        Box(Modifier.size(width, height).tvPicture(corner).background(fill, RoundedCornerShape(corner)), contentAlignment = Alignment.Center) {
-            dev.arrhub.ui.SlimText(label, if (big) 22.sp else 12.sp, androidx.compose.ui.text.font.FontWeight.SemiBold, MaterialTheme.colorScheme.onSurfaceVariant, Modifier.padding(8.dp), maxLines = 4)
+    val empty = cs.surfaceVariant
+    Box(
+        Modifier.size(width, height).drawWithCache {
+            val r = androidx.compose.ui.geometry.CornerRadius(corner.toPx())
+            val corners = androidx.compose.ui.graphics.Path().apply {
+                fillType = androidx.compose.ui.graphics.PathFillType.EvenOdd
+                addRect(androidx.compose.ui.geometry.Rect(-1f, -1f, size.width + 1f, size.height + 1f))
+                addRoundRect(androidx.compose.ui.geometry.RoundRect(0f, 0f, size.width, size.height, r))
+            }
+            val o = out.toPx(); val u = up.toPx()
+            val top = androidx.compose.ui.geometry.CornerRadius(16.dp.toPx())
+            val card = androidx.compose.ui.graphics.Path().apply {
+                addRoundRect(androidx.compose.ui.geometry.RoundRect(androidx.compose.ui.geometry.Rect(-o, -u, size.width + o, size.height + 2.dp.toPx()), topLeft = top, topRight = top))
+            }
+            val grow = maxOf((size.width + 2 * o) / size.width, (size.height + u + 2.dp.toPx()) / size.height)
+            onDrawWithContent {
+                if (!focused) { drawContent(); drawPath(corners, bg) }
+                else clipPath(card) { scale(grow, pivot = androidx.compose.ui.geometry.Offset(size.width / 2, u / (grow - 1f))) { this@onDrawWithContent.drawContent() } }
+            }
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url == null) Box(Modifier.fillMaxSize().background(empty), contentAlignment = Alignment.Center) {
+            dev.arrhub.ui.SlimText(label, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.padding(10.dp), maxLines = 4)
+        } else {
+            val request = remember(url, bg, density, width, height) {
+                val w = with(density) { width.roundToPx() }; val h = with(density) { height.roundToPx() }
+                coil3.request.ImageRequest.Builder(ctx).data(url).size(w, h).transformations(BakedPoster(bg.toArgb(), 0f)).build()
+            }
+            val holder = remember(empty) { androidx.compose.ui.graphics.painter.ColorPainter(empty) }
+            AsyncImage(request, null, contentScale = ContentScale.FillBounds, placeholder = holder, error = holder, modifier = Modifier.fillMaxSize())
         }
-        return
     }
-    val request = remember(url, bg, density, width, height) {
-        val w = with(density) { width.roundToPx() }; val h = with(density) { height.roundToPx() }
-        coil3.request.ImageRequest.Builder(ctx).data(url).size(w, h)
-            .transformations(BakedPoster(bg.toArgb(), with(density) { corner.toPx() }))
-            .build()
+}
+
+/** A picture at exactly this size with rounded corners, opaque (see [CardPicture]). It keeps its colours under the highlight. */
+@Composable
+fun BakedImage(url: String?, width: Dp, height: Dp, corner: Dp, label: String = "") =
+    Box(Modifier.tvPicture(corner).clip(RoundedCornerShape(corner))) { CardPicture(url, width, height, corner, label, false, 0.dp, 0.dp) }
+
+/** How the artwork beside a page fades into it: at the top, and towards the foot. */
+enum class ArtFade(internal val top: Float, internal val stops: List<Pair<Float, Float>>) {
+    LIBRARY(0.6f, listOf(0.34f to 0f, 0.60f to 0.8f, 1f to 1f)),
+    TITLE(0.53f, listOf(0.55f to 0f, 1f to 0.6f)),
+    SHOW(0f, listOf(0.25f to 0f, 0.62f to 0.87f, 1f to 1f)),
+    COLLECTION(0f, listOf(0.30f to 0f, 0.55f to 0.8f, 1f to 1f)),
+    WHOLE(0f, listOf(0f to 0f, 1f to 0f)),
+}
+
+/**
+ * The artwork along the right of a page, melting into its ground. The fades are painted into the picture once when it loads,
+ * so a slow TV draws one opaque picture a frame. Glass in [content] picks up the colours behind it.
+ */
+@Composable
+fun TvArt(url: String?, fade: ArtFade, modifier: Modifier = Modifier, shift: () -> Float = { 0f }, content: @Composable () -> Unit) {
+    val bg = MaterialTheme.colorScheme.background.toArgb()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val art = remember(url) { dev.arrhub.ui.GlassArt() }
+    Box(modifier.fillMaxSize()) {
+        if (url != null) {
+            val whole = fade == ArtFade.WHOLE
+            val w = if (whole) 960.dp else 730.dp
+            val bake = remember(url, fade, bg) { SideArt(url, bg, fade) }
+            val request = remember(bake, density) {
+                coil3.request.ImageRequest.Builder(ctx).data(url).size(with(density) { w.roundToPx() }, with(density) { 540.dp.roundToPx() }).transformations(bake).build()
+            }
+            AsyncImage(
+                request, null, contentScale = ContentScale.FillBounds, onSuccess = { art.image = SideArt.soft[bake.cacheKey] },
+                modifier = Modifier.align(Alignment.TopEnd).size(w, 540.dp).graphicsLayer { translationY = -shift().coerceAtMost(size.height); alpha = if (shift() >= size.height) 0f else 1f }.glassSource(art),
+            )
+        }
+        CompositionLocalProvider(dev.arrhub.ui.LocalGlassArt provides art) { content() }
     }
-    val placeholder = remember(fill, density, corner) { RoundRectPainter(fill, with(density) { corner.toPx() }) }
-    AsyncImage(request, null, contentScale = ContentScale.FillBounds, placeholder = placeholder, error = placeholder, modifier = Modifier.size(width, height).tvPicture(corner))
 }
 
 /** Section heading above a row. */
 @Composable
-fun RowTitle(text: String, modifier: Modifier = Modifier) =
-    TvLabel(text, modifier.padding(start = TvDims.edge))
+fun RowTitle(text: String, modifier: Modifier = Modifier) = TvLabel(text, modifier.padding(start = TvDims.edge))
 
 /** The scheme is accent-tinted at the source now (Theme.kt schemeFrom), for phones and TVs alike. */
 fun tvTinted(cs: androidx.compose.material3.ColorScheme): androidx.compose.material3.ColorScheme = cs
@@ -294,5 +358,44 @@ internal class BakedPoster(private val bg: Int, private val radius: Float) : coi
         c.drawRoundRect(0f, 0f, w.toFloat(), h.toFloat(), radius, radius, paint)
         out.setHasAlpha(false)
         return if (android.os.Build.VERSION.SDK_INT >= 26) out.copy(android.graphics.Bitmap.Config.HARDWARE, false)?.also { out.recycle() } ?: out else out
+    }
+}
+
+/** Crops artwork for [TvArt] and paints its fades in, keeping a softened copy for the glass over it. */
+internal class SideArt(url: String, private val bg: Int, private val fade: ArtFade) : coil3.transform.Transformation() {
+    override val cacheKey = "side-v1-$bg-$fade-$url"
+    override suspend fun transform(input: android.graphics.Bitmap, size: coil3.size.Size): android.graphics.Bitmap {
+        val w = (size.width as? coil3.size.Dimension.Pixels)?.px ?: input.width
+        val h = (size.height as? coil3.size.Dimension.Pixels)?.px ?: input.height
+        val out = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(out)
+        c.drawColor(bg or 0xFF000000.toInt())
+        val k = maxOf(w.toFloat() / input.width, h.toFloat() / input.height)
+        val dw = input.width * k
+        val x = (w - dw) * if (fade == ArtFade.SHOW) 0.2f else 0.38f
+        c.drawBitmap(input, null, android.graphics.RectF(x, 0f, x + dw, input.height * k), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        fun veil(x1: Float, y1: Float, stops: List<Pair<Float, Float>>) {
+            val p = android.graphics.Paint(android.graphics.Paint.DITHER_FLAG)
+            val ink = bg and 0xFFFFFF
+            p.shader = android.graphics.LinearGradient(0f, 0f, x1, y1, stops.map { (it.second * 255).toInt() shl 24 or ink }.toIntArray(), stops.map { it.first }.toFloatArray(), android.graphics.Shader.TileMode.CLAMP)
+            c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
+        }
+        if (fade == ArtFade.WHOLE) veil(w.toFloat(), 0f, listOf(0f to 0.87f, 0.55f to 0.4f, 1f to 0f))
+        else {
+            veil(w.toFloat(), 0f, listOf(0f to 1f, 0.18f to 0.67f, 0.48f to 0f, 1f to 0f))
+            if (fade == ArtFade.SHOW) veil(w.toFloat(), 0f, listOf(0f to 0.73f, 0.08f to 0.73f, 0.67f to 0f, 1f to 0f))
+            if (fade.top > 0f) veil(0f, h.toFloat(), listOf(0f to fade.top, 0.24f to 0f, 1f to 0f))
+            veil(0f, h.toFloat(), listOf(0f to 0f) + fade.stops)
+        }
+        soft[cacheKey] = dev.arrhub.ui.soften(out, 2)
+        out.setHasAlpha(false)
+        return if (android.os.Build.VERSION.SDK_INT >= 26) out.copy(android.graphics.Bitmap.Config.HARDWARE, false)?.also { out.recycle() } ?: out else out
+    }
+    companion object {
+        val soft: MutableMap<String, androidx.compose.ui.graphics.ImageBitmap> = java.util.Collections.synchronizedMap(
+            object : LinkedHashMap<String, androidx.compose.ui.graphics.ImageBitmap>(32, 0.75f, true) {
+                override fun removeEldestEntry(e: MutableMap.MutableEntry<String, androidx.compose.ui.graphics.ImageBitmap>?) = size > 40
+            },
+        )
     }
 }

@@ -1,138 +1,91 @@
 package dev.arrhub.ui
 
-import androidx.compose.material.icons.filled.CollectionsBookmark
-import androidx.compose.material.icons.filled.SearchOff
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import dev.arrhub.ui.AlertDialog
-import dev.arrhub.ui.Button
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-
-import androidx.compose.material3.MaterialTheme
-import dev.arrhub.ui.OutlinedButton
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Switch
-import androidx.compose.material3.Text
-import dev.arrhub.ui.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import dev.arrhub.api.CollectionMovie
 import dev.arrhub.api.MovieCollection
 import dev.arrhub.api.RadarrClient
 import dev.arrhub.api.addMissing
-import dev.arrhub.api.collections
 import dev.arrhub.api.setCollectionMonitored
 import kotlinx.coroutines.launch
 
-/** A collection's films, with adding the missing ones and following the collection (Radarr's own monitoring). */
+/** Adds [movies] of a collection: asks for quality and folder first. */
 @Composable
-internal fun CollectionDialog(client: RadarrClient, c: MovieCollection, onDismiss: () -> Unit, onChanged: (String) -> Unit) {
-    var addingMissing by remember { mutableStateOf(false) }
-    var following by remember { mutableStateOf(false) }   // asking for options before turning "follow" on
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(c.title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                c.overview?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 4, overflow = TextOverflow.Ellipsis)
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Follow collection", style = MaterialTheme.typography.bodyMedium)
-                        Text("Radarr adds new movies in it automatically", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    dev.arrhub.ui.AppSwitch(
-                        checked = c.monitored, enabled = !busy,
-                        onCheckedChange = { on ->
-                            if (on) following = true
-                            else {
-                                busy = true
-                                scope.launch {
-                                    runCatching { client.setCollectionMonitored(c, false, null) }
-                                        .onSuccess { onChanged("Stopped following ${c.title}") }
-                                        .onFailure { error = it.message; busy = false }
-                                }
-                            }
-                        },
-                    )
-                }
-                LazyColumn(Modifier.heightIn(max = 320.dp)) {
-                    items(c.movies, key = { it.tmdbId }) { m ->
-                        Row(Modifier.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(
-                                if (m.inLibrary) dev.arrhub.ui.Glyph.Downloaded else Icons.Filled.RadioButtonUnchecked, null,
-                                tint = if (m.inLibrary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Text(titleWithYear(m.title, m.year), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            }
+internal fun CollectionAdd(client: RadarrClient, c: MovieCollection, movies: List<CollectionMovie>, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+    val name = c.title.collectionName()
+    AddOptionsDialog(
+        client = client,
+        title = if (movies.size == 1) "Add ${movies[0].title}" else "Add ${movies.size} from $name",
+        confirmLabel = if (movies.size == 1) "Add" else "Add ${movies.size}",
+        subtitle = movies.singleOrNull()?.let { "${releasedText(it)} · Movie" },
+        picture = movies.singleOrNull()?.posterUrl,
+        onDismiss = onDismiss,
+        onConfirm = { opts ->
+            val only = movies.map { it.tmdbId }.toSet()
+            val (n, failed) = client.addMissing(c.copy(movies = c.movies.filter { it.inLibrary || it.tmdbId in only }), opts)
+            if (movies.size == 1 && failed.isEmpty()) "Added ${movies[0].title}" else "Added $n from $name" + if (failed.isNotEmpty()) ". ${failed.size} failed: ${failed.take(3).joinToString()}" else ""
         },
-        // Nothing missing: just Close (the list above already shows everything ticked).
-        confirmButton = {
-            if (c.missing.isNotEmpty()) {
-                Button(onClick = { addingMissing = true }, enabled = !busy, contentPadding = ButtonPadding) { ButtonLabel("Add ${c.missing.size} missing") }
-            } else {
-                TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Close") }
-            }
-        },
-        dismissButton = if (c.missing.isNotEmpty()) ({ TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Close") } }) else null,
+        onDone = onDone,
     )
+}
 
-    if (addingMissing) {
-        AddOptionsDialog(
-            client = client,
-            title = "Add ${c.missing.size} from ${c.title}",
-            confirmLabel = "Add ${c.missing.size}",
-            onDismiss = { addingMissing = false },
-            onConfirm = { opts ->
-                val (n, failed) = client.addMissing(c, opts)
-                "Added $n from ${c.title}" + if (failed.isNotEmpty()) " · ${failed.size} failed: ${failed.take(3).joinToString()}" else ""
-            },
-            onDone = { addingMissing = false; onChanged(it) },
-        )
+/** Follows a collection: Radarr adds its new movies by itself, with the options asked for here. */
+@Composable
+internal fun CollectionFollow(client: RadarrClient, c: MovieCollection, onDismiss: () -> Unit, onDone: (String) -> Unit) = AddOptionsDialog(
+    client = client, title = "Follow ${c.title.collectionName()}", confirmLabel = "Follow", onDismiss = onDismiss,
+    onConfirm = { opts -> client.setCollectionMonitored(c, true, opts); "Following ${c.title.collectionName()}" }, onDone = onDone,
+)
+
+/** Under these keys a collection is picked in the library's grid. */
+internal fun collectionKey(tmdbId: Int?) = "c$tmdbId"
+
+/** What can be done with several collections at once: add what is missing from them, follow them, stop following them. */
+@Composable
+internal fun CollectionBulk(client: RadarrClient, shown: List<Int>, info: Map<Int, MovieCollection>, picks: Picks, onChanged: (String) -> Unit) {
+    var adding by remember { mutableStateOf(false) }
+    var following by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val chosen = shown.filter { collectionKey(it) in picks }.mapNotNull { info[it] }
+    val missing = chosen.sumOf { it.missing.size }
+    val word = if (chosen.size == 1) chosen[0].title.collectionName() else plural(chosen.size, "collection")
+    fun stop() {
+        busy = true
+        scope.launch {
+            var failed = 0
+            for (c in chosen.filter { it.monitored }) try { client.setCollectionMonitored(c, false, null) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { failed++ }
+            busy = false; picks.stop()
+            onChanged(if (failed == 0) "Stopped following $word" else "$failed couldn't be changed")
+        }
     }
-    if (following) {
-        AddOptionsDialog(
-            client = client,
-            title = "Follow ${c.title}",
-            confirmLabel = "Follow",
-            onDismiss = { following = false },
-            onConfirm = { opts -> client.setCollectionMonitored(c, true, opts); "Following ${c.title}" },
-            onDone = { following = false; onChanged(it) },
-        )
+    SideEffect {
+        if (picks.on) {
+            picks.there = shown.map(::collectionKey)
+            picks.actions = listOf(
+                BulkAction(Glyph.Download, "Add missing", missing > 0 && !busy) { adding = true },
+                BulkAction(Glyph.BookmarkFilled, "Follow", chosen.any { !it.monitored } && !busy) { following = true },
+                BulkAction(Glyph.Close, "Stop following", chosen.any { it.monitored } && !busy) { stop() },
+            )
+        }
     }
+    if (adding) AddOptionsDialog(
+        client = client, title = "Add ${plural(missing, "missing movie")}", confirmLabel = "Add", subtitle = word, onDismiss = { adding = false },
+        onConfirm = { opts ->
+            var added = 0
+            val failed = mutableListOf<String>()
+            for (c in chosen) client.addMissing(c, opts).let { (n, f) -> added += n; failed += f }
+            "Added ${plural(added, "movie")}" + if (failed.isNotEmpty()) ". ${failed.size} failed: ${failed.take(3).joinToString()}" else ""
+        },
+        onDone = { adding = false; picks.stop(); onChanged(it) },
+    )
+    if (following) AddOptionsDialog(
+        client = client, title = "Follow $word", confirmLabel = "Follow", onDismiss = { following = false },
+        onConfirm = { opts -> for (c in chosen.filter { !it.monitored }) client.setCollectionMonitored(c, true, opts); "Following $word" },
+        onDone = { following = false; picks.stop(); onChanged(it) },
+    )
 }

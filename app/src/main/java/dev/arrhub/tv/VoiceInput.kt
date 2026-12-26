@@ -25,6 +25,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import dev.arrhub.ui.ButtonLabel
 import dev.arrhub.ui.TextButtonPadding
@@ -34,13 +41,15 @@ class VoiceInput(val start: (() -> Unit)?, val listening: Boolean, val partial: 
 
 /**
  * Speech-to-text for the search field. Works with a phone's mic and with a TV remote's mic.
- * Prefers the system's own voice screen (no permission needed). If the device has none, as on some
- * TV boxes, it listens in-app with SpeechRecognizer, which asks once for microphone access.
+ * A phone listens in Plundarr's own sheet, which asks once for microphone access; without that access, or when
+ * listening fails, the system's voice screen takes over. A TV goes the other way round: the system's screen is
+ * the one that is sure to hear the remote's mic, and the own sheet is for boxes that have no such screen.
  */
 @Composable
 fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
     val ctx = LocalContext.current
     val latest by rememberUpdatedState(onText)
+    val tv = LocalIsTv.current
     var listening by remember { mutableStateOf(false) }
     var partial by remember { mutableStateOf("") }
 
@@ -60,6 +69,9 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let(latest)
     }
 
+    /** The system's own voice screen; false when there is none. */
+    fun openScreen(): Boolean = hasVoiceScreen && try { screen.launch(intent); true } catch (_: ActivityNotFoundException) { false }
+
     fun listenInApp() {
         val rec = recognizer ?: return
         partial = ""
@@ -72,7 +84,12 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
             override fun onPartialResults(results: Bundle?) {
                 results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { partial = it }
             }
-            override fun onError(error: Int) { listening = false }
+            override fun onError(error: Int) {
+                if (!listening) return
+                listening = false
+                // Nothing said is no fault; anything else gets a second chance on the system's screen.
+                if (!tv && error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) openScreen()
+            }
             override fun onReadyForSpeech(params: Bundle?) {}
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {}
@@ -83,7 +100,7 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
         rec.startListening(Intent(intent).putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true))
     }
 
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) listenInApp() }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) listenInApp() else if (!tv) openScreen() }
 
     fun startInApp() {
         if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) listenInApp()
@@ -91,9 +108,8 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
     }
 
     val start: (() -> Unit)? = when {
-        hasVoiceScreen -> ({
-            try { screen.launch(intent) } catch (_: ActivityNotFoundException) { startInApp() }
-        })
+        recognizer != null && !tv -> ({ startInApp() })
+        hasVoiceScreen -> ({ if (!openScreen()) startInApp() })
         recognizer != null -> ({ startInApp() })
         else -> null
     }
@@ -101,7 +117,7 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
         start = start,
         listening = listening,
         partial = partial,
-        cancel = { recognizer?.cancel(); listening = false },
+        cancel = { listening = false; recognizer?.cancel() },
     )
 }
 
@@ -109,13 +125,14 @@ fun rememberVoiceInput(prompt: String, onText: (String) -> Unit): VoiceInput {
 @Composable
 fun VoiceListeningDialog(voice: VoiceInput) {
     if (!voice.listening) return
-    AlertDialog(
-        onDismissRequest = voice.cancel,
-        icon = { Icon(Icons.Filled.Mic, null, tint = MaterialTheme.colorScheme.primary) },
-        title = { Text("Listening") },
-        text = { Text(voice.partial.ifBlank { "Say a movie or show name" }) },
-        confirmButton = {
-            TextButton(onClick = voice.cancel, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") }
-        },
-    )
+    val tv = LocalIsTv.current
+    val accent = dev.arrhub.ui.LocalAccent.current
+    dev.arrhub.ui.AppSheet(voice.cancel, "Say a movie or show name", foot = { sheet -> dev.arrhub.ui.SideButton("Cancel", { sheet.close {} }) }) {
+        androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(vertical = if (tv) 50.dp else 12.dp), horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally) {
+            androidx.compose.foundation.layout.Box(
+                Modifier.size(if (tv) 130.dp else 104.dp).background(if (tv) androidx.compose.ui.graphics.Color(0x24FFFFFF) else accent, androidx.compose.foundation.shape.CircleShape), contentAlignment = androidx.compose.ui.Alignment.Center,
+            ) { Icon(dev.arrhub.ui.Glyph.Mic, null, Modifier.size(if (tv) 58.dp else 46.dp), tint = if (tv) MaterialTheme.colorScheme.onSurface else dev.arrhub.ui.onColorFor(accent)) }
+            dev.arrhub.ui.SlimText(if (voice.partial.isBlank()) "Listening" else "\u201C${voice.partial}\u201D", if (tv) 23.sp else 21.sp, androidx.compose.ui.text.font.FontWeight.Normal, modifier = Modifier.padding(top = if (tv) 26.dp else 18.dp), fit = true)
+        }
+    }
 }

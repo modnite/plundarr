@@ -1,5 +1,12 @@
 package dev.arrhub.jellyfin
 
+import dev.arrhub.ui.subText
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
 import dev.arrhub.ui.softTap
 import dev.arrhub.ui.TextButton
 
@@ -46,7 +53,7 @@ import java.net.URI
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit, onPlayback: (() -> Unit)? = null) {
+fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit, onPlayback: (() -> Unit)? = null, inline: Boolean = false) {
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val existing by store.config.collectAsState(initial = null)
@@ -57,11 +64,13 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
     var portEdited by rememberSaveable { mutableStateOf(false) }
     var https by rememberSaveable { mutableStateOf(false) }
     var urlBase by rememberSaveable { mutableStateOf("") }
-    var mode by rememberSaveable { mutableStateOf(JellyfinAuth.API_KEY) }
+    var mode by rememberSaveable { mutableStateOf(JellyfinAuth.USER) }
+    var byCode by rememberSaveable { mutableStateOf(false) } // "Code": Quick Connect instead of a password
     var apiKey by rememberSaveable { mutableStateOf("") }
     var username by rememberSaveable { mutableStateOf("") }
     var password by remember { mutableStateOf("") } // never saved, not even across rotation
     var showSecret by rememberSaveable { mutableStateOf(false) }
+    var signedNow by remember { mutableStateOf(0) } // counts sign-ins, to close the TV's page
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmRemove by remember { mutableStateOf(false) }
@@ -172,6 +181,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 existing?.takeIf { it.isReady && it.token != config.token }?.let { JellyfinClient(it).signOut() }
                 store.save(config)
                 password = ""
+                signedNow++
                 onDone()
             } catch (e: CancellationException) {
                 throw e
@@ -203,6 +213,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 existing?.takeIf { it.isReady && it.token != config.token }?.let { runCatching { JellyfinClient(it).signOut() } }
                 store.save(config.withPlaybackPrefsFrom(existing))
                 qcCode = null
+                signedNow++
                 onDone()
             } catch (e: CancellationException) {
                 throw e
@@ -230,204 +241,219 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         }
     }
     androidx.activity.compose.BackHandler(enabled = signedIn && editingLink) { editingLink = false }
-    Column(Modifier.fillMaxSize().imePadding()) {
-        if (signedIn && !editingLink) {
-            dev.arrhub.ui.SettingsFrame("Jellyfin", onBack) {
-                val cs = MaterialTheme.colorScheme
-                val bad = link is LinkState.Failed
-                Row(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Box(Modifier.size(48.dp).background(cs.surfaceContainer, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-                        Icon(dev.arrhub.ui.Glyph.Jellyfin, null, Modifier.size(26.dp), tint = dev.arrhub.ui.SettingsGlyph.jellyfin())
-                    }
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        dev.arrhub.ui.SlimText("Signed in", 17.sp, androidx.compose.ui.text.font.FontWeight.Bold)
-                        dev.arrhub.ui.SlimText(
-                            when (val s = link) {
-                                LinkState.Checking -> "Checking your server…"
-                                is LinkState.Ok -> "Connected to ${s.serverName ?: "your server"}"
-                                is LinkState.Failed -> "Can't reach it right now. ${s.reason}"
-                            },
-                            13.sp, color = if (bad) cs.error else cs.onSurfaceVariant, maxLines = 3,
-                        )
-                    }
-                }
-                val config = existing!!
-                if (config.auth == JellyfinAuth.API_KEY) {
-                    val users by produceState<List<JfUser>?>(null, config.token) {
-                        value = runCatching { JellyfinClient(config).users() }.getOrDefault(emptyList())
-                    }
-                    var picking by remember { mutableStateOf(false) }
-                    val list = users.orEmpty()
-                    dev.arrhub.ui.SlimRow(
-                        "Watch as", { picking = true }, chevron = true, enabled = list.isNotEmpty(),
-                        sub = if (config.userId == null) "Pick whose resume points to use" else "Shown when you use an API key",
-                        subColor = if (config.userId == null) cs.error else Color.Unspecified,
-                        value = config.userName ?: "Choose",
-                    )
-                    if (picking) dev.arrhub.ui.PickSheet("Watch as", list.map { it.name }, list.indexOfFirst { it.id == config.userId }, { picking = false }) { i ->
-                        scope.launch { store.save(config.copy(userId = list[i].id, userName = list[i].name)) }
-                    }
-                }
-                dev.arrhub.ui.SlimRow("Change server or sign-in", { editingLink = true }, sub = "API key, username or Quick Connect", chevron = true)
-                if (onPlayback != null) dev.arrhub.ui.SlimRow("Playback settings", onPlayback, sub = "Quality, subtitles, skipping", chevron = true)
-                dev.arrhub.ui.SlimRow("Remove Jellyfin", { confirmRemove = true }, enabled = !busy, chevron = true, divider = false)
-            }
-            return@Column
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    if (tv) {
+        val cs = MaterialTheme.colorScheme
+        // The sign-in page: with a code (nothing to type), a name and password, or an API key.
+        var signing by rememberSaveable { mutableStateOf(false) }
+        val reached = host.isNotBlank() && portNum != null
+        fun sign() { signing = true; error = null; if (mode == JellyfinAuth.USER) { byCode = true; quickConnect() } }
+        // Signed out by the server, or only the address was copied: straight to signing in.
+        LaunchedEffect(loaded) { if (loaded && !signedIn && !inline && reached) sign() }
+        LaunchedEffect(signedNow) { if (signedNow > 0) { signing = false; editingLink = false } }
+        // A code that couldn't be had leaves the password.
+        LaunchedEffect(error) { if (error != null && signing && byCode) byCode = false }
+        val address: @Composable (androidx.compose.ui.focus.FocusRequester?) -> Unit = { start ->
+            val gap = if (start != null) 10.dp else 14.dp
+            dev.arrhub.ui.Field("Address or IP", host, ::onHost, if (start != null) Modifier.focusRequester(start) else Modifier, placeholder = "watch.example.com", type = KeyboardType.Uri, below = gap)
+            dev.arrhub.ui.PortAndHttps(
+                port, { port = it.filter(Char::isDigit).take(5); portEdited = true }, https,
+                { https = it; if (!portEdited) port = defaultPort(dev.arrhub.auth.ServiceForm.isDomain(host), it) }, bad = port.isNotEmpty() && portNum == null,
+            )
+            if (!https && host.isNotBlank() && !dev.arrhub.auth.atHome(host)) dev.arrhub.ui.Prose("Without HTTPS your Jellyfin key or password is sent unencrypted over the internet.", Modifier.padding(bottom = gap), 14.5.sp)
+            dev.arrhub.ui.Field("URL base", urlBase, { urlBase = it.trim() }, placeholder = "Empty", type = KeyboardType.Uri, last = true, help = "Leave empty unless you set one in Jellyfin.", below = 0.dp)
+            if (error != null && !signing) dev.arrhub.ui.Prose(error!!, Modifier.padding(top = 8.dp), 15.sp, cs.error)
         }
-        dev.arrhub.ui.BackHeader(if (signedIn) "Server and sign-in" else "Jellyfin", { if (signedIn) editingLink = false else onBack() })
-        Column(
-            Modifier.weight(1f).fillMaxWidth().readableWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+        val next: () -> Unit = { if (reached) sign() else error = "Fill in the address first." }
+        val config = existing
+        val words = when (val s = link) {
+            LinkState.Checking -> "Checking your server…"
+            is LinkState.Ok -> "Connected to ${s.serverName ?: "your server"}" + (config?.userName?.let { ", signed in as $it." } ?: ".")
+            is LinkState.Failed -> "Can't reach it right now. ${s.reason}"
+        }
+        val wordsColor = if (link is LinkState.Failed) cs.error else cs.subText
+        if (inline) {
+            if (signedIn && !editingLink) {
+                dev.arrhub.ui.Prose(words, Modifier.padding(top = 6.dp, bottom = 18.dp), 17.sp, wordsColor)
+                dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                    dev.arrhub.ui.MainButton("Change server", { editingLink = true }, icon = dev.arrhub.ui.Glyph.Settings)
+                    dev.arrhub.ui.SideButton("Sign out of Jellyfin", { confirmRemove = true }, icon = dev.arrhub.ui.Glyph.LogOut)
+                }
+            } else {
+                address(null)
+                dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(top = 14.dp), gap = 10.dp) {
+                    dev.arrhub.ui.MainButton("Sign in", next, icon = dev.arrhub.ui.Glyph.Check)
+                    dev.arrhub.ui.SideButton("Cancel", onBack)
+                }
+            }
+        } else if (signedIn && !editingLink) dev.arrhub.ui.AppSheet(onBack, "Watching") { sheet ->
+            dev.arrhub.ui.Prose(words, Modifier.padding(bottom = 8.dp), 17.sp, wordsColor)
+            @Composable fun line(title: String, sub: String, value: String? = null, modifier: Modifier = Modifier, onClick: () -> Unit) =
+                dev.arrhub.ui.SlimRow(title, onClick, modifier, sub = sub, value = value, chevron = true, height = 70.dp)
+            val key = config!!.auth == JellyfinAuth.API_KEY
+            val users by produceState<List<JfUser>>(emptyList(), config.token) { if (key) value = runCatching { JellyfinClient(config).users() }.getOrDefault(emptyList()) }
+            var picking by remember { mutableStateOf(false) }
+            // With a person's own sign-in, watching as somebody else means signing in as them.
+            line("Watch as", "Whose place in each title is kept", config.userName ?: "Choose", Modifier.focusRequester(sheet.start)) { if (key) picking = users.isNotEmpty() else sign() }
+            if (onPlayback != null) line("Playback", "Quality, subtitles, skipping", onClick = onPlayback)
+            line("Change server", "Address and sign-in") { editingLink = true }
+            line("Sign out of Jellyfin", "Movies and shows stay") { confirmRemove = true }
+            if (picking) dev.arrhub.ui.PickSheet("Who is watching?", users.map { it.name }, users.indexOfFirst { it.id == config.userId }, { picking = false }, note = "Plundarr keeps this person’s place in every movie and show.") { i ->
+                scope.launch { store.save(config.copy(userId = users[i].id, userName = users[i].name)) }
+            }
+        } else dev.arrhub.ui.AppSheet({ if (signedIn) editingLink = false else onBack() }, "Watching", foot = { _ ->
+            dev.arrhub.ui.MainButton("Sign in", next, icon = dev.arrhub.ui.Glyph.Check)
+            if (existing != null) dev.arrhub.ui.SideButton("Remove", { confirmRemove = true }, icon = dev.arrhub.ui.Glyph.Trash)
+            else dev.arrhub.ui.SideButton("Cancel", onBack)
+        }) { sheet -> address(sheet.start) }
+        if (signing) dev.arrhub.ui.FullPage({ qcJob?.cancel(); qcCode = null; signing = false; error = null }) {
+            val leave = { qcJob?.cancel(); qcCode = null; signing = false; error = null }
+            val first = remember { androidx.compose.ui.focus.FocusRequester() }
+            LaunchedEffect(byCode, mode) { repeat(5) { kotlinx.coroutines.delay(80); if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect } }
+            val named = { qcJob?.cancel(); qcCode = null; byCode = false; mode = JellyfinAuth.USER; error = null }
+            val coded = { mode = JellyfinAuth.USER; error = null; byCode = true; quickConnect() }
+            Column(Modifier.padding(start = 64.dp, top = 70.dp, end = 48.dp).then(if (byCode && mode == JellyfinAuth.USER) Modifier else Modifier.width(600.dp)).verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                dev.arrhub.ui.SlimText("Sign in to Jellyfin", 32.sp, androidx.compose.ui.text.font.FontWeight.Normal, fit = true)
+                if (byCode && mode == JellyfinAuth.USER) {
+                    dev.arrhub.ui.Prose("On your phone or computer, open Jellyfin, go to your profile, choose Quick Connect and enter this code.", Modifier.width(640.dp).padding(top = 10.dp, bottom = 34.dp), 18.5.sp)
+                    Box(Modifier.height(110.dp), contentAlignment = Alignment.CenterStart) {
+                        val got = qcCode
+                        if (got != null) androidx.compose.material3.Text(got.chunked(3).joinToString(" "), maxLines = 1, style = MaterialTheme.typography.displayLarge.copy(fontSize = 92.sp, lineHeight = 100.sp, letterSpacing = 4.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium))
+                        else dev.arrhub.ui.SlimText("Getting a code…", 32.sp, androidx.compose.ui.text.font.FontWeight.Normal, cs.onSurfaceVariant)
+                    }
+                    dev.arrhub.ui.SlimText("The TV signs in by itself after that", 18.sp, androidx.compose.ui.text.font.FontWeight.Normal, cs.onSurfaceVariant, Modifier.padding(top = 10.dp, bottom = 34.dp), fit = true)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        dev.arrhub.ui.MainButton("Use a password", named, Modifier.width(210.dp).focusRequester(first), icon = dev.arrhub.ui.Glyph.People)
+                        dev.arrhub.ui.SideButton("Cancel", leave, Modifier.width(140.dp))
+                    }
+                    return@Column
+                }
+                androidx.compose.foundation.layout.Spacer(Modifier.height(22.dp))
+                val key = mode == JellyfinAuth.API_KEY
+                if (key) dev.arrhub.ui.Field("API key", apiKey, { apiKey = it.trim() }, Modifier.focusRequester(first), secret = true, last = true, placeholder = "Press OK to type", help = "In Jellyfin, under Dashboard, API Keys. It can control every player on the server.")
+                else {
+                    dev.arrhub.ui.Field("Username", username, { username = it }, if (username.isBlank()) Modifier.focusRequester(first) else Modifier, placeholder = "Press OK to type")
+                    dev.arrhub.ui.Field(
+                        "Password", password, { password = it }, if (username.isBlank()) Modifier else Modifier.focusRequester(first), secret = true, last = true, placeholder = "Press OK to type",
+                        help = if (reuseToken) "Leave it empty to keep the current sign-in." else "Used once to sign in. Plundarr never keeps your password.",
+                    )
+                }
+                error?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 4.dp), 16.sp, cs.error) }
+                dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(top = 20.dp), gap = 12.dp) {
+                    dev.arrhub.ui.MainButton(if (busy) "Connecting…" else if (key) "Test and save" else "Sign in", {
+                        if (canSave) save() else if (!busy) error = if (key) "Type the API key first." else "Type the name and password first."
+                    }, icon = dev.arrhub.ui.Glyph.Check)
+                    dev.arrhub.ui.SideButton("Use a code", coded, icon = dev.arrhub.ui.Glyph.Servers)
+                    if (key) dev.arrhub.ui.SideButton("Use a password", named)
+                    else dev.arrhub.ui.SideButton("Use an API key", { byCode = false; mode = JellyfinAuth.API_KEY; error = null })
+                }
+            }
+        }
+        if (confirmRemove) dev.arrhub.ui.Ask(
+            "Sign out of Jellyfin?", "Movies and shows stay in the list. Playing them here needs a new sign-in.", "Sign out",
+            danger = true, icon = dev.arrhub.ui.Glyph.LogOut, no = "Stay signed in", onDismiss = { confirmRemove = false },
+        ) { scope.launch { existing?.let { JellyfinClient(it).signOut() }; store.clear(); editingLink = false; onDone() } }
+        return
+    }
+    val code = qcCode
+    if (code != null) {
+        val stop = { qcJob?.cancel(); qcCode = null }
+        androidx.activity.compose.BackHandler { stop() }
+        dev.arrhub.ui.SettingsFrame("Sign in with a code", stop, backTo = "Watching", foot = { dev.arrhub.ui.SideButton("Cancel", stop) }) {
+            dev.arrhub.ui.Prose("In Jellyfin, on a phone or computer where you are signed in, open your profile, choose Quick Connect and enter this code.")
+            Box(Modifier.fillMaxWidth().padding(top = 44.dp, bottom = 10.dp), contentAlignment = Alignment.Center) {
+                dev.arrhub.ui.SlimText(code.chunked(3).joinToString(" "), 68.sp, androidx.compose.ui.text.font.FontWeight.Medium, fit = true)
+            }
+            Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                dev.arrhub.ui.SlimText("Plundarr signs in by itself after that", 16.sp, androidx.compose.ui.text.font.FontWeight.Normal, MaterialTheme.colorScheme.onSurfaceVariant, fit = true)
+            }
+        }
+        return
+    }
+    if (signedIn && !editingLink) dev.arrhub.ui.SettingsFrame(
+        "Watching", onBack, sub = "Your Jellyfin server", backTo = "Servers",
+        foot = { dev.arrhub.ui.SideButton("Remove Jellyfin", { confirmRemove = true }, icon = dev.arrhub.ui.Glyph.Trash, enabled = !busy) },
+    ) {
+        dev.arrhub.ui.TickLine(
+            when (val s = link) {
+                LinkState.Checking -> "Checking your server…"
+                is LinkState.Ok -> "Connected to ${s.serverName ?: "your server"}"
+                is LinkState.Failed -> "Can't reach it right now. ${s.reason}"
+            },
+            Modifier.padding(bottom = 10.dp), bad = link is LinkState.Failed,
+        )
+        val config = existing!!
+        @Composable fun line(title: String, sub: String, value: String? = null, bad: Boolean = false, onClick: (() -> Unit)?) = dev.arrhub.ui.SlimRow(
+            title, onClick, sub = sub, value = value, chevron = onClick != null, height = 72.dp, size = 18.sp, subSize = 15.sp, subColor = if (bad) MaterialTheme.colorScheme.error else Color.Unspecified,
+        )
+        if (config.auth == JellyfinAuth.API_KEY) {
+            val users by produceState<List<JfUser>?>(null, config.token) { value = runCatching { JellyfinClient(config).users() }.getOrDefault(emptyList()) }
+            var picking by remember { mutableStateOf(false) }
+            val list = users.orEmpty()
+            line("Watch as", "Whose place in each title is kept", config.userName ?: "Choose", config.userId == null, if (list.isNotEmpty()) ({ picking = true }) else null)
+            if (picking) dev.arrhub.ui.PickSheet("Watch as", list.map { it.name }, list.indexOfFirst { it.id == config.userId }, { picking = false }) { i ->
+                scope.launch { store.save(config.copy(userId = list[i].id, userName = list[i].name)) }
+            }
+        } else line("Watch as", "Whose place in each title is kept", config.userName, onClick = null)
+        if (onPlayback != null) line("Playback", "Quality, subtitles, skipping", onClick = onPlayback)
+        line("Change server or sign-in", "Name, code or API key") { editingLink = true }
+    } else {
+        val reached = host.isNotBlank() && portNum != null
+        dev.arrhub.ui.SettingsFrame(
+            "Watching", { if (signedIn) editingLink = false else onBack() }, sub = "Your Jellyfin server", backTo = if (signedIn) "Back" else if (onPlayback != null) "Servers" else "Back",
+            foot = {
+                if (mode == JellyfinAuth.USER && byCode) dev.arrhub.ui.MainButton("Get a code", ::quickConnect, icon = dev.arrhub.ui.Glyph.Check, enabled = !busy && reached)
+                else dev.arrhub.ui.MainButton(if (busy) "Connecting…" else if (mode == JellyfinAuth.USER) "Sign in" else "Test and save", ::save, icon = dev.arrhub.ui.Glyph.Check, enabled = canSave)
+                if (existing != null && !signedIn) dev.arrhub.ui.SideButton("Remove", { confirmRemove = true }, icon = dev.arrhub.ui.Glyph.Trash, enabled = !busy)
+            },
         ) {
             val failed = link as? LinkState.Failed
-            if (saved != null && (signedOut || failed != null)) Text(
+            if (saved != null && (signedOut || failed != null)) dev.arrhub.ui.Prose(
                 when {
-                    !signedOut && failed?.signedOut != true -> "Saved, but Jellyfin isn't reachable right now. ${failed?.reason.orEmpty()}"
+                    !signedOut && failed?.signedOut != true -> "Saved, but Jellyfin can't be reached right now. ${failed?.reason.orEmpty()}"
                     saved.auth == JellyfinAuth.USER -> "Jellyfin signed this device out. Enter your password to sign in again."
                     else -> "Jellyfin no longer accepts this API key. Enter a new one."
                 },
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 21.sp), color = MaterialTheme.colorScheme.error,
+                Modifier.padding(bottom = 12.dp), 15.sp, MaterialTheme.colorScheme.error,
             )
-            if (existing == null) Text(
-                "Optional. Connect Jellyfin to watch your Radarr and Sonarr library right in Plundarr, and to " +
-                    "control any Jellyfin player (pause, skip, seek, volume). Everything else works the same without it.",
-                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 15.sp, lineHeight = 22.sp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            dev.arrhub.ui.Field("Public address or IP", host, ::onHost, placeholder = "watch.example.com", type = KeyboardType.Uri)
+            dev.arrhub.ui.PortAndHttps(
+                port, { port = it.filter(Char::isDigit).take(5); portEdited = true }, https,
+                { https = it; if (!portEdited) port = defaultPort(dev.arrhub.auth.ServiceForm.isDomain(host), it) }, bad = port.isNotEmpty() && portNum == null,
             )
-
-            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                value = host, onValueChange = ::onHost,
-                label = { Text("Public address or IP") },
-                placeholder = { Text("jf.example.com or 203.0.113.5") },
-                supportingText = { Text("No http:// needed. You can also paste a full URL.") },
-                singleLine = true,
-                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next, autoCorrectEnabled = false)),
-                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-            ) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = port, onValueChange = { port = it.filter(Char::isDigit).take(5); portEdited = true },
-                    label = { Text("Port") }, isError = port.isNotEmpty() && portNum == null, singleLine = true,
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next)),
-                    modifier = Modifier.width(140.dp).tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-            }
-            // Same switch row as the Radarr and Sonarr forms.
-            dev.arrhub.ui.SwitchLine("HTTPS", https, {
-                https = it
-                if (!portEdited) port = defaultPort(dev.arrhub.auth.ServiceForm.isDomain(host), it)
-            })
-            if (!https && host.isNotBlank()) {
-                Text(
-                    "Without HTTPS your Jellyfin key or password is sent unencrypted over the internet.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp), color = dev.arrhub.ui.StatusColors.warn,
+            if (!https && host.isNotBlank()) dev.arrhub.ui.Prose("Without HTTPS your Jellyfin key or password is sent unencrypted over the internet.", Modifier.padding(bottom = 14.dp), 14.5.sp)
+            dev.arrhub.ui.SlimHeading("Sign in with", top = 0.dp)
+            dev.arrhub.ui.SegmentedSwitch(
+                listOf("Name", "Code", "API key"), if (mode == JellyfinAuth.API_KEY) 2 else if (byCode) 1 else 0,
+                { byCode = it == 1; mode = if (it == 2) JellyfinAuth.API_KEY else JellyfinAuth.USER; error = null }, Modifier.padding(bottom = 14.dp),
+            )
+            if (mode == JellyfinAuth.API_KEY) dev.arrhub.ui.Field(
+                "API key", apiKey, { apiKey = it.trim() }, secret = true, placeholder = "Paste it here", help = "In Jellyfin, under Dashboard, API Keys. It can control every player on the server.",
+            ) else if (byCode) dev.arrhub.ui.Prose("Plundarr shows a code, and you enter it in Jellyfin where you are already signed in. No password needed.", Modifier.padding(bottom = 14.dp), 15.5.sp)
+            else {
+                dev.arrhub.ui.Field("Username", username, { username = it })
+                dev.arrhub.ui.Field(
+                    "Password", password, { password = it }, Modifier.focusRequester(passwordFocus), secret = true, last = true,
+                    help = if (reuseToken) "Leave it empty to keep the current sign-in." else "Used once to sign in. Plundarr never keeps your password.",
                 )
-            }
-            run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                value = urlBase, onValueChange = { urlBase = it.trim() },
-                label = { Text("URL base (optional)") }, placeholder = { Text("/jellyfin") },
-                supportingText = { Text("Only if Jellyfin runs under a path behind a reverse proxy") },
-                singleLine = true,
-                keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)),
-                modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-            ) }
-
-            dev.arrhub.ui.SectionLabel("Sign in with")
-            val modes = listOf(JellyfinAuth.API_KEY to "API key", JellyfinAuth.USER to "Username")
-            dev.arrhub.ui.SegmentedSwitch(modes.map { it.second }, modes.indexOfFirst { it.first == mode }, { mode = modes[it].first; error = null }, fontSize = 14.sp)
-
-            val secretVisual = if (showSecret) VisualTransformation.None else PasswordVisualTransformation()
-            val eye: @Composable () -> Unit = {
-                IconButton(onClick = { showSecret = !showSecret }) {
-                    Icon(if (showSecret) dev.arrhub.ui.Glyph.EyeOff else dev.arrhub.ui.Glyph.Eye, if (showSecret) "Hide" else "Show")
-                }
-            }
-            if (mode == JellyfinAuth.API_KEY) {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = apiKey, onValueChange = { apiKey = it.trim() }, label = { Text("API key") },
-                    supportingText = { Text("Jellyfin > Dashboard > API Keys > +. Can control every player on the server.") },
-                    singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-            } else {
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = username, onValueChange = { username = it }, label = { Text("Username") },
-                    singleLine = true,
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false)),
-                    modifier = Modifier.fillMaxWidth().tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
-                run { val tvSrc = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }; dev.arrhub.ui.AppField(
-                    value = password, onValueChange = { password = it }, label = { Text("Password") },
-                    supportingText = {
-                        Text(
-                            if (reuseToken) "Leave empty to keep the current sign-in."
-                            else "Used once to sign in. Plundarr keeps Jellyfin's sign-in token, never your password."
-                        )
-                    },
-                    singleLine = true, visualTransformation = secretVisual, trailingIcon = eye,
-                    keyboardOptions = dev.arrhub.tv.tvKeyboard(KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done, autoCorrectEnabled = false)),
-                    modifier = Modifier.fillMaxWidth().focusRequester(passwordFocus).tvTextInput(tvSrc), interactionSource = tvSrc
-                ) }
                 // Signed out by the server: server and username are already filled in, so go straight to the password.
-                LaunchedEffect(signedOut, loaded) {
-                    if (signedOut && loaded) runCatching { passwordFocus.requestFocus() }
-                }
+                LaunchedEffect(signedOut, loaded) { if (signedOut && loaded) runCatching { passwordFocus.requestFocus() } }
             }
-
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
-
-            Button(onClick = ::save, enabled = canSave, modifier = Modifier.fillMaxWidth().height(52.dp), contentPadding = ButtonPadding) {
-                if (busy) {
-                    CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    Spacer(Modifier.width(8.dp))
-                    ButtonLabel("Connecting…")
-                } else ButtonLabel(if (signedOut && mode == JellyfinAuth.USER) "Sign in" else "Test and save")
-            }
-            // Password first; Quick Connect is the fallback.
-            if (mode == JellyfinAuth.USER) {
-                val code = qcCode
-                if (code != null) {
-                    Text("Quick Connect code", style = MaterialTheme.typography.titleSmall)
-                    Text(code, style = MaterialTheme.typography.displaySmall)
-                    Text(
-                        "In Jellyfin on a phone or computer where you're signed in, open your profile > Quick Connect and enter this code. " +
-                            "Plundarr signs in by itself once it's approved.",
-                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    TextButton(onClick = { qcJob?.cancel(); qcCode = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") }
-                } else {
-                    OutlinedButton(
-                        onClick = ::quickConnect, enabled = !busy && host.isNotBlank() && portNum != null,
-                        modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding,
-                    ) { ButtonLabel("Use Quick Connect") }
-                }
-            }
-
-            if (existing != null) OutlinedButton(
-                onClick = { confirmRemove = true }, enabled = !busy, modifier = Modifier.fillMaxWidth().height(48.dp), contentPadding = ButtonPadding,
-            ) { ButtonLabel("Remove Jellyfin") }
+            dev.arrhub.ui.Field("URL base", urlBase, { urlBase = it.trim() }, placeholder = "Empty", type = KeyboardType.Uri, last = true, help = "Leave empty unless you set one in Jellyfin.")
+            error?.let { dev.arrhub.ui.Prose(it, size = 15.sp, color = MaterialTheme.colorScheme.error) }
         }
     }
 
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            title = { Text("Remove Jellyfin?") },
-            text = { Text("Play buttons and the remote go away, and Jellyfin's address, sign-in and downloads are deleted from this device. Radarr and Sonarr stay signed in.") },
-            confirmButton = {
-                TextButton(danger = true, onClick = {
-                    confirmRemove = false
-                    scope.launch {
-                        existing?.let { JellyfinClient(it).signOut() }
-                        Offline.removeAll(context)
-                        store.clear()
-                        onDone()
-                    }
-                }, contentPadding = TextButtonPadding) { DangerLabel("Remove") }
-            },
-            dismissButton = { TextButton(onClick = { confirmRemove = false }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-        )
+    if (confirmRemove) dev.arrhub.ui.Ask(
+        "Remove Jellyfin?", "Play buttons and the TV remote go away, and videos downloaded to this phone are deleted. Movies and shows stay as they are.",
+        "Remove", danger = true, icon = dev.arrhub.ui.Glyph.Trash, no = "Keep it", onDismiss = { confirmRemove = false },
+    ) {
+        scope.launch {
+            existing?.let { JellyfinClient(it).signOut() }
+            Offline.removeAll(context)
+            store.clear()
+            onDone()
+        }
     }
 }
 

@@ -27,6 +27,13 @@ internal fun Modifier.fitWidth(min: Float = 0.6f, orWrap: Boolean = false): Modi
     }
 }
 
+/** Lets a sideways list run to the edges of the screen from inside a page's own [by] of room. */
+internal fun bleed(by: Dp = 20.dp): Modifier = Modifier.layout { m, c ->
+    val px = by.roundToPx()
+    val p = m.measure(c.copy(minWidth = 0, maxWidth = if (c.hasBoundedWidth) c.maxWidth + 2 * px else c.maxWidth))
+    layout((p.width - 2 * px).coerceAtLeast(0), p.height) { p.place(-px, 0) }
+}
+
 /**
  * Buttons side by side across the page. Equal widths when every label fits, otherwise each as wide as its label needs,
  * and when even that is too much the last ones move to the next line. A label never wraps or gets cut.
@@ -71,4 +78,12 @@ internal fun shareRow(need: List<Int>, room: Int, gap: Int): List<Int> {
     if (need.all { it <= even }) return need.map { even }
     val extra = ((free - need.sum()) / need.size.toFloat()).coerceAtLeast(0f).toInt()
     return need.map { minOf(it + extra, free) }
+}
+
+/** Where the width is fixed, large text grows only up to [most] times, so that no word beside it has to shrink. */
+@Composable
+internal fun CapText(most: Float, content: @Composable () -> Unit) {
+    val d = androidx.compose.ui.platform.LocalDensity.current
+    if (d.fontScale <= most) content()
+    else androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, most), content = content)
 }

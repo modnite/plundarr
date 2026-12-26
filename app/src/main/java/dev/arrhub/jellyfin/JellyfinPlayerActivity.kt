@@ -95,6 +95,11 @@ class JellyfinPlayerActivity : AppCompatActivity() {
         return external || dev.arrhub.ui.isDesktopMode(this)
     }
 
+    override fun attachBaseContext(newBase: android.content.Context) {
+        super.attachBaseContext(newBase)
+        dev.arrhub.ui.TextSize.apply(this, newBase)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.init(this)

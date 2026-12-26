@@ -114,20 +114,29 @@ internal fun playOn(context: android.content.Context, client: JellyfinClient, s:
 fun PlayersSheet(client: JellyfinClient, jf: JfItem, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val players = rememberLoader(jf.id) { client.sessions().filter { it.controllable } }
-    dev.arrhub.ui.AppSheet(onDismiss, "Play on another device") { sheet ->
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    dev.arrhub.ui.AppSheet(onDismiss, "Play on another device", foot = if (tv) null else ({ sheet -> dev.arrhub.ui.SideButton("Cancel", { sheet.close {} }) })) { sheet ->
         when (val st = players.state) {
-            Load.Loading -> dev.arrhub.ui.SlimRow("Looking for players", null, divider = false, enabled = false)
-            is Load.Failed -> dev.arrhub.ui.SlimRow("Can't reach Jellyfin", null, sub = st.message, divider = false)
-            is Load.Ok -> if (st.value.isEmpty()) dev.arrhub.ui.SlimRow("No players open", null, sub = "Open Jellyfin or Plundarr there first.", divider = false)
-            else st.value.forEachIndexed { i, s ->
-                dev.arrhub.ui.SlimRow(
-                    s.deviceName, { sheet.close { playOn(context, client, s, jf) } },
-                    glyph = dev.arrhub.ui.Glyph.Antenna, sub = s.client, divider = i < st.value.lastIndex,
-                )
+            Load.Loading -> dev.arrhub.ui.Prose("Looking for devices…", size = 16.sp)
+            is Load.Failed -> dev.arrhub.ui.Prose("Can't reach Jellyfin. ${st.message}", size = 16.sp)
+            is Load.Ok -> {
+                st.value.forEach { s ->
+                    dev.arrhub.ui.SlimRow(
+                        s.deviceName, { sheet.close { playOn(context, client, s, jf) } },
+                        glyph = if (s.onTv) dev.arrhub.ui.Glyph.Tv else dev.arrhub.ui.Glyph.Servers, sub = s.doing, height = 68.dp, chevron = false,
+                    )
+                }
+                dev.arrhub.ui.Prose((if (st.value.isEmpty()) "Nothing is ready to play right now. " else "Not in the list? ") + "Open Plundarr or Jellyfin on that device first.", Modifier.padding(top = 4.dp), 14.5.sp)
             }
         }
     }
 }
+
+/** A television, going by what the player calls itself. */
+internal val JfSession.onTv get() = Regex("tv|chromecast|cast|tizen|webos|roku|shield|fire", RegexOption.IGNORE_CASE).containsMatchIn("$client $deviceName")
+
+/** What a player is doing: "Playing The Bear", "Paused: Interstellar", or which app is waiting there. */
+internal val JfSession.doing: String get() = nowPlaying?.let { n -> (n.seriesName ?: n.name).let { if (isPaused) "Paused: $it" else "Playing $it" } } ?: "${client.ifBlank { "Jellyfin" }} · Ready"
 
 internal fun minutes(ticks: Long): String {
     val m = ticks / TICKS_PER_MS / 60_000

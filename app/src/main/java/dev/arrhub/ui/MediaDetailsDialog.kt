@@ -1,5 +1,6 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.graphics.compositeOver
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -83,6 +84,11 @@ import dev.arrhub.jellyfin.leftText
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -98,8 +104,10 @@ class DetailsRequest(
     val item: MediaItem,
     val onDismiss: () -> Unit,
     val action: Pair<String, () -> Unit>?,
-    val onFiles: (() -> Unit)?,
+    val onFiles: ((season: Int?) -> Unit)?,
     val onDelete: (() -> Unit)?,
+    /** Where Back goes, in words. Null: the library. */
+    val back: String? = null,
 )
 
 /** Shows the details page over the whole app (above the tabs and the nav bar), for whichever screen asked. */
@@ -119,12 +127,13 @@ fun MediaDetailsDialog(
     onDismiss: () -> Unit,
     action: Pair<String, () -> Unit>? = null,
     /** Library items only: open the files list / remove from the library. */
-    onFiles: (() -> Unit)? = null,
+    onFiles: ((season: Int?) -> Unit)? = null,
     onDelete: (() -> Unit)? = null,
+    back: String? = null,
 ) {
     val host = LocalDetailsHost.current
     val token = remember { Any() }
-    val request = DetailsRequest(token, client, item, onDismiss, action, onFiles, onDelete)
+    val request = DetailsRequest(token, client, item, onDismiss, action, onFiles, onDelete, back)
     if (host != null) {
         SideEffect { host.current = request }
         DisposableEffect(host) { onDispose { if (host.current?.token === token) host.current = null } }
@@ -137,16 +146,17 @@ fun MediaDetailsDialog(
 
 /** The page of a title in the library, opened from somewhere else (search, the calendar), with its files and removing it. */
 @Composable
-fun LibraryTitlePage(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, onRemoved: () -> Unit = {}) {
+fun LibraryTitlePage(client: ArrClient, item: MediaItem, onDismiss: () -> Unit, onRemoved: () -> Unit = {}, back: String? = null) {
     // Its newest copy, so the page follows what happens while it is open.
     val fresh = rememberLoader(client, item.id) { item.id?.let { client.title(it) } ?: item }
     RefreshOnQueueChange(client.service, fresh)
     val now = (fresh.state as? Load.Ok)?.value ?: item
     var files by remember(item.id) { mutableStateOf(false) }
+    var filesOf by remember(item.id) { mutableStateOf<Int?>(null) }
     var removing by remember(item.id) { mutableStateOf(false) }
     val say = rememberSay()
-    MediaDetailsDialog(client, now, onDismiss, onFiles = { files = true }, onDelete = { removing = true })
-    if (files) MediaFilesDialog(client, now, onDismiss = { files = false; fresh.refresh() })
+    MediaDetailsDialog(client, now, onDismiss, onFiles = { files = true; filesOf = it }, onDelete = { removing = true }, back = back)
+    if (files) MediaFilesDialog(client, now, filesOf, onDismiss = { files = false; fresh.refresh() })
     if (removing) DeleteMediaDialog(client, listOf(now), onDismiss = { removing = false }, onDeleted = { ok, _ ->
         removing = false
         if (ok > 0) { say("Removed ${now.title}"); onRemoved(); onDismiss() } else say("Couldn't remove ${now.title}")
@@ -188,6 +198,7 @@ fun DetailsPage(r: DetailsRequest) {
     DisposableEffect(Unit) { onDispose { here[0] = false } }
     val tell: (String) -> Unit = { if (here[0]) note = it else toast(it) }
     val scroll = rememberScrollState()
+    val density = LocalDensity.current
     // Picking several episodes; the bar along the bottom says what can be done with them.
     val picks = remember(item.id) { Picks() }
     BackHandler(enabled = picks.on) { picks.stop() }
@@ -227,121 +238,133 @@ fun DetailsPage(r: DetailsRequest) {
     val manage = if (item.inLibrary && item.id != null && r.action == null) titleActions(client, listOf(item), matches) else null
     val profiles = rememberLoader(client, manage != null) { if (manage != null) client.qualityProfiles() else emptyList() }
 
-    Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
-        Box(Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().verticalScroll(scroll).navigationBarsPadding().padding(bottom = if (picks.on) 100.dp else 28.dp)) {
-                fun page(top: Int) = Modifier.padding(top = top.dp).padding(horizontal = Stream.edge).widthIn(max = 720.dp).fillMaxWidth()
-                if (isShow) {
-                    BackHeader(item.title, r.onDismiss)
-                    Row(page(16), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                        Box(Modifier.width(96.dp).height(144.dp).clip(RoundedCornerShape(10.dp)).background(cs.surfaceContainerHigh)) {
-                            item.posterUrl?.let { AsyncImage(it, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-                        }
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            SlimText(metaLine(item, facts), 14.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true)
-                            StatusLine(item, service, monitored, jf)
-                            if (coming != null) SlimText(coming.words, 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                            when {
-                                playable != null -> SlimText("Next up: " + listOfNotNull(playable.name, playable.leftText).joinToString(", "), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true)
-                                jf?.played == true && nextUp.state is Load.Ok -> SlimText("All watched", 13.sp, FontWeight.Medium, cs.onSurfaceVariant)
-                            }
-                        }
-                    }
-                } else {
-                    Box(Modifier.fillMaxWidth().height(212.dp).background(cs.surfaceContainerHigh)) {
-                        val pic = facts.fanartUrl ?: item.posterUrl
-                        if (pic != null) AsyncImage(pic, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                    }
-                    Column(page(20), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            item.title, maxLines = 3, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontSize = 27.sp, lineHeight = 33.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.54).sp),
-                        )
-                        metaLine(item, facts).takeIf { it.isNotEmpty() }?.let { SlimText(it, 14.sp, FontWeight.Medium, cs.onSurfaceVariant, fit = true) }
-                        if (coming != null) DotLine(coming.words, LocalAccent.current) else StatusLine(item, service, monitored, jf)
-                    }
-                }
+    val parent = r.back ?: service.label()
+    val picture = facts.fanartUrl ?: item.posterUrl
+    val art = remember { GlassArt() }
+    art.image = rememberSoftArt(picture)
+    val heroHeight = if (isShow) 380.dp else 420.dp
+    // Where the episodes begin: past that the seasons stay at the top, with Back to the show and Select.
+    var episodesAt by remember(item.id) { mutableIntStateOf(Int.MAX_VALUE) }
+    val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(LocalDensity.current)
+    val headerPx = with(LocalDensity.current) { 56.dp.roundToPx() } + inset
+    val pinned by remember(headerPx) { derivedStateOf { episodesAt != Int.MAX_VALUE && scroll.value > episodesAt - headerPx } }
+    val moved by remember(headerPx) { derivedStateOf { scroll.value > headerPx } }
+    val space = LocalNavSpace.current
 
-                Column(page(18), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    // A cam or telesync copy: said in one line, with the way out beside it.
-                    if (low != null) Row(
-                        Modifier.fillMaxWidth().background(cs.surfaceContainer, RoundedCornerShape(12.dp)).padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        SlimText("This copy is a $low.", 14.sp, FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                        InvertedButton(if (upgrading) "Searching" else "Upgrade", upgrade, enabled = !upgrading, corner = ButtonCorner, pad = 18.dp)
+    Surface(Modifier.fillMaxSize(), color = cs.background, contentColor = cs.onBackground) {
+        ArtGround(if (isShow) null else picture) { Box(Modifier.fillMaxSize()) {
+            Box(Modifier.fillMaxWidth().height(heroHeight).graphicsLayer { translationY = -scroll.value.toFloat(); alpha = if (scroll.value > size.height) 0f else 1f; compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.glassSource(art)) {
+                if (picture != null) AsyncImage(picture, null, contentScale = ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(if (isShow) 0.2f else -0.1f, -1f), modifier = Modifier.matchParentSize())
+                val b = Color.Black
+                val veil = if (cs.background.luminance() > 0.5f) cs.background else b
+                Box(Modifier.matchParentSize().background(
+                    if (isShow) androidx.compose.ui.graphics.Brush.verticalGradient(0f to veil.copy(alpha = 0.73f), 0.2f to veil.copy(alpha = 0.4f), 0.4f to veil.copy(alpha = 0.53f), 0.72f to veil.copy(alpha = 0.87f), 1f to veil)
+                    else androidx.compose.ui.graphics.Brush.verticalGradient(0f to veil.copy(alpha = 0.53f), 0.3f to veil.copy(alpha = 0f), 0.44f to veil.copy(alpha = 0f), 0.72f to veil.copy(alpha = 0.47f), 1f to veil.copy(alpha = 0.6f)),
+                ))
+                if (!isShow) Box(Modifier.matchParentSize().drawBehind { drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(0.55f to b, 1f to Color.Transparent), blendMode = androidx.compose.ui.graphics.BlendMode.DstIn) })
+            }
+            Column(
+                Modifier.fillMaxSize().verticalScroll(scroll).statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = if (isShow) 74.dp else 154.dp, bottom = 24.dp + if (picks.on) 176.dp else space.coerceAtLeast(24.dp)).widthIn(max = 720.dp),
+            ) {
+                val light = Color(0xFFE2E2E6).takeIf { cs.background.luminance() < 0.5f } ?: cs.subText
+                val resume = playable?.canResume == true
+                BigTitle(item.title)
+                val status = statusWords(item, service, monitored, jf)?.first
+                if (isShow) {
+                    SlimText(status ?: metaLine(item, facts), 15.5.sp, FontWeight.Normal, light, Modifier.padding(top = 4.dp), fit = true)
+                    val next = when {
+                        coming != null -> coming.words
+                        playable != null -> "Next: " + listOfNotNull(playable.episode?.let { "episode $it" + if (playable.name.isNotBlank()) ", ${playable.name}" else "" } ?: playable.name, playable.leftText).joinToString(" · ")
+                        jf?.played == true && nextUp.state is Load.Ok -> "All watched"
+                        else -> null
                     }
-                    val resume = playable?.canResume == true
-                    val act = r.action
-                    val start: (JfItem, Boolean) -> Unit = { p, from -> dev.arrhub.jellyfin.playJellyfin(context, p, resume = from) }
+                    if (next != null) SlimText(next, 15.5.sp, FontWeight.Medium, modifier = Modifier.padding(top = 4.dp), fit = true)
+                } else {
+                    metaLine(item, facts).takeIf { it.isNotEmpty() }?.let { SlimText(it, 15.5.sp, FontWeight.Normal, light, Modifier.padding(top = 4.dp), fit = true) }
+                    (coming?.words ?: listOfNotNull(status, low?.let { "a $it" }).joinToString(" · ").ifEmpty { null })?.let { SlimText(it, 15.5.sp, FontWeight.Medium, modifier = Modifier.padding(top = 4.dp), fit = true) }
+                }
+                Spacer(Modifier.height(16.dp))
+
+                val act = r.action
+                val start: (JfItem, Boolean) -> Unit = { p, from -> dev.arrhub.jellyfin.playJellyfin(context, p, resume = from) }
+                val wide = Modifier.fillMaxWidth()
+                val big = if (isShow) 56.dp else 58.dp
+                val watched = manage?.watched
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    // The main thing, then what goes with watching it, two to a line.
+                    val side = mutableListOf<PanelItem>()
                     when {
-                        act != null -> MainButton(act.first, act.second, Modifier.fillMaxWidth(), icon = if (item.inLibrary) null else Glyph.Plus, iconSize = 20.dp)
+                        act != null -> MainButton(act.first, act.second, wide, icon = if (item.inLibrary) null else Glyph.Download, height = big)
                         !item.inLibrary || item.id == null -> {}
-                        coming != null -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (coming.ready && !arriving.starting) MainButton("Play now${coming.code}", { note = null; arriving.play(coming) }, Modifier.fillMaxWidth(), icon = Glyph.Play)
-                            else Box(Modifier.fillMaxWidth().height(52.dp).background(cs.surfaceVariant, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                                SlimText(if (arriving.starting) "Starting" else coming.whyNot, 16.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.padding(horizontal = 12.dp), fit = true)
-                            }
-                            SlimBar(coming.progress)
+                        coming != null -> {
+                            SlimBar(coming.progress, Modifier.padding(bottom = 4.dp))
+                            MainButton(if (arriving.starting) "Starting" else if (coming.ready) "Play now" + coming.episode?.let { ", episode ${it.episode}" }.orEmpty() else coming.whyNot, { note = null; arriving.play(coming) }, wide, icon = Glyph.Play, enabled = coming.ready && !arriving.starting, height = big)
+                            side += PanelItem("See the download", Glyph.Activity) { r.onDismiss(); PendingSettings.queue.value = true }
                         }
-                        playable == null -> if (isShow || item.missing) MainButton(if (searching) "Searching" else "Search", search, Modifier.fillMaxWidth(), icon = Glyph.Search, iconSize = 20.dp, enabled = !searching)
-                        isShow -> MainButton((if (resume) "Resume " else "Play ") + (playable.episodeLabel ?: "next"), { start(playable, true) }, Modifier.fillMaxWidth(), icon = Glyph.Play)
-                        resume -> ButtonRow(gap = 10.dp) {
-                            MainButton("Resume", { start(playable, true) }, icon = Glyph.Play)
-                            SideButton("Start over", { start(playable, false) }, icon = Glyph.Restart)
+                        playable == null -> if (isShow || item.missing) {
+                            MainButton(if (searching) "Searching" else "Search", search, wide, icon = Glyph.Search, enabled = !searching, height = big)
+                            if (manage != null) side += PanelItem("Choose a release", Glyph.ListView) { sheet = DetailsSheet.RELEASES }
                         }
-                        else -> MainButton(if (playable.played) "Play again" else "Play", { start(playable, false) }, Modifier.fillMaxWidth(), icon = Glyph.Play)
+                        isShow -> MainButton((if (resume) "Resume" else "Play") + (playable.episode?.let { " episode $it" } ?: ""), { start(playable, true) }, wide, icon = Glyph.Play, height = big)
+                        else -> MainButton(if (resume) "Resume" else if (playable.played) "Play again" else "Play", { start(playable, resume) }, wide, icon = Glyph.Play, height = big)
                     }
-                    // Everything else you can do, in sight: no menu to look in.
-                    if (act == null && item.inLibrary && item.id != null) Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                        val m = Modifier.weight(1f)
-                        if (isShow && playable != null && resume) ActionTile("Start over", Glyph.Restart, { start(playable, false) }, m)
+                    if (act == null && item.inLibrary && item.id != null) {
+                        if (low != null) side += PanelItem(if (upgrading) "Looking for a better copy" else "Look for a better copy", Glyph.Upgrade, !upgrading, upgrade)
+                        if (playable != null && resume) side += PanelItem("Start over", Glyph.Restart) { start(playable, false) }
+                        if (watched != null && playable != null) side += PanelItem("Watched", Glyph.Eye, onClick = watched)
                         if (!isShow && playable != null && offline) {
                             val entry = dev.arrhub.jellyfin.rememberOfflineEntry(playable.id)
-                            ActionTile(dev.arrhub.jellyfin.downloadLabelShort(entry), if (entry?.done == true) Glyph.Check else Glyph.Download, { downloading = playable; sheet = DetailsSheet.DOWNLOAD }, m)
+                            side += PanelItem(dev.arrhub.jellyfin.downloadLabelShort(entry), if (entry?.done == true) Glyph.Check else Glyph.Download) { downloading = playable; sheet = DetailsSheet.DOWNLOAD }
                         }
-                        if (playable != null || coming != null || !(isShow || item.missing)) ActionTile(if (searching) "Searching" else "Search", Glyph.Search, search, m, enabled = !searching)
-                        if (radarr != null && !item.missing) ActionTile(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, upgrade, m, enabled = !upgrading)
-                        if (isShow && people.isNotEmpty()) ActionTile("Actors", Glyph.People, { sheet = DetailsSheet.CAST }, m)
-                        ActionTile(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, setMonitored, m, on = monitored)
+                        if (!isShow && playable != null) side += PanelItem("Another device", Glyph.Tv) { sheet = DetailsSheet.PLAYERS }
                     }
-                    note?.let { SlimText(it, 13.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 4) }
+                    if (low != null && act == null && side.isNotEmpty()) side.removeAt(0).let { SideButton(it.label, it.onClick, wide, it.icon, it.enabled) }
+                    side.chunked(2).forEach { line -> ButtonRow(wide, gap = 10.dp) { line.forEach { SideButton(it.label, it.onClick, icon = it.icon, enabled = it.enabled) } } }
                 }
+                note?.let { Prose(it, Modifier.padding(top = 12.dp), 15.5.sp) }
+                if (coming != null) Prose("You can start watching while the rest arrives. It is ready in a few seconds.", Modifier.padding(top = 16.dp), 15.5.sp, light)
+                else if (!isShow) Overview(item.overview?.ifBlank { null } ?: "No summary available.", Modifier.padding(top = 16.dp), light)
+
+                val main = playable != null || coming != null
+                if (act == null && item.inLibrary && item.id != null) Manage(listOfNotNull(
+                    PanelItem(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, onClick = setMonitored),
+                    if (main || !(isShow || item.missing)) PanelItem(if (searching) "Searching" else "Search", Glyph.Search, !searching, search) else null,
+                    if (radarr != null && !item.missing && low == null) PanelItem(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, !upgrading, upgrade) else null,
+                    if (manage != null && (main || !(isShow || item.missing))) PanelItem("Releases", Glyph.ListView) { sheet = DetailsSheet.RELEASES } else null,
+                    if (manage != null) PanelItem("Quality", Glyph.Film, onClick = manage.quality) else null,
+                    if (watched != null && playable == null) PanelItem("Watched", Glyph.Eye, onClick = watched) else null,
+                    r.onFiles?.takeIf { fileCount(item, service) > 0 }?.let { PanelItem("Files", Glyph.Folder, onClick = { it(season) }) },
+                    if (people.isNotEmpty()) PanelItem("Actors", Glyph.People) { sheet = DetailsSheet.CAST } else null,
+                    r.onDelete?.let { PanelItem("Remove", Glyph.Trash, onClick = it) },
+                ))
+                else if (people.isNotEmpty()) SideButton("Actors", { sheet = DetailsSheet.CAST }, wide.padding(top = 10.dp), icon = Glyph.People)
 
                 if (show != null) Episodes(
-                    client, show, season, { pickedSeason = it }, matches, offline, page(14), picks, arriving, tell,
-                    onDownload = { downloading = it; sheet = DetailsSheet.DOWNLOAD },
+                    client, show, season, { pickedSeason = it }, matches, offline,
+                    Modifier.padding(top = 16.dp).onGloballyPositioned { episodesAt = (it.positionInParent().y + with(density) { (if (isShow) 74.dp else 154.dp).toPx() } + inset).toInt() },
+                    picks, arriving, picture, tell, onDownload = { downloading = it; sheet = DetailsSheet.DOWNLOAD },
                 )
-
-                Column(page(18), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-                    Overview(item.overview?.ifBlank { null } ?: "No summary available.")
-                    Column {
-                        (fileFact(item, service) ?: ("None" to null).takeIf { r.onFiles != null })?.let { (main, detail) -> FactRow(if (service == ArrService.RADARR) "File" else "Files", main, detail, r.onFiles) }
-                        if (people.isNotEmpty()) FactRow("Cast", castLine(people), null) { sheet = DetailsSheet.CAST }
-                        facts.studioOrNetwork?.takeIf { it.isNotBlank() }?.let { FactRow(if (service == ArrService.RADARR) "Studio" else "Network", it, null, null) }
-                        if (manage != null) {
-                            val id = item.raw.int("qualityProfileId")
-                            FactRow("Quality profile", (profiles.state as? Load.Ok)?.value?.firstOrNull { it.id == id }?.name ?: "Change", null, manage.quality)
-                            manage.watched?.let { ask -> FactRow("Watched", watchedText(jf), null, ask) }
-                            LinkRow("Choose a release") { sheet = DetailsSheet.RELEASES }
-                        }
-                        if (playable != null) LinkRow("Play on another device") { sheet = DetailsSheet.PLAYERS }
-                        r.onDelete?.let { LinkRow("Remove from the library", cs.error, it) }
+                if (isShow) Overview(item.overview?.ifBlank { null } ?: "No summary available.", Modifier.padding(top = 16.dp), light)
+                facts.studioOrNetwork?.takeIf { it.isNotBlank() }?.let { SlimText(if (isShow) "${metaLine(item, facts)} · $it" else it, 14.5.sp, FontWeight.Normal, cs.onSurfaceVariant, Modifier.padding(top = 12.dp), fit = true) }
+            }
+            // The header stays in reach; the page fades out under it once it has moved.
+            Column(Modifier.fillMaxWidth().then(
+                if (pinned || picks.on) Modifier.background(cs.background)
+                else if (moved) Modifier.background(androidx.compose.ui.graphics.Brush.verticalGradient(0f to cs.background.copy(alpha = 0.95f), 0.7f to cs.background.copy(alpha = 0.8f), 1f to Color.Transparent)) else Modifier,
+            ).statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = if (moved || picks.on) 14.dp else 0.dp)) {
+                androidx.compose.runtime.CompositionLocalProvider(LocalGlassArt provides if (moved) null else art) {
+                    if (picks.on) PickHeader(picks)
+                    else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        if (pinned) BackButton(item.title, { scope.launch { scroll.animateScrollTo(0) } }, Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                        else BackButton(parent, r.onDismiss, Modifier.weight(1f, fill = false).padding(end = 8.dp))
+                        if (pinned) SelectButton({ picks.start() })
+                        else if (isShow && playable != null) ActionButton("Another device", Glyph.Tv, { sheet = DetailsSheet.PLAYERS })
                     }
                 }
+                if ((pinned || picks.on) && show != null && season != null) SeasonTabs(show, season, { pickedSeason = it }, Modifier.padding(top = 10.dp), 17.5.sp, !picks.on)
             }
-            // Back stays in reach: over the picture as a round button, and once the page has moved under it as a bar
-            // with the title, so that it never sits on top of the text.
-            val inset = androidx.compose.foundation.layout.WindowInsets.statusBars.getTop(LocalDensity.current)
-            val barAt = if (isShow) 0 else with(LocalDensity.current) { (212.dp - 60.dp).roundToPx() } - inset
-            val bar by remember(barAt) { derivedStateOf { scroll.value > barAt } }
             if (picks.on) BulkBar(picks, Modifier.align(Alignment.BottomCenter))
-            if (bar) Box(Modifier.fillMaxWidth().background(cs.background)) { BackHeader(item.title, r.onDismiss) }
-            else if (!isShow) RoundIconButton(
-                Glyph.Back, "Back", r.onDismiss,
-                Modifier.statusBarsPadding().padding(start = 16.dp, top = 8.dp), overImage = true,
-            )
-        }
+        } }
     }
 
     when (sheet) {
@@ -434,54 +457,30 @@ internal fun fileFact(item: MediaItem, service: ArrService): Pair<String, String
 internal fun castLine(people: List<CastMember>): String =
     people.take(2).joinToString(", ") { it.name } + if (people.size > 2) ", ${people.size - 2} more" else ""
 
-/** Name in grey on the left, value on the right, a hairline above; an arrow when it opens something. */
+/** What isn't about watching: one panel of glass under its own heading. Settings has a switch that hides it. */
 @Composable
-private fun FactRow(name: String, value: String, detail: String?, onClick: (() -> Unit)?) {
-    val cs = MaterialTheme.colorScheme
-    Column {
-        androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-        Row(
-            Modifier.fillMaxWidth().heightIn(min = 51.dp).let { if (onClick != null) it.softTap(Modifier.clickable(onClick = onClick)) else it },
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            SlimText(name, 14.sp, FontWeight.Medium, cs.onSurfaceVariant)
-            Column(Modifier.weight(1f).padding(vertical = 6.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                SlimText(value, 14.sp, FontWeight.SemiBold)
-                if (detail != null) SlimText(detail, 12.sp, FontWeight.Medium, cs.onSurfaceVariant)
-            }
-            if (onClick != null) Icon(Glyph.ChevronRight, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
-        }
-    }
-}
-
-/** Something to do rather than a fact: its name on the left, the arrow on the right, a hairline above. */
-@Composable
-private fun LinkRow(name: String, color: Color = MaterialTheme.colorScheme.onSurface, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Column {
-        androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
-        Row(Modifier.fillMaxWidth().height(51.dp).softTap(Modifier.clickable(onClick = onClick)), verticalAlignment = Alignment.CenterVertically) {
-            SlimText(name, 14.sp, FontWeight.SemiBold, color, Modifier.weight(1f))
-            Icon(Glyph.ChevronRight, null, Modifier.size(16.dp), tint = cs.onSurfaceVariant)
-        }
-    }
+private fun Manage(items: List<PanelItem>) {
+    if (!rememberManageShown() || items.isEmpty()) return
+    SlimHeading("Manage", top = 14.dp, bottom = 8.dp)
+    GlassPanel(items, columns = 4)
 }
 
 @Composable
-internal fun CastSheet(people: List<CastMember>, onDismiss: () -> Unit) = AppSheet(onDismiss, "Actors") { _ ->
+internal fun CastSheet(people: List<CastMember>, about: List<String> = emptyList(), onDismiss: () -> Unit) = AppSheet(onDismiss, if (people.isEmpty()) "About" else "Actors", foot = if (dev.arrhub.tv.LocalIsTv.current) null else ({ sheet -> MainButton("Close", { sheet.close {} }) })) { _ ->
     val cs = MaterialTheme.colorScheme
-    people.forEachIndexed { i, c ->
-        Row(Modifier.fillMaxWidth().tvFocusable().height(64.dp).padding(horizontal = if (dev.arrhub.tv.LocalIsTv.current) 9.dp else 0.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            Box(Modifier.size(44.dp).clip(CircleShape).background(cs.surfaceContainerHigh), contentAlignment = Alignment.Center) {
-                if (c.photoUrl != null) AsyncImage(c.photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
-                else Icon(Icons.Filled.Person, null, tint = cs.onSurfaceVariant)
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                SlimText(c.name, 16.sp, FontWeight.SemiBold)
-                c.character?.takeIf { it.isNotBlank() }?.let { SlimText(it, 13.sp, FontWeight.Medium, cs.onSurfaceVariant) }
-            }
-        }
-        if (i < people.lastIndex) androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    // A show's TV page has no room for its summary, so it is here, above who is in it.
+    about.forEachIndexed { i, it -> Prose(it, Modifier.padding(bottom = if (i == about.lastIndex) 14.dp else 6.dp), 15.5.sp, if (i == 0 && about.size > 1) cs.onSurfaceVariant else cs.subText) }
+    people.forEach { c ->
+        SlimRow(
+            c.name, null, if (tv) Modifier.tvFocusable() else Modifier, sub = c.character?.takeIf { it.isNotBlank() }, height = 64.dp, tvHeight = 68.dp,
+            picture = {
+                Box(Modifier.size(if (tv) 46.dp else 48.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.14f).let { if (tv) it.compositeOver(cs.surfaceContainerHigh) else it }), contentAlignment = Alignment.Center) {
+                    if (c.photoUrl != null) AsyncImage(c.photoUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    else SlimText(c.name.split(" ").filter { it.isNotBlank() }.let { w -> listOfNotNull(w.firstOrNull(), w.lastOrNull()?.takeIf { w.size > 1 }) }.joinToString("") { it.take(1).uppercase() }, 16.sp, FontWeight.Medium)
+                }
+            },
+        )
     }
 }
 
@@ -496,7 +495,6 @@ class EpisodeRow(val number: Int?, val title: String, val sonarr: EpisodeRef?, v
     val line: String get() = when {
         jf?.canResume == true -> "In progress"
         jf?.played == true -> "Watched"
-        jf?.runTimeTicks != null -> dev.arrhub.jellyfin.minutesText(jf.runTimeTicks)
         jf != null || sonarr?.hasFile == true -> "On disk"
         upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air)
         else -> coming?.let { "Downloading $it%" } ?: "Missing"
@@ -534,11 +532,19 @@ fun rememberShowEpisodes(client: ArrClient, seriesId: Int, matches: dev.arrhub.j
     return ShowEpisodes(seasons, sonarr.state is Load.Loading || jellyfin.state is Load.Loading, (sonarr.state as? Load.Failed)?.message) { sonarr.reload(); jellyfin.reload() }
 }
 
-/** The seasons, how many of the open one's episodes are on disk, and the episodes. */
+/** The seasons as words, and under them how many of the open one's episodes are on disk. */
+@Composable
+private fun SeasonTabs(show: ShowEpisodes, season: Int, onSeason: (Int) -> Unit, modifier: Modifier, size: androidx.compose.ui.unit.TextUnit, count: Boolean) = Column(modifier) {
+    val numbers = show.seasons.keys.toList()
+    TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { onSeason(numbers[it]) }, Modifier.fillMaxWidth(), size = size, gap = 22.dp)
+    if (count) SlimText(show.seasons.getValue(season).onDiskText(), 15.sp, FontWeight.Normal, MaterialTheme.colorScheme.onSurfaceVariant, fit = true)
+}
+
+/** The seasons with Select beside them, then the open one's episodes. */
 @Composable
 private fun Episodes(
     client: ArrClient, show: ShowEpisodes, season: Int?, onSeason: (Int) -> Unit, matches: dev.arrhub.jellyfin.JellyfinMatches?,
-    offline: Boolean, modifier: Modifier, picks: Picks, arriving: dev.arrhub.jellyfin.ArrivingTitle, tell: (String) -> Unit, onDownload: (JfItem) -> Unit,
+    offline: Boolean, modifier: Modifier, picks: Picks, arriving: dev.arrhub.jellyfin.ArrivingTitle, showPicture: String?, tell: (String) -> Unit, onDownload: (JfItem) -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -547,120 +553,97 @@ private fun Episodes(
             when {
                 show.loading -> ProgressBar(Modifier.fillMaxWidth())
                 show.error != null -> {
-                    SlimText("Couldn't load episodes: ${show.error}", 13.sp, color = cs.error, maxLines = 4)
-                    SideButton("Try again", show.reload, Modifier.padding(top = 12.dp).width(220.dp))
+                    Prose("Couldn't load the episodes. ${show.error}")
+                    SideButton("Try again", show.reload, Modifier.padding(top = 12.dp).fillMaxWidth(), icon = Glyph.Restart)
                 }
-                else -> SlimText("No episodes listed yet.", 14.sp, color = cs.onSurfaceVariant)
+                else -> Prose("No episodes listed yet.")
             }
         }
         return
     }
-    val numbers = show.seasons.keys.toList()
     val rows = show.seasons.getValue(season)
     if (picks.on) EpisodeBulk(client, rows, picks, matches, offline, show.reload)
     Column(modifier) {
-        if (picks.on) PickHeader(picks, outdent = 10.dp)
-        else {
-            // The seasons get the whole width: beside a button the third one was cut off.
-            TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { onSeason(numbers[it]) }, Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                SlimText(rows.onDiskText(), 13.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.weight(1f), fit = true)
-                SelectButton({ picks.start() })
-            }
+        val numbers = show.seasons.keys.toList()
+        Row(Modifier.fillMaxWidth().padding(bottom = 10.dp).heightIn(min = 42.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            // A little smaller than elsewhere, so that three fit beside the button; more than that scroll.
+            TextTabs(numbers.map(::seasonName), numbers.indexOf(season), { onSeason(numbers[it]) }, Modifier.weight(1f), size = 15.5.sp, gap = 13.dp)
+            if (!picks.on) SelectButton({ picks.start() })
         }
         // Each line keeps its own state (a search's tick), also when another season takes its place.
         rows.forEach { e ->
-            key(e.pickKey) { EpisodeLine(e, offline, picks, arriving.episode(e.sonarr?.id).takeIf { e.jf == null }, arriving.play, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { id -> tell(client.findNow(dev.arrhub.api.ReleaseTarget.Episode(id), e.title)) }) }
+            key(e.pickKey) {
+                val picture = e.jf?.let { j -> matches?.client?.imageUrl(j.id, 300) }
+                EpisodeLine(e, picture, showPicture, offline, picks, arriving.episode(e.sonarr?.id).takeIf { e.jf == null }, arriving.play, onPlay = { dev.arrhub.jellyfin.playJellyfin(context, it, resume = true) }, onDownload = onDownload, onSearch = { id -> tell(client.findNow(dev.arrhub.api.ReleaseTarget.Episode(id), e.title)) })
+            }
         }
     }
 }
 
+/** One episode: its picture, "3. Sundae" with where it stands, and at the end the one thing to do with it. */
 @Composable
-private fun EpisodeLine(e: EpisodeRow, offline: Boolean, picks: Picks, coming: dev.arrhub.jellyfin.Arriving?, onPlayNow: (dev.arrhub.jellyfin.Arriving) -> Unit, onPlay: (JfItem) -> Unit, onDownload: (JfItem) -> Unit, onSearch: suspend (Int) -> Unit) {
+private fun EpisodeLine(e: EpisodeRow, picture: String?, showPicture: String?, offline: Boolean, picks: Picks, coming: dev.arrhub.jellyfin.Arriving?, onPlayNow: (dev.arrhub.jellyfin.Arriving) -> Unit, onPlay: (JfItem) -> Unit, onDownload: (JfItem) -> Unit, onSearch: suspend (Int) -> Unit) {
     val cs = MaterialTheme.colorScheme
     val jf = e.jf
-    Column {
-        Row(Modifier.fillMaxWidth().heightIn(min = 59.dp), verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                Modifier.weight(1f).heightIn(min = 59.dp).let { if (picks.on) it.softTap(Modifier.clickable { picks.toggle(e.pickKey) }) else if (jf != null) it.softTap(Modifier.clickable { onPlay(jf) }) else if (coming?.ready == true) it.softTap(Modifier.clickable { onPlayNow(coming) }) else it },
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                if (picks.on) SelectBadge(e.pickKey in picks, onPicture = false)
-                SlimText("${e.number ?: ""}", 15.sp, FontWeight.SemiBold, cs.onSurfaceVariant, Modifier.widthIn(min = 22.dp))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    SlimText(e.title, 16.sp, FontWeight.SemiBold)
-                    SlimText(coming?.words ?: e.line, 13.sp, FontWeight.Medium, if (e.missing) cs.primary else cs.onSurfaceVariant)
-                }
+    Row(Modifier.fillMaxWidth().padding(bottom = 12.dp).heightIn(min = 70.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+        Row(
+            Modifier.weight(1f).let { if (picks.on) it.softTap(Modifier.clickable { picks.toggle(e.pickKey) }) else if (jf != null) it.softTap(Modifier.clickable(onClickLabel = "Play") { onPlay(jf) }) else if (coming?.ready == true) it.softTap(Modifier.clickable(onClickLabel = "Play now") { onPlayNow(coming) }) else it },
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            // An episode that isn't there yet has the show's picture, dimmed.
+            AsyncImage(picture ?: showPicture, null, Modifier.size(124.dp, 70.dp).clip(RoundedCornerShape(12.dp)).background(cs.surfaceVariant).graphicsLayer { alpha = if (picture == null) 0.45f else 1f }, contentScale = ContentScale.Crop)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                SlimText(listOfNotNull(e.number?.let { "$it." }, e.title).joinToString(" "), 17.sp, FontWeight.Medium, fit = true)
+                val line = coming?.words ?: jf?.leftText ?: e.line
+                SlimText(line, 14.5.sp, FontWeight.Normal, if (e.missing || jf?.canResume == true) cs.onSurface else cs.onSurfaceVariant, fit = true)
+                (jf?.progress ?: coming?.progress ?: e.coming?.let { it / 100f })?.let { SlimBar(it, Modifier.padding(top = 2.dp), height = 4.dp) }
             }
-            if (picks.on) {} else if (jf != null && offline) DownloadGlyph(jf, e.title) { onDownload(jf) }
-            else if (coming?.ready == true) Box(
-                Modifier.offset(x = 10.dp).size(44.dp).clip(RoundedCornerShape(ButtonCorner)).clickable { onPlayNow(coming) }.semantics { contentDescription = "Play now ${e.title}" },
-                contentAlignment = Alignment.Center,
-            ) { Icon(Glyph.Play, null, Modifier.size(20.dp), tint = cs.onSurface) }
-            else if (e.missing && e.coming == null && e.sonarr != null) SearchGlyph(e.title) { onSearch(e.sonarr.id) }
         }
-        androidx.compose.material3.HorizontalDivider(thickness = 1.dp, color = cs.outlineVariant)
+        if (picks.on) SelectBadge(e.pickKey in picks, onPicture = false)
+        else if (jf != null && offline) DownloadCell(jf, e.title) { onDownload(jf) }
+        else if (coming?.ready == true) EndCell("Play now", Glyph.Play, "Play now ${e.title}") { onPlayNow(coming) }
+        else if (e.missing && e.coming == null && e.sonarr != null) SearchCell(e.title) { onSearch(e.sonarr.id) }
     }
 }
+
+@Composable
+private fun EndCell(label: String, icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, enabled: Boolean = true, onClick: () -> Unit) =
+    PanelCell(PanelItem(label, icon, enabled, onClick), Modifier.width(68.dp).semantics { contentDescription = description }, height = 66.dp, icon = 21.dp, fontSize = 12.5.sp)
 
 /** Looks for one missing episode; a tick once the search has started. */
 @Composable
-private fun SearchGlyph(title: String, onSearch: suspend () -> Unit) {
+private fun SearchCell(title: String, onSearch: suspend () -> Unit) {
     var state by remember { mutableStateOf(0) } // 1 asking, 2 started, 3 failed
-    Box(
-        Modifier.offset(x = 10.dp).size(44.dp).clip(RoundedCornerShape(ButtonCorner))
-            .clickable(enabled = state != 1 && state != 2) { state = 1; dev.arrhub.jellyfin.AppScope.launch { state = if (runCatching { onSearch() }.isSuccess) 2 else 3 } }
-            .semantics { contentDescription = when (state) { 2 -> "Searching for $title"; 3 -> "Couldn't search for $title. Try again"; else -> "Search for $title" } },
-        contentAlignment = Alignment.Center,
-    ) {
-        val cs = MaterialTheme.colorScheme
-        Icon(when (state) { 2 -> Glyph.Check; 3 -> Glyph.Warning; else -> Glyph.Search }, null, Modifier.size(22.dp), tint = if (state == 3) cs.error else cs.onSurface.copy(alpha = if (state == 1) 0.4f else 1f))
-    }
+    EndCell(
+        when (state) { 1, 2 -> "Searching"; 3 -> "Try again"; else -> "Search" }, when (state) { 2 -> Glyph.Check; 3 -> Glyph.Warning; else -> Glyph.Search },
+        when (state) { 2 -> "Searching for $title"; 3 -> "Couldn't search for $title. Try again"; else -> "Search for $title" }, enabled = state != 1 && state != 2,
+    ) { state = 1; dev.arrhub.jellyfin.AppScope.launch { state = if (runCatching { onSearch() }.isSuccess) 2 else 3 } }
 }
 
-/** The episode's own download button: the arrow, a ring while it downloads, a tick once it is on the phone. */
+/** The episode's own download: the arrow, how far it is while it downloads, a tick once it is on the phone. */
 @Composable
-private fun DownloadGlyph(jf: JfItem, title: String, onClick: () -> Unit) {
+private fun DownloadCell(jf: JfItem, title: String, onClick: () -> Unit) {
     val entry = dev.arrhub.jellyfin.rememberOfflineEntry(jf.id)
-    val cs = MaterialTheme.colorScheme
-    Box(
-        Modifier.offset(x = 10.dp).size(44.dp).clip(CircleShape).clickable(onClick = onClick)
-            .semantics { contentDescription = if (entry?.done == true) "$title is on this phone" else "Download $title" },
-        contentAlignment = Alignment.Center,
-    ) {
-        when {
-            entry == null -> Icon(Glyph.Download, null, Modifier.size(22.dp))
-            entry.done -> Icon(Glyph.Check, null, Modifier.size(22.dp), tint = cs.primary)
-            entry.failed -> Icon(Glyph.Warning, null, Modifier.size(22.dp), tint = cs.error)
-            else -> {
-                val p = entry.percent
-                if (p != null && p > 0f) androidx.compose.material3.CircularProgressIndicator({ p / 100f }, Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.5.dp)
-                else androidx.compose.material3.CircularProgressIndicator(Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.5.dp)
-            }
-        }
-    }
+    EndCell(
+        when { entry == null -> "Download"; entry.done -> "Saved"; entry.failed -> "Failed"; else -> entry.percent?.takeIf { it > 0f }?.let { "${it.toInt()}%" } ?: "Waiting" },
+        when { entry?.done == true -> Glyph.Check; entry?.failed == true -> Glyph.Warning; else -> Glyph.Download },
+        if (entry?.done == true) "$title is on this phone" else "Download $title", onClick = onClick,
+    )
 }
 
-/** Overview clamped to four lines; tap "More" for the rest. */
+/** What it is about, clamped to four lines with the rest one tap away. */
 @Composable
-private fun Overview(text: String) {
+private fun Overview(text: String, modifier: Modifier, color: Color) {
     var open by remember(text) { mutableStateOf(false) }
     var long by remember(text) { mutableStateOf(false) }
-    Column(Modifier.animateContentSize()) {
+    Column(modifier.animateContentSize()) {
         Text(
-            text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
-            color = MaterialTheme.colorScheme.subText,
+            text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 15.5.sp, lineHeight = 23.sp), color = color,
             maxLines = if (open) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
             onTextLayout = { if (!open) long = it.hasVisualOverflow },
             modifier = Modifier.softTap(Modifier.clickable(enabled = long || open) { open = !open }),
         )
-        if (long || open) {
-            ButtonLabel(
-                if (open) "Less" else "More",
-                Modifier.softTap(Modifier.clickable { open = !open }, outset = 10.dp, corner = 20.dp).padding(vertical = 6.dp),
-                style = MaterialTheme.typography.labelLarge,
-            )
-        }
+        if (long || open) SlimText(if (open) "Show less" else "Read it all", 15.sp, FontWeight.SemiBold, modifier = Modifier.softTap(Modifier.clickable { open = !open }, outset = 8.dp).padding(vertical = 8.dp))
     }
 }
 

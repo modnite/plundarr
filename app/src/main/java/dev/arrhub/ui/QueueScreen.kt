@@ -1,18 +1,17 @@
 package dev.arrhub.ui
 
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.background
-import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.filled.DownloadDone
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,49 +20,28 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.ErrorOutline
-import androidx.compose.material.icons.filled.Warning
-import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.Refresh
-import dev.arrhub.ui.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
-import dev.arrhub.ui.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.Surface
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import dev.arrhub.ui.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -71,10 +49,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -85,7 +61,10 @@ import dev.arrhub.api.QueueEntry
 import dev.arrhub.api.QueuePhase
 import dev.arrhub.api.RemoveOptions
 import dev.arrhub.api.formatBytes
-import dev.arrhub.tv.tvPicture
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.statusBarsPadding
+import dev.arrhub.api.str
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -116,7 +95,7 @@ private data class ServerQueue(val entries: List<QueueEntry>? = null, val error:
 /** Every server's queue in one list: what needs a hand first, then what is downloading, then the rest. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh button is pressed. */ refresh: Int = 0, picks: Picks = remember(clients) { Picks() }) {
+fun QueueScreen(clients: List<ArrClient>, /** The TV's page around it. */ place: TvActivityPlace? = null, picks: Picks = remember(clients) { Picks() }, /** Where a title's page opens; without it, here. */ onOpen: ((ArrClient, dev.arrhub.api.MediaItem) -> Unit)? = null) {
     val tv = dev.arrhub.tv.LocalIsTv.current
     val servers = remember(clients) { androidx.compose.runtime.mutableStateMapOf<dev.arrhub.auth.ArrService, ServerQueue>() }
     val entries: List<QueueRow>? = remember(clients) {
@@ -131,6 +110,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
     var filter by rememberSaveable { mutableStateOf(QueueFilter.ALL) }
     var filterOpen by remember { mutableStateOf(false) }
     var selected by remember(clients) { mutableStateOf<QueueRow?>(null) }
+    var opened by remember(clients) { mutableStateOf<Pair<ArrClient, dev.arrhub.api.MediaItem>?>(null) }
     var removing by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
     var confirmBlocklistSearch by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
     var importing by remember(clients) { mutableStateOf<List<QueueRow>?>(null) }
@@ -187,7 +167,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         }
     }
 
-    LaunchedEffect(refresh) { if (refresh > 0) refreshNow() }
+    if (place != null) androidx.compose.runtime.SideEffect { place.refresh = ::refreshNow; place.queueEmpty = entries?.isEmpty() == true; place.queueCount = entries?.size ?: 0 }
 
     /**
      * Runs [op] on each item. An error from the server doesn't always mean nothing happened
@@ -260,14 +240,12 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         Column {
             val list = entries
             val visible = list.orEmpty().filter { filter.matches(it.entry) }
-            // One filter button on the left, Refresh and Select at the end of the same row.
-            // A TV has Refresh and Select beside the page title, and the groups say the rest.
-            if (!tv && selecting) PickHeader(picks, Modifier.padding(start = 10.dp, end = 10.dp, top = 14.dp))
-            else if (!tv) Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 14.dp).height(44.dp), verticalAlignment = Alignment.CenterVertically) {
-                DropPill(filter.label, "Show: ${filter.label}", { filterOpen = true }, fontSize = 14.sp)
-                Spacer(Modifier.weight(1f))
-                PlainIconButton(Glyph.Refresh, "Refresh now", ::refreshNow)
-                if (list.orEmpty().isNotEmpty()) { Spacer(Modifier.width(6.dp)); SelectButton({ picks.start() }) }
+            // What is shown, Refresh and Select on one line. A TV has them beside the page title.
+            if (!tv && selecting) PickHeader(picks, Modifier.statusBarsPadding().padding(start = 20.dp, end = 20.dp, top = 14.dp))
+            else if (!tv && list.orEmpty().isNotEmpty()) ButtonLine(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                DropPill(if (filter == QueueFilter.ATTENTION) "Attention" else filter.label, "Showing ${filter.label}. Change what is shown", { filterOpen = true })
+                ActionButton("Refresh", Glyph.Refresh, ::refreshNow, enabled = !refreshing)
+                SelectButton({ picks.start() })
             }
             // Only for a server that can't be reached: the live updates say nothing otherwise.
             if (list != null) clients.forEach { cl ->
@@ -276,23 +254,28 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             PullBox(!tv, refreshing, ::refreshNow, Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     list == null && clients.all { servers[it.service]?.error != null } -> MessagePage(
-                        "Can't reach " + clients.joinToString(" or ") { it.service.displayName },
-                        clients.mapNotNull { servers[it.service]?.error }.distinct().joinToString("\n"),
-                        Modifier.fillMaxSize(),
-                    ) { SideButton("Try again", { pollNow++ }, Modifier.width(220.dp)) }
+                        "Can't reach your servers",
+                        // A server that answers but says no, a wrong key for one, says why itself.
+                        clients.mapNotNull { servers[it.service]?.error }.distinct().filterNot { Regex("connect|resolve|timeout|timed out|unreachable|reset", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+                            .joinToString("\n").ifEmpty { "Check your connection, or the addresses under Settings, Servers." },
+                        Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), Glyph.Servers,
+                    ) { MainButton("Try again", { pollNow++ }, icon = Glyph.Restart) }
                     list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     else -> {
                         val shown = visible
                         if (shown.isEmpty()) {
+                            if (tv) MessagePage("All done", "Nothing is downloading right now.", Modifier.fillMaxSize().padding(bottom = 60.dp), Glyph.Check, scroll = false) {
+                                MainButton("Refresh", ::refreshNow, Modifier.width(170.dp).then(if (place != null) Modifier.focusRequester(place.focus) else Modifier), icon = Glyph.Refresh)
+                                SideButton("Calendar", { place?.calendar = true }, Modifier.width(150.dp))
+                            }
                             // Still scrollable so pull-to-refresh works on an empty queue.
-                            LazyColumn(Modifier.fillMaxSize()) {
+                            else LazyColumn(Modifier.fillMaxSize()) {
                                 item {
-                                    Box(Modifier.fillParentMaxSize()) {
-                                        EmptyBox(
-                                            if (list.isEmpty()) "The queue is empty." else "Nothing ${filter.label.lowercase()} right now.",
-                                            dev.arrhub.ui.Glyph.Downloaded,
-                                        )
-                                    }
+                                    MessagePage(
+                                        if (list.isEmpty()) "All done" else "None right now",
+                                        if (list.isEmpty() || filter == QueueFilter.ACTIVE) "Nothing is downloading right now." else "Nothing needs your attention.",
+                                        Modifier.fillParentMaxHeight().padding(bottom = LocalNavSpace.current), Glyph.Check, scroll = false,
+                                    ) { SideButton("Refresh", ::refreshNow, Modifier.widthIn(max = 180.dp), icon = Glyph.Refresh) }
                                 }
                             }
                         } else {
@@ -302,16 +285,17 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                                 "Downloading" to shown.filter { it.entry.phase == QueuePhase.DOWNLOADING },
                                 "In queue" to shown.filter { it.entry.phase != QueuePhase.DOWNLOADING && !it.entry.phase.needsAttention },
                             ).filter { it.second.isNotEmpty() }
-                            if (tv) TvQueue(groups, picks, onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
+                            if (tv) TvQueue(shown, picks, place?.focus, place?.names?.first(), onOpen = { e -> if (selecting) picks.toggle(e.key) else selected = e }, onImport = { importing = listOf(it) }, onBlock = { confirmBlocklistSearch = listOf(it) }, onRemove = { removing = listOf(it) })
                             else
                             LazyColumn(
-                                Modifier.padding(top = 10.dp).fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
-                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 24.dp),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
+                                Modifier.padding(top = 6.dp).fillMaxSize(), stayAtTop(groups.map { (heading, rows) -> heading to rows.first().key }),
+                                contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp + LocalNavSpace.current),
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 groups.forEachIndexed { gi, (heading, rows) ->
-                                item(key = "h:$heading", contentType = "heading") {
-                                    SectionLabel(heading, Modifier.padding(top = if (gi == 0) 4.dp else 8.dp).padding(bottom = 0.dp))
+                                // The cards speak for themselves; while picking everything is one list.
+                                if (!selecting && gi + heading.length > 0 && !rows.first().entry.phase.needsAttention) item(key = "h:$heading", contentType = "heading") {
+                                    SlimText(heading.replace("In queue", "Waiting"), 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(top = if (gi == 0) 0.dp else 8.dp))
                                 }
                                 items(rows, key = { it.key }, contentType = { "row" }) { e ->
                                     QueueCard(
@@ -321,7 +305,6 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                                         onClick = {
                                             if (selecting) picks.toggle(e.key) else selected = e
                                         },
-                                        onLongClick = { if (selecting) picks.toggle(e.key) else picks.start(e.key) },
                                         onManualImport = { importing = listOf(e) },
                                         onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
                                         onRemove = { removing = listOf(e) },
@@ -339,9 +322,9 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
             val delayed = chosen.filter { it.entry.phase == QueuePhase.DELAYED }
             fun n(l: List<QueueRow>) = if (l.size == chosen.size) "" else " (${l.size})"
             val actions = listOfNotNull(
-                if (imports.isNotEmpty()) BulkAction(Glyph.Import, "Import" + n(imports)) { importing = imports; picks.stop() } else null,
+                if (imports.isNotEmpty()) BulkAction(Glyph.Import, (if (tv) "Import by hand" else "Import") + n(imports)) { importing = imports; picks.stop() } else null,
                 BulkAction(Glyph.Block, if (tv) "Block and search" else "Block") { confirmBlocklistSearch = chosen },
-                if (delayed.isNotEmpty()) BulkAction(Glyph.Download, "Grab" + n(delayed)) {
+                if (delayed.isNotEmpty()) BulkAction(Glyph.Download, "Grab now" + n(delayed)) {
                     picks.stop()
                     bulk(delayed, "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) }
                 } else null,
@@ -351,32 +334,22 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
                 picks.there = visible.map { it.key }
                 if (picks.on) { picks.actions = actions; picks.keepOnly(visible.mapTo(HashSet()) { it.key }) }
             }
-            if (selecting && !tv) BulkBar(picks)
         }
-        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter))
+        if (selecting && !tv) BulkBar(picks, Modifier.align(Alignment.BottomCenter))
+        SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).padding(bottom = if (tv) 0.dp else LocalNavSpace.current))
     }
 
     selected?.let { e ->
-        if (tv) TvQueueDetails(
-            e.entry, onDismiss = { selected = null },
+        QueueSheet(
+            e.client, e.entry, { selected = null },
             onManualImport = { importing = listOf(e) },
             onGrab = { bulk(listOf(e), "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) } },
             onRemove = { removing = listOf(e) },
             onBlocklistSearch = { confirmBlocklistSearch = listOf(e) },
-        ) else ModalBottomSheet(
-            onDismissRequest = { selected = null },
-            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp), containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp,
-            dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 36.dp, height = 4.dp).background(MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(2.dp))) },
-        ) {
-            QueueDetails(
-                e.entry,
-                onManualImport = { selected = null; importing = listOf(e) },
-                onGrab = { selected = null; bulk(listOf(e), "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) } },
-                onRemove = { selected = null; removing = listOf(e) },
-                onBlocklistSearch = { selected = null; confirmBlocklistSearch = listOf(e) },
-            )
-        }
+            onOpen = { id -> scope.launch { try { e.client.title(id).let { if (onOpen != null) onOpen(e.client, it) else opened = e.client to it } } catch (x: CancellationException) { throw x } catch (x: Exception) { tell("Couldn't open ${e.entry.title}.") } } },
+        )
     }
+    opened?.let { (client, item) -> LibraryTitlePage(client, item, { opened = null }, back = "Activity") }
 
     removing?.let { items ->
         RemoveDialog(items.map { it.entry }, onDismiss = { removing = null }) { opts ->
@@ -386,26 +359,17 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
     }
 
     confirmBlocklistSearch?.let { items ->
-        AlertDialog(
-            onDismissRequest = { confirmBlocklistSearch = null },
-            icon = { Icon(dev.arrhub.ui.Glyph.Block, null) },
-            title = { Text("Block and search?") },
-            text = {
-                Text(
-                    (if (items.size == 1) "\"${items[0].entry.releaseName.ifBlank { items[0].entry.title }}\"" else "${items.size} releases") +
-                        " will be removed from the download client and blocklisted, and a new search will start for a different release.",
-                )
-            },
-            confirmButton = {
-                TextButton(danger = true, onClick = {
-                    confirmBlocklistSearch = null; picks.stop()
-                    bulk(items, "Blocklisted and searching for") {
-                        it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
-                    }
-                }, contentPadding = TextButtonPadding) { DangerLabel("Block and search") }
-            },
-            dismissButton = { TextButton(onClick = { confirmBlocklistSearch = null }, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-        )
+        val e = items[0].entry
+        val what = if (items.size == 1) e.rowTitle + " is" else "${items.size} downloads are"
+        Ask(
+            "Block and search?", "$what removed from the downloader and never picked again. Plundarr looks for ${if (items.size == 1) "a different copy" else "different copies"}.",
+            "Block and search", icon = Glyph.Block, no = "Cancel", onDismiss = { confirmBlocklistSearch = null },
+        ) {
+            picks.stop()
+            bulk(items, "Blocked and searching for") {
+                it.client.removeFromQueue(it.entry.id, RemoveOptions(removeFromClient = it.entry.phase != QueuePhase.DELAYED, blocklist = true, skipRedownload = false))
+            }
+        }
     }
 
     importing?.let { list ->
@@ -424,7 +388,7 @@ fun QueueScreen(clients: List<ArrClient>, /** Goes up when the TV's refresh butt
         }
     }
 
-    if (filterOpen) PickSheet("Show", QueueFilter.entries.map { it.label }, filter.ordinal, { filterOpen = false }) { filter = QueueFilter.entries[it] }
+    if (filterOpen) PickSheet("What to show", QueueFilter.entries.map { it.label }, filter.ordinal, { filterOpen = false }) { filter = QueueFilter.entries[it] }
 }
 
 /** A plain word in a header that does something: "Select", "Cancel", "Send test". */
@@ -488,13 +452,21 @@ private fun queueDetailRows(e: QueueEntry): List<Pair<String, String?>> = listOf
     "State" to listOfNotNull(e.rawStatus.ifBlank { null }, e.trackedState, e.trackedStatus).joinToString(" / "),
 )
 
-/** The queue's first row on the TV Activity page: pressing Down from the top row lands on it. */
-class TvFirstRow {
+/** The TV's Activity page: which of its two parts is open, and what the buttons beside their names do. */
+class TvActivityPlace {
+    /** Queue and Calendar, the names above the page. */
+    val names = List(2) { FocusRequester() }
+    /** The first thing to do in the queue: pressing Down on the names above lands on it. */
     val focus = androidx.compose.ui.focus.FocusRequester()
-    var there = false
+    var calendar by mutableStateOf(false)
+    var queueEmpty by mutableStateOf(false)
+    var queueCount by mutableIntStateOf(0)
+    var refresh: () -> Unit = {}
+    /** The first day the calendar shows. */
+    val start = mutableLongStateOf(java.time.LocalDate.now().toEpochDay())
+    /** The calendar card whose page was opened: the remote returns to it. */
+    var opened: String? = null
 }
-
-val LocalTvFirstRow = androidx.compose.runtime.staticCompositionLocalOf<TvFirstRow?> { null }
 
 /** Radarr's and Sonarr's downloads arrive one after the other: a list nobody has scrolled stays at its top when more comes in above. */
 @Composable
@@ -506,174 +478,294 @@ private fun stayAtTop(what: Any): androidx.compose.foundation.lazy.LazyListState
     return state
 }
 
-/** The queue on a TV: each group under its label. OK opens a row's panel, or ticks the row while selecting. */
+/** The queue on a TV: what needs a hand as large pictures at the left, the downloads in a list beside them. While picking, everything is one list. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TvQueue(
-    groups: List<Pair<String, List<QueueRow>>>, picks: Picks,
+    rows: List<QueueRow>, picks: Picks, first: androidx.compose.ui.focus.FocusRequester?, above: FocusRequester?,
     onOpen: (QueueRow) -> Unit, onImport: (QueueRow) -> Unit, onBlock: (QueueRow) -> Unit, onRemove: (QueueRow) -> Unit,
 ) {
-    // Only scrolls when a row is out of sight, with room for its heading. A TV's own way moves the list on every press.
-    val room = with(androidx.compose.ui.platform.LocalDensity.current) { 40.dp.toPx() }
+    // Only scrolls when something is out of sight, with a little room around it. A TV's own way moves the list on every press.
+    val room = with(androidx.compose.ui.platform.LocalDensity.current) { 34.dp.toPx() }
     val spec = remember(room) {
         object : androidx.compose.foundation.gestures.BringIntoViewSpec {
             override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = when {
                 offset < room -> offset - room
-                offset + size > containerSize - room / 2 -> offset + size - containerSize + room / 2
+                offset + size > containerSize - room -> offset + size - containerSize + room
                 else -> 0f
             }
         }
     }
+    val start = if (first != null) Modifier.focusRequester(first) else Modifier
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides spec) {
-    // Radarr and Sonarr answer one after the other. A list keeps the row it shows in place when others come in above
-    // it, which hid "Needs attention": until the remote is in the list, it stays at the top.
-    val state = androidx.compose.foundation.lazy.rememberLazyListState()
-    var inside by remember { mutableStateOf(false) }
-    val top = groups.firstOrNull()?.let { (heading, rows) -> heading to rows.firstOrNull()?.key }
-    LaunchedEffect(top) { if (!inside) state.scrollToItem(0) }
-    LazyColumn(Modifier.fillMaxSize().onFocusChanged { inside = it.hasFocus }, state, contentPadding = PaddingValues(start = 5.dp, end = 5.dp, top = 6.dp, bottom = 36.dp)) {
-    groups.forEachIndexed { i, (heading, rows) ->
-        item(key = "h:$heading") { dev.arrhub.tv.ui.TvLabel(heading.removePrefix("In ").replace("queue", "waiting").replaceFirstChar { it.uppercase() }, Modifier.padding(start = 13.dp, top = if (i == 0) 0.dp else 12.dp, bottom = 4.dp)) }
-        items(rows, key = { it.key }) { row ->
-            val e = row.entry
-            val cs = MaterialTheme.colorScheme
-            val first = LocalTvFirstRow.current?.takeIf { i == 0 && row === rows.first() }
-            if (first != null) androidx.compose.runtime.DisposableEffect(first) { first.there = true; onDispose { first.there = false } }
-            val acts = e.phase.needsAttention && !picks.on
-            val firstAct = remember { androidx.compose.ui.focus.FocusRequester() }
-            Column {
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 3.dp).focusProperties { if (acts) down = firstAct }.then(if (first != null) Modifier.focusRequester(first.focus) else Modifier).tvRowTap(12.dp) { onOpen(row) }.padding(horizontal = 13.dp, vertical = 7.5.dp),
-                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(13.5.dp),
+        // The list is a new one when picking starts and ends: the remote goes to its first row.
+        LaunchedEffect(picks.on) { if (picks.on) repeat(2) { delay(60); runCatching { first?.requestFocus() } } }
+        if (picks.on) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 41.dp, end = 41.dp, top = 11.dp, bottom = 40.dp)) {
+                items(rows, key = { it.key }) { row -> TvQueueLine(row.entry, if (row === rows.first()) start else Modifier, row.key in picks) { onOpen(row) } }
+            }
+            return@CompositionLocalProvider
+        }
+        val hand = rows.filter { it.entry.phase.needsAttention }
+        val rest = rows.filter { !it.entry.phase.needsAttention }
+        if (hand.isEmpty()) {
+            androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
+                androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), Modifier.fillMaxSize(), stayAtTopGrid(rest.first().key),
+                contentPadding = PaddingValues(start = 41.dp, end = 41.dp, top = 16.dp, bottom = 40.dp), horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                if (picks.on) TvTick(row.key in picks)
-                dev.arrhub.tv.ui.BakedImage(e.posterUrl, 43.5.dp, 65.25.dp, 4.5.dp)
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.5.dp)) {
-                    SlimText(e.rowTitle, 15.sp, FontWeight.SemiBold)
-                    SlimText(queueFacts(e).joinToString(" · "), 12.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = if (e.phase.needsAttention) 2 else 1)
-                    if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) SlimBar(e.progress, height = 3.dp)
-                }
+                item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(2) }) { dev.arrhub.tv.ui.TvLabel(restName(rest), Modifier.padding(start = 7.dp, bottom = 6.dp)) }
+                items(rest.size, key = { rest[it].key }) { i -> TvDownload(rest[i].entry, if (i == 0) start else Modifier) { onOpen(rest[i]) } }
             }
-            // What to do about a download that needs attention, in sight under it.
-            if (acts) Row(Modifier.padding(start = 70.dp, top = 3.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                if (e.canManualImport) dev.arrhub.tv.ui.TvButton("Import by hand", { onImport(row) }, Modifier.focusRequester(firstAct))
-                else dev.arrhub.tv.ui.TvButton("Block and search", { onBlock(row) }, Modifier.focusRequester(firstAct))
-                dev.arrhub.tv.ui.TvButton("Remove", { onRemove(row) })
-            }
+            return@CompositionLocalProvider
+        }
+        Row(Modifier.fillMaxSize()) {
+            LazyColumn(
+                Modifier.width(548.dp).fillMaxHeight(), stayAtTop(hand.first().key),
+                contentPadding = PaddingValues(start = 48.dp, top = 16.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) { items(hand, key = { it.key }) { row -> TvHandCard(row.entry, if (row === hand.first()) start.focusProperties { if (above != null) up = above } else Modifier, { onOpen(row) }, { onImport(row) }, { onBlock(row) }, { onRemove(row) }) } }
+            if (rest.isNotEmpty()) LazyColumn(Modifier.weight(1f).fillMaxHeight(), stayAtTop(rest.first().key), contentPadding = PaddingValues(start = 21.dp, end = 41.dp, top = 16.dp, bottom = 40.dp)) {
+                item(key = "heading") { dev.arrhub.tv.ui.TvLabel(restName(rest), Modifier.padding(start = 7.dp, bottom = 5.dp)) }
+                items(rest, key = { it.key }) { row -> TvDownload(row.entry, Modifier) { onOpen(row) } }
             }
         }
-    }
-    }
     }
 }
 
-/** A queue row's panel on a TV: what can be done, then everything the server says about it. */
+private fun restName(rows: List<QueueRow>) = if (rows.any { it.entry.phase == QueuePhase.DOWNLOADING }) "Downloading" else "In queue"
+
+/** As [stayAtTop], for a grid. */
 @Composable
-private fun TvQueueDetails(e: QueueEntry, onDismiss: () -> Unit, onManualImport: () -> Unit, onGrab: () -> Unit, onRemove: () -> Unit, onBlocklistSearch: () -> Unit) =
-    AppSheet(onDismiss, e.title) { sheet ->
-        val cs = MaterialTheme.colorScheme
-        Column(Modifier.padding(start = 9.dp, end = 9.dp, bottom = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (e.detail.isNotBlank()) SlimText(e.detail, 13.5.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 2)
-            SlimText(e.phase.label, 13.5.sp, FontWeight.SemiBold, phaseColor(e.phase))
-            e.messages.take(4).forEach { SlimText(it, 12.sp, FontWeight.Medium, cs.onSurfaceVariant, maxLines = 3) }
-        }
-        if (e.canManualImport) SlimRow("Import by hand", { sheet.close(onManualImport) }, glyph = Glyph.Folder)
-        if (e.phase == QueuePhase.DELAYED) SlimRow("Grab now", { sheet.close(onGrab) }, glyph = Glyph.Download)
-        SlimRow("Block and search", { sheet.close(onBlocklistSearch) }, glyph = Glyph.Block)
-        SlimRow("Remove", { sheet.close(onRemove) }, glyph = Glyph.Trash, divider = false)
-        Column(Modifier.padding(start = 9.dp, end = 9.dp, top = 12.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            queueDetailRows(e).forEach { (k, v) ->
-                if (!v.isNullOrBlank()) Row {
-                    SlimText(k, 12.sp, FontWeight.Medium, cs.onSurfaceVariant, Modifier.width(64.dp))
-                    SlimText(v, 12.sp, FontWeight.Medium, maxLines = 3)
+private fun stayAtTopGrid(what: Any): androidx.compose.foundation.lazy.grid.LazyGridState {
+    val state = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val moved = remember { booleanArrayOf(false) }
+    LaunchedEffect(state) { androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.collect { if (!it) moved[0] = state.canScrollBackward } }
+    LaunchedEffect(what) { if (!moved[0]) state.scrollToItem(0) }
+    return state
+}
+
+/** A download that needs you: its picture, what is wrong, and what to do. OK on the words opens everything known about it. */
+@Composable
+private fun TvHandCard(e: QueueEntry, first: Modifier, onOpen: () -> Unit, onImport: () -> Unit, onBlock: () -> Unit, onRemove: () -> Unit) {
+    val url = e.fanartUrl ?: e.posterUrl
+    val art = remember { GlassArt() }
+    art.image = rememberSoftArt(url)
+    androidx.compose.runtime.CompositionLocalProvider(LocalGlassArt provides art, androidx.compose.material3.LocalContentColor provides Color.White) {
+        Box(Modifier.size(500.dp, 362.dp).clip(RoundedCornerShape(20.dp)).background(MaterialTheme.colorScheme.surfaceVariant)) {
+            Box(Modifier.matchParentSize().glassSource(art)) {
+                if (url != null) coil3.compose.AsyncImage(url, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+                Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xCC000000))))
+            }
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 22.dp, end = 22.dp, bottom = 6.dp)) {
+                dev.arrhub.tv.ui.FocusBox(onOpen, Modifier.layoutOut(12.dp), RoundedCornerShape(14.dp), clipContent = false) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 5.dp)) {
+                        SlimText(e.rowTitle, 27.sp, FontWeight.Medium, fit = true)
+                        SlimText(plainReason(e).let { if (e.canManualImport && it.startsWith("Plundarr isn't sure")) "Downloaded, but $it" else it }, 16.sp, FontWeight.Normal, fit = true)
+                    }
                 }
+                Row(Modifier.padding(top = 8.dp).fitWidth(0.6f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (e.canManualImport) dev.arrhub.tv.ui.TvButton("Import by hand", onImport, first.widthIn(min = 174.dp), icon = Glyph.Import, height = 52.dp, pad = 10.dp)
+                    dev.arrhub.tv.ui.TvButton("Block and search", onBlock, (if (e.canManualImport) Modifier else first).widthIn(min = 180.dp), icon = Glyph.Block, height = 52.dp, pad = 9.dp)
+                    dev.arrhub.tv.ui.TvButton("Remove", onRemove, Modifier.widthIn(min = 86.dp), height = 52.dp, pad = 10.dp)
+                }
+                androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
             }
         }
     }
+}
 
-@OptIn(ExperimentalFoundationApi::class)
+/** Lets a highlight reach past the words on both sides, while the words stay in line with what is under them. */
+private fun Modifier.layoutOut(by: androidx.compose.ui.unit.Dp) = layout { m, c ->
+    val o = by.roundToPx()
+    val p = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + 2 * o))
+    layout((p.width - 2 * o).coerceAtLeast(0), p.height) { p.place(-o, 0) }
+}
+
+/** A download in the TV's list. */
+@Composable
+private fun TvDownload(e: QueueEntry, modifier: Modifier, onClick: () -> Unit) = Row(
+    modifier.fillMaxWidth().tvRowTap(16.dp, onClick = onClick).padding(horizontal = 7.dp, vertical = 6.dp),
+    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp),
+) {
+    dev.arrhub.tv.ui.BakedImage(e.posterUrl, 66.dp, 99.dp, 12.dp)
+    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+        SlimText(e.rowTitle, 19.sp, FontWeight.Medium, fit = true)
+        val still = e.phase == QueuePhase.QUEUED
+        SlimText(if (still) "In queue" else queueLine(e), 15.5.sp, FontWeight.Normal, if (still) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.soft, fit = true)
+        if (e.phase in moving) SlimBar(e.progress)
+    }
+}
+
+/** A line of the TV's list while picking. */
+@Composable
+private fun TvQueueLine(e: QueueEntry, modifier: Modifier, picked: Boolean, onClick: () -> Unit) = dev.arrhub.tv.ui.FocusBox(onClick, modifier.fillMaxWidth(), RoundedCornerShape(14.dp), clipContent = false, plain = true) { focused ->
+    val ink = if (focused) Color(0xFF0A0A0A) else MaterialTheme.colorScheme.onSurface
+    Row(
+        Modifier.fillMaxWidth().height(87.dp).then(if (focused) Modifier.background(dev.arrhub.tv.tvHighlight(MaterialTheme.colorScheme), RoundedCornerShape(14.dp)) else Modifier).padding(start = 7.dp, end = 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(18.dp),
+    ) {
+        Box(Modifier.clip(RoundedCornerShape(8.dp))) { dev.arrhub.tv.ui.BakedImage(e.posterUrl, 50.dp, 75.dp, if (focused) 0.dp else 8.dp) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            SlimText(e.rowTitle, 19.sp, FontWeight.Medium, ink, fit = true)
+            SlimText(queueLine(e), 15.5.sp, FontWeight.Normal, if (focused) Color(0xFF444444) else MaterialTheme.colorScheme.onSurfaceVariant, fit = true)
+        }
+        TvTick(picked, onPicture = false, inverse = focused)
+    }
+}
+
+/** A line of small buttons that keep their own width, drawn smaller together when large text leaves no room. */
+@Composable
+fun ButtonLine(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) =
+    Box(modifier.fillMaxWidth()) { Row(Modifier.fitWidth(0.6f), horizontalArrangement = Arrangement.spacedBy(8.dp), content = content) }
+
+/** What is wrong with a download, in plain words where the server's own are hard to read. */
+internal fun plainReason(e: QueueEntry): String {
+    val said = e.messages.joinToString(" ").lowercase()
+    val show = e.raw["series"] != null || e.raw["seriesId"] != null
+    return when {
+        e.phase == QueuePhase.FAILED || e.phase == QueuePhase.FAILED_PENDING -> e.messages.firstOrNull()?.trim()?.trimEnd('.') ?: "The download failed"
+        e.phase == QueuePhase.DOWNLOAD_CLIENT_UNAVAILABLE -> "The downloader doesn't answer"
+        "matched" in said || "unable to parse" in said || "unknown series" in said || "unknown movie" in said || "was not found in the grabbed release" in said || "unexpected" in said ->
+            if (show) "Plundarr isn't sure which episode this is" else "Plundarr isn't sure which movie this is"
+        "not an upgrade" in said -> "The copy you have is as good or better"
+        "sample" in said -> "It looks like only a sample"
+        "no files found" in said -> "There is no video in it"
+        "stalled" in said -> "Nobody is sharing it right now"
+        else -> e.messages.firstOrNull()?.trim()?.trimEnd('.') ?: e.phase.label
+    }
+}
+
+/** "12 min left", "Waiting to start": the one line under a download. */
+private fun queueLine(e: QueueEntry): String = when (e.phase) {
+    QueuePhase.DOWNLOADING -> e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: "Downloading"
+    QueuePhase.QUEUED -> "Waiting to start"
+    QueuePhase.DELAYED -> "Waiting for a better release"
+    else -> if (e.phase.needsAttention) "Needs attention" else e.phase.label
+}
+
+private val moving = setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)
+
+/** A download. One that needs you is a large picture with what is wrong and what to do about it; the others are a line. */
 @Composable
 private fun QueueCard(
-    e: QueueEntry,
-    selecting: Boolean,
-    picked: Boolean,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onManualImport: () -> Unit,
-    onBlocklistSearch: () -> Unit,
-    onRemove: () -> Unit,
+    e: QueueEntry, selecting: Boolean, picked: Boolean, onClick: () -> Unit, onManualImport: () -> Unit, onBlocklistSearch: () -> Unit, onRemove: () -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
-    val color = phaseColor(e.phase)
-    // The mockup's row: a small poster, the title, one grey line of facts and a thin bar while it downloads.
-    // Rows that need a hand get their three actions right under them.
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(
-            Modifier.fillMaxWidth().softTap(Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (selecting) SelectBadge(picked, onPicture = false)
-            Box(Modifier.size(width = 44.dp, height = 66.dp).tvPicture(6.dp).clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainerHigh)) {
-                e.posterUrl?.let { coil3.compose.AsyncImage(it, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize()) }
-            }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(e.rowTitle, Modifier.fitWidth(0.75f), style = MaterialTheme.typography.titleMedium.copy(fontSize = 16.sp, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // The tick box takes the room the quality needs; it is back once selecting is done.
-                val facts = queueFacts(e).let { if (selecting && it.size > 2) it.drop(1) else it }
-                Text(
-                    facts.joinToString(" · "), Modifier.fitWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, fontWeight = FontWeight.Medium),
-                    color = cs.onSurfaceVariant,
-                )
-                if (e.phase in setOf(QueuePhase.DOWNLOADING, QueuePhase.PAUSED, QueuePhase.QUEUED, QueuePhase.WARNING)) {
-                    ThinProgress(e.progress, if (e.phase.needsAttention) color else LocalAccent.current, height = 4.dp)
+    if (!selecting && e.phase.needsAttention) {
+        val url = e.fanartUrl ?: e.posterUrl
+        val art = remember { GlassArt() }
+        art.image = rememberSoftArt(url)
+        androidx.compose.runtime.CompositionLocalProvider(LocalGlassArt provides art) {
+            Box(Modifier.fillMaxWidth().heightIn(min = 260.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceVariant).clickable(onClickLabel = "Details", onClick = onClick)) {
+                Box(Modifier.matchParentSize().glassSource(art)) {
+                    if (url != null) coil3.compose.AsyncImage(url, null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.matchParentSize())
+                    Box(Modifier.matchParentSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(0.08f to Color.Transparent, 0.42f to Color(0x99000000), 1f to Color(0xDD000000))))
+                }
+                Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, top = 78.dp, bottom = 16.dp)) {
+                    SlimText(e.rowTitle, 24.sp, FontWeight.Medium, Color.White, fit = true)
+                    SlimText(plainReason(e), 15.sp, FontWeight.Normal, Color(0xFFE8E8EC), Modifier.padding(top = 3.dp, bottom = 14.dp).fitWidth(0.72f, orWrap = true), maxLines = 3)
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                        if (e.canManualImport) MainButton("Import by hand", onManualImport, Modifier.fillMaxWidth().padding(bottom = 8.dp), icon = Glyph.Import, height = 52.dp)
+                        ButtonRow(Modifier.fillMaxWidth(), gap = 8.dp) {
+                            if (e.canManualImport) SideButton("Block and search", onBlocklistSearch, icon = Glyph.Block, height = 52.dp)
+                            else MainButton("Block and search", onBlocklistSearch, icon = Glyph.Block, height = 52.dp)
+                            SideButton("Remove", onRemove, icon = Glyph.Trash, height = 52.dp)
+                        }
+                    }
                 }
             }
         }
-        if (!selecting && e.phase.needsAttention) {
-            ButtonRow(Modifier.fillMaxWidth()) {
-                if (e.canManualImport) InvertedButton("Import by hand", onManualImport, fontSize = 13.sp, pad = 10.dp)
-                OutlineSlim("Block and search", onBlocklistSearch, fontSize = 13.sp, pad = 10.dp)
-                OutlineSlim("Remove", onRemove, fontSize = 13.sp, pad = 10.dp)
+        return
+    }
+    val w = if (selecting) 72.dp else 54.dp
+    Row(
+        Modifier.fillMaxWidth().softTap(Modifier.clickable(onClick = onClick)),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Poster(e.posterUrl, w)
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            SlimText(e.rowTitle, 17.5.sp, FontWeight.Medium, fit = true)
+            SlimText(queueLine(e), 15.sp, FontWeight.Normal, cs.soft, fit = true)
+            if (e.phase in moving && e.phase != QueuePhase.QUEUED) SlimBar(e.progress)
+        }
+        if (selecting) SelectBadge(picked, onPicture = false)
+    }
+}
+
+/** A download's sheet: where it stands, what it is, and everything you can do about it. */
+@Composable
+private fun QueueSheet(
+    client: ArrClient, e: QueueEntry, onDismiss: () -> Unit, onManualImport: () -> Unit, onGrab: () -> Unit, onRemove: () -> Unit, onBlocklistSearch: () -> Unit, onOpen: (Int) -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val say = rememberSay()
+    val movie = client is dev.arrhub.api.RadarrClient
+    val matches = dev.arrhub.jellyfin.rememberJellyfinMatches()
+    // Watching it before it is complete, where Plundarr Server can do that.
+    val arriving = dev.arrhub.jellyfin.rememberArriving(client, e.mediaId, matches != null && e.phase == QueuePhase.DOWNLOADING, say)
+    val code = Regex("S(\\d+)E(\\d+)").find(e.detail)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
+    val coming = arriving.all.firstOrNull { a -> a.ready && (movie || a.episode?.let { it.season to it.episode } == code) }
+    val tv = dev.arrhub.tv.LocalIsTv.current
+    val state = when { e.phase == QueuePhase.DELAYED -> "Waiting"; e.phase.needsAttention -> "Needs attention"; e.phase == QueuePhase.QUEUED -> "Waiting to start"; else -> e.phase.label }
+    AppSheet(onDismiss, e.rowTitle, sub = (if (movie) "Movie" else "Show") + " · " + state, picture = e.posterUrl) { sheet ->
+        when {
+            e.phase == QueuePhase.DELAYED -> {
+                val until = e.raw.str("estimatedCompletionTime")?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }?.atZone(java.time.ZoneId.systemDefault())
+                val at = until?.format(java.time.format.DateTimeFormatter.ofPattern(if (until.toLocalDate() == java.time.LocalDate.now()) "h:mm a" else "EEEE h:mm a"))
+                Prose("Waiting for a better release" + (at?.let { " until $it" } ?: "") + ". Your delay rule holds ${if (e.protocol == "usenet") "Usenet downloads" else "torrents"} for a while.")
             }
+            e.phase.needsAttention -> {
+                Prose(plainReason(e) + ".")
+                e.messages.filter { it.trim().trimEnd('.') != plainReason(e) }.take(4).forEach { Prose(it, Modifier.padding(top = 6.dp), 14.5.sp, cs.onSurfaceVariant) }
+            }
+            else -> {
+                SlimBar(e.progress, Modifier.padding(horizontal = if (tv) 14.dp else 0.dp), if (tv) 6.dp else 5.dp)
+                SlimText(listOfNotNull("${(e.progress * 100).toInt()}%", queueLine(e).takeIf { it != "Downloading" }).joinToString(" · "), if (tv) 18.sp else 16.5.sp, FontWeight.Medium, modifier = if (tv) Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 6.dp) else Modifier.padding(top = 12.dp, bottom = 4.dp), fit = true)
+            }
+        }
+        listOf(
+            "Quality" to e.quality,
+            "Size" to e.size.takeIf { it > 0 }?.let { if (e.phase == QueuePhase.DOWNLOADING && e.sizeLeft > 0) sizeOf(e.size - e.sizeLeft, e.size) else formatBytes(it) },
+            "Downloader" to e.downloadClient, "Found on" to e.indexer,
+        ).forEach { (k, v) -> if (!v.isNullOrBlank()) SlimRow(k, null, value = v, height = if (dev.arrhub.tv.LocalIsTv.current) 42.dp else 40.dp, size = 16.5.sp) }
+        val names: @Composable () -> Unit = {
+            if (e.releaseName.isNotBlank()) Prose(e.releaseName, Modifier.padding(top = 6.dp), 14.sp, cs.onSurfaceVariant)
+            e.outputPath?.takeIf { it.isNotBlank() }?.let { Prose(it, Modifier.padding(top = 4.dp), 14.sp, cs.onSurfaceVariant) }
+        }
+        if (!tv) names()
+        Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val id = e.mediaId
+            val begin = Modifier.focusRequester(sheet.start)
+            if (e.phase == QueuePhase.DELAYED && dev.arrhub.tv.LocalIsTv.current) {
+                ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                    MainButton("Grab now", { sheet.close(onGrab) }, begin, icon = Glyph.Download)
+                    if (id != null) SideButton("Open", { sheet.close { onOpen(id) } }, icon = if (movie) Glyph.Film else Glyph.Tv)
+                    SideButton("Remove", { sheet.close(onRemove) }, icon = Glyph.Trash)
+                }
+            } else {
+            when {
+                e.phase == QueuePhase.DELAYED -> MainButton("Grab it now", { sheet.close(onGrab) }, Modifier.fillMaxWidth(), icon = Glyph.Download)
+                e.canManualImport -> MainButton("Import by hand", { sheet.close(onManualImport) }, begin.fillMaxWidth(), icon = Glyph.Import)
+            }
+            if (id != null || coming != null) ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                if (coming != null) MainButton("Play now", { sheet.close { arriving.play(coming) } }, if (e.canManualImport) Modifier else begin, icon = Glyph.Play)
+                if (id != null) SideButton("Open", { sheet.close { onOpen(id) } }, if (e.canManualImport || coming != null) Modifier else begin, icon = if (movie) Glyph.Film else Glyph.Tv)
+                if (e.phase == QueuePhase.DELAYED) SideButton("Remove", { sheet.close(onRemove) }, icon = Glyph.Trash)
+            }
+            if (e.phase != QueuePhase.DELAYED || id == null) ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                if (e.phase != QueuePhase.DELAYED) SideButton("Block and search", { sheet.close(onBlocklistSearch) }, if (e.canManualImport || coming != null || id != null) Modifier else begin, icon = Glyph.Block)
+                SideButton("Remove", { sheet.close(onRemove) }, icon = Glyph.Trash)
+            }
+            }
+            // Under the buttons on a TV, where the remote can come to it.
+            if (tv && (e.releaseName.isNotBlank() || !e.outputPath.isNullOrBlank())) Column(Modifier.fillMaxWidth().tvRowTap(14.dp) {}.padding(bottom = 8.dp)) { names() }
         }
     }
 }
 
-@Composable
-private fun QueueDetails(
-    e: QueueEntry,
-    onManualImport: () -> Unit,
-    onGrab: () -> Unit,
-    onRemove: () -> Unit,
-    onBlocklistSearch: () -> Unit,
-) {
-    Column(Modifier.navigationBarsPadding()) {
-        Column(Modifier.padding(horizontal = 20.dp)) {
-        Text(e.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
-        if (e.detail.isNotBlank()) Text(e.detail, style = MaterialTheme.typography.bodyMedium)
-        Text(e.phase.label, color = phaseColor(e.phase), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 4.dp))
-        e.messages.forEach { Text("• $it", style = MaterialTheme.typography.bodySmall) }
-        Spacer(Modifier.size(8.dp))
-        queueDetailRows(e).forEach { (k, v) ->
-            if (!v.isNullOrBlank()) Row(Modifier.padding(vertical = 2.dp)) {
-                Text(k, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.width(80.dp))
-                Text(v, style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        }
-        HorizontalDivider(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp), color = MaterialTheme.colorScheme.outlineVariant)
-        if (e.canManualImport) {
-            SettingsRow("Import by hand", onManualImport, supporting = "Pick the files, check the match, import", icon = dev.arrhub.ui.Glyph.Folder)
-        }
-        if (e.phase == QueuePhase.DELAYED) {
-            SettingsRow("Grab now", onGrab, supporting = "Skip the delay profile and send it to the download client", icon = dev.arrhub.ui.Glyph.Downloads)
-        }
-        SettingsRow("Block and search", onBlocklistSearch, supporting = "Drop this release and look for a different one", icon = dev.arrhub.ui.Glyph.Block)
-        SettingsRow("Remove…", onRemove, titleColor = MaterialTheme.colorScheme.error, icon = dev.arrhub.ui.Glyph.Trash, divider = false)
-        Spacer(Modifier.size(16.dp))
-    }
+/** "5.1 of 8.2 GB". */
+private fun sizeOf(done: Long, all: Long): String {
+    val a = formatBytes(done); val b = formatBytes(all)
+    return if (a.substringAfterLast(' ') == b.substringAfterLast(' ')) a.substringBeforeLast(' ') + " of " + b else "$a of $b"
 }
 
 @Composable
@@ -682,38 +774,23 @@ private fun RemoveDialog(items: List<QueueEntry>, onDismiss: () -> Unit, onConfi
     var fromClient by remember { mutableStateOf(!allPending) }
     var blocklist by remember { mutableStateOf(items.all { it.phase == QueuePhase.FAILED || it.phase == QueuePhase.FAILED_PENDING }) }
     var skipRedownload by remember { mutableStateOf(false) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        icon = { Icon(dev.arrhub.ui.Glyph.Trash, null) },
-        title = { Text(if (items.size == 1) "Remove from queue" else "Remove ${items.size} from queue") },
-        text = {
-            Column {
-                Text(
-                    if (items.size == 1) items[0].releaseName.ifBlank { items[0].title }
-                    else items.take(4).joinToString("\n") { it.title } + if (items.size > 4) "\n…and ${items.size - 4} more" else "",
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                if (!allPending) CheckRow("Delete the download too", fromClient) { fromClient = it }
-                CheckRow("Blocklist ${if (items.size == 1) "this release" else "these releases"}", blocklist) { blocklist = it }
-                if (blocklist) CheckRow("Don't search for a replacement", skipRedownload) { skipRedownload = it }
-            }
-        },
-        confirmButton = {
-            TextButton(danger = true, onClick = { onConfirm(RemoveOptions(fromClient, blocklist, blocklist && skipRedownload)) }, contentPadding = TextButtonPadding) {
-                DangerLabel("Remove")
-            }
-        },
-        dismissButton = { TextButton(onClick = onDismiss, contentPadding = TextButtonPadding) { ButtonLabel("Cancel") } },
-    )
+    val client = items.mapNotNull { it.downloadClient }.distinct().singleOrNull() ?: "the downloader"
+    val high = if (dev.arrhub.tv.LocalIsTv.current) 64.dp else 56.dp
+    val switches: @Composable () -> Unit = {
+        if (!allPending) SlimSwitchRow("Delete the download too", fromClient, { fromClient = it }, sub = "Removes it from $client")
+        SlimSwitchRow(if (items.size == 1) "Never pick this release again" else "Never pick these releases again", blocklist, { blocklist = it }, height = high)
+        SlimSwitchRow("Don't look for another copy", skipRedownload && blocklist, { skipRedownload = it; if (it) blocklist = true }, height = high)
+    }
+    val go = { onConfirm(RemoveOptions(fromClient, blocklist, blocklist && skipRedownload)) }
+    AppSheet(
+        onDismiss, if (items.size == 1) "Remove from the queue?" else "Remove ${items.size} from the queue?",
+        foot = { sheet -> AskButtons("Remove", danger = true, no = if (items.size == 1) "Keep it" else "Keep them", onNo = { sheet.close {} }) { sheet.close(go) } },
+    ) { switches() }
 }
 
+/** A choice with a switch at the end. */
 @Composable
-fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().softTap(Modifier.clickable { onChange(!checked) }), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked, onChange)
-        Text(label, style = MaterialTheme.typography.bodyMedium)
-    }
-}
+fun CheckRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) = SlimSwitchRow(label, checked, onChange)
 
 /** Pull down to refresh on a phone. On a TV a plain box: the remote's scrolling would drag the circle into view. */
 @OptIn(ExperimentalMaterial3Api::class)

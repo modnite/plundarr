@@ -358,7 +358,7 @@ fun jellyfinProblem(matches: JellyfinMatches?): String? {
     // An API key belongs to nobody, so someone has to be picked. A moment's grace: a server with one user picks itself.
     val nobody = config?.let { it.isReady && it.playbackEnabled && it.userId == null } == true
     val ask by androidx.compose.runtime.produceState(false, nobody) { value = false; if (nobody) { kotlinx.coroutines.delay(4_000); value = true } }
-    if (nobody && ask) return "To play here, choose who is watching: Settings, Servers, Jellyfin, Watch as."
+    if (nobody && ask) return "To play here, choose who is watching: Settings, Servers, Watching."
     return problem?.takeIf { matches == null && it.first == config }?.second
 }
 

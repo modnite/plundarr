@@ -1,8 +1,8 @@
-// Settings > Prowlarr: the indexer list with test, sync, remove and editing, as on the Android app.
+// Settings > Servers > Indexers: Prowlarr's list with test, sync, adding, changing and removing, as on the Android app.
 import { store } from './store.js';
 import { ArrClient } from './arr.js';
 import { focus, preferred } from './nav.js';
-import { h, clear, button, pickPanel, confirmDialog, field, toggle, toast, spinner } from './ui.js';
+import { h, clear, button, setLabel, panel, prow, prose, pickPanel, askPanel, field, toast, spinner, emptyPage } from './ui.js';
 import { page } from './details.js';
 
 /** Prowlarr sends saved passwords and keys back as this; sending it back unchanged keeps the saved one. */
@@ -37,312 +37,156 @@ function privacy(p) { return { public: 'Public', semiPrivate: 'Semi-private', pr
 
 function timeText(iso) {
   const d = new Date(iso);
-  return d.toLocaleDateString([], { weekday: 'short' }) + ' ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  return (d.toDateString() === new Date().toDateString() ? '' : d.toLocaleDateString([], { weekday: 'short' }) + ' ') + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
+
+/** "Private · Usenet"; a torrent site says nothing more. */
+const kindOf = (ix) => [privacy(ix.privacy), /usenet/i.test(ix.protocol || '') ? 'Usenet' : null].filter(Boolean);
+const byName = (a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase());
 
 export function prowlarrPage(onEdit) {
   const c = client();
   if (!c) return;
-  page('form', (el) => {
-    const wrap = h('div', { class: 'formwrap' });
-    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
-    const tests = {};
-    let health = [];
+  page('ixpage', (el) => {
+    const top = h('div', { class: 'eptop' }, h('h1', { text: 'Indexers' })), box = h('div', { class: 'ixlist' }), rows = h('div', { class: 'rows', dataset: { marginY: '110' } }, box), tests = {};
+    let landed = false;
+    el.appendChild(top); el.appendChild(rows);
+    const act = (text, glyph, go, first) => { const b = button(text, () => go(b), { icon: glyph, small: true, autofocus: first }); top.appendChild(b); return b; };
+    const said = (msg) => { toast(msg); load(true); };
+    act('Add indexer', 'plus', () => addIndexer(c, said), true);
+    act('Test all', 'check', (b) => {
+      setLabel(b, 'Testing');
+      c.call('POST', 'indexer/testall', null, {}, 120000).then((r) => r, (e) => { if (e.status !== 400) throw e; return JSON.parse(e.body); }).then((r) => {
+        r = r || [];
+        r.forEach((x) => { const fail = (x.validationFailures || []).map((v) => v.errorMessage).filter(Boolean)[0]; tests[x.id] = { ok: x.isValid !== false && !fail, problem: fail }; });
+        const bad = r.filter((x) => !tests[x.id].ok).length;
+        toast(!r.length ? 'No indexer is turned on.' : bad ? bad + ' of ' + r.length + ' failed' : r.length === 1 ? 'The indexer passed' : 'All ' + r.length + ' indexers passed');
+      }, (e) => toast('Test failed: ' + e.message)).then(() => { setLabel(b, 'Test all'); load(true); });
+    });
+    act('Sync apps', 'copy', () => c.call('POST', 'command', null, { name: 'ApplicationIndexerSync' }).then(() => toast('Sync started'), (e) => toast('Sync failed: ' + e.message)));
+    act('Refresh', 'restart', () => load(true));
 
-    const load = (keepAt) => {
-      const rows = wrap.querySelectorAll('.f');
-      const at = keepAt ? Array.prototype.indexOf.call(rows, document.activeElement) : -1;
-      clear(wrap);
-      wrap.appendChild(h('h1', { text: 'Prowlarr' }));
-      wrap.appendChild(spinner());
-      Promise.all([
-        c.call('GET', 'indexer'),
-        c.call('GET', 'indexerstatus').catch(() => []),
-        c.call('GET', 'indexerstats').catch(() => null),
-        c.call('GET', 'health').catch(() => []),
-      ]).then(([list, status, stats, hl]) => {
-        health = hl || [];
-        draw(list || [], status || [], (stats && stats.indexers) || []);
-        if (at >= 0) { const again = wrap.querySelectorAll('.f'); focus(again[Math.min(at, again.length - 1)]); }
-        else focus(preferred(el));
-      }, (e) => {
-        clear(wrap);
-        wrap.appendChild(h('h1', { text: 'Prowlarr' }));
-        wrap.appendChild(h('p', { text: "Couldn't load the indexers: " + e.message }));
-        wrap.appendChild(h('div', { class: 'actions left' }, button('Try again', () => load(), { kind: 'primary', autofocus: true })));
-        focus(preferred(el));
+    const load = (keep) => {
+      if (!keep) clear(box).appendChild(spinner());
+      return Promise.all([c.call('GET', 'indexer'), c.call('GET', 'indexerstatus').catch(() => []), c.call('GET', 'health').catch(() => [])]).then(([list, status, health]) => { if (el.parentNode) draw(list || [], status || [], health || []); }, (e) => {
+        if (!el.parentNode) return;
+        clear(box).appendChild(emptyPage('srv', "Can't reach Prowlarr", e.message, [button('Try again', () => load(), { icon: 'restart' }), onEdit ? button('Change server', () => { el._back(); onEdit(); }) : null].filter(Boolean)));
       });
     };
-
-    const draw = (list, status, stats) => {
-      clear(wrap);
-      wrap.appendChild(h('h1', { text: 'Prowlarr' }));
-      health.forEach((x) => wrap.appendChild(h('p', { class: 'small', style: 'color:#FF8A80', text: '⚠ ' + x.message })));
-      const now = Date.now();
-      const paused = {};
-      status.forEach((s) => { if (s.disabledTill && Date.parse(s.disabledTill) > now) paused[s.indexerId] = s.disabledTill; });
-      const st = {};
-      stats.forEach((s) => { st[s.indexerId] = s; });
-      list.sort((a, b) => (a.enable === b.enable ? (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()) : a.enable ? -1 : 1));
-      const on = list.filter((i) => i.enable).length;
-      const np = Object.keys(paused).length;
-      wrap.appendChild(h('p', { class: 'soft', text: list.length + ' indexers · ' + on + ' on' + (np ? ' · ' + np + ' paused' : '') + '. Select one to edit it.' }));
-
-      const testBtn = button('Test all', () => {
-        testBtn.querySelector('.label').textContent = 'Testing';
-        c.call('POST', 'indexer/testall', null, {}).then((r) => r, (e) => {
-          if (e.status !== 400) throw e;
-          return JSON.parse(e.body);
-        }).then((r) => {
-          (r || []).forEach((x) => {
-            const fail = (x.validationFailures || []).map((v) => v.errorMessage).filter(Boolean)[0];
-            tests[x.id] = { ok: x.isValid !== false && !fail, problem: fail };
-          });
-          const bad = (r || []).filter((x) => !tests[x.id].ok).length;
-          toast(bad ? bad + ' of ' + r.length + ' failed' : 'All ' + (r || []).length + ' indexers passed');
-          load(true);
-        }, (e) => { toast('Test failed: ' + e.message); load(true); });
-      }, { autofocus: true });
-      wrap.appendChild(h('div', { class: 'actions left' },
-        testBtn,
-        button('Sync apps', () => c.call('POST', 'command', null, { name: 'ApplicationIndexerSync' }).then(() => toast('Sync started'), (e) => toast('Sync failed: ' + e.message))),
-        button('Add indexer', () => addIndexer(c, (msg) => { toast(msg); load(true); }), { icon: 'plus' }),
-        button('Refresh', () => load(true), { icon: 'refresh' }),
-        onEdit ? button('Change server', () => { el._back(); onEdit(); }) : null));
-      wrap.appendChild(h('div', { style: 'height:36px' }));
-
-      if (!list.length) wrap.appendChild(h('p', { class: 'soft', text: 'No indexers yet. Add one with the button above.' }));
+    const draw = (list, status, health) => {
+      const at = box.contains(document.activeElement) ? Array.prototype.indexOf.call(box.querySelectorAll('.f'), document.activeElement) : -1, paused = {};
+      status.forEach((s) => { if (s.disabledTill && Date.parse(s.disabledTill) > Date.now()) paused[s.indexerId] = s.disabledTill; });
+      list.sort((a, b) => (a.enable === b.enable ? byName(a, b) : a.enable ? -1 : 1));
+      clear(box);
+      health.forEach((x) => box.appendChild(h('p', { class: 'warnline', text: x.message })));
+      if (!list.length) box.appendChild(prose('No indexers yet. Add one with the button above.'));
       list.forEach((ix) => {
-        const s = st[ix.id] || {};
-        const t = tests[ix.id];
-        const line = [
-          (ix.protocol || '').replace(/^./, (x) => x.toUpperCase()), privacy(ix.privacy),
-          (s.numberOfQueries || 0) + ' queries', (s.numberOfGrabs || 0) + ' grabs',
-          s.averageResponseTime > 0 ? s.averageResponseTime + ' ms' : null,
-        ].filter(Boolean).join(' · ');
-        let warn = null;
-        if (t && !t.ok) warn = t.problem || 'Test failed';
-        else if (paused[ix.id]) warn = 'Paused after errors until ' + timeText(paused[ix.id]);
-        const r = h('div', { class: 'irow f', tabindex: '-1', style: ix.enable ? null : 'opacity:.6' },
-          h('div', { class: 'stext' },
-            h('div', { class: 'stitle', text: ix.name + (t ? (t.ok ? '  ✓' : '  ✕') : '') }),
-            h('div', { class: 'soft', text: (ix.enable ? 'On' : 'Off') + ' · ' + line }),
-            warn ? h('div', { class: 'small', style: 'color:#FF8A80', text: warn }) : null));
-        r.addEventListener('click', () => editIndexer(c, ix.id, (msg) => { toast(msg); load(true); }));
-        wrap.appendChild(r);
+        const t = tests[ix.id], bad = t && !t.ok ? t.problem || 'The test failed' : paused[ix.id] ? 'Paused after errors until ' + timeText(paused[ix.id]) : null;
+        box.appendChild(prow(ix.name, () => editIndexer(c, ix.id, ix.name, said), { sub: bad || [ix.enable ? (t ? 'Passed' : null) : 'Not used'].concat(kindOf(ix)).filter(Boolean).join(' · ') || 'Torrents', bad: !!bad, value: ix.enable ? 'On' : 'Off', go: true }));
       });
+      if (onEdit) box.appendChild(prow('Change server', () => { el._back(); onEdit(); }, { sub: 'Address, port and API key', go: true }));
+      const all = box.querySelectorAll('.f');
+      if (at >= 0) focus(all[Math.min(at, all.length - 1)]);
+      else if (!landed && all.length && document.activeElement === top.querySelector('.f')) focus(all[0]);
+      landed = true;
     };
     load();
   });
 }
 
-/** Pick one of a few values in a dialog: the button shows "Label: current". */
-function choice(label, options, value, onPick) {
-  const name = () => { const o = options.find((x) => x[0] === value); return o ? o[1] : 'None'; };
-  const btn = button(label + ': ' + name(), () => {
-    pickPanel(label, options, value, (v) => { value = v; onPick(v); btn.querySelector('.label').textContent = label + ': ' + name(); });
+/** One line of text, typed in a panel of its own. */
+function typePanel(title, value, o, onDone) {
+  panel(title, (box, p) => {
+    const f = field('', value, { type: o.type, placeholder: o.placeholder || 'Press OK to type', help: o.help });
+    f.dataset.autofocus = '';
+    box.appendChild(f);
+    p.foot(button('Done', () => { p.close(); onDone(f.value); }, { icon: 'check' }), button('Cancel', p.close));
   });
-  return btn;
 }
 
-function help(text) { return text ? h('p', { class: 'soft small', style: 'margin:-12px 0 24px;white-space:pre-line', text }) : document.createTextNode(''); }
-
-/** Every indexer Prowlarr knows, to pick one from; then the same page as editing. */
+/** Every indexer Prowlarr knows, to pick one from; then the same lines as changing one. */
 function addIndexer(c, onSaved) {
-  page('form', (el, close) => {
-    const wrap = h('div', { class: 'formwrap' });
-    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
-    wrap.appendChild(h('h1', { text: 'Add indexer' }));
-    wrap.appendChild(spinner());
-    const choices = Promise.all(['tag', 'appprofile', 'downloadclient'].map((p) => c.call('GET', p).catch(() => [])));
-    c.call('GET', 'indexer/schema', null, null, 60000).then((all) => {
-      all = (all || []).slice().sort((a, b) => (a.name || '').toLowerCase().localeCompare((b.name || '').toLowerCase()));
-      const list = h('div'), note = h('p', { class: 'soft' });
-      const fill = (words) => {
-        const hit = all.filter((x) => (x.name || '').toLowerCase().indexOf(words.trim().toLowerCase()) >= 0);
-        note.textContent = hit.length > 60 ? 'Showing 60 of ' + hit.length + '. Type part of the name to see others.' : hit.length ? '' : 'No matches.';
-        clear(list);
-        hit.slice(0, 60).forEach((x) => {
-          const r = h('div', { class: 'irow f', tabindex: '-1' }, h('div', { class: 'stext' }, h('div', { class: 'stitle', text: x.name }),
-            h('div', { class: 'soft', text: [(x.protocol || '').replace(/^./, (y) => y.toUpperCase()), privacy(x.privacy), x.language].filter(Boolean).join(' · ') })));
-          r.addEventListener('click', () => choices.then(([tags, profiles, clients]) => page('form', (el2, close2) => {
-            const w = h('div', { class: 'formwrap' });
-            el2.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, w));
-            const fresh = Object.assign({}, x, { id: 0, enable: true, priority: x.priority || 25, appProfileId: x.appProfileId || (profiles[0] && profiles[0].id) });
-            form(c, fresh, tags || [], profiles || [], clients || [], w, close2, (msg) => { close(); onSaved(msg); });
-          })));
-          list.appendChild(r);
-        });
-      };
-      clear(wrap);
-      wrap.appendChild(h('h1', { text: 'Add indexer' }));
-      wrap.appendChild(h('p', { class: 'soft', text: 'Pick one to fill in and add.' }));
-      wrap.appendChild(h('div', { class: 'frow' }, field('Filter by name', '', { cls: 'long', onDone: fill })));
-      wrap.appendChild(note); wrap.appendChild(list);
-      fill('');
-      focus(preferred(el));
-    }, (e) => {
-      clear(wrap);
-      wrap.appendChild(h('h1', { text: 'Add indexer' }));
-      wrap.appendChild(h('p', { text: "Couldn't load the list: " + e.message }));
-      wrap.appendChild(h('div', { class: 'actions left' }, button('Close', close, { autofocus: true })));
-      focus(preferred(el));
-    });
+  let all = null, have = [], error = null, words = '', choices = [];
+  const ctx = panel('Add an indexer', (box, p) => {
+    if (error) { box.appendChild(prose("Couldn't load the list: " + error)); p.foot(button('Close', p.close)); return; }
+    if (!all) { box.appendChild(spinner()); return; }
+    box.appendChild(field('', words, { icon: 'search', placeholder: 'Press OK to type a name', onDone: (t) => { if (t.trim() !== words) { words = t.trim(); p.draw(); } } }));
+    const hit = all.filter((x) => (x.name || '').toLowerCase().indexOf(words.toLowerCase()) >= 0);
+    hit.slice(0, 60).forEach((x) => box.appendChild(prow(x.name, () => {
+      const profile = choices[1][0];
+      form(c, Object.assign({}, x, { id: 0, enable: true, priority: x.priority || 25, appProfileId: x.appProfileId || (profile && profile.id) }), choices, (msg) => { p.close(); onSaved(msg); });
+    }, { sub: kindOf(x).concat(x.language && !/^en/i.test(x.language) ? x.language : [], have.indexOf((x.name || '').toLowerCase()) >= 0 ? 'In your list' : []).join(' · ') || 'Torrents', go: true })));
+    if (!hit.length) box.appendChild(prose('No indexer matches "' + words + '".'));
+    else if (hit.length > 60) box.appendChild(prose('Showing 60 of ' + hit.length + '. Type part of the name to see others.'));
   });
+  Promise.all([c.call('GET', 'indexer/schema', null, null, 60000), c.call('GET', 'indexer').catch(() => [])].concat(['tag', 'appprofile', 'downloadclient'].map((x) => c.call('GET', x).catch(() => [])))).then((r) => {
+    all = (r[0] || []).slice().sort(byName); have = (r[1] || []).map((x) => (x.name || '').toLowerCase()); choices = r.slice(2).map((x) => x || []);
+  }, (e) => { error = e.message; }).then(() => { if (ctx.layer.parentNode) ctx.draw(true); });
 }
 
-/** Prowlarr's edit dialog on one page: name, on/off, priority, sync profile, download client, tags and the site's own fields. */
-function editIndexer(c, id, onSaved) {
-  page('form', (el, close) => {
-    const wrap = h('div', { class: 'formwrap' });
-    el.appendChild(h('div', { class: 'dscroll', dataset: { marginY: '160' } }, wrap));
-    wrap.appendChild(h('h1', { text: 'Edit indexer' }));
-    wrap.appendChild(spinner());
-    Promise.all([
-      c.call('GET', 'indexer/' + id),
-      c.call('GET', 'tag').catch(() => []),
-      c.call('GET', 'appprofile').catch(() => []),
-      c.call('GET', 'downloadclient').catch(() => []),
-    ]).then(([ix, tags, profiles, clients]) => {
-      clear(wrap);
-      form(c, ix, tags || [], profiles || [], clients || [], wrap, close, onSaved);
-      focus(preferred(el));
-    }, (e) => {
-      clear(wrap);
-      wrap.appendChild(h('h1', { text: 'Edit indexer' }));
-      wrap.appendChild(h('p', { text: "Couldn't load it: " + e.message }));
-      wrap.appendChild(h('div', { class: 'actions left' }, button('Close', close, { autofocus: true })));
-      focus(preferred(el));
-    });
-  });
+function editIndexer(c, id, name, onSaved) {
+  Promise.all([c.call('GET', 'indexer/' + id)].concat(['tag', 'appprofile', 'downloadclient'].map((x) => c.call('GET', x).catch(() => [])))).then((r) => form(c, r[0], r.slice(1).map((x) => x || []), onSaved), (e) => toast("Couldn't load " + name + ': ' + e.message));
 }
 
-function form(c, ix, allTags, profiles, clients, wrap, close, onSaved) {
-  const def = ix.definitionName || ix.implementationName;
-  wrap.appendChild(h('h1', { text: ix.name }));
-  const about = [def && def.toLowerCase() !== (ix.name || '').toLowerCase() ? def : null, plain(ix.description)].filter(Boolean).join(' · ');
-  if (about) wrap.appendChild(h('p', { class: 'soft', text: about }));
+/** Prowlarr's edit window as one list: on or off, name, priority, sync profile, download client, tags and the site's own fields. */
+function form(c, ix, [allTags, profiles, clients], onSaved) {
+  const now = { name: ix.name, enable: ix.enable !== false, priority: ix.priority == null ? 25 : ix.priority, redirect: !!ix.redirect, appProfileId: ix.appProfileId, downloadClientId: ix.downloadClientId || 0, tags: (ix.tags || []).slice() };
+  const values = {}, shown = (ix.fields || []).filter((f) => f.hidden !== 'hidden' && (TEXT_TYPES.indexOf(f.type) >= 0 || f.type === 'checkbox' || f.type === 'select' || f.type === 'info'));
+  let advanced = false, status = null, bad = false, force = false, busy = false;
+  const typed = (f) => Object.prototype.hasOwnProperty.call(values, f.name), valueOf = (f) => (typed(f) ? values[f.name] : f.value);
 
-  const name = field('Name', ix.name, { cls: 'long' });
-  const enabled = toggle('Enabled', ix.enable !== false);
-  const prio = field('Priority (1 to 50)', ix.priority == null ? 25 : ix.priority, { type: 'number', cls: 'short' });
-  let profileId = ix.appProfileId;
-  let clientId = ix.downloadClientId || 0;
-  const chosen = {};
-  (ix.tags || []).forEach((t) => { chosen[t] = true; });
-  const redirect = ix.supportsRedirect ? toggle('Redirect grabs to the site', !!ix.redirect) : null;
-
-  wrap.appendChild(h('div', { class: 'frow' }, name));
-  wrap.appendChild(h('div', { class: 'frow' }, enabled, prio, redirect));
-  wrap.appendChild(help('Off keeps it in Prowlarr but stops searches and syncing it to Radarr and Sonarr. Lower priority wins when two indexers have the same release; 25 is the default.'));
-  const picks = h('div', { class: 'frow' });
-  if (profiles.length > 1) picks.appendChild(choice('Sync profile', profiles.map((p) => [p.id, p.name]), profileId, (v) => { profileId = v; }));
-  if (clients.length) picks.appendChild(choice('Download client', [[0, "Prowlarr's default"]].concat(clients.map((x) => [x.id, x.name])), clientId, (v) => { clientId = v; }));
-  if (picks.firstChild) wrap.appendChild(picks);
-  if (allTags.length) {
-    wrap.appendChild(h('h3', { style: 'font-size:30px;margin:12px 0 18px', text: 'Tags' }));
-    const row = h('div', { class: 'frow' });
-    allTags.forEach((t) => {
-      const b = button(t.label || 'Tag ' + t.id, () => { chosen[t.id] = !chosen[t.id]; b.classList.toggle('on', !!chosen[t.id]); }, { cls: 'chip' + (chosen[t.id] ? ' on' : '') });
-      row.appendChild(b);
-    });
-    wrap.appendChild(row);
-    wrap.appendChild(help('Tags link the indexer to a proxy (such as FlareSolverr) or limit which apps get it.'));
-  }
-
-  // The site's own fields, in Prowlarr's order; advanced ones behind a switch.
-  const values = {};
-  const secrets = {};
-  const inputs = [];
-  const fieldEl = (f) => {
-    const box = h('div', { class: 'fbox', style: 'margin:0 0 8px' });
-    const hint = plain(f.helpText);
-    let options = (f.selectOptions || []).map((o) => [o.value, o.name || String(o.value)]);
-    if (!options.length && f.type === 'select' && /^baseurl$/i.test(f.name)) options = (ix.indexerUrls || []).map((u) => [u, u]);
-    if (f.type === 'info') {
-      box.appendChild(h('p', { class: 'soft small', text: plain(f.value) || hint || f.label }));
-      return box;
+  panel(ix.id ? ix.name : 'Add ' + ix.name, (box, p) => {
+    const line = (text, go, o) => box.appendChild(prow(text, go, Object.assign({ cls: 'slim' }, o))), set = (k, v) => { now[k] = v; p.draw(); };
+    const pick = (text, options, value, on) => line(text, () => pickPanel(text, options, value, on), { value: (options.filter((o) => o[0] === value)[0] || [0, 'Choose'])[1], go: true });
+    const site = (f) => {
+      const hint = plain(f.helpText), v = valueOf(f), put = (x) => { values[f.name] = x; p.draw(); };
+      let options = (f.selectOptions || []).map((o) => [o.value, o.name || String(o.value)]);
+      if (!options.length && f.type === 'select' && /^baseurl$/i.test(f.name)) options = (ix.indexerUrls || []).map((u) => [u, u]);
+      if (f.type === 'info') { box.appendChild(prose(plain(f.value) || hint || f.label)); return; }
+      if (f.type === 'checkbox') { line(f.label, () => put(v !== true), { on: v === true, sub: hint.length < 60 ? hint : null }); return; }
+      if (f.type === 'select' && options.length) { pick(f.label, options, v == null ? options[0][0] : v, put); return; }
+      const saved = v === HIDDEN, secret = f.type === 'password' || saved, empty = v == null || v === '';
+      line(f.label, () => typePanel(f.label, saved || empty ? '' : v, { type: secret ? 'password' : f.type === 'number' ? 'number' : 'text', placeholder: saved ? 'Saved. Leave empty to keep it.' : '', help: hint }, (t) => {
+        if (saved && !t.trim()) return;   // keep the saved one
+        if (f.type === 'number') put(!t.trim() ? null : isNaN(Number(t)) ? t : Number(t)); else put(t);
+      }), { value: saved ? 'Saved' : empty ? 'Empty' : secret ? '••••••••' : String(v), go: true });
+    };
+    line('Enabled', () => set('enable', !now.enable), { on: now.enable });
+    line('Name', () => typePanel('Name', now.name, {}, (t) => { if (t.trim()) set('name', t.trim()); }), { value: now.name, go: true });
+    line('Priority', () => pickPanel('Priority', Array.apply(null, Array(50)).map((x, i) => [i + 1, String(i + 1)]), now.priority, (v) => set('priority', v), 'The lowest number wins.'), { value: String(now.priority), go: true });
+    if (ix.supportsRedirect) line('Straight to the site', () => set('redirect', !now.redirect), { on: now.redirect });
+    if (profiles.length > 1) pick('Sync profile', profiles.map((x) => [x.id, x.name]), now.appProfileId, (v) => set('appProfileId', v));
+    if (clients.length) pick('Download client', [[0, "Prowlarr's default"]].concat(clients.map((x) => [x.id, x.name])), now.downloadClientId, (v) => set('downloadClientId', v));
+    if (allTags.length) {
+      const on = allTags.filter((t) => now.tags.indexOf(t.id) >= 0).map((t) => t.label);
+      line('Tags', () => panel('Tags', (b2, p2) => {
+        allTags.forEach((t) => { const has = now.tags.indexOf(t.id) >= 0; b2.appendChild(prow(t.label || 'Tag ' + t.id, () => { now.tags = has ? now.tags.filter((x) => x !== t.id) : now.tags.concat(t.id); p2.draw(); }, { on: has })); });
+        b2.appendChild(prose('Tags link the indexer to a proxy, such as FlareSolverr, or limit which apps get it.'));
+        p2.foot(button('Done', p2.close, { icon: 'check' }));
+      }, { onClose: () => p.draw() }), { value: on.length ? on.join(', ') : 'None', go: true });
     }
-    if (f.type === 'checkbox') {
-      box.appendChild(h('div', { class: 'frow', style: 'margin-bottom:12px' }, toggle(f.label, f.value === true, (v) => { values[f.name] = v; })));
-      box.appendChild(help(hint));
-      return box;
+    shown.filter((f) => !f.advanced).forEach(site);
+    if (shown.some((f) => f.advanced)) {
+      line('Advanced settings', () => { advanced = !advanced; p.draw(); }, { end: advanced ? 'up' : 'dn' });
+      if (advanced) shown.filter((f) => f.advanced).forEach(site);
     }
-    if (f.type === 'select' && options.length) {
-      let cur = f.value == null ? options[0][0] : f.value;
-      box.appendChild(h('div', { class: 'frow', style: 'margin-bottom:12px' }, choice(f.label, options, cur, (v) => { values[f.name] = v; })));
-      box.appendChild(help(hint));
-      return box;
-    }
-    const secret = f.value === HIDDEN;
-    if (secret) secrets[f.name] = true;
-    const input = field(f.label, secret || f.value == null ? '' : f.value, {
-      type: f.type === 'password' ? 'password' : f.type === 'number' ? 'number' : 'text',
-      cls: 'long', placeholder: secret ? 'Saved. Leave blank to keep it.' : '',
-    });
-    inputs.push([f, input]);
-    box.appendChild(h('div', { class: 'frow', style: 'margin-bottom:12px' }, input));
-    box.appendChild(help(hint));
-    return box;
-  };
-  const shown = (ix.fields || []).filter((f) => f.hidden !== 'hidden' && (TEXT_TYPES.indexOf(f.type) >= 0 || f.type === 'checkbox' || f.type === 'select' || f.type === 'info'));
-  wrap.appendChild(h('h3', { style: 'font-size:30px;margin:24px 0 18px', text: 'Site settings' }));
-  shown.filter((f) => !f.advanced).forEach((f) => wrap.appendChild(fieldEl(f)));
-  const adv = shown.filter((f) => f.advanced);
-  const advBox = h('div', { style: 'display:none' });
-  adv.forEach((f) => advBox.appendChild(fieldEl(f)));
-  if (adv.length) {
-    wrap.appendChild(h('div', { class: 'frow' }, toggle('Show advanced settings', false, (v) => { advBox.style.display = v ? '' : 'none'; })));
-    wrap.appendChild(advBox);
-  }
+    if (status) { const s = h('div', { class: 'said' }, h('span', { class: bad ? 'bad' : '', text: status })); box.appendChild(s); }
 
-  const status = h('p', { class: 'soft' });
-  let force = null;
-  const collect = () => {
-    inputs.forEach(([f, input]) => {
-      const t = input.value;
-      if (secrets[f.name] && !t.trim()) return; // keep the saved one
-      if (f.type === 'number') {
-        if (!t.trim()) { if (f.value != null) values[f.name] = null; return; }
-        const n = Number(t.trim());
-        values[f.name] = isNaN(n) ? t : n;
-      } else if (t !== (f.value == null ? '' : String(f.value))) values[f.name] = t;
-    });
-  };
-  const save = (forced) => {
-    const p = Number(prio.value);
-    if (!(p >= 1 && p <= 50) || Math.floor(p) !== p) { status.textContent = 'Priority must be a whole number from 1 to 50.'; return; }
-    collect();
-    const body = Object.assign({}, ix, {
-      name: name.value.trim() || ix.name,
-      enable: enabled.value,
-      priority: p,
-      downloadClientId: clientId,
-      tags: Object.keys(chosen).filter((k) => chosen[k]).map(Number),
-      fields: (ix.fields || []).map((f) => (Object.prototype.hasOwnProperty.call(values, f.name) ? Object.assign({}, f, { value: values[f.name] }) : f)),
-    });
-    if (profileId != null) body.appProfileId = profileId;
-    if (redirect) body.redirect = redirect.value;
-    status.textContent = forced ? 'Saving…' : 'Testing and saving…';
-    if (force) { force.remove(); force = null; }
-    c.call(ix.id ? 'PUT' : 'POST', ix.id ? 'indexer/' + ix.id : 'indexer', forced ? { forceSave: 'true' } : null, body).then(() => {
-      close();
-      onSaved((ix.id ? 'Saved ' : 'Added ') + body.name);
-    }, (e) => {
-      status.textContent = problem(e);
-      // Prowlarr refused because its test failed: offer to save without the test, as its own page does.
-      if (!forced && body.enable && e.status === 400) {
-        force = button(ix.id ? 'Save anyway' : 'Add anyway', () => save(true));
-        actions.appendChild(force);
-      }
-    });
-  };
-  const actions = h('div', { class: 'actions left' },
-    button(ix.id ? 'Test and save' : 'Test and add', () => save(false), { kind: 'primary', icon: 'check' }),
-    button('Cancel', close),
-    ix.id ? button('Remove', () => confirmDialog('Remove ' + ix.name + '?', 'Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.', 'Remove', () => {
-      c.call('DELETE', 'indexer/' + ix.id).then(() => { close(); onSaved('Removed ' + ix.name); }, (e) => { status.textContent = "Couldn't remove it: " + e.message; });
-    })) : null);
-  wrap.appendChild(status);
-  wrap.appendChild(actions);
+    const save = (forced) => {
+      if (busy) return;
+      busy = true; bad = false; status = null; p.draw();
+      const body = Object.assign({}, ix, { name: now.name, enable: now.enable, priority: now.priority, downloadClientId: now.downloadClientId, tags: now.tags, fields: (ix.fields || []).map((f) => (typed(f) ? Object.assign({}, f, { value: values[f.name] }) : f)) });
+      if (now.appProfileId != null) body.appProfileId = now.appProfileId;
+      if (ix.supportsRedirect) body.redirect = now.redirect;
+      c.call(ix.id ? 'PUT' : 'POST', ix.id ? 'indexer/' + ix.id : 'indexer', forced ? { forceSave: 'true' } : null, body, 120000).then(() => { p.close(); onSaved((ix.id ? 'Saved ' : 'Added ') + body.name); }, (e) => {
+        busy = false; bad = true; status = problem(e);
+        force = !forced && body.enable && e.status === 400;   // its test failed: offer to save without it, as Prowlarr's own page does
+        p.draw();
+        toast(status);
+      });
+    };
+    p.foot(button(busy ? (now.enable ? 'Testing' : 'Saving') : !ix.id ? 'Test and add' : now.enable ? 'Test and save' : 'Save', () => save(false), { icon: 'check' }),
+      force ? button(ix.id ? 'Save anyway' : 'Add anyway', () => save(true)) : null,
+      ix.id ? button('Remove', () => askPanel('Remove ' + ix.name + '?', { text: 'Prowlarr deletes it, and the next sync removes it from Radarr and Sonarr too.', yes: 'Remove', icon: 'bin', no: 'Keep it', safe: true, go: () => c.call('DELETE', 'indexer/' + ix.id).then(() => { p.close(); onSaved('Removed ' + ix.name); }, (e) => toast("Couldn't remove it: " + e.message)) }), { icon: 'bin' }) : force ? null : button('Cancel', p.close));
+  });
 }

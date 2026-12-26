@@ -94,6 +94,25 @@ function toItem(service, raw) {
 }
 
 /** Why a release was turned down. Older servers send words, newer ones { reason }. */
+/** "1080p Blu-ray, x265": what a copy is, without the file name's code. */
+function copyName(r) {
+  const q = (r.quality && r.quality.quality && r.quality.quality.name) || '', t = q.toLowerCase(), size = (/\d{3,4}p/.exec(q) || [''])[0].replace('2160p', '4K');
+  if (!q) return r.title || '';
+  const kind = /remux/.test(t) ? 'Blu-ray, full size' : /bluray|br-disk/.test(t) ? 'Blu-ray' : /web/.test(t) ? 'web copy' : /hdtv|sdtv/.test(t) ? 'TV recording' : /dvd/.test(t) ? 'DVD' : /telesync|telecine/.test(t) ? 'telesync copy' : /cam/.test(t) ? 'cam copy' : '';
+  if (!kind) return q;
+  const first = [size, kind].filter(Boolean).join(' '), spoken = (r.languages || []).map((l) => l.name).filter((n) => n && ['English', 'Unknown', 'Original'].indexOf(n) < 0).slice(0, 2);
+  return [first.charAt(0).toUpperCase() + first.slice(1), /[xh]\.?265|hevc/i.test(r.title || '') ? 'x265' : null].concat(spoken).filter(Boolean).join(', ');
+}
+
+/** Why a release was turned down, in plain words where the server's own are known. */
+function plainWhy(w) {
+  const t = w.toLowerCase();
+  return /larger than|maximum allowed/.test(t) ? 'Bigger than your limit' : /smaller than|minimum allowed/.test(t) ? 'Smaller than your limit'
+    : /not wanted in profile/.test(t) || (/quality profile/.test(t) && /not/.test(t)) ? 'Not a quality you want' : /language/.test(t) && /wanted|not/.test(t) ? 'Not in the language you want'
+      : /existing file|cutoff/.test(t) || (/already/.test(t) && !/queue/.test(t)) ? 'You have one as good' : /queue/.test(t) ? 'Already downloading' : /blocklist|blacklist/.test(t) ? 'Blocked before'
+        : /custom format/.test(t) ? 'Not the kind you prefer' : /seeders/.test(t) ? 'Too few seeders' : w.replace(/\.$/, '');
+}
+
 function rejections(r) { return (r.rejections || []).map((x) => String((x && x.reason) || x)); }
 
 /** "3 days" from a release's age. */
@@ -208,11 +227,14 @@ export class ArrClient {
   }
 
   toReleases(list) {
-    return list.map((r) => ({
-      quick: r.quick === true, guid: r.guid, indexerId: r.indexerId, title: r.title || '', rejected: r.rejected === true, why: rejections(r), weight: r.releaseWeight == null ? 1e9 : r.releaseWeight,
-      line: [r.quality && r.quality.quality && r.quality.quality.name, r.size ? formatBytes(r.size) : null, ageText(r.ageHours == null ? (r.age || 0) * 24 : r.ageHours)].filter(Boolean).join(' · '),
-      from: [r.protocol === 'torrent' ? 'Torrent' + (r.seeders == null ? '' : ', ' + r.seeders + ' seeding') : 'Usenet', String(r.indexer || '').replace(/\s*\(Prowlarr\)$/, '')].filter(Boolean).join(' · '),
-    })).sort((a, b) => a.rejected - b.rejected || a.weight - b.weight);
+    return list.map((r) => {
+      const hours = r.ageHours == null ? (r.age || 0) * 24 : r.ageHours, why = rejections(r);
+      return {
+        quick: r.quick === true, guid: r.guid, indexerId: r.indexerId, title: r.title || '', rejected: r.rejected === true, why, plainWhy: why.map(plainWhy), weight: r.releaseWeight == null ? 1e9 : r.releaseWeight, name: copyName(r),
+        line: [r.size ? formatBytes(r.size) : null, r.protocol !== 'torrent' ? 'Usenet' : r.seeders == null ? 'Torrent' : r.seeders === 1 ? '1 seeder' : r.seeders + ' seeders', hours < 24 ? 'New today' : ageText(hours) + ' old'].filter(Boolean).join(' · '),
+        from: String(r.indexer || '').replace(/\s*\(Prowlarr\)$/, ''),
+      };
+    }).sort((a, b) => a.rejected - b.rejected || a.weight - b.weight);
   }
 
   /** Sends one release to the download client, also one that was turned down. */
@@ -232,7 +254,7 @@ export class ArrClient {
       const of = eps.filter((e) => e.fileId === f.id);
       return {
         id: f.id, size: f.size || 0, season: film ? null : f.seasonNumber,
-        name: of.length ? 'S' + pad(of[0].season) + of.map((e) => 'E' + pad(e.number)).join('') + ' · ' + of[0].title : String(f.relativePath || f.path || 'File').replace(/^.*[\\/]/, ''),
+        name: of.length ? of.map((e) => e.number).join(', ') + '. ' + of[0].title : String(f.relativePath || f.path || 'File').replace(/^.*[\\/]/, ''),
         sub: [f.quality && f.quality.quality && f.quality.quality.name, f.size ? formatBytes(f.size) : null].filter(Boolean).join(' · '), order: of.length ? of[0].season * 1000 + of[0].number : 0,
       };
     }).sort((a, b) => a.order - b.order);
@@ -374,8 +396,8 @@ export class ArrClient {
   importFiles(e) { return this.call('GET', 'manualimport', { downloadId: e.downloadId, filterExistingFiles: true }, null, 120000).then((l) => l || []); }
 
   /** Imports files as told: files is [[file from importFiles, { movieId } or { seriesId, episodeIds }]]. */
-  importAs(e, files) {
-    return this.call('POST', 'command', null, { name: 'ManualImport', importMode: 'auto', files: files.map(([f, to]) => Object.assign({
+  importAs(e, files, mode) {
+    return this.call('POST', 'command', null, { name: 'ManualImport', importMode: mode || 'auto', files: files.map(([f, to]) => Object.assign({
       path: f.path, folderName: f.folderName, releaseGroup: f.releaseGroup, quality: f.quality, languages: f.languages, indexerFlags: f.indexerFlags || 0, downloadId: e.downloadId,
     }, to, to.seriesId && f.releaseType ? { releaseType: f.releaseType } : {})) });
   }
@@ -423,7 +445,7 @@ export class ArrClient {
         canImport: !!o.downloadId && ['importPending', 'importBlocked', 'failedPending', 'completed', 'warning'].indexOf(phase) >= 0,
         key: this.service + ':' + (o.id != null ? o.id : (o.downloadId || o.title)),
         title, detail,
-        episodeId: o.episodeId || null,
+        episodeId: o.episodeId || null, until: o.estimatedCompletionTime || '', left: o.sizeleft || 0, usenet: o.protocol === 'usenet',
         itemId: o.movieId || o.seriesId || (o.movie && o.movie.id) || (o.series && o.series.id) || null,
         poster: image(o.movie || o.series || {}, 'poster', 185),
         release: o.title || '',
@@ -461,7 +483,7 @@ export class ArrClient {
       date: new Date(e.airDateUtc || e.airDate),
       timed: !!e.airDateUtc,
       title: (e.series && e.series.title) || 'Unknown series',
-      detail: 'S' + pad(e.seasonNumber) + 'E' + pad(e.episodeNumber) + ' · ' + (e.title || 'TBA'),
+      detail: e.finaleType === 'series' ? 'Series finale' : e.finaleType === 'season' ? 'Season finale' : e.episodeNumber === 1 && e.seasonNumber > 0 ? 'Season ' + e.seasonNumber + ' begins' : 'Episode ' + e.episodeNumber,
       hasFile: e.hasFile === true,
       service: 'SONARR',
       titleId: e.seriesId || (e.series && e.series.id),

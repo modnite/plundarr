@@ -173,7 +173,7 @@ fun QueueTabIcon(icon: ImageVector, summaries: List<Pair<Color, QueueSummary>>) 
     }
 }
 
-private val BadgePink = Color(0xFFFF5A86)
+internal val BadgePink = Color(0xFFFF5A86)
 
 /** How many are downloading or need a hand, on the bottom bar's Activity icon. Nothing when idle. */
 @Composable

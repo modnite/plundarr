@@ -25,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.arrhub.notify.NotifyKind
 import dev.arrhub.notify.NotifyPrefs
 import dev.arrhub.notify.Notifier
@@ -34,8 +35,8 @@ import kotlinx.coroutines.launch
 /** The three groups of alerts. Every kind keeps its own switch inside its group. */
 private val GROUPS = listOf(
     "Downloads" to NotifyKind.entries.filter { it.ordinal <= NotifyKind.NEEDS_ATTENTION.ordinal },
-    "Releases and updates" to NotifyKind.entries.filter { it.ordinal > NotifyKind.NEEDS_ATTENTION.ordinal && it.ordinal < NotifyKind.UNREACHABLE.ordinal },
-    "Server health" to NotifyKind.entries.filter { it.ordinal >= NotifyKind.UNREACHABLE.ordinal },
+    "New things" to NotifyKind.entries.filter { it.ordinal > NotifyKind.NEEDS_ATTENTION.ordinal && it.ordinal < NotifyKind.UNREACHABLE.ordinal },
+    "Servers" to NotifyKind.entries.filter { it.ordinal >= NotifyKind.UNREACHABLE.ordinal },
 )
 
 private fun NotifyPrefs.counts(kind: NotifyKind, jellyfinReady: Boolean) = rawOn(kind) && (kind != NotifyKind.READY_JELLYFIN || jellyfinReady)
@@ -67,10 +68,11 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
     }
     val sendTest: () -> Unit = { scope.launch { Notifier.postTest(ctx); Notifier.runCheck(ctx) } }
 
-    SettingsFrame("Notifications", onBack, actions = { HeaderButton("Send test", sendTest) }) {
+    val tv = LocalIsTv.current
+    SettingsFrame("Notifications", onBack, actions = { ActionButton("Send test", Glyph.Bell, sendTest) }) {
         @Suppress("UNUSED_EXPRESSION") tick
         if (!allowed) SlimRow(
-            "Notifications are blocked", sub = "Tap to allow them for Plundarr", subColor = MaterialTheme.colorScheme.error,
+            "Notifications are blocked", sub = if (tv) "Press OK to allow them for Plundarr" else "Tap to allow them for Plundarr", subColor = MaterialTheme.colorScheme.error,
             glyph = Glyph.Warning, glyphColor = MaterialTheme.colorScheme.error, chevron = true,
             onClick = {
                 if (Build.VERSION.SDK_INT >= 33 && !prefs.askedPermission) {
@@ -82,7 +84,7 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
             },
         )
         SlimSwitchRow(
-            "All notifications", prefs.masterEnabled, glyph = Glyph.Bell, sub = prefs.summary(NotifyKind.entries, jellyfinReady),
+            "All notifications", prefs.masterEnabled, height = if (tv) 53.dp else 64.dp, size = 18.sp, sub = if (tv) null else prefs.summary(NotifyKind.entries, jellyfinReady),
             onChange = { on ->
                 prefs.masterEnabled = on; tick++; changes++
                 Notifier.schedule(ctx)
@@ -92,28 +94,17 @@ fun NotificationSettingsScreen(jellyfinReady: Boolean, onBack: (() -> Unit)?) {
                 }
             },
         )
-        GROUPS.forEachIndexed { g, (name, kinds) ->
-            val expanded = open == g
-            if (g > 0) HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            SlimRow(
-                name, { open = if (expanded) -1 else g }, sub = prefs.summary(kinds, jellyfinReady), divider = false,
-                trailing = { Icon(if (expanded) Glyph.ChevronUp else Glyph.ChevronDown, if (expanded) "Close" else "Open", Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant) },
-            )
-            if (expanded) Column(Modifier.padding(start = 16.dp, bottom = 8.dp)) {
-                kinds.forEach { k ->
-                    val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
-                    SlimSwitchRow(
-                        k.title, prefs.rawOn(k) && !needsJellyfin, { prefs.set(k, it); tick++; changes++ }, height = 48.dp,
-                        sub = if (needsJellyfin) "Set up Jellyfin to use this" else null,
-                        enabled = prefs.masterEnabled && !needsJellyfin, divider = k != kinds.last(),
-                    )
-                }
+        GROUPS.forEach { (name, kinds) ->
+            if (!tv) SlimHeading(name, top = 10.dp)
+            kinds.forEach { k ->
+                val needsJellyfin = k == NotifyKind.READY_JELLYFIN && !jellyfinReady
+                SlimSwitchRow(
+                    k.title, prefs.rawOn(k) && !needsJellyfin, { prefs.set(k, it); tick++; changes++ }, height = if (tv) 53.dp else 44.dp, size = 16.5.sp,
+                    sub = if (needsJellyfin && !tv) "Set up Jellyfin to use this" else null, value = if (needsJellyfin && tv) "Needs Jellyfin" else null, enabled = prefs.masterEnabled && !needsJellyfin,
+                )
             }
         }
         // Beside the TV's list there is no title bar to hold it.
-        if (LocalIsTv.current) {
-            HorizontalDivider(thickness = 1.dp, color = MaterialTheme.colorScheme.outlineVariant)
-            SlimRow("Send test", sendTest, divider = false)
-        }
+        if (tv) SideButton("Send test", sendTest, Modifier.padding(start = 14.dp, top = 14.dp), icon = Glyph.Bell)
     }
 }

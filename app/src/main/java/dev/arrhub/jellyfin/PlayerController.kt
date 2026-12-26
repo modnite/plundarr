@@ -195,11 +195,12 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     // ---- Start / load ----
 
     fun start(itemId: String, startTicks: Long?) {
+        asked = itemId to startTicks
         scope.launch {
             try {
                 val config = AppGraph.jellyfinStore.current()?.takeIf { it.isReady }
                     ?: return@launch fail("Jellyfin isn't set up. Add it in Settings > Servers.")
-                val uid = config.userId ?: return@launch fail("Choose a \"Watch as\" user in Settings > Servers > Jellyfin first.")
+                val uid = config.userId ?: return@launch fail("Choose who is watching first: Settings, Servers, Watching.")
                 val c = JellyfinClient(config)
                 client = c; userId = uid
                 skipBackMs = config.skipBackSec.coerceIn(5, 30) * 1000L
@@ -252,6 +253,16 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 fail(e.message ?: "Couldn't start playback.")
             }
         }
+    }
+
+    private var asked: Pair<String, Long?>? = null
+
+    /** After an error: the same video again, from where it stopped. */
+    fun tryAgain() {
+        val (id, ticks) = asked ?: return
+        val playing = item
+        error = null; loading = true
+        start(playing?.id ?: id, activePlayer?.currentPosition?.takeIf { it > 0 }?.times(TICKS_PER_MS) ?: ticks)
     }
 
     private fun fail(message: String) { loading = false; error = message }

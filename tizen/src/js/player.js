@@ -1,11 +1,11 @@
-// Full-screen Jellyfin player on the TV's own video element, laid out like the Android TV player:
-// one card at the bottom with the title, a seek bar you can scrub with the remote, and the buttons. Subtitles,
-// Audio and Speed show what is set and open a panel on the right. With the controls hidden: OK pauses, Left/Right skip, any other key shows
-// them. Back hides the controls first, then stops. Progress goes back to Jellyfin so Resume works everywhere.
+// Full-screen Jellyfin player on the TV's own video element, laid out like the Android TV player: the title at the top,
+// under the picture the seek bar and one row of buttons without boxes. Subtitles, Audio and Speed open a panel at the left.
+// With the controls hidden: OK pauses, Left and Right move through the film with only the bar showing, any other key shows
+// the controls. Back hides them first, then stops. Progress goes back to Jellyfin so Resume works everywhere.
 import { data, reloadMatches } from './data.js';
 import { store } from './store.js';
 import { KEY, focus, move } from './nav.js';
-import { h, clear, icon, toast, clock, spinner, panel, prow, confirmDialog } from './ui.js';
+import { h, clear, icon, toast, clock, spinner, panel, prow, prose, label, button, seg, askPanel, emptyPage, fit, minutesText } from './ui.js';
 import { page } from './details.js';
 import { request } from './http.js';
 import { language, languageMatches } from './languages.js';
@@ -72,7 +72,16 @@ function shiftVtt(text, ms) {
   return text.split('\n').map((line) => (line.indexOf('-->') < 0 ? line : line.replace(stamp, (all, hh, mm, ss, ms3) =>
     fmt((Number(hh || 0) * 3600 + Number(mm) * 60 + Number(ss)) * 1000 + Number(ms3) + ms)))).join('\n');
 }
-const delayLabel = (ms) => (ms === 0 ? 'On time' : (Math.abs(ms) / 1000).toFixed(1).replace(/\.0$/, '') + ' s ' + (ms > 0 ? 'later' : 'earlier'));
+const delayLabel = (ms) => (ms > 0 ? '+' : ms < 0 ? '\u2212' : '') + (Math.abs(ms) / 1000).toFixed(1) + ' s';
+/** "English 5.1" for "English - DTS-HD MA - 5.1 - Default": the language and the channels say enough. */
+function voiceName(text) {
+  const parts = String(text).split(' - ').map((x) => x.trim()).filter((x) => x && !/^default$/i.test(x)), at = parts.map((x) => !!language(x)).indexOf(true), sound = /\b(\d\.\d|stereo|mono)\b/i.exec(text);
+  // What comes before the language is a name someone gave it, such as "Commentary".
+  if (at > 0) return parts.slice(0, at).join(' ');
+  return [at === 0 ? parts[0] : (parts[0] || text).replace(/\b(\d\.\d|stereo|mono)\b/i, '').trim(), sound ? sound[0].toLowerCase() : ''].filter(Boolean).join(' ');
+}
+/** The names as they are, with [more] behind the ones that would look the same. */
+const apart = (names, more) => names.map((n, i) => (names.filter((x) => x === n).length > 1 && more(i) ? n + ' \u00b7 ' + more(i) : n));
 
 export function playJellyfin(item, resume) {
   const jf = data.jf;
@@ -82,26 +91,22 @@ export function playJellyfin(item, resume) {
 
   page('player', (el, close) => {
     const video = h('video', { autoplay: true, playsinline: true });
-    const title = h('div', { class: 'ptitle2' });
-    const sub = h('div', { class: 'psub' });
-    const wall = h('div', { class: 'pclock' });
+    const title = h('h2'), sub = h('p'), wall = h('div', { class: 'pclock' });
     const played = h('i', { class: 'played' }), aim = h('i', { class: 'aim' }), knob = h('b');
     const seek = h('div', { class: 'pseek f', tabindex: '-1' }, h('div', { class: 'track' }, played, aim), knob);
-    const tLeft = h('span'), tRight = h('span');
+    const tLeft = h('span'), tRight = h('span'), tAim = h('div', { class: 'ptime' });
     const stateIcon = h('div', { class: 'pstate' });
     const loading = h('div', { class: 'ploading' }, spinner());
     const btnRow = h('div', { class: 'pbtns', dataset: { group: 'row' } });
-    const osd = h('div', { class: 'osd' }, h('div', { class: 'pcard' },
-      h('div', { class: 'phead' }, title, sub, wall), h('div', { class: 'pline' }, tLeft, seek, tRight), btnRow));
+    const osd = h('div', { class: 'osd' }, h('div', { class: 'shade' }), h('div', { class: 'phead' }, h('div', { class: 'grow' }, title, sub), wall),
+      tAim, seek, h('div', { class: 'ptimes' }, tLeft, tRight), h('div', { class: 'phint', text: 'Left and right to move, OK to play from here' }), btnRow);
     // "Skip intro" and the countdown to the next episode, bottom right while the controls are hidden.
     const promptBox = h('div', { class: 'pprompt' });
     el.appendChild(video); el.appendChild(promptBox); el.appendChild(osd); el.appendChild(stateIcon); el.appendChild(loading);
 
     const press = (b, onClick) => { b.addEventListener('click', () => { onClick(); poke(); }); return b; };
-    const roundBtn = (content, cls, onClick) => press(h('div', { class: 'pbtn f' + cls, tabindex: '-1' }, content), onClick);
-    // A button that also says what is set now ("Subtitles" over "English").
-    const setBtn = (name, label, onClick) => press(h('div', { class: 'ppill f', tabindex: '-1' }, icon(name), h('div', null, h('div', { text: label }), h('div', { class: 'tsub' }))), onClick);
-    const setNow = (b, text) => { b.querySelector('.tsub').textContent = text; };
+    const ibtn = (name, text, onClick, size, cls) => press(h('div', { class: 'ibtn f' + (cls || ''), tabindex: '-1' }, icon(name, size || 54), label(text)), onClick);
+    const setIbtn = (b, name, text, size) => { clear(b); b.appendChild(icon(name, size || 54)); b.appendChild(label(text)); };
 
     let cur = item, info = null, offset = 0, stopped = false, progressTimer = 0, osdTimer = 0, pendingSeek = null, seekTimer = 0;
     let scrub = null, scrubTimer = 0, scrubHeld = 0, scrubLastKey = 0, speed = 1, nextEp = null;
@@ -111,7 +116,7 @@ export function playJellyfin(item, resume) {
     const controlsUp = () => osd.classList.contains('show');
     // The subtitles move up while the controls would cover them.
     const liftSubs = () => {
-      const up = controlsUp() && !el.classList.contains('quiet');
+      const up = controlsUp();
       Array.prototype.forEach.call(video.textTracks || [], (t) => {
         if (t.mode !== 'showing' || !t.cues) return;
         Array.prototype.forEach.call(t.cues, (c) => {
@@ -121,7 +126,7 @@ export function playJellyfin(item, resume) {
       });
     };
     const hideOsd = () => {
-      osd.classList.remove('show');
+      osd.classList.remove('show'); osd.classList.remove('press');
       liftSubs();
       clearTimeout(osdTimer);
       if (el.contains(document.activeElement)) document.activeElement.blur();
@@ -132,7 +137,8 @@ export function playJellyfin(item, resume) {
       if (!video.paused) osdTimer = setTimeout(() => { if (document.querySelector('.layer')) poke(); else hideOsd(); }, 5000);
     };
     const showOsd = (focusEl) => {
-      const was = controlsUp();
+      const was = controlsUp() && !osd.classList.contains('press');
+      osd.classList.remove('press');
       osd.classList.add('show');
       liftSubs();
       paint();
@@ -150,25 +156,26 @@ export function playJellyfin(item, resume) {
       knob.style.left = pct(p);
       const left = Math.max(0, d - p);
       tLeft.textContent = clock(p);
-      tRight.textContent = d ? '\u2212' + clock(left) : '';
-      wall.textContent = scrub != null ? 'OK to jump' : timeOfDay(Date.now()) + (d ? ' \u00b7 Ends at ' + timeOfDay(Date.now() + left / 1e4 / (speed || 1)) : '');
-      wall.className = 'pclock' + (scrub != null ? ' aiming' : '');
+      tRight.textContent = d ? (left < 6e8 ? 'Under a minute left' : minutesText(left) + ' left') : '';
+      tAim.textContent = clock(p);
+      tAim.style.left = Math.max(180, Math.min(1740, 96 + 1728 * (d ? p / d : 0))) + 'px';
+      wall.textContent = timeOfDay(Date.now());
+      const ends = d ? 'Ends at ' + timeOfDay(Date.now() + left / 1e4 / (speed || 1)) : '', ep = cur.type === 'Episode';
+      const line = [ep && cur.episode != null ? 'Season ' + cur.season + ', episode ' + cur.episode : '', ep ? cur.name : '', ends].filter(Boolean).join(' \u00b7 ');
+      if (sub.textContent !== line) sub.textContent = line;
     };
-    /** "S02E03 Night Mooring" beside the title. */
     const paintHead = () => {
-      const ep = cur.type === 'Episode';
+      osd.classList.toggle('ep', cur.type === 'Episode');
       title.textContent = cur.seriesName || cur.name;
-      sub.textContent = [ep ? [cur.label, cur.name].filter(Boolean).join(' ') : cur.year].filter(Boolean).join(' \u00b7 ');
-      paintButtons();
+      fit(title, 0.6);
+      paint(); paintButtons();
     };
     const paintButtons = () => {
-      const track = info && info.subtitles.filter((s) => s.index === info.subtitleIndex)[0], voice = info && info.audio.filter((a) => a.index === info.audioIndex)[0];
-      setNow(subBtn, track ? track.name : 'Off');
-      setNow(audBtn, voice ? voice.label : 'As in the file');
-      setNow(speedBtn, speed + '\u00d7');
-      setNow(skipBtn, autoSkip ? 'On' : 'Off');
       skipBtn.style.display = cur.type === 'Episode' ? '' : 'none';
+      setLabelOf(skipBtn, autoSkip ? 'Auto skip on' : 'Auto skip off');
+      setLabelOf(speedBtn, speed === 1 ? 'Speed' : 'Speed ' + speed + '\u00d7');
     };
+    const setLabelOf = (b, text) => { const l = b.querySelector('.label'); l.textContent = text; l.dataset.t = text; };
 
     // Off picked in the player: the rest of this film stays fully off; later episodes still get the
     // forced ("foreign parts only") track, like the phone.
@@ -228,7 +235,7 @@ export function playJellyfin(item, resume) {
         jf.report('start', info, cur.id, startTicks, false);
         advancing = false;
         if (segmentsFor !== cur.id) loadSegments();
-      }, (e) => { toast(e.message); finish(); });
+      }, (e) => fail(e.status ? e.message : "Jellyfin didn't answer. Check that the TV is online, then try again.", () => load(startTicks, opts)));
     };
 
     /**
@@ -313,6 +320,15 @@ export function playJellyfin(item, resume) {
       stateIcon.classList.remove('show'); void stateIcon.offsetWidth; stateIcon.classList.add('show');
     };
 
+    /** Nothing plays: why, and trying again. */
+    const fail = (text, again) => {
+      if (stopped) return;
+      Array.prototype.slice.call(document.querySelectorAll('.layer')).reverse().forEach((l) => { if (l._back) l._back(); });
+      loading.style.display = 'none'; showPrompt(null);
+      const box = h('div', { class: 'perr' }, emptyPage(null, "This won't play right now", text, [button('Try again', () => { box.remove(); el.classList.remove('failed'); hideOsd(); again(); }, { icon: 'restart', w: 360, autofocus: true }), button('Back', () => finish(), { icon: 'back', w: 280 })]));
+      el.classList.add('failed'); el.appendChild(box);
+      focus(box.querySelector('.f'));
+    };
     const finish = (at) => {
       if (stopped) return;
       stopped = true;
@@ -332,14 +348,8 @@ export function playJellyfin(item, resume) {
       jf.report('stop', info, cur.id, at, false);
       load(at, Object.assign({ audioIndex: info.audioIndex, subtitleIndex: info.subtitleIndex }, opts));
     };
-    // The controls make way for a panel, so the picture and its subtitles stay in sight; closing it brings them
-    // back on the button that opened it.
-    const openPanel = (titleText, from, build) => {
-      const p = panel(titleText, build, { clear: true, onClose: () => { el.classList.remove('quiet'); if (!stopped) showOsd(from); } });
-      el.classList.add('quiet');
-      liftSubs();
-      return p;
-    };
+    /** A panel over the film; closing it leaves the remote on the button it came from. */
+    const openPanel = (titleText, from, build) => panel(titleText, build, { player: true, onClose: () => { if (!stopped) showOsd(from); } });
     const subtitleRows = (body, p) => {
       const playing = cur;
       // A picture subtitle is part of the video Jellyfin sends, so leaving it needs a new stream.
@@ -351,82 +361,81 @@ export function playJellyfin(item, resume) {
         if (burned) choose({ subtitleIndex: -1 }); else { info.subtitleIndex = -1; applySubs(); }
         p.close();
       }, { tick: !track, autofocus: !track })];
-      info.subtitles.forEach((s) => rows.push(prow(s.name, () => {
+      const names = apart(info.subtitles.map((s) => s.name), (i) => info.subtitles[i].tag);
+      info.subtitles.forEach((s, i) => rows.push(prow(names[i], () => {
         p.close();
         if (s.index === info.subtitleIndex) return;
         subsOff = false;
         const lang = language(s.language);
         if (lang) seriesTracks.set(playing, 'sub', lang.code + ':' + (s.kind || 'full'));
         if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
-      }, { tag: s.tag, value: s === track ? 'Showing now' : null, tick: s === track, autofocus: s === track })));
-      if (rows.length === 1) body.appendChild(h('p', { class: 'pnote', text: 'This video has no subtitles.' }));
-      rows.push(prow('Find more online', () => { p.close(); onlinePanel(); }, { icon: 'globe', apart: true }));
+      }, { value: s === track ? 'On now' : null, tick: s === track, autofocus: s === track })));
+      if (rows.length === 1) body.appendChild(prose('This video has no subtitles.'));
+      rows.push(prow('Find more online', () => { p.close(); onlinePanel(track); }, { go: true }));
       // Timing for a text track the TV draws itself; it's remembered for this video's file.
       if (track && track.url && !track.picture && rawSubs[track.index] != null) {
-        rows.push(prow('Timing and size', () => { p.close(); timingPanel(track); }, { icon: 'timing', value: trackDelay(track) ? delayLabel(trackDelay(track)) : '' }));
+        rows.push(prow('Timing and size', () => { p.close(); timingPanel(track); }, { value: trackDelay(track) ? delayLabel(trackDelay(track)) : '', go: true }));
       }
-      // A downloaded file that turned out wrong (other cut, out of sync) can be removed from the server.
-      if (track && track.external) rows.push(prow('Delete this subtitle file', () => { p.close(); deleteSub(track); }, { icon: 'trash' }));
       return rows;
     };
     const audioRows = (body, p) => {
-      if (!info.audio.length) body.appendChild(h('p', { class: 'pnote', text: 'No audio tracks.' }));
-      return info.audio.map((a) => prow(a.label, () => {
+      if (!info.audio.length) body.appendChild(prose('This video has one audio track.'));
+      const names = apart(info.audio.map((a) => voiceName(a.label)), (i) => info.audio[i].label.split(' - ').filter((x) => !/^default$/i.test(x)).slice(1, 2).join(''));
+      return info.audio.map((a, i) => prow(names[i], () => {
         p.close();
         const lang = language(a.language);
         if (lang) seriesTracks.set(cur, 'audio', lang.code);
         if (a.index !== info.audioIndex) choose({ audioIndex: a.index });
-      }, { tick: a.index === info.audioIndex, autofocus: a.index === info.audioIndex }));
+      }, { value: a.index === info.audioIndex ? 'On now' : null, tick: a.index === info.audioIndex, autofocus: a.index === info.audioIndex }));
     };
     const listPanel = (name, from, rowsOf) => {
       if (!info) return;
       openPanel(name, from, (body, p) => { if (info) rowsOf(body, p).forEach((x) => body.appendChild(x)); });
     };
     // What the server's subtitle downloader has for this video, to pick from.
-    const onlinePanel = () => {
+    const onlinePanel = (track) => {
       const from = info, forItem = cur, want = language(store.jellyfin.subtitleLanguage) || language('eng');
       let state = 'Searching', list = [];
       const look = () => { state = 'Searching'; return jf.searchSubtitles(forItem.id, want.code, from.fileName); };
-      openPanel('Find more online', subBtn, (body, p) => {
+      openPanel(want.name + ' subtitles online', subBtn, (body, p) => {
         const run = () => look().then((l) => { list = l.slice(0, 8); state = l.length ? '' : 'No ' + want.name + ' subtitles found for this video.'; }, (e) => {
           state = e && e.status === 403 ? "This Jellyfin user can't download subtitles. An admin can allow it in Dashboard > Users > your user > Allow subtitle management." : (e && e.message) || "Couldn't search for subtitles.";
         }).then(() => { if (info === from && !stopped) p.draw(); });
         if (!p.asked) { p.asked = true; run(); }
         if (state) {
-          body.appendChild(h('p', { class: 'pnote', text: state }));
-          if (state !== 'Searching') body.appendChild(prow('Search again', () => { run(); p.draw(); }, { icon: 'restart', last: true, autofocus: true }));
-          return;
+          body.appendChild(prose(state));
+          if (state !== 'Searching') body.appendChild(prow('Search again', () => { run(); p.draw(); }, { icon: 'restart', autofocus: true }));
         }
-        list.forEach((r, i) => body.appendChild(prow(r.name, () => {
+        else list.forEach((r, i) => body.appendChild(prow([r.hash ? 'Matches the file' : r.release ? 'Same release' : r.name, r.forced ? 'foreign parts only' : r.hearingImpaired ? 'SDH' : ''].filter(Boolean).join(', '), () => {
           p.close();
           toast('Downloading subtitles');
           subsOff = false;
           fetchOnline(from, forItem, r, false).catch((e) => toast(e && e.status === 403 ? "This Jellyfin user can't download subtitles." : "Couldn't download it: " + ((e && e.message) || 'error')));
-        }, { sub: [r.hash ? 'Matches the file' : r.release ? 'Same release' : '', r.hearingImpaired ? 'SDH' : '', r.forced ? 'Forced' : '', r.downloads ? r.downloads + ' downloads' : ''].filter(Boolean).join(' \u00b7 ') || null, tall: true, last: i === list.length - 1, autofocus: !i })));
+        }, { sub: r.downloads ? Number(r.downloads).toLocaleString('en-US') + ' downloads' : null, autofocus: !i })));
+        // A downloaded file that turned out wrong (other cut, out of sync) can be removed from the server.
+        if (track && track.external) body.appendChild(prow('Delete this subtitle file', () => { p.close(); deleteSub(track); }, { icon: 'bin' }));
       });
     };
     const timingPanel = (s) => {
       const from = info;
-      openPanel('Timing and size', subBtn, (body, p) => {
+      openPanel('Subtitle timing and size', subBtn, (body, p) => {
         const nudge = (d) => {
           if (info !== from) return;
           subMemory.set(delayKey(cur.id, s), d == null ? 0 : Math.max(-60000, Math.min(60000, trackDelay(s) + d)));
           if (rawSubs[s.index] != null) putTrack(s, rawSubs[s.index]);
           p.draw();
         };
-        body.appendChild(h('p', { class: 'pnote', text: 'Later if the words come before the voices. Remembered for this video.' }));
-        body.appendChild(h('div', { class: 'timing', text: delayLabel(trackDelay(s)) }));
-        body.appendChild(prow('Fine', () => nudge(100), { value: '0.1 s', step: (d) => nudge(d * 100), autofocus: true }));
-        body.appendChild(prow('Coarse', () => nudge(1000), { value: '1 s', step: (d) => nudge(d * 1000) }));
-        body.appendChild(prow('Reset', () => nudge(null), { icon: 'restart' }));
-        const pick = (label, all, now, set) => { const i = Math.max(0, all.findIndex((x) => x[0] === now)), go = (d) => { set(all[(i + d + all.length) % all.length][0]); dressSubs(); p.draw(); }; return prow(label, () => go(1), { value: all[i][1], step: go, last: label === 'Style', apart: label === 'Size' }); };
-        body.appendChild(pick('Size', SUB_SIZES, store.jellyfin.subtitleSize || 48, (v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { subtitleSize: v })); }));
-        body.appendChild(pick('Style', SUB_STYLES, store.jellyfin.subtitleStyle || 'white', (v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { subtitleStyle: v })); }));
+        // Held down, the steps grow, so a file that is far off gets there quickly. OK goes back to nothing.
+        body.appendChild(prow('Timing', () => nudge(null), { value: delayLabel(trackDelay(s)), step: (d) => { const t = Date.now(); p.held = t - (p.lastAt || 0) < 300 ? (p.held || 0) + 1 : 0; p.lastAt = t; nudge(d * (p.held > 8 ? 1000 : 100)); }, autofocus: true }));
+        body.appendChild(prose('Later if the words come before the voices.'));
+        const put = (key, v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { [key]: v })); dressSubs(); p.draw(); };
+        body.appendChild(seg(SUB_SIZES, SUB_SIZES.filter((x) => x[0] === store.jellyfin.subtitleSize).length ? store.jellyfin.subtitleSize : 48, (v) => put('subtitleSize', v), 'plain'));
+        body.appendChild(seg(SUB_STYLES, store.jellyfin.subtitleStyle || 'white', (v) => put('subtitleStyle', v), 'plain'));
       });
     };
     const deleteSub = (s) => {
       const p = info, forItem = cur;
-      confirmDialog('Delete this subtitle file?', 'It is removed from the server, for every app. Use this for a download that is out of sync or for another cut.', 'Delete', () => {
+      askPanel('Delete this subtitle file?', { text: 'It is removed from the server, for every app. Use this for a download that is out of sync or for another cut.', yes: 'Delete', icon: 'bin', no: 'Keep it', safe: true, go: () => {
         jf.deleteSubtitle(forItem.id, s.index).then(() => {
           // A download the viewer threw away is never picked again automatically.
           const dlKey = 'dl:' + forItem.id + ':' + s.path;
@@ -455,9 +464,9 @@ export function playJellyfin(item, resume) {
             attachAll(p);
           });
         }, (e) => toast(e && e.status === 403 ? 'Only a Jellyfin admin can remove subtitle files.' : "Couldn't remove it: " + ((e && e.message) || 'error')));
-      });
+      } });
     };
-    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 2];
+    const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
     const speedPanel = () => openPanel('Speed', speedBtn, (body, p) => {
       SPEEDS.forEach((x) => body.appendChild(prow(x === 1 ? 'Normal' : x + '\u00d7', () => {
         p.close();
@@ -507,7 +516,7 @@ export function playJellyfin(item, resume) {
       finish(dur());
     };
     const dismissPrompt = () => { stayHere = true; showPrompt(null); };
-    const pbutton = (label, on) => h('span', { class: 'ppbtn' + (on ? ' on' : ''), text: label });
+    const pbutton = (text, glyph, on) => h('div', { class: 'btn' + (on ? ' hot' : '') }, glyph ? icon(glyph, 40) : null, label(text));
     // Redrawn only when what it says changes.
     const showPrompt = (p) => {
       const key = p ? [p.label, p.next && p.next.id, p.seconds, p.next && choice].join('|') : '';
@@ -518,13 +527,12 @@ export function playJellyfin(item, resume) {
       clear(promptBox);
       promptBox.classList.toggle('show', !!p);
       if (!p) return;
-      if (!p.next) { promptBox.appendChild(pbutton(p.label, true)); return; }
-      const thumb = h('div', { class: 'ppthumb' });
-      thumb.style.backgroundImage = 'url("' + jf.imageUrl(p.next.id, 270) + '")';
-      promptBox.appendChild(h('div', { class: 'ppcard' }, thumb, h('div', { class: 'pptext' },
-        h('div', { class: 'pphead', text: 'Next episode in ' + p.seconds }),
-        h('div', { class: 'ppname', text: [p.next.label, p.next.name].filter(Boolean).join('  \u00b7  ') }),
-        h('div', { class: 'ppbtns' }, pbutton('Play now', choice === 0), pbutton(p.inCredits ? 'Watch credits' : 'Cancel', choice === 1)))));
+      if (!p.next) { promptBox.appendChild(h('div', { class: 'pskip' }, pbutton(p.label, 'fwd', true))); return; }
+      const name = h('h2', { text: [p.next.episode, p.next.name].filter((x) => x != null && x !== '').join('. ') });
+      promptBox.appendChild(h('div', { class: 'pnext' }, h('div', { class: 'pncard' }, h('div', { class: 'pnpic', style: 'background-image:url("' + jf.imageUrl(p.next.id, 680) + '")' }),
+        h('p', { text: 'Next episode in ' + p.seconds }), name,
+        h('div', { class: 'buttons' }, pbutton('Play now', 'play', choice === 0), pbutton(p.inCredits ? 'Watch credits' : 'Cancel', null, choice === 1)))));
+      fit(name, 0.6);
     };
     const tickPrompt = () => {
       const busy = pendingSeek != null || scrub != null || document.querySelector('.layer');
@@ -580,19 +588,19 @@ export function playJellyfin(item, resume) {
     promptTimer = setInterval(tickPrompt, TICK);
 
     const sb = Math.round(skipBack / 1e7), sf = Math.round(skipFwd / 1e7);
-    const playBtn = roundBtn(icon('pause'), ' play', () => toggle());
-    const backBtn = roundBtn('\u2212' + sb, '', () => skip(-skipBack));
-    const fwdBtn = roundBtn('+' + sf, '', () => skip(skipFwd));
-    const subBtn = setBtn('subs', 'Subtitles', () => listPanel('Subtitles', subBtn, subtitleRows));
-    const audBtn = setBtn('volume', 'Audio', () => listPanel('Audio', audBtn, audioRows));
-    const speedBtn = setBtn('speed', 'Speed', speedPanel);
-    const skipBtn = setBtn('skip', 'Auto skip', () => toggleAutoSkip());
-    const nextBtn = setBtn('next', 'Next', () => playNext());
-    paintHead();
+    const playBtn = ibtn('pause', 'Pause', () => toggle(), 68, ' play');
+    const backBtn = ibtn('restart', 'Back ' + sb, () => skip(-skipBack), 56);
+    const fwdBtn = ibtn('fwd', 'Forward ' + sf, () => skip(skipFwd), 56);
+    const subBtn = ibtn('cc', 'Subtitles', () => listPanel('Subtitles', subBtn, subtitleRows));
+    const audBtn = ibtn('vol', 'Audio', () => listPanel('Audio', audBtn, audioRows));
+    const speedBtn = ibtn('speed', 'Speed', speedPanel);
+    const skipBtn = ibtn('fwd', 'Auto skip on', () => toggleAutoSkip());
+    const nextBtn = ibtn('nxt', 'Next', () => playNext());
     nextBtn.style.display = 'none';
-    [backBtn, playBtn, fwdBtn, h('span', { class: 'grow' }), subBtn, audBtn, speedBtn, skipBtn, nextBtn].forEach((b) => btnRow.appendChild(b));
+    [h('div', { class: 'pgroup' }, subBtn, audBtn, skipBtn), h('div', { class: 'pmid' }, backBtn, playBtn, fwdBtn), h('div', { class: 'pgroup r' }, speedBtn, nextBtn)].forEach((b) => btnRow.appendChild(b));
+    paintHead();
     playBtn.dataset.autofocus = '1';
-    const syncPlayBtn = () => { clear(playBtn).appendChild(icon(video.paused ? 'play' : 'pause')); };
+    const syncPlayBtn = () => setIbtn(playBtn, video.paused ? 'play' : 'pause', video.paused ? 'Play' : 'Pause', 68);
 
     // Seek bar: Left/Right move a target (10 s steps, bigger while you keep pressing); OK or a short pause jumps.
     const scrubBy = (dir) => {
@@ -612,6 +620,7 @@ export function playJellyfin(item, resume) {
       if (scrub == null) return false;
       const t = scrub; scrub = null;
       seekTicks(t); paint();
+      if (osd.classList.contains('press')) hideOsd();
       return true;
     };
     seek.addEventListener('blur', () => { commitScrub(); });
@@ -625,8 +634,8 @@ export function playJellyfin(item, resume) {
     video.addEventListener('error', () => {
       // Direct play failed (a codec the TV can't open): ask Jellyfin for a transcode once.
       if (info && info.method !== 'Transcode') { const at = pos(); load(at, { forceTranscode: true }); return; }
-      toast("This video can't be played on the TV.");
-      finish();
+      const at = pos();
+      fail("The TV can't open this video. Trying again asks Jellyfin for it once more.", () => load(at));
     });
     const atEnd = () => {
       if (advancing || stopped || !info) return;   // the next episode is already on its way
@@ -642,9 +651,10 @@ export function playJellyfin(item, resume) {
     video.addEventListener('ended', atEnd);
     progressTimer = setInterval(() => { if (info && !video.paused) jf.report('progress', info, cur.id, pos(), false); }, 10000);
 
-    el._back = () => { if (prompt && prompt.next && !controlsUp()) dismissPrompt(); else if (controlsUp()) { commitScrub(); hideOsd(); } else finish(); };
+    el._back = () => { if (prompt && prompt.next && !controlsUp()) dismissPrompt(); else if (el.classList.contains('failed')) finish(); else if (controlsUp()) { if (osd.classList.contains('press')) { clearTimeout(scrubTimer); scrub = null; } else commitScrub(); hideOsd(); } else finish(); };
     el._keys = (e) => {
       const k = e.keyCode;
+      if (el.classList.contains('failed')) return false;
       // Media keys work the same whether or not the controls are showing.
       if (k === KEY.PLAY_PAUSE) { const was = video.paused; toggle(); if (!controlsUp()) flash(was ? 'play' : 'pause'); return true; }
       if (k === KEY.PLAY) { video.play(); if (!controlsUp()) flash('play'); return true; }
@@ -660,11 +670,13 @@ export function playJellyfin(item, resume) {
         }
         if (k === KEY.ENTER) { const was = video.paused; toggle(); flash(was ? 'play' : 'pause'); showOsd(); return true; }
         // Left/Right bring up the seek bar and start moving along it.
-        if (k === KEY.LEFT || k === KEY.RIGHT) { showOsd(seek); scrubBy(k === KEY.LEFT ? -1 : 1); return true; }
+        if (k === KEY.LEFT || k === KEY.RIGHT) { showOsd(seek); osd.classList.add('press'); liftSubs(); scrubBy(k === KEY.LEFT ? -1 : 1); return true; }
         if (k === KEY.UP) { showOsd(seek); return true; }
         if (k === KEY.DOWN) { showOsd(); return true; }
         return false;
       }
+      // Only the bar is up: Up and Down bring the rest of the controls.
+      if (osd.classList.contains('press') && (k === KEY.UP || k === KEY.DOWN)) { showOsd(seek); return true; }
       poke();
       if (document.activeElement === seek && (k === KEY.LEFT || k === KEY.RIGHT)) { scrubBy(k === KEY.LEFT ? -1 : 1); return true; }
       if (document.activeElement === seek && k === KEY.UP) return true;
