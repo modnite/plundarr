@@ -267,6 +267,10 @@ type shelfItem struct {
 	Number  int        `json:"episodeNumber"`
 	Aired   *time.Time `json:"airDateUtc"`
 	Runtime int        `json:"runtime"`
+	Running int        `json:"absoluteEpisodeNumber"` // counted through all seasons, as fansubs do
+	Scene   int        `json:"sceneAbsoluteEpisodeNumber"`
+	SceneIn *int       `json:"sceneSeasonNumber"` // where releases put it, when that is somewhere else
+	SceneNo int        `json:"sceneEpisodeNumber"`
 
 	MovieFile   *shelfFile `json:"movieFile"`
 	EpisodeFile *shelfFile `json:"episodeFile"`

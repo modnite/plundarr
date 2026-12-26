@@ -436,16 +436,20 @@ var (
 	oddDL       = mark(`dl`)
 	episodeHead = regexp.MustCompile(`(?i)^e\d`) // Sonarr takes that for an episode
 	noName      = regexp.MustCompile(`(?i)^(?:[a-f0-9]{16,}|[a-z0-9]{20,})$`)
+	oddKnown    = re(`[. ](?:bz|gg)$`)
 	oddEdition  = re(`edition|\bcut\b|extended|unrated|uncut|uncensored|theatrical|imax|remaster|restor|director|anniversary|criterion|final|ultimate|collector|special|assembly|despeciali|rogue|open[-_. ]matte|fan[-_. ]?edit|\d(?:th|st|nd|rd)\b|[2-4]in1`)
 )
 
 // sureOfGroup says whether a name gives its group in a way that Radarr and Sonarr read alike, or clearly has none.
 func sureOfGroup(name, group string, film bool) bool {
+	if m := nameRunning.FindStringSubmatch(name); m != nil && !film {
+		return m[1] == group && !strings.ContainsAny(group, ". _")
+	}
 	if oddDash.MatchString(name) {
 		return false
 	}
 	if nameKnown.MatchString(name) {
-		return film && strings.HasSuffix(name, "-"+group)
+		return film && strings.HasSuffix(name, "-"+group) && !oddKnown.MatchString(group)
 	}
 	if m := sureGroup.FindStringSubmatch(name); m != nil {
 		return m[1] == group
@@ -496,6 +500,9 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 	}
 	if in.Seconds < 660 {
 		return nil, "it can be a sample"
+	}
+	if head := "A " + r.Title + " "; b.film && slices.ContainsFunc(b.formats, func(f *format) bool { return f.fits(head) }) {
+		return nil, "a format goes by a word in its title"
 	}
 	out := &importable{Path: video, Group: whole.Group, Kind: "singleEpisode"}
 	if out.Languages, err = in.languages(of, b.film, file.Languages); err != nil {

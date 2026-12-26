@@ -45,6 +45,8 @@ type target struct {
 
 	title           string
 	year, number    int
+	asSeason, as    int    // what releases call it, when that is something else
+	fans            string // what fansubs call an anime
 	called          string // the episode
 	imdb            string
 	tvdb, tmdb      int
@@ -253,6 +255,8 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		On      bool   `json:"monitored"`
 		Runtime int    `json:"runtime"`
 		Aired   string `json:"airDateUtc"`
+		SceneIn *int   `json:"sceneSeasonNumber"`
+		SceneNo int    `json:"sceneEpisodeNumber"`
 		File    struct {
 			Quality foundQuality `json:"quality"`
 			Score   int          `json:"customFormatScore"`
@@ -275,19 +279,44 @@ func (s *Server) aim(ctx context.Context, e *Engine, t *target) error {
 		list = slices.DeleteFunc(list, func(x episode) bool { return !slices.Contains(t.group, x.ID) })
 	}
 	var show struct {
-		Title   string `json:"title"`
-		Year    int    `json:"year"`
-		TVDb    int    `json:"tvdbId"`
-		Type    string `json:"seriesType"`
-		On      bool   `json:"monitored"`
-		Runtime int    `json:"runtime"`
-		Profile int    `json:"qualityProfileId"`
+		Title   string   `json:"title"`
+		Year    int      `json:"year"`
+		TVDb    int      `json:"tvdbId"`
+		Type    string   `json:"seriesType"`
+		On      bool     `json:"monitored"`
+		Runtime int      `json:"runtime"`
+		Profile int      `json:"qualityProfileId"`
+		Scene   bool     `json:"useSceneNumbering"`
+		Genres  []string `json:"genres"`
+		Others  []struct {
+			Title string `json:"title"`
+			Scene int    `json:"sceneSeasonNumber"`
+		} `json:"alternateTitles"`
 	}
 	if err := s.arr(ctx, e, "GET", "series/"+strconv.Itoa(t.Series), nil, &show); err != nil {
 		return err
 	}
 	t.title, t.year, t.tvdb, t.profile, t.daily = show.Title, show.Year, show.TVDb, show.Profile, show.Type == "daily"
 	t.showOff = !show.On
+	t.asSeason, t.as = t.Season, t.number
+	if show.Scene && len(list) > 0 && list[0].SceneIn != nil {
+		in := *list[0].SceneIn
+		if !slices.ContainsFunc(list, func(x episode) bool { return x.SceneIn == nil || *x.SceneIn != in }) {
+			t.asSeason = in
+			if t.Episode != 0 && list[0].SceneNo > 0 {
+				t.as = list[0].SceneNo
+			}
+		}
+	}
+	if slices.Contains(show.Genres, "Anime") || show.Type == "anime" {
+		t.fans = show.Title
+		for _, o := range show.Others {
+			if o.Scene == -1 {
+				t.fans = o.Title
+				break
+			}
+		}
+	}
 	t.episodes = map[int]bool{}
 	for _, x := range list {
 		t.episodes[x.ID] = true
@@ -479,6 +508,14 @@ func questions(t *target, i *indexer, c caps) []url.Values {
 			return []url.Values{q, named}
 		}
 	}
+	if t.fans != "" && t.as > 0 && t.asSeason > 0 { // "Sousou no Frieren S2 - 05"
+		words := strings.Join(strings.Fields(notWord.ReplaceAllString(t.fans, " ")), " ")
+		q := url.Values{"t": {"search"}, "q": {fmt.Sprintf("%s %02d", words, t.as)}}
+		if named.Has("cat") {
+			q.Set("cat", named.Get("cat"))
+		}
+		return []url.Values{named, q}
+	}
 	return []url.Values{named}
 }
 
@@ -519,9 +556,9 @@ func question(t *target, i *indexer, c caps) url.Values {
 		// "Archer (2009)" is only Archer to everyone else.
 		q.Set("q", strings.TrimSuffix(name, " "+strconv.Itoa(t.year)))
 	}
-	q.Set("season", strconv.Itoa(t.Season))
-	if t.number > 0 {
-		q.Set("ep", strconv.Itoa(t.number))
+	q.Set("season", strconv.Itoa(t.asSeason))
+	if t.as > 0 {
+		q.Set("ep", strconv.Itoa(t.as))
 	}
 	return q
 }
@@ -797,7 +834,7 @@ func (s *Server) judge(ctx context.Context, e *Engine, t *target, list []*found)
 			if !about {
 				// Posts can have another year or another name of the show. The indexer knows better then, but it is only
 				// taken from Plundarr with a name that fits.
-				if !f.byID || p.Movie != nil || len(p.Episodes) > 0 || t.Engine == "sonarr" && (i.Season != t.Season || t.Episode != 0 && !slices.Contains(i.Episodes, t.number)) {
+				if !f.byID || p.Movie != nil || len(p.Episodes) > 0 || t.Engine == "sonarr" && (i.Season != t.asSeason || t.Episode != 0 && !slices.Contains(i.Episodes, t.as)) {
 					return
 				}
 				if as := rename(f.Title, t, i.Year); as != f.Title {

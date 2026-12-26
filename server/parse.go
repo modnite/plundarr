@@ -65,7 +65,11 @@ type booked struct {
 	name              string // the title itself, not one of its other names
 	odd               bool   // Sonarr knows it by other numbers
 	language          json.RawMessage
-	episodes          map[[2]int]int
+	episodes, scene   map[[2]int]int // by the show's own numbers, and by those releases use
+	torn              bool           // which of the two it is depends on who made the release
+	own               []string
+	seasons           map[int]int                // of every episode
+	running           [3]map[int][]parsedEpisode // by the number fansubs give it, by the usual one, and specials
 }
 
 type format struct {
@@ -134,17 +138,30 @@ func newBook(h *shelf, film bool) *book {
 				Title  string `json:"title"`
 				Season *int   `json:"seasonNumber"`
 				Scene  *int   `json:"sceneSeasonNumber"`
+				Origin string `json:"sceneOrigin"`
+				About  string `json:"comment"`
 			} `json:"alternateTitles"`
 		}
 		if json.Unmarshal(raw, &x) != nil {
 			continue
 		}
-		t := &booked{id: id, name: plain(x.Title), year: x.Year, profile: x.Profile, odd: x.Scene || !film && x.Type != "standard", language: x.Language, episodes: map[[2]int]int{}}
+		t := &booked{id: id, name: plain(x.Title), year: x.Year, profile: x.Profile, odd: !film && x.Type != "standard", language: x.Language, episodes: map[[2]int]int{}, scene: map[[2]int]int{}, seasons: map[int]int{}}
+		t.running = [3]map[int][]parsedEpisode{{}, {}, {}}
 		if l := h.Episodes[id]; l != nil {
 			for _, raw := range l.List {
 				var e shelfItem
 				if json.Unmarshal(raw, &e) == nil {
 					t.episodes[[2]int{e.Season, e.Number}] = e.ID
+					if x.Scene && e.SceneIn != nil && e.SceneNo > 0 {
+						t.scene[[2]int{*e.SceneIn, e.SceneNo}] = e.ID
+					}
+					t.seasons[e.ID] = e.Season
+					kind := 1
+					if e.Season == 0 {
+						kind = 2
+					}
+					t.running[0][e.Scene] = append(t.running[0][e.Scene], parsedEpisode{e.ID, e.Season})
+					t.running[kind][e.Running] = append(t.running[kind][e.Running], parsedEpisode{e.ID, e.Season})
 				}
 			}
 		}
@@ -163,9 +180,15 @@ func newBook(h *shelf, film bool) *book {
 			add(x.Original, t)
 		}
 		for _, o := range x.Others {
+			if o.Origin != "" { // some groups do use the show's own numbers
+				t.torn = true
+			}
+			if o.Origin == "tvdb" {
+				t.own = append(t.own, strings.FieldsFunc(strings.ToLower(o.About), func(r rune) bool { return strings.ContainsRune(" /,;|", r) })...)
+			}
 			if o.Season != nil && *o.Season > 0 || o.Scene != nil && *o.Scene > 0 {
 				other := *t // a name for one season only
-				other.odd = true
+				other.odd = plain(o.Title) != t.name
 				add(o.Title, &other)
 				continue
 			}
@@ -177,7 +200,7 @@ func newBook(h *shelf, film bool) *book {
 
 // Names that are left to Radarr and Sonarr, as what they make of them is hard to say in advance.
 var (
-	oddName = re(`(?:^|[^a-z0-9])ml[-_. ]german|(?:^|[^a-z0-9])ts\(|-\.\.\.|\[eztv|(?:^|[^a-z0-9])iso(?:$|[^a-z0-9])|english-hindi|french-eng|pt-br|(?:^|[^a-z0-9])v[2-9](?:$|[^a-z0-9])|web\.[\[(-]|web-(?:[-_. ]|\w?$)|-(?:lat|rus|ita|eng|fre|fra|ger|hun|spa|esp|tur|ukr|kor|jap|vie|tel)$|\]\.web\.|web[-_. ]\d[-_. ]|(?:^|[^a-z0-9])(?:480|720|1080|2160)[-_. ]|[a-z0-9]-(?:greek|hindi|english|spanish|danish|dutch|finnish|korean|polish|russian|swedish|turkish|latino|japanese|chinese|norwegian|portuguese|arabic|tamil|telugu)|(?:^|[^a-z0-9])(?:dsnp|nf|amzn|hmax|atvp|hulu|pcok|max|it|cr)[-_. ][hx][-_. ]?26[45]|complete[-_. ].*(?:uhd[-_. ]blu|hd-?dvd)|dvd-r[a-z]|german[-_. ]dl[-_. ](?:ld|(?:true)?french)(?:$|[^a-z0-9])|\[(?:19|20)\d\d\].*(?:18|19|20)\d\d(?:$|[^0-9p])`)
+	oddName = re(`(?:^|[^a-z0-9])ml[-_. ]german|(?:^|[^a-z0-9])ts\(|\.\.\.$|-\.\.\.|\[eztv|(?:^|[^a-z0-9])iso(?:$|[^a-z0-9])|english-hindi|french-eng|pt-br|(?:^|[^a-z0-9])v[2-9](?:$|[^a-z0-9])|web\.[\[(-]|web-(?:[-_. ]|\w?$)|-(?:lat|rus|ita|eng|fre|fra|ger|hun|spa|esp|tur|ukr|kor|jap|vie|tel)$|\]\.web\.|web[-_. ]\d[-_. ]|(?:^|[^a-z0-9])(?:480|720|1080|2160)[-_. ]|[a-z0-9]-(?:greek|hindi|english|spanish|danish|dutch|finnish|korean|polish|russian|swedish|turkish|latino|japanese|chinese|norwegian|portuguese|arabic|tamil|telugu)|(?:^|[^a-z0-9])(?:dsnp|nf|amzn|hmax|atvp|hulu|pcok|max|it|cr)[-_. ][hx][-_. ]?26[45]|complete[-_. ].*(?:uhd[-_. ]blu|hd-?dvd)|dvd-r[a-z]|german[-_. ]dl[-_. ](?:ld|(?:true)?french)(?:$|[^a-z0-9])|\[(?:19|20)\d\d\].*(?:18|19|20)\d\d(?:$|[^0-9p])`)
 	oddFilm = re(`german.*blu-?ray.*hevc|[-. ]web[-. ]720p|[-_. ][xv][-_. ]the[-_. ]`)
 	oddShow = re(`(?:^|[^a-z0-9])bd(?:25|50|66|100)(?:$|[^a-z0-9])|(?:^|[^a-z0-9])s\d{1,2}[-_. ][^e].*\.\.\.$|(?:^|[^a-z0-9])s\d{1,3}[-_. ]?e\d{1,3}[-_. ]\d[kd](?:$|[^a-z0-9])|(?:^|[^a-z0-9])s\d{1,2}(?:e\d)?[-_. ].*part[-_. ]\d`)
 	oddLow  = re(`_v\d(?:$|_)`)
@@ -187,7 +210,7 @@ var (
 var fansub = regexp.MustCompile(`^\s*[\[【]`)
 
 func (b *book) read(title string) *parsed {
-	if b.formats == nil || fansub.MatchString(title) {
+	if b.formats == nil || b.film && fansub.MatchString(title) {
 		return nil
 	}
 	r := readRelease(title, b.film)
@@ -195,6 +218,9 @@ func (b *book) read(title string) *parsed {
 		return nil
 	}
 	if r.Odd || oddName.MatchString(title) || b.film && oddFilm.MatchString(title) || !b.film && oddShow.MatchString(title) || oddLow.MatchString(title) {
+		return nil
+	}
+	if fansub.MatchString(title) && r.Title != "" && strings.ContainsAny(r.Title[len(r.Title)-1:], "0123456789") {
 		return nil
 	}
 	t := b.titles[plain(r.Title)]
@@ -218,17 +244,40 @@ func (b *book) read(title string) *parsed {
 			return nil
 		}
 		p.ShowInfo, p.Series = i, &struct{ ID int }{t.id}
+		scene := t.scene
+		if group := strings.ToLower(r.Group); t.torn && r.Running == 0 {
+			if slices.Contains(t.own, group) {
+				scene = nil
+			} else if !t.same(r) {
+				return nil
+			}
+		}
 		for _, n := range r.Episodes {
-			id := t.episodes[[2]int{r.Season, n}]
+			id := cmp.Or(scene[[2]int{r.Season, n}], t.episodes[[2]int{r.Season, n}])
 			if id == 0 {
 				return nil
 			}
-			p.Episodes = append(p.Episodes, parsedEpisode{id, r.Season})
+			p.Episodes = append(p.Episodes, parsedEpisode{id, t.seasons[id]})
+		}
+		if r.Running > 0 {
+			for _, l := range t.running {
+				if p.Episodes = l[r.Running]; len(p.Episodes) > 0 {
+					break
+				}
+			}
+			if len(p.Episodes) != 1 {
+				return nil
+			}
 		}
 		if r.Whole {
-			for k, id := range t.episodes {
-				if k[0] == r.Season {
-					p.Episodes = append(p.Episodes, parsedEpisode{id, k[0]})
+			for _, l := range []map[[2]int]int{scene, t.episodes} {
+				for k, id := range l {
+					if k[0] == r.Season {
+						p.Episodes = append(p.Episodes, parsedEpisode{id, t.seasons[id]})
+					}
+				}
+				if len(p.Episodes) > 0 {
+					break
 				}
 			}
 			slices.SortFunc(p.Episodes, func(a, b parsedEpisode) int { return cmp.Compare(a.ID, b.ID) })
@@ -260,6 +309,19 @@ func (b *book) read(title string) *parsed {
 	}
 	p.Formats, _ = json.Marshal(list)
 	return p
+}
+
+// same says whether a release has the same episodes by either way of counting.
+func (t *booked) same(r *released) bool {
+	if len(r.Episodes) == 0 {
+		return false
+	}
+	for _, n := range r.Episodes {
+		if id := t.scene[[2]int{r.Season, n}]; id != 0 && id != t.episodes[[2]int{r.Season, n}] {
+			return false
+		}
+	}
+	return true
 }
 
 // readFormats reads the custom formats that go by the name. With any other kind there are none, as the score wouldn't be right.

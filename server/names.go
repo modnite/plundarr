@@ -16,6 +16,7 @@ type released struct {
 	Year     int
 	Season   int // -1 when it doesn't say
 	Episodes []int
+	Running  int  // counted through all seasons, the way fansubs do
 	Whole    bool // a whole season
 	Odd      bool // numbered or dated in another way than S01E02, so Sonarr has to read it
 	Quality  foundQuality
@@ -104,6 +105,8 @@ var (
 	nameYear    = regexp.MustCompile(`(?:^|[^0-9a-zA-Z])((?:19|20)\d\d)\b`)
 	nameNumbers = regexp.MustCompile(`\d+`)
 	nameTag     = regexp.MustCompile(`^\[[^\]]*\][-_. ]*`)
+	nameRunning = re(`^\[([^\]]+)\][ _]*([^\[\]]*?[^\[\] _-])(?:[ _]-[ _]|[ _])(\d{2,3})(?:v\d)?(?: end)?((?:[ _]*[\[(][^\[\]()]*[\])])+)$`)
+	nameTimes   = re(`(?:\d(?:st|nd|rd|th) season|[ _]-$|\d$|[ _]\d+[ _]*[-~]|[ _]s\d+[ _]*-?$)`)
 	nameSite    = re(`^(?:\[\s*)?(?:www\.)?[-a-z0-9]{2,40}\.(?:com|org|net|to|in|io|cc|me|tv|xyz|ms|lol|mov|re|li)(?:\s*\])?\s*[-_ ]+\s*`)
 	nameEnding  = re(`\.(?:mkv|mp4|avi|m4v|nzb|ts|wmv|torrent)$`)
 	nameGroup   = regexp.MustCompile(`-((?:[A-Za-z][A-Za-z0-9]*-(?:Raws|raws|TAoE)|[A-Za-z0-9]+)(?:_[A-Za-z0-9]+)?)(?:\s*[\[({][^\])}]*[\])}])*\s*$`)
@@ -296,6 +299,13 @@ func readRelease(name string, film bool) *released {
 		r.Group = m[1]
 	} else if m := nameTag.FindString(name); m != "" {
 		r.Group = strings.Trim(m, "[]-_. ")
+	}
+
+	if m := nameRunning.FindStringSubmatch(name); m != nil && !film {
+		r.Title, r.Group = tidyTitle(m[2]), m[1]
+		r.Running, _ = strconv.Atoi(m[3])
+		r.Odd = r.Title == "" || r.Running == 0 || r.Quality.Quality.ID == 0 || nameEpisode.MatchString(name) || nameSeason.MatchString(name) || nameCross.MatchString(name) || nameDate.MatchString(name) || nameTimes.MatchString(m[2])
+		return r
 	}
 
 	body := nameTag.ReplaceAllString(name, "")
