@@ -81,6 +81,8 @@ fun rememberLibraryLayoutPrefs(): LibraryLayoutPrefs {
 @Composable
 fun ViewSheet(
     onDismiss: () -> Unit, onRefresh: () -> Unit, movies: Boolean, options: List<LibShow>, show: LibShow, onShow: (LibShow) -> Unit,
+    /** Unwatched only, for what can be narrowed. Null: Jellyfin isn't set up. */
+    unwatched: Boolean?, onUnwatched: (Boolean) -> Unit,
     layout: LibraryLayout, onLayout: (LibraryLayout) -> Unit, prefs: LibraryLayoutPrefs,
 ) = AppSheet(
     onDismiss, if (movies) "Which movies?" else "Which shows?",
@@ -90,6 +92,7 @@ fun ViewSheet(
     },
 ) {
     PickRows(options.map { it.name(movies) }, options.indexOf(show)) { onShow(options[it]) }
+    if (unwatched != null && show.canNarrow) SlimSwitchRow("Unwatched only", unwatched, onUnwatched, sub = "In “${show.button(movies)}”", height = 62.dp, divider = false, inset = 15.dp)
     SlimHeading("Show them as", bottom = 8.dp)
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         SegmentedSwitch(

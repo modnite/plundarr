@@ -3,7 +3,7 @@ import { block, draw, esc, on, plural, bytes, left, toast, close } from './ui.js
 import { ic, flex, t, cut, B, sw, box, bar, bb, big, grow, gap, primary, outl, h1, hd, backB, art, thumb, wide, scene, two, lab, line, table, st2, menu, rows, dialog, val, row, loading, empty, GL } from './kit.js';
 import { S, can, linked, jfFor, jfImage, backdrop, epWords, progressOf, statusOf, itemOf, search, setMonitored, upgrade, upgradeAndTell, remove, loadLibrary, refresh, serverOf, serverName, toItem, playingNow, TICKS } from './data.js';
 import { use, stale, radarr } from './api.js';
-import { pref } from './prefs.js';
+import { pref, zoom } from './prefs.js';
 import { topbar, page } from './shell.js';
 import { playItem, playJf } from './play.js';
 import { editDialog, addDialog, playOnDialog } from './details.js';
@@ -20,7 +20,9 @@ const viewOf = (kind) => { const v = pref[viewKey(kind)][0] || 'home'; return OL
 const setView = (kind) => (v) => { pref[viewKey(kind)] = [v]; stop(); scrollTo(0, 0); };
 const VIEWS = (film) => [['home', 'Home'], ['all', film ? 'All movies' : 'All shows'], ['have', 'On disk'], ['missing', 'Missing'], ['unwatched', 'Unwatched'], ...(film ? [['low', 'Cam and telesync'], ['collections', 'Collections']] : [])].filter((v) => (v[0] !== 'unwatched' || linked('jellyfin')));
 const nameOf = (kind) => (VIEWS(kind === 'movie').find((x) => x[0] === viewOf(kind)) || ['', 'Home'])[1];
-const viewB = (kind) => val(viewOf(kind), VIEWS(kind === 'movie'), setView(kind), { l: 'Show', w: 260 });
+// Unwatched only: narrows On disk, Missing and Cam copies.
+const canNarrow = (kind) => linked('jellyfin') && ['have', 'missing', 'low'].includes(viewOf(kind)), narrowed = (kind) => pref.unwatched && canNarrow(kind);
+const viewB = (kind) => val(viewOf(kind), VIEWS(kind === 'movie'), setView(kind), { l: 'Show', w: 280, more: () => (canNarrow(kind) ? `<div style="padding: 0 14px">${line(null, 'Unwatched only', `In “${nameOf(kind)}”`, sw(pref.unwatched, 'Unwatched only', (v) => { pref.unwatched = v; }), { min: 60 })}</div>` : '') });
 const SORTS = [['title', 'A to Z'], ['added', 'Recently added'], ['year', 'Year'], ['rating', 'Rating'], ['size', 'Size on disk']];
 const refreshB = () => bb('refresh', 'Refresh', { f: () => refresh().then(() => toast('Up to date')) });
 const selectB = (kind) => (((kind === 'movie' ? S.movies : S.shows) || []).length ? selectButton(() => { st.on = true; }) : '');
@@ -45,7 +47,24 @@ function elsewhere() {
 export const card = (src, name, sub, o = {}) => B(`${wide(src, name, 'display: block; width: 100%; aspect-ratio: 267 / 140; border-radius: 14px', o.p ? `<span style="position: absolute; left: 12px; right: 12px; bottom: 9px">${bar(o.p, 5, '#FFFFFF55')}</span>` : '')}${cut(name, 17.5, 500, 'inherit', 'margin-top: 9px')}${cut(sub, 15, 400, 'var(--mut)', 'margin-top: 1px')}`, 'width: 100%; min-width: 0; text-align: left; border-radius: 14px', o);
 const cards = (inner, n = 4) => `<div class="cards" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(max(230px, calc(${100 / n}% - 12px)), 1fr)); gap: 22px 12px">${inner}</div>`;
 const nextWords = ({ at }) => { const e = at.ep; return e.code ? (e.resume ? `Episode ${e.episode} · ${left(e.length - e.at)}` : e.season > 1 && e.episode === 1 ? epWords(e.season, 1) : 'Next: episode ' + e.episode) : e.resume ? left(e.length - e.at) : 'Next'; };
-const resumeCards = (l) => cards(l.map((x) => card(jfWide(x.at.ep) || backdrop(x.it, 300) || x.it.poster, x.it.title, nextWords(x), { p: x.at.ep.percent, h: `#/${x.it.kind}/${x.it.id}`, f: () => playJf(x.at.ep, x.at.ep.resume), l: `Resume ${x.it.title}`, a: on('m', (e, el) => titleMenu(x.it, el)) })).join(''));
+/** What you're in the middle of: always one row that scrolls sideways, with the next card showing at the edge. */
+const SIDE = 48, GAP = 12;
+let end = 'start'; // where the row is: at its start, at its end, or between ('')
+const leave = () => { stop(); end = 'start'; };
+const slide = (d) => (e, el) => { const s = el.parentNode.querySelector('.strip'); s.scrollBy({ left: d * Math.max(260, s.clientWidth * 0.75), behavior: 'smooth' }); };
+const arrow = (d, y) => B(ic(d < 0 ? 'back' : 'right', 24, '', '', 2), `position: absolute; ${d < 0 ? 'left' : 'right'}: -${SIDE - 12}px; top: ${y}px; ${flex} justify-content: center; width: 48px; height: 64px; border-radius: 16px; background: #1C1C1FE6; color: #FFFFFF`, { l: d < 0 ? 'Back along the row' : 'Further along the row', f: slide(d), a: ` data-key="arrow${d}"` });
+function resumeCards(l) {
+  const room = document.documentElement.clientWidth / zoom() - 2 * SIDE, w = Math.round(Math.max(230, Math.min(420, (room - 4 * GAP) / 4.35))), more = l.length * (w + GAP) - GAP > room, y = Math.round((w * 140) / 267 / 2 - 32);
+  return `<div data-key="going" style="position: relative"><div class="strip">${l.map((x) => `<div data-key="${esc(x.it.key)}" style="flex: 0 0 ${w}px; min-width: 0">${card(jfWide(x.at.ep) || backdrop(x.it, 300) || x.it.poster, x.it.title, nextWords(x), { p: x.at.ep.percent, h: `#/${x.it.kind}/${x.it.id}`, f: () => playJf(x.at.ep, x.at.ep.resume), l: `Resume ${x.it.title}`, a: on('m', (e, el) => titleMenu(x.it, el)) })}</div>`).join('')}</div>${more && end !== 'start' ? arrow(-1, y) : ''}${more && end !== 'end' ? arrow(1, y) : ''}</div>`;
+}
+addEventListener('scroll', (e) => {
+  const s = e.target;
+  if (!s.classList || !s.classList.contains('strip')) return;
+  const now = s.scrollLeft < 8 ? 'start' : s.scrollLeft + s.clientWidth > s.scrollWidth - 8 ? 'end' : '';
+  if (now !== end) { end = now; draw(); }
+}, true);
+let sized = 0;
+addEventListener('resize', () => { clearTimeout(sized); sized = setTimeout(() => { if (document.querySelector('.strip')) draw(); }, 120); });
 const newest = (all) => all.slice().sort((a, b) => b.added - a.added || (a.sort < b.sort ? -1 : 1));
 function home(kind, all) {
   const film = kind === 'movie', going = watching(kind), first = film && going[0], tail = viewB(kind) + (first ? '' : refreshB()) + selectB(kind);
@@ -54,9 +73,9 @@ function home(kind, all) {
     const { it, at } = first, r = it.raw, e = at.ep;
     return topbarOn(scene(backdrop(it), 'max(540px, 42vw)', 'linear-gradient(90deg, var(--veil), transparent 48%), linear-gradient(color-mix(in srgb, var(--veil) 60%, transparent), transparent 24%), linear-gradient(transparent 34%, color-mix(in srgb, var(--veil) 80%, transparent) 60%, var(--veil))'),
       elsewhere() + `<section data-key="hero" style="margin-top: ${playingNow() ? 8 : -6}px">${t('Continue watching', 15.5, 500, 'var(--lt)')}<a href="#/movie/${it.id}" style="display: block; width: fit-content; color: inherit; text-decoration: none; border-radius: 10px">${titleH(it.title, 46)}</a><div style="font-size: 16.5px; color: var(--sub); margin-bottom: 14px">${esc([it.year, (r.genres || [])[0], left(e.length - e.at)].filter(Boolean).join(' · '))}</div>${row(big('play', 'Resume', { on: 1, s: 50, z: 17.5, x: 'min-width: 158px', f: () => playJf(e, true) }) + big('refresh', 'Start over', { s: 50, z: 17, x: 'min-width: 158px', f: () => playJf(e, false) }), 'gap: 12px')}</section>`
-      + lab('Recently added', tail, 'margin: 24px 0 10px', 17) + grid + (going.length > 1 ? lab('Also continue watching', '', 'margin: 26px 0 12px', 19) + resumeCards(going.slice(1, 13)) : ''));
+      + lab('Recently added', tail, 'margin: 24px 0 10px', 17) + grid + (going.length > 1 ? lab('Also continue watching', '', 'margin: 26px 0 12px', 19) + resumeCards(going.slice(1)) : ''));
   }
-  return page(elsewhere() + (going.length ? hd('Continue watching', tail) + resumeCards(going.slice(0, 8)) + lab('Recently added', '', 'margin: 16px 0 10px', 19) : hd('Recently added', tail)) + grid);
+  return page(elsewhere() + (going.length ? hd('Continue watching', tail) + resumeCards(going) + lab('Recently added', '', 'margin: 16px 0 10px', 19) : hd('Recently added', tail)) + grid);
 }
 /** The name of a title in large letters. */
 export const titleH = (s, z, x = '') => `<h1 style="margin: 0; font-size: ${z}px; line-height: 1.2; font-weight: 400; letter-spacing: ${-z / 40}px; overflow-wrap: anywhere; ${x}">${esc(s)}</h1>`;
@@ -67,7 +86,7 @@ export const topbarOn = (art1, body, x = '') => `<div data-key="scened" style="p
 const SIZE = [116, 145, 196];
 function visible(kind) {
   const all = (kind === 'movie' ? S.movies : S.shows) || [], v = viewOf(kind), watched = (x) => { const j = jfFor(x); return !!j && j.played; };
-  const l = all.filter((x) => (v === 'missing' ? x.missing : v === 'have' ? (kind === 'movie' ? x.onDisk : x.have > 0) : v === 'low' ? x.low : v === 'unwatched' ? (kind === 'movie' ? x.onDisk : x.have > 0) && !watched(x) : true));
+  const l = all.filter((x) => (v === 'missing' ? x.missing : v === 'have' ? (kind === 'movie' ? x.onDisk : x.have > 0) : v === 'low' ? x.low : v === 'unwatched' ? (kind === 'movie' ? x.onDisk : x.have > 0) && !watched(x) : true) && (!narrowed(kind) || !watched(x)));
   const s = pref[kind + 'Sort'], name = (a, b) => (a.sort < b.sort ? -1 : a.sort > b.sort ? 1 : 0);
   return l.sort(s === 'title' ? name : (a, b) => (b[s] || 0) - (a[s] || 0) || name(a, b));
 }
@@ -153,11 +172,11 @@ function library(kind) {
   if (v === 'home' && !st.on) return home(kind, all);
   const l = v === 'home' || v === 'collections' ? newest(all) : visible(kind), list = pref.layout === 'list' && v !== 'home';
   const lowB = v === 'low' && can('admin') && l.length ? bb('upgrade', st.upgrading ? 'Upgrading ' + st.upgrading : 'Upgrade all', { dis: !!st.upgrading, f: () => { upgradeAll(l); } }) : '';
-  const deps = [kind, S.ver, list, pref.posterSize, pref[kind + 'Sort'], v, st.on, [...st.sel], S.me.role];
-  const body = !l.length ? empty(v === 'missing' ? 'Nothing is missing' : v === 'unwatched' ? 'You’ve watched everything' : v === 'low' ? 'No cam or telesync copies' : 'Nothing here', '', bb('', film ? 'All movies' : 'All shows', { f: () => setView(kind)('all') }))
+  const deps = [kind, S.ver, list, pref.posterSize, pref[kind + 'Sort'], v, pref.unwatched, st.on, [...st.sel], S.me.role];
+  const body = !l.length ? empty(narrowed(kind) ? 'None left to watch here' : v === 'missing' ? 'Nothing is missing' : v === 'unwatched' ? 'You’ve watched everything' : v === 'low' ? 'No cam or telesync copies' : 'Nothing here', '', bb('', film ? 'All movies' : 'All shows', { f: () => setView(kind)('all') }))
     : block('titles', deps, () => (list ? listW(kind, l) : gridW(l.map((x) => cell(x)).join(''))));
   if (st.on) return selectBar(all.filter((x) => st.sel.has(x.key)), l) + `<main style="padding: 0 48px">${body}${bulkRoom}</main>`;
-  return page(hd(nameOf(kind), lowB + tools(kind)) + body);
+  return page(hd(nameOf(kind) + (narrowed(kind) ? ', unwatched' : ''), lowB + tools(kind)) + body);
 }
 
 // ---- collections
@@ -202,8 +221,8 @@ export const collectionPage = {
       `<div style="margin-top: 18px">${backTo}${titleH(name, 52, 'margin-top: 26px')}<div style="font-size: 17px; color: var(--lt); margin: 4px 0 18px">${mine.length} of ${c.movies.length} in your library</div>${row((rest.length && can('admin') ? big('plus', adding || (rest.length === 1 ? 'Add the missing one' : `Add the ${rest.length} missing`), { on: 1, dis: !!adding, f: () => addMissing(c, rest) }) : '') + (can('admin') ? row(t('Follow collection', 16.5, 500) + sw(c.monitored, 'Follow collection', async (v) => { await radarr.put('collection/' + c.id, { ...c, monitored: v }); await stale('radarr/collection'); }), `gap: 14px; margin-left: ${rest.length ? 12 : 0}px; height: 54px`) : '') + grow + selectButton(() => { st.on = true; }), 'gap: 12px')}</div><div style="height: 40px"></div>${body}`);
   },
 };
-export const moviesPage = { title: 'Movies', keep: true, view: () => library('movie'), close: stop, esc: () => (st.on ? (stop(), true) : false) };
-export const showsPage = { title: 'Shows', keep: true, view: () => library('show'), close: stop, esc: moviesPage.esc };
+export const moviesPage = { title: 'Movies', keep: true, view: () => library('movie'), close: leave, esc: () => (st.on ? (stop(), true) : false) };
+export const showsPage = { title: 'Shows', keep: true, view: () => library('show'), close: leave, esc: moviesPage.esc };
 
 /** Arrow keys walk the titles; P plays and X selects the one in focus. */
 export function libraryKeys(e) {

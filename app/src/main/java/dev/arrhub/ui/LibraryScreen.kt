@@ -87,7 +87,13 @@ enum class LibShow(val label: String, val button: String = label) {
 
     fun name(movies: Boolean) = if (this == ALL) (if (movies) "All movies" else "All shows") else label
     fun button(movies: Boolean) = if (this == ALL) name(movies) else button
+
+    /** These can be narrowed to what you haven't watched. */
+    val canNarrow get() = this == HAVE || this == MISSING || this == LOW
 }
+
+/** Not watched yet. Something missing that Jellyfin doesn't know hasn't been watched either. */
+internal fun unwatched(item: MediaItem, jf: JfItem?) = if (jf == null) item.missing else if (jf.isSeries) (jf.unplayed ?: 0) > 0 else !jf.played
 
 /** Movies open on everything with the one you're in the middle of on top; shows on what you're watching. Kept between launches. */
 internal class ShowPrefs(ctx: Context, private val service: ArrService) {
@@ -121,6 +127,8 @@ fun LibraryScreen(
     val ctx = LocalContext.current
     val showPrefs = remember(client.service) { ShowPrefs(ctx.applicationContext, client.service) }
     var show by rememberSaveable(client.service) { mutableStateOf(showPrefs.load()) }
+    /** Unwatched only: narrows On disk, Missing and Cam copies. */
+    var unwatchedOnly by rememberSaveable(client.service) { mutableStateOf(false) }
     var viewOpen by remember(client) { mutableStateOf(false) }
     val playingElsewhere = if (onOpenRemote != null) dev.arrhub.jellyfin.rememberPlayingElsewhere() else null
     var openCol by rememberSaveable(client.service) { mutableStateOf<Int?>(null) }
@@ -167,12 +175,13 @@ fun LibraryScreen(
         if (m == null) emptyList() else all.filter { m.inProgress(jfFor(it)) }.sortedByDescending { m.lastWatched(jfFor(it)) }
     }
     val recent = remember(all) { all.sortedByDescending { it.raw.str("added").orEmpty() } }
-    val shown = remember(all, show, matches) {
+    val narrowed = unwatchedOnly && show.canNarrow && matches != null
+    val shown = remember(all, show, matches, narrowed) {
         all.filter { item ->
-            when (show) {
+            (!narrowed || unwatched(item, jfFor(item))) && when (show) {
                 LibShow.HAVE -> !item.missing
                 LibShow.MISSING -> item.missing
-                LibShow.UNWATCHED -> matches == null || (jfFor(item)?.let { j -> if (j.isSeries) (j.unplayed ?: 0) > 0 else !j.played } ?: item.missing)
+                LibShow.UNWATCHED -> matches == null || unwatched(item, jfFor(item))
                 LibShow.LOW -> item.lowQuality != null
                 else -> true
             }
@@ -214,12 +223,12 @@ fun LibraryScreen(
                 val lead = movies && show == LibShow.ALL && !selecting && resume.isNotEmpty()
                 val state = rememberLazyGridState()
                 // A different choice starts at its top.
-                var seen by rememberSaveable { mutableStateOf(show) }
+                var seen by rememberSaveable { mutableStateOf(show to narrowed) }
                 // What you're watching arrives a moment after the library: until you scroll, the page stays at its top.
                 var touched by rememberSaveable { mutableStateOf(false) }
                 LaunchedEffect(state) { androidx.compose.runtime.snapshotFlow { state.isScrollInProgress }.collect { if (it) touched = true } }
                 LaunchedEffect(resume.firstOrNull()?.id, resume.size) { if (!touched) state.scrollToItem(0) }
-                LaunchedEffect(show) { if (seen != show) { seen = show; state.scrollToItem(0) } }
+                LaunchedEffect(show, narrowed) { if (seen != show to narrowed) { seen = show to narrowed; state.scrollToItem(0) } }
                 val top = headerSpace()
                 val cs = MaterialTheme.colorScheme
                 val groups = remember(all, colInfo, show) { if (show == LibShow.COLLECTIONS) collectionEntries(all, colInfo).entries.filter { it.groupId != null } else emptyList() }
@@ -264,9 +273,10 @@ fun LibraryScreen(
                                         full("recent") { RecentRow(recent.filter { it !in resume }.take(12), ::jfFor, downloading) { if (!settling()) open = it } }
                                         full("all") { SlimText(show.name(true), 16.5.sp, FontWeight.Medium) }
                                     }
+                                    if (narrowed && !selecting) full("only") { SlimText("${show.name(movies)}, unwatched", 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(bottom = if (columns == 1) 8.dp else 0.dp)) }
                                     val what = if (selecting && show == LibShow.HOME) recent else shown
                                     if (what.isEmpty()) full("none") {
-                                        MessagePage("None right now", "No ${name.lowercase()} are in “${show.name(movies)}”.", Modifier.padding(top = 80.dp), if (movies) Glyph.Film else Glyph.Tv) {
+                                        MessagePage("None right now", "No ${name.lowercase()} are in “${show.name(movies)}${if (narrowed) ", unwatched" else ""}”.", Modifier.padding(top = 80.dp), if (movies) Glyph.Film else Glyph.Tv) {
                                             MainButton("Show all", { show = LibShow.ALL; showPrefs.save(show) }, icon = Glyph.Check)
                                         }
                                     }
@@ -310,6 +320,7 @@ fun LibraryScreen(
             when (s) { LibShow.UNWATCHED -> matches != null; LibShow.LOW -> lowItems.isNotEmpty(); LibShow.COLLECTIONS -> movies; else -> true }
         },
         show = show, onShow = { show = it; showPrefs.save(it) },
+        unwatched = unwatchedOnly.takeIf { matches != null }, onUnwatched = { unwatchedOnly = it },
         layout = layout, onLayout = { layout = it; layoutPrefs.save(it) }, prefs = layoutPrefs,
     )
     openCol?.let { id ->
