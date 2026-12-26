@@ -93,7 +93,7 @@ export function choose(el, opts, v, set, o = {}) {
   menu(el, Math.max(260, o.w || Math.min(460, el.offsetWidth)), () => {
     const l = find ? opts.filter((x) => String(x[1]).toLowerCase().includes(find.toLowerCase())) : opts;
     return (opts.length > 14 ? findBox(find, (x) => { find = x; }, 'Find', { x: 'margin-bottom: 6px' }) : '')
-      + (l.length ? l.map(([k, n, sub]) => mrow(null, n, '', { sub, on: k === v, h2: sub ? 60 : 42, f: () => { close(); return set(k); }, a: ` role="menuitemradio" aria-checked="${k === v}"` })).join('') : t('Nothing here', 16, 400, 'var(--mut)', 'padding: 12px 14px'));
+      + (l.length ? l.map(([k, n, sub]) => mrow(null, n, '', { sub, on: k === v, h2: sub ? 60 : 42, f: () => { close(); return set(k); }, a: ` role="menuitemradio" aria-checked="${k === v}"` })).join('') : t('Nothing here', 16, 400, 'var(--mut)', 'padding: 12px 14px')) + (o.more ? o.more() : '');
   }, { align: o.align });
 }
 /** Opens a question in the middle. [make] returns { title, sub, body, foot, w } each time it is drawn; the buttons of [foot] share its width. */

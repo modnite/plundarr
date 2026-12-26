@@ -111,7 +111,11 @@ const line = (cls, ...inside) => h('div', { class: 'line ' + cls, dataset: { lin
 export function renderLibrary(service) {
   const movies = service === 'RADARR', what = nounOf(service), KEEP = 'plundarr.view.' + service;
   return (v) => {
-    let last = '', view = movies ? 'all' : 'home', hero = null;
+    let last = '', view = movies ? 'all' : 'home', hero = null, only = false;
+    // Unwatched only: narrows On disk, Missing and Cam copies.
+    const canNarrow = () => !!data.jf && (view === 'have' || view === 'missing' || view === 'low'), narrowed = () => only && canNarrow();
+    // Something missing that Jellyfin doesn't know hasn't been watched either.
+    const unseen = (it) => { const jf = jfFor(it); return jf ? (jf.isSeries && jf.unplayed != null ? jf.unplayed > 0 : !jf.played) : it.missing; };
     try { const was = localStorage.getItem(KEEP); if (VIEWS.some((x) => x[0] === was)) view = was; } catch (e) { /* first time */ }
     const picks = v._picks = new Picks();
     const art = h('div', { class: 'art' });
@@ -125,10 +129,8 @@ export function renderLibrary(service) {
     const redraw = (k) => { last = ''; draw(); if (k) { const b = rows.querySelector('[data-k="' + k + '"]'); if (b) focus(b); } };
 
     const sorted = (list) => {
-      const pick = view === 'have' ? (it) => !it.missing : view === 'missing' ? (it) => it.missing : view === 'low' ? lowQuality
-        // Something missing that Jellyfin doesn't know hasn't been watched either.
-        : view === 'unwatched' ? (it) => { const jf = jfFor(it); return jf ? (jf.isSeries && jf.unplayed != null ? jf.unplayed > 0 : !jf.played) : it.missing; } : () => true;
-      return list.filter(pick).sort(byTitle);
+      const pick = view === 'have' ? (it) => !it.missing : view === 'missing' ? (it) => it.missing : view === 'low' ? lowQuality : view === 'unwatched' ? unseen : () => true;
+      return list.filter((it) => pick(it) && (!narrowed() || unseen(it))).sort(byTitle);
     };
 
     /** A heading; the first one of a page has what it shows, Select and (over the grid) Refresh at the right. */
@@ -142,11 +144,12 @@ export function renderLibrary(service) {
         big && view !== 'low' ? key(button('Refresh', () => { toast('Asking ' + (movies ? 'Radarr' : 'Sonarr') + ' again'); reloadLibrary(service); reloadMatches(); }, { icon: 'restart', small: true }), 'again') : null,
       ] : null);
     };
+    const short = () => viewName(view, service).replace(' and telesync', '');
     const choose = () => pickPanel(movies ? 'Which movies?' : 'Which shows?', allowed(all()).map(([id]) => [id, viewName(id, service)]), view, (id) => {
       if (id === view) return;
       view = id; try { localStorage.setItem(KEEP, id); } catch (e) { /* full */ }
       redraw('view');
-    });
+    }, null, canNarrow() ? [{ label: 'Unwatched only', sub: 'In “' + short() + '”', on: only, set: () => { only = !only; redraw('view'); } }] : null);
 
     const grid = (list, title, head) => {
       const n = look.columns;
@@ -181,7 +184,7 @@ export function renderLibrary(service) {
           rows.appendChild(r);
           if (resume.length > 1) rows.appendChild(shelf('also', heading('Also started', false, false), line('cards scroll wides', resume.slice(1).map((it) => watchCard(it, open)))));
         }
-        grid(sorted(list), viewName(view, service).replace(' and telesync', ''), true);
+        grid(sorted(list), short() + (narrowed() ? ', unwatched' : ''), true);
       }
     };
 

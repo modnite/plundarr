@@ -2,7 +2,7 @@
 import { draw } from './ui.js';
 const KEY = 'plundarr.prefs';
 const DEFAULTS = {
-  theme: 'amoled', accent: '#FFFFFF', custom: '#35C5F4', posterSize: 1, layout: 'grid', movieView: ['Home'], showView: ['Home'], movieSort: 'title', showSort: 'title', textSize: 'normal', manage: true,
+  theme: 'amoled', accent: '#FFFFFF', custom: '#35C5F4', posterSize: 1, layout: 'grid', movieView: ['Home'], showView: ['Home'], unwatched: false, movieSort: 'title', showSort: 'title', textSize: 'normal', manage: true,
 };
 let p = {};
 try { p = JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { /* first visit */ }
