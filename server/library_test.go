@@ -41,6 +41,8 @@ func TestLibrary(t *testing.T) {
 		switch p {
 		case "series":
 			fmt.Fprint(w, `[{"id":1,"title":"The Show","monitored":true,"qualityProfileId":1,"tvdbId":7,"images":[{"url":"/MediaCover/1/poster.jpg"}]}]`)
+		case "series/2":
+			fmt.Fprint(w, `{"id":2,"title":"New Show"}`)
 		case "qualityprofile":
 			fmt.Fprint(w, `[{"id":1,"upgradeAllowed":true,"cutoff":3,"items":[{"quality":{"id":1},"allowed":true},{"quality":{"id":3},"allowed":true}]}]`)
 		case "customformat":
@@ -99,6 +101,17 @@ func TestLibrary(t *testing.T) {
 	if got = s.library.report["sonarr"]; got.Same || len(got.Differences) != 1 {
 		t.Errorf("a difference isn't seen: %+v", got)
 	}
+	// A show that was only just added comes along when it's needed, and the copy that others hold stays as it was.
+	held, before := s.library.of("sonarr"), asked["episode"]
+	for range 2 {
+		if err := s.copyOne(c, e, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.copyOne(c, e, 1)
+	if h := s.library.of("sonarr"); h.Titles[2] == nil || h.Titles[1] == nil || len(h.Episodes[2].List) != 5 || held.Titles[2] != nil || asked["episode"] != before+1 {
+		t.Error("a new show isn't added to the copy:", asked["episode"]-before)
+	}
 	// It is still there after a restart.
 	if l := newLibrary(s.library.dir); len(l.of("sonarr").Episodes[1].List) != 5 || l.of("sonarr").Dates[7].ID != 70 {
 		t.Error("the copy wasn't kept")
@@ -111,7 +124,7 @@ func TestLibrary(t *testing.T) {
 		h.ServeHTTP(w, httptest.NewRequest(method, "/sonarr/api/v3/"+p, nil))
 		return w.Code, w.Body.String()
 	}
-	for p, want := range map[string]int{"series": 1, "episode?seriesId=1": 5, "calendar?start=" + day(-30) + "&end=" + day(30): 4, "episode?seriesId=1&seasonNumber=2": 0} {
+	for p, want := range map[string]int{"series": 2, "episode?seriesId=1": 5, "calendar?start=" + day(-30) + "&end=" + day(30): 4, "episode?seriesId=1&seasonNumber=2": 0} {
 		code, body := ask("GET", p)
 		var l []json.RawMessage
 		if json.Unmarshal([]byte(body), &l); code != 200 || len(l) != want {

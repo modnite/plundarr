@@ -37,6 +37,7 @@ type placing struct {
 	old       *oldFile
 	quality   string // the way it is written in a file's name
 	done      bool
+	own       bool // Plundarr looked inside itself
 }
 
 type shelfEpisode struct {
@@ -79,21 +80,29 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		return fmt.Errorf("it holds %d videos", len(videos))
 	}
 
-	l, err := s.examine(ctx, e, x, dir, videos)
-	if err != nil {
-		return err
-	}
-	var root, rescan, files string
-	var id int
+	var l []*placing
+	var root string
+	rescan, files, id := "RescanSeries", "episodefile?seriesId=", x.Series
 	if x.Movie != 0 {
 		rescan, files, id = "RescanMovie", "moviefile?movieId=", x.Movie
-		root, err = s.nameFilm(ctx, e, &n, x, l[0])
-	} else {
-		rescan, files, id = "RescanSeries", "episodefile?seriesId=", x.Series
-		root, err = s.nameEpisodes(ctx, e, &n, x, l)
 	}
-	if err != nil {
-		return err
+	for own := true; ; own = false {
+		var err error
+		if l, err = s.examine(ctx, e, x, dir, videos, own); err != nil {
+			return err
+		}
+		if x.Movie != 0 {
+			root, err = s.nameFilm(ctx, e, &n, x, l[0])
+		} else {
+			root, err = s.nameEpisodes(ctx, e, &n, x, l)
+		}
+		if err == nil && !(l[0].own && slices.ContainsFunc(l, func(p *placing) bool { return p.old != nil })) {
+			break
+		}
+		if !own || !l[0].own {
+			return err
+		}
+		// Whether it is better than what is there is for Radarr or Sonarr to say.
 	}
 	if _, err := os.Stat(root); err != nil { // the disk may be gone, so it isn't made
 		return errors.New("Plundarr can't reach the library's folder")
@@ -163,12 +172,32 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 	return nil
 }
 
-// examine has Radarr or Sonarr look at the files, and say what they make of them.
-func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, videos []string) ([]*placing, error) {
+// examine looks at the files, itself when it can be certain, and otherwise by asking Radarr or Sonarr what they make of them.
+func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, videos []string, own bool) ([]*placing, error) {
 	var seen []importable
-	q := url.Values{"folder": {cmp.Or(dir, videos[0])}, "filterExistingFiles": {"true"}}
-	if err := s.arr(ctx, e, "GET", "manualimport?"+q.Encode(), nil, &seen); err != nil {
-		return nil, err
+	if own {
+		if err := s.copyOne(ctx, e, max(x.Movie, x.Series)); err != nil {
+			log.Printf("can't add %s to the copy of %s's lists: %v", x.Title, e.Name, err)
+		}
+	}
+	b := s.bookOf(e.ID)
+	if own = own && b != nil && env("PLUNDARR_NAMES", "") != "arr"; own {
+		for _, video := range videos {
+			i, why := b.look(x, video, x.Group != nil && len(videos) > 1)
+			if i == nil {
+				log.Printf("%s looks inside %s: %s", e.Name, x.Title, why)
+				own = false
+				break
+			}
+			seen = append(seen, *i)
+		}
+	}
+	if !own {
+		seen = nil
+		q := url.Values{"folder": {cmp.Or(dir, videos[0])}, "filterExistingFiles": {"true"}}
+		if err := s.arr(ctx, e, "GET", "manualimport?"+q.Encode(), nil, &seen); err != nil {
+			return nil, err
+		}
 	}
 	// The release's name has to go along, as it decides the score. They only take one with a group in it.
 	type toldInfo struct {
@@ -181,7 +210,10 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		Episode toldInfo        `json:"parsedEpisodeInfo"`
 		Formats json.RawMessage `json:"customFormats"`
 	}
-	if err := s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(x.Title), nil, &told); err != nil {
+	if own {
+		p, r := b.read(x.Title), readRelease(x.Title, b.film)
+		told.Formats, told.Episode.Whole, told.Episode.Group = p.Formats, r.Whole, r.Group
+	} else if err := s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(x.Title), nil, &told); err != nil {
 		return nil, err
 	}
 	group := told.Movie.Group + told.Episode.Group
@@ -196,7 +228,7 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		if n < 0 {
 			return nil, errors.New("it doesn't see " + path.Base(video))
 		}
-		p := &placing{video: video, look: seen[n], name: x.Title}
+		p := &placing{video: video, look: seen[n], name: x.Title, own: own}
 		if len(p.look.Rejections) > 0 {
 			return nil, errors.New(p.look.Rejections[0].Reason)
 		}
