@@ -75,7 +75,7 @@ func TestLibrary(t *testing.T) {
 	}))
 	defer web.Close()
 	_, s := newArrWorld(t)
-	s.library = newLibrary(t.TempDir())
+	s.library, s.changes = newLibrary(t.TempDir()), newChanges(t.TempDir())
 	s.library.maze = web.URL + "/"
 	e := &Engine{ID: "sonarr", Name: "Sonarr", API: "v3", URL: web.URL, Key: "k"}
 	s.engines = []*Engine{e}
@@ -153,8 +153,11 @@ func TestLibrary(t *testing.T) {
 	if code, _ := ask("GET", "queue"); code != 502 {
 		t.Error("queue", code)
 	}
-	if code, _ := ask("DELETE", "series/1"); code != 502 {
+	if code, _ := ask("DELETE", "series/1"); code != 200 || len(s.changes.of("sonarr")) != 1 { // it hears of it later
 		t.Error("delete", code)
+	}
+	if code, _ := ask("DELETE", "queue/1"); code != 502 {
+		t.Error("delete from the queue", code)
 	}
 }
 

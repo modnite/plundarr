@@ -76,6 +76,7 @@ type mazeAbout struct {
 }
 
 type library struct {
+	saving sync.Mutex
 	mu     sync.Mutex
 	dir    string
 	maze   string
@@ -116,6 +117,8 @@ func newLibrary(dir string) *library {
 func (l *library) path(id string) string { return filepath.Join(l.dir, "library-"+id+".json") }
 
 func (l *library) save(id string) error {
+	l.saving.Lock()
+	defer l.saving.Unlock()
 	l.mu.Lock()
 	raw, err := json.Marshal(l.shelf[id])
 	l.mu.Unlock()
@@ -150,9 +153,12 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 		c, cancel := context.WithTimeout(ctx, 4*time.Minute)
 		var err error
 		if err = s.handOver(c, e); err == nil {
+			err = s.tellChanges(c, e)
+		}
+		if err == nil {
 			err = s.copyLibrary(c, e)
 		}
-		if len(s.soons.of(e.ID)) > 0 {
+		if len(s.soons.of(e.ID))+len(s.changes.of(e.ID)) > 0 {
 			wait = soonEvery
 		}
 		if err == nil && time.Since(compared) > compareEvery {
