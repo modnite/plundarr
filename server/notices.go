@@ -1,9 +1,12 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // notice is something another program beside Plundarr has to say, such as the language keeper. It leaves notices.json in the config
@@ -35,4 +38,38 @@ func addNotices(dir, engine string, body []byte) []byte {
 		return out
 	}
 	return body
+}
+
+// refusals takes what the language keeper found to be in the wrong language after Plundarr had downloaded it: refused.json in the config
+// folder, with the ids of the downloads in Plundarr's own history. Those releases aren't used again, and another one is looked for.
+func (s *Server) refusals(dir string, again bool) int {
+	file := filepath.Join(dir, "refused.json")
+	raw, err := os.ReadFile(file)
+	if err != nil {
+		return 0
+	}
+	os.Remove(file)
+	var l []struct {
+		Engine string `json:"engine"`
+		ID     int    `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &l); err != nil {
+		log.Print("error: refused.json can't be read: ", err)
+		return 0
+	}
+	for _, x := range l {
+		s.blockOwn(x.Engine, func(e *Event) bool { return e.ID == x.ID }, again)
+	}
+	return len(l)
+}
+
+func (s *Server) refusalsLoop(ctx context.Context) {
+	for {
+		s.refusals(filepath.Dir(s.store.path), true)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
 }
