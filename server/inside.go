@@ -462,8 +462,16 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 		return nil, "its name isn't clear"
 	case file == nil && (pack || !noName.MatchString(name) || episodeHead.MatchString(name)):
 		return nil, "the file's name isn't clear"
-	case b.film && (oddEdition.MatchString(x.Title) || oddEdition.MatchString(name)):
-		return nil, "it can be a special edition"
+	}
+	edition := ""
+	if b.film {
+		said, sure := editionOf(x.Title)
+		if edition = said; file != nil && sure {
+			said, sure = editionOf(name)
+		}
+		if !sure || !strings.EqualFold(said, edition) {
+			return nil, "it can be a special edition"
+		}
 	}
 	of := name
 	if file == nil {

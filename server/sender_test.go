@@ -119,7 +119,7 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 		case p == "config/naming":
 			io.WriteString(w, `{"renameMovies":true,"replaceIllegalCharacters":true,"colonReplacementFormat":"smart","standardMovieFormat":"{Movie Title} ({Release Year}) {Quality Full}"}`)
 		case p == "config/mediamanagement":
-			fmt.Fprintf(w, `{"fileDate":"none","importExtraFiles":true,"copyUsingHardlinks":true,"extraFileExtensions":"srt,sub,nfo","recycleBin":%q}`, a.bin)
+			fmt.Fprintf(w, `{"fileDate":"none","importExtraFiles":true,"copyUsingHardlinks":true,"extraFileExtensions":"srt,sub,xyz","recycleBin":%q}`, a.bin)
 		case p == "config/downloadclient":
 			io.WriteString(w, `{"enableCompletedDownloadHandling":true,"autoRedownloadFailed":false}`)
 		case p == "parse":
@@ -331,7 +331,7 @@ func TestLeaveToRadarr(t *testing.T) {
 		"a file already": func(a *arrWorld) { a.have = true },
 		"no group":       func(a *arrWorld) { a.group = "" },
 		"an objection":   func(a *arrWorld) { a.reject = "Sample" },
-		"other files":    func(a *arrWorld) { a.finish(t, "abc.nfo") },
+		"other files":    func(a *arrWorld) { a.finish(t, "abc.xyz") },
 		"two videos":     func(a *arrWorld) { a.finish(t, "other.mkv") },
 		"a file with that name": func(a *arrWorld) {
 			os.MkdirAll(a.root+"/movies/Plan 9 (1957)", 0o755)

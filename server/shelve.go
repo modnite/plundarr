@@ -231,6 +231,9 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 	if own {
 		p, r := b.read(x.Title), readRelease(x.Title, b.film)
 		told.Formats, told.Episode.Whole, told.Episode.Group = p.Formats, r.Whole, r.Group
+		if b.film {
+			told.Movie.Edition, _ = editionOf(x.Title)
+		}
 	} else if err := s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(x.Title), nil, &told); err != nil {
 		return nil, err
 	}

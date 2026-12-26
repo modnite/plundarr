@@ -114,7 +114,7 @@ func TestLook(t *testing.T) {
 		{film, "Some.Film.2021.1080p.WEB-DL.x264-GRP", "Some.Film.2021.1080p.WEB-DL.x264-GRP.mkv", long, "", false, "WEBDL-720p", "German,English"},
 		{film, "Some.Film.2021.1080p.BluRay.x264-GRP", "0123456789abcdef0123456789abcdef.mkv", long, "", false, "Bluray-720p", "German,English"},
 		{film, "Some.Film.2021.1080p.BluRay.x264-GRP", "Some.Film.2021.1080p.BluRay.x264-GRP.mkv", short, "it can be a sample", false, "", ""},
-		{film, "Some.Film.2021.EXTENDED.1080p.BluRay.x264-GRP", "Some.Film.2021.EXTENDED.1080p.BluRay.x264-GRP.mkv", long, "it can be a special edition", false, "", ""},
+		{film, "Some.Film.2021.EXTENDED.1080p.BluRay.x264-GRP", "Some.Film.2021.1080p.BluRay.x264-GRP.mkv", long, "it can be a special edition", false, "", ""},
 		{film, "Some.Film.2021.1080p.BluRay.x264-GRP", "Some.Film.2021.1080p.WEB-DL.x264-GRP.mkv", long, "the file's name says something else", false, "", ""},
 		{film, "Some.Film.2021.1080p.BluRay.x264-GRP", "film.mkv", long, "the file's name isn't clear", false, "", ""},
 		{film, "Some.Film.2021.1080p.BluRay.x264-GRP", "Some.Film.2021.1080p.BluRay.x264-GRP.mkv", "nothing", "the file can't be read", false, "", ""},
