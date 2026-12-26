@@ -52,6 +52,7 @@ type Server struct {
 	sources *sources
 	watcher *watcher
 	library *library
+	ledger  *ledger
 	soons   *soons // titles that wait for Radarr or Sonarr
 	books   books
 	waits   sync.Map // when a torrent last had to wait for someone who is watching the file it replaces
@@ -76,7 +77,7 @@ type deviceCode struct {
 }
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
-	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), library: newLibrary(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
+	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
 		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute}}
 	for _, e := range engines {
 		if _, err := url.Parse(e.URL); err != nil {

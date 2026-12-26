@@ -36,16 +36,17 @@ const (
 )
 
 type shelf struct {
-	At       time.Time               `json:"at"`
-	Titles   map[int]json.RawMessage `json:"titles"`
-	Episodes map[int]*shelfShow      `json:"episodes,omitempty"` // by show
-	Profiles json.RawMessage         `json:"profiles"`
-	Formats  json.RawMessage         `json:"formats"`
-	Roots    json.RawMessage         `json:"roots,omitempty"`
-	Tags     json.RawMessage         `json:"tags,omitempty"`
-	RootsAt  time.Time               `json:"rootsAt"`
-	Dates    map[int]*mazeShow       `json:"dates,omitempty"` // by TVDB id
-	Films    map[int]*filmFacts      `json:"films,omitempty"` // by TMDB id
+	At       time.Time                   `json:"at"`
+	Titles   map[int]json.RawMessage     `json:"titles"`
+	Episodes map[int]*shelfShow          `json:"episodes,omitempty"` // by show
+	Profiles json.RawMessage             `json:"profiles"`
+	Formats  json.RawMessage             `json:"formats"`
+	Roots    json.RawMessage             `json:"roots,omitempty"`
+	Tags     json.RawMessage             `json:"tags,omitempty"`
+	RootsAt  time.Time                   `json:"rootsAt"`
+	Dates    map[int]*mazeShow           `json:"dates,omitempty"`    // by TVDB id
+	Foreseen map[int]map[string]foreseen `json:"foreseen,omitempty"` // by show
+	Films    map[int]*filmFacts          `json:"films,omitempty"`    // by TMDB id
 }
 
 type shelfShow struct {
@@ -171,9 +172,11 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 			said = err.Error()
 		} else if e.ID == "sonarr" {
 			s.mazeDates(ctx)
+			s.foresee()
 		} else {
 			s.filmsFacts(ctx)
 		}
+		s.ledger.save()
 	}
 }
 
@@ -222,7 +225,7 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 		}
 		n.Titles[x.ID] = raw
 	}
-	n.Films = old.Films
+	n.Films, n.Foreseen = old.Films, old.Foreseen
 	if e.ID == "sonarr" {
 		n.Episodes, n.Dates = map[int]*shelfShow{}, old.Dates
 		for id, raw := range n.Titles {
@@ -473,6 +476,7 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 	got.Counts["titles"], got.Same = len(h.Titles), len(got.Differences) == 0
 	if len(h.Dates) > 0 {
 		got.Dates, got.OtherDates = map[string]int{}, []string{}
+		theirs := map[int]map[epNumber]string{} // by show, how TVmaze numbers an episode
 		for _, x := range h.items() {
 			if x.show == nil || x.Season == 0 || x.Aired == nil {
 				continue
@@ -481,7 +485,14 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 			if m == nil {
 				continue
 			}
-			at, ok := m.Dates[fmt.Sprintf("%dx%d", x.Season, x.Number)]
+			if theirs[x.Series] == nil {
+				theirs[x.Series] = map[epNumber]string{}
+				same, _ := renumber(h.Episodes[x.Series].own(), m.episodes())
+				for k, n := range same {
+					theirs[x.Series][n] = fmt.Sprintf("%dx%d", k.Season, k.Number)
+				}
+			}
+			at, ok := m.Dates[theirs[x.Series][epNumber{x.Season, x.Number}]]
 			switch d := at.Sub(*x.Aired).Abs(); {
 			case !ok:
 				got.Dates["unknown"]++
@@ -497,6 +508,7 @@ func (s *Server) compare(ctx context.Context, e *Engine) error {
 		slices.Sort(got.OtherDates)
 		got.Shows, got.OtherShows = h.againstMaze(now)
 	}
+	log.Printf("%s: Plundarr %s", e.Name, s.ledger.today(e.ID))
 	source := "TVmaze's episodes"
 	if e.ID == "radarr" && len(h.Films) > 0 {
 		source = "TMDB's details"
@@ -609,46 +621,46 @@ func (s *Server) askMaze(ctx context.Context, tvdb int) (*mazeShow, error) {
 }
 
 // againstMaze says for how many shows TVmaze could take Sonarr's place, and names the others. An episode that isn't on yet
-// may be missing at either, and one with another name under the same number counts when most of a show has them, as that is a
-// show in another order.
+// doesn't count. A few that TVmaze doesn't have are no trouble, as nothing is ever taken off the list for that.
 func (h *shelf) againstMaze(now time.Time) (map[string]int, []string) {
-	type sum struct{ all, gone, named int }
-	shows := map[*shelfItem]*sum{}
-	for _, x := range h.items() {
-		if x.show == nil || x.Season == 0 || x.Aired == nil || x.Aired.After(now) {
-			continue
-		}
-		n := shows[x.show]
-		if n == nil {
-			n = &sum{}
-			shows[x.show] = n
-		}
-		m := h.Dates[x.show.TVDb]
-		if m == nil || m.ID == 0 {
-			continue
-		}
-		n.all++
-		name, ok := m.Names[fmt.Sprintf("%dx%d", x.Season, x.Number)]
-		at := m.Dates[fmt.Sprintf("%dx%d", x.Season, x.Number)]
-		if !ok {
-			n.gone++
-		} else if plain(name) != plain(x.Title) && at.Sub(*x.Aired).Abs() > 36*time.Hour {
-			n.named++
-		}
-	}
 	count, others := map[string]int{}, []string{}
-	for show, n := range shows {
+	for id, raw := range h.Titles {
+		var show struct {
+			Title  string `json:"title"`
+			TVDb   int    `json:"tvdbId"`
+			Status string `json:"status"`
+		}
+		if json.Unmarshal(raw, &show) != nil {
+			continue
+		}
 		switch m := h.Dates[show.TVDb]; {
 		case m == nil:
 			count["not asked yet"]++
+		case m.ID == 0 && show.Status == "ended":
+			count["same"]++ // there is nothing new to come
 		case m.ID == 0:
 			count["unknown"]++
 			others = append(others, show.Title+": not at TVmaze")
-		case n.gone > 0 || n.named*4 > n.all:
-			count["other"]++
-			others = append(others, fmt.Sprintf("%s: of %d episodes, %d aren't there and %d are others", show.Title, n.all, n.gone, n.named))
 		default:
-			count["same"]++
+			own := h.Episodes[id].own()
+			same, _ := renumber(own, m.episodes())
+			theirs, all, gone := map[epNumber]bool{}, 0, 0
+			for _, n := range same {
+				theirs[n] = true
+			}
+			for n, x := range own {
+				if !x.Aired.IsZero() && x.Aired.Before(now) {
+					if all++; !theirs[n] {
+						gone++
+					}
+				}
+			}
+			if gone > 1 && gone*20 > all {
+				count["other"]++
+				others = append(others, fmt.Sprintf("%s: of %d episodes, %d can't be found", show.Title, all, gone))
+			} else {
+				count["same"]++
+			}
 		}
 	}
 	slices.Sort(others)

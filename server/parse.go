@@ -43,11 +43,15 @@ func (s *Server) parse(ctx context.Context, e *Engine, title string) (p parsed, 
 	if env("PLUNDARR_NAMES", "") != "arr" {
 		if b := s.bookOf(e.ID); b != nil {
 			if p := b.read(title); p != nil {
+				s.ledger.own(e.ID, "names read")
 				return *p, nil
 			}
 		}
 	}
 	err = s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(title), nil, &p)
+	if err == nil && (p.Movie != nil || p.Series != nil && len(p.Episodes) > 0) { // otherwise it is nothing in the library
+		s.ledger.left(e.ID, leftName, title, "its name isn't clear")
+	}
 	return p, err
 }
 

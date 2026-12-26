@@ -371,6 +371,7 @@ func (s *Server) followTorrents(ctx context.Context, engine string, list []Sent,
 		s.waits.Delete(x.ID)
 		if err != nil {
 			log.Printf("%s saves %s: %v", s.engine(engine).Name, x.Title, err)
+			s.ledger.left(engine, leftSave, x.Title, err.Error())
 			if err := w.q.unfile(ctx, t, w.category); err != nil {
 				log.Printf("error: can't give %s back to %s: %v", x.Title, s.engine(engine).Name, err)
 				continue // again in a second
@@ -380,6 +381,7 @@ func (s *Server) followTorrents(ctx context.Context, engine string, list []Sent,
 			continue
 		}
 		log.Printf("Saved %s to the library in %.1f s", x.Title, time.Since(at).Seconds())
+		s.ledger.own(engine, "saved")
 		s.store.Change(func(d *data) {
 			delete(d.Sent, x.ID)
 			if !slices.Contains(d.Sharing, t.Hash) {

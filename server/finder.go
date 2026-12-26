@@ -1202,6 +1202,9 @@ func (s *Server) postRelease(w http.ResponseWriter, r *http.Request) {
 		if ok && aimed && !s.grabbed(ctx, &b.target, start) {
 			err = errNotGrabbed
 		}
+		if ok && err == nil {
+			s.ledger.left(b.Engine, leftDownload, f.Title, "Plundarr couldn't send it")
+		}
 	}
 	if err != nil {
 		fail(w, http.StatusBadGateway, err.Error())
@@ -1267,6 +1270,7 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 	l, err := s.find(ctx, b, true)
 	if err != nil {
 		log.Printf("Leaving the search to %s: %v", b.Engine, err)
+		s.ledger.left(b.Engine, leftSearch, cmp.Or(b.title, "a title"), err.Error())
 	}
 	if b.waited && (b.Movie != 0 || b.Episode != 0) {
 		b.others = l
@@ -1367,6 +1371,7 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 			if n > 0 {
 				go s.pre(f)
 			}
+			s.ledger.left(b.Engine, leftDownload, f.Title, "Plundarr couldn't send it")
 			log.Printf("Took %s: %.1f s to find it, %.1f s to hand it over", f.Title, looked.Seconds(), (time.Since(at) - looked).Seconds())
 			return map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name}, nil
 		}

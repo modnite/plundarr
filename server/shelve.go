@@ -204,6 +204,7 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 			i, why := b.look(x, video, x.Group != nil && len(videos) > 1)
 			if i == nil {
 				log.Printf("%s looks inside %s: %s", e.Name, x.Title, why)
+				s.ledger.left(e.ID, leftLook, x.Title, why)
 				own = false
 				break
 			}

@@ -118,6 +118,9 @@ func (s *Server) watchOnce(ctx context.Context, e *Engine) error {
 				var why []string
 				ok, why, err = s.hand(c, x.f)
 				log.Printf("New: %s, offered to Sonarr: %v %s %v", x.f.Title, ok, strings.Join(why, ", "), err)
+				if ok {
+					s.ledger.left(e.ID, leftDownload, x.f.Title, "Plundarr couldn't send it")
+				}
 			} else {
 				log.Printf("New: %s, sent: %v", x.f.Title, cmp.Or(err, errors.New("yes")))
 			}
