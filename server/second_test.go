@@ -200,7 +200,7 @@ func TestSecondTorrentNotNeeded(t *testing.T) {
 		"it can be played":    func(a *arrWorld, _ *Server, _ []*found) { a.many.have[hash(1)].pieces = 4 },
 		"cancelled meanwhile": func(a *arrWorld, _ *Server, _ []*found) { delete(a.many.have, hash(1)) },
 		"nothing as good": func(_ *arrWorld, _ *Server, l []*found) {
-			l[1].rank, l[2].Rejected, l[3].Protocol, l[4].Score = 4, true, "usenet", -10
+			l[1].rank, l[2].Rejected, l[3].Protocol, l[4].unknown = 4, true, "usenet", true
 		},
 		"the same torrent": func(_ *arrWorld, _ *Server, l []*found) {
 			for _, f := range l {

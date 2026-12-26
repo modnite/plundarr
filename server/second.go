@@ -25,7 +25,7 @@ var (
 const (
 	secondFew    = 40      // seeders
 	secondSpeed  = 1 << 20 // bytes a second at which a torrent has got going
-	secondTries  = 3
+	secondTries  = 4
 	secondFolder = "second" // so that two torrents with the same name don't write into the same file
 )
 
@@ -58,14 +58,14 @@ func (s *Server) second(t *target, f *found, sent string, list []*found) {
 	}
 	tries := 0
 	for _, x := range list {
-		if x == f || x.Protocol != "torrent" || x.Rejected || x.unknown || x.rank != f.rank || x.Score != f.Score || !slices.Equal(x.eps, f.eps) || refused(no, x) {
+		if x == f || x.Protocol != "torrent" || x.Rejected || x.unknown || x.rank != f.rank || !slices.Equal(x.eps, f.eps) || refused(no, x) {
 			continue
 		}
 		if tries++; tries > secondTries {
 			return
 		}
 		file, err := s.torrent(c, x)
-		if err != nil || strings.EqualFold(file.hash, sent) {
+		if err != nil || strings.EqualFold(file.hash, sent) { // the same torrent is often on more than one site
 			continue
 		}
 		if have, err := w.q.torrents(c, file.hash); err != nil || len(have) > 0 { // it is someone's already
