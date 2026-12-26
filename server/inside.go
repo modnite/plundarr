@@ -44,6 +44,8 @@ func readInside(file string) (*inside, error) {
 		in, err = insideMatroska(f, info.Size())
 	case ".mp4", ".m4v":
 		in, err = insideMP4(f, info.Size())
+	case ".avi":
+		in, err = insideAVI(f, info.Size())
 	default:
 		return nil, errInside
 	}
@@ -429,22 +431,30 @@ func (in *inside) quality(name string, r *released, film bool) (string, bool) {
 
 var (
 	sureGroup   = re(`(?:^|[^-a-z0-9])(?:[a-z0-9]{2,}|\d|web-dl)-([a-z0-9]+)(?:\[[a-z0-9]+\])?$`)
-	plainDash   = re(`(?:web-dl|bd-?rip|br-?rip)\b|dts-(?:hd|x)|blu-ray|hd-dvd|vc-1|mpeg-2|x-men|spider-man|h-265|h-264`)
+	oddDash     = re(`(?:mpeg-2|vc-1)-[a-z0-9]+$|[ ._]taoe$`)
+	plainDash   = re(`(?:web-dl|bd-?rip|br-?rip)\b|dts-(?:hd|x)\b|blu-ray|hd-dvd|vc-1|mpeg-2|x-men|spider-man|h-265|h-264`)
 	oddDL       = mark(`dl`)
 	episodeHead = regexp.MustCompile(`(?i)^e\d`) // Sonarr takes that for an episode
 	noName      = regexp.MustCompile(`(?i)^(?:[a-f0-9]{16,}|[a-z0-9]{20,})$`)
+	oddKnown    = re(`[. ](?:bz|gg)$`)
 	oddEdition  = re(`edition|\bcut\b|extended|unrated|uncut|uncensored|theatrical|imax|remaster|restor|director|anniversary|criterion|final|ultimate|collector|special|assembly|despeciali|rogue|open[-_. ]matte|fan[-_. ]?edit|\d(?:th|st|nd|rd)\b|[2-4]in1`)
 )
 
 // sureOfGroup says whether a name gives its group in a way that Radarr and Sonarr read alike, or clearly has none.
 func sureOfGroup(name, group string, film bool) bool {
+	if m := nameRunning.FindStringSubmatch(name); m != nil && !film {
+		return m[1] == group && !strings.ContainsAny(group, ". _")
+	}
+	if oddDash.MatchString(name) {
+		return false
+	}
 	if nameKnown.MatchString(name) {
-		return film && strings.HasSuffix(name, "-"+group)
+		return film && strings.HasSuffix(name, "-"+group) && !oddKnown.MatchString(group)
 	}
 	if m := sureGroup.FindStringSubmatch(name); m != nil {
 		return m[1] == group
 	}
-	return group == "" && !strings.ContainsAny(plainDash.ReplaceAllString(name, ""), "-[]_")
+	return group == "" && !strings.HasSuffix(name, ")") && !strings.ContainsAny(plainDash.ReplaceAllString(name, ""), "-[]_")
 }
 
 // look judges a finished file. Without a result it says why Radarr or Sonarr have to.
@@ -456,8 +466,16 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 		return nil, "its name isn't clear"
 	case file == nil && (pack || !noName.MatchString(name) || episodeHead.MatchString(name)):
 		return nil, "the file's name isn't clear"
-	case b.film && (oddEdition.MatchString(x.Title) || oddEdition.MatchString(name)):
-		return nil, "it can be a special edition"
+	}
+	edition := ""
+	if b.film {
+		said, sure := editionOf(x.Title)
+		if edition = said; file != nil && sure {
+			said, sure = editionOf(name)
+		}
+		if !sure || !strings.EqualFold(said, edition) {
+			return nil, "it can be a special edition"
+		}
 	}
 	of := name
 	if file == nil {
@@ -466,6 +484,9 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 	r, whole := readRelease(of, b.film), readRelease(x.Title, b.film)
 	if !sureOfGroup(x.Title, whole.Group, b.film) {
 		return nil, "its group isn't clear"
+	}
+	if of != name && (r.Quality.Quality.Name == "Unknown" || r.Quality.Quality.Name == "") {
+		return nil, "its quality isn't clear"
 	}
 	if !pack && whole.Whole {
 		return nil, "it is one file for a season"
@@ -479,6 +500,9 @@ func (b *book) look(x Sent, video string, pack bool) (*importable, string) {
 	}
 	if in.Seconds < 660 {
 		return nil, "it can be a sample"
+	}
+	if head := "A " + r.Title + " "; b.film && slices.ContainsFunc(b.formats, func(f *format) bool { return f.fits(head) }) {
+		return nil, "a format goes by a word in its title"
 	}
 	out := &importable{Path: video, Group: whole.Group, Kind: "singleEpisode"}
 	if out.Languages, err = in.languages(of, b.film, file.Languages); err != nil {

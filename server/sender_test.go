@@ -119,7 +119,7 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 		case p == "config/naming":
 			io.WriteString(w, `{"renameMovies":true,"replaceIllegalCharacters":true,"colonReplacementFormat":"smart","standardMovieFormat":"{Movie Title} ({Release Year}) {Quality Full}"}`)
 		case p == "config/mediamanagement":
-			fmt.Fprintf(w, `{"fileDate":"none","importExtraFiles":true,"copyUsingHardlinks":true,"extraFileExtensions":"srt,sub","recycleBin":%q}`, a.bin)
+			fmt.Fprintf(w, `{"fileDate":"none","importExtraFiles":true,"copyUsingHardlinks":true,"extraFileExtensions":"srt,sub,xyz","recycleBin":%q}`, a.bin)
 		case p == "config/downloadclient":
 			io.WriteString(w, `{"enableCompletedDownloadHandling":true,"autoRedownloadFailed":false}`)
 		case p == "parse":
@@ -215,8 +215,11 @@ func TestSendAndSave(t *testing.T) {
 	if err := sendOne(t, a, s); err != errTaken {
 		t.Errorf("sent twice: %v", err)
 	}
-	dir := a.finish(t)
+	dir := a.finish(t, "abc.en.srt")
 	follow(s)
+	if _, err := os.Stat(a.root + "/movies/Plan 9 (1957)/Plan 9 (1957) Bluray-1080p.en.srt"); err != nil {
+		t.Error("the subtitle didn't come along:", err)
+	}
 	if raw, err := os.ReadFile(a.root + "/movies/Plan 9 (1957)/Plan 9 (1957) Bluray-1080p.mkv"); err != nil || string(raw) != "film" {
 		t.Error("not in the library:", err)
 	}
@@ -328,7 +331,7 @@ func TestLeaveToRadarr(t *testing.T) {
 		"a file already": func(a *arrWorld) { a.have = true },
 		"no group":       func(a *arrWorld) { a.group = "" },
 		"an objection":   func(a *arrWorld) { a.reject = "Sample" },
-		"subtitles":      func(a *arrWorld) { a.finish(t, "abc.en.srt") },
+		"other files":    func(a *arrWorld) { a.finish(t, "abc.xyz") },
 		"two videos":     func(a *arrWorld) { a.finish(t, "other.mkv") },
 		"a file with that name": func(a *arrWorld) {
 			os.MkdirAll(a.root+"/movies/Plan 9 (1957)", 0o755)

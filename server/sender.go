@@ -857,18 +857,6 @@ func videosIn(dir string) (l []string, err error) {
 	return l, nil
 }
 
-func hasExtra(dir, endings string) bool {
-	found := false
-	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
-		for _, x := range strings.Split(endings, ",") {
-			x = strings.ToLower(strings.Trim(x, " ."))
-			found = found || err == nil && !d.IsDir() && x != "" && strings.HasSuffix(strings.ToLower(p), "."+x)
-		}
-		return nil
-	})
-	return found
-}
-
 // leftovers removes what remains of a download once its video is saved: posters, checksums and the like.
 func leftovers(complete, dir string) {
 	if !strings.HasPrefix(path.Clean(dir), path.Clean(complete)+"/") {

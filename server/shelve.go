@@ -73,9 +73,6 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 	if x.Torrent && !how.Links {
 		return errors.New("its settings ask for a copy")
 	}
-	if how.Extra && dir != "" && hasExtra(dir, how.Endings) {
-		return errors.New("it comes with subtitles or other files")
-	}
 	if x.Group == nil && len(videos) != 1 {
 		return fmt.Errorf("it holds %d videos", len(videos))
 	}
@@ -124,6 +121,14 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		}
 	}
 
+	var subs []*subtitle
+	if how.Extra && dir != "" {
+		var err error
+		if subs, err = subtitles(dir, how.Endings, l); err != nil {
+			return err
+		}
+	}
+
 	moved := 0
 	for _, p := range l {
 		err := s.place(ctx, e, p, x.Torrent)
@@ -139,6 +144,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		if p.done { // they were first with this one
 			continue
 		}
+		bring(subs, p, x.Torrent)
 		var events []Event
 		about := map[string]string{"importedPath": p.to, "droppedPath": p.video, "downloadClient": client, "downloadClientName": client, "indexer": x.Indexer, "releaseGroup": p.look.Group}
 		for _, ep := range p.look.Episodes {
@@ -157,6 +163,9 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 			events[i].Languages = p.look.Languages
 		}
 		s.store.Change(func(d *data) { d.note(events...) })
+		if at, err := os.Stat(p.to); err == nil {
+			s.register.add(e.ID, max(x.Movie, x.Series), x.Season, p, at.Size())
+		}
 		if p.old != nil && p.old.Path == p.to {
 			s.toldJellyfin(ctx, s.jellyKey(), p.to, "Modified")
 			continue
@@ -166,8 +175,14 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		}
 		s.toldJellyfin(ctx, s.jellyKey(), p.to, "Created")
 	}
+	placed := time.Now()
 	if err := s.enlist(ctx, e, rescan, files, id, x, l); err != nil {
 		log.Printf("error: %s hasn't taken in %s yet: %v", e.Name, x.Title, err)
+	} else if err := s.copyOne(ctx, e, id, true); err != nil {
+		log.Printf("can't renew %s in the copy of %s's lists: %v", x.Title, e.Name, err)
+	}
+	if t := time.Since(placed); t > 3*time.Second {
+		log.Printf("%s took %.1f s to take in %s", e.Name, t.Seconds(), x.Title)
 	}
 	if moved < len(l) {
 		return fmt.Errorf("%d of %d files are left", len(l)-moved, len(l))
@@ -179,7 +194,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, videos []string, own bool) ([]*placing, error) {
 	var seen []importable
 	if own {
-		if err := s.copyOne(ctx, e, max(x.Movie, x.Series)); err != nil {
+		if err := s.copyOne(ctx, e, max(x.Movie, x.Series), false); err != nil {
 			log.Printf("can't add %s to the copy of %s's lists: %v", x.Title, e.Name, err)
 		}
 	}
@@ -216,6 +231,9 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 	if own {
 		p, r := b.read(x.Title), readRelease(x.Title, b.film)
 		told.Formats, told.Episode.Whole, told.Episode.Group = p.Formats, r.Whole, r.Group
+		if b.film {
+			told.Movie.Edition, _ = editionOf(x.Title)
+		}
 	} else if err := s.arr(ctx, e, "GET", "parse?title="+url.QueryEscape(x.Title), nil, &told); err != nil {
 		return nil, err
 	}
@@ -522,6 +540,9 @@ func (s *Server) enlist(ctx context.Context, e *Engine, rescan, files string, id
 			} else if p.look.Kind != "" {
 				f["releaseType"], _ = json.Marshal(p.look.Kind)
 			}
+			var size int64
+			json.Unmarshal(f["size"], &size)
+			s.register.known(e.ID, at, size)
 			told = append(told, f)
 			delete(left, at)
 			ids = append(ids, n)

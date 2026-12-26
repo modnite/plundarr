@@ -578,7 +578,7 @@ func siteGet(ctx context.Context, u *url.URL, post bool, form url.Values, head m
 	}
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
-		return nil, nil, errors.New("no answer")
+		return nil, nil, errSilent
 	}
 	defer res.Body.Close()
 	if res.Header.Get("Cf-Mitigated") == "challenge" {

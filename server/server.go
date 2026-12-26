@@ -25,12 +25,13 @@ const (
 )
 
 type Server struct {
-	mux     *http.ServeMux
-	store   *Store
-	engines []*Engine
-	limit   limiter
-	client  *http.Client
-	slow    *http.Client // for backups and tests that take a while
+	mux      *http.ServeMux
+	store    *Store
+	register register
+	engines  []*Engine
+	limit    limiter
+	client   *http.Client
+	slow     *http.Client // for backups and tests that take a while
 
 	mu      sync.Mutex
 	setup   claim

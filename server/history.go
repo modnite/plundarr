@@ -59,6 +59,21 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			w.WriteHeader(k.code)
 			w.Write(body)
+		case r.Method == http.MethodGet && s.register.tells(e.ID, what):
+			q := r.URL.Query()
+			r.Header.Del("Accept-Encoding")
+			k := &kept{head: http.Header{}, code: 200}
+			next.ServeHTTP(k, r)
+			body := k.body.Bytes()
+			if k.code == 200 {
+				body = s.register.addTo(e.ID, what, q, body)
+			}
+			for n, v := range k.head {
+				w.Header()[n] = v
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(k.code)
+			w.Write(body)
 		case r.Method == http.MethodPost && strings.HasPrefix(what, "history/failed/") && id >= ownEvents:
 			s.blockOwn(e.ID, func(x *Event) bool { return x.ID == id }, true)
 			reply(w, http.StatusOK, map[string]any{})

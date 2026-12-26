@@ -206,14 +206,14 @@ func (s *Server) copyLibrary(ctx context.Context, e *Engine) error {
 	return s.library.save(e.ID)
 }
 
-// copyOne adds a title to the copy that came after the last round.
-func (s *Server) copyOne(ctx context.Context, e *Engine, id int) error {
+// copyOne adds a title to the copy that came after the last round, or reads one again that changed.
+func (s *Server) copyOne(ctx context.Context, e *Engine, id int, again bool) error {
 	what := "series"
 	if e.ID == "radarr" {
 		what = "movie"
 	}
 	knows := func(h *shelf) bool {
-		return h == nil || h.Titles[id] != nil && (e.ID == "radarr" || h.Episodes[id] != nil && len(h.Episodes[id].List) > 0)
+		return h == nil || !again && h.Titles[id] != nil && (e.ID == "radarr" || h.Episodes[id] != nil && len(h.Episodes[id].List) > 0)
 	}
 	if knows(s.library.of(e.ID)) {
 		return nil
@@ -267,6 +267,10 @@ type shelfItem struct {
 	Number  int        `json:"episodeNumber"`
 	Aired   *time.Time `json:"airDateUtc"`
 	Runtime int        `json:"runtime"`
+	Running int        `json:"absoluteEpisodeNumber"` // counted through all seasons, as fansubs do
+	Scene   int        `json:"sceneAbsoluteEpisodeNumber"`
+	SceneIn *int       `json:"sceneSeasonNumber"` // where releases put it, when that is somewhere else
+	SceneNo int        `json:"sceneEpisodeNumber"`
 
 	MovieFile   *shelfFile `json:"movieFile"`
 	EpisodeFile *shelfFile `json:"episodeFile"`

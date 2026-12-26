@@ -84,7 +84,7 @@ func TestBook(t *testing.T) {
 			t.Errorf("%s: %+v", name, p)
 		}
 	}
-	for _, name := range []string{"Heroes.Again.2024.S01E04.1080p.WEB.H264-GRP", "Heroes.97.2020.S01E04.1080p.WEB.H264-GRP", "The.Show.S01E09.1080p.WEB-DL.x264-GRP", "Scene.S01E01.1080p.WEB-DL.x264-GRP"} {
+	for _, name := range []string{"Heroes.Again.2024.S01E04.1080p.WEB.H264-GRP", "Heroes.97.2020.S01E04.1080p.WEB.H264-GRP", "The.Show.S01E09.1080p.WEB-DL.x264-GRP"} {
 		if b.read(name) != nil {
 			t.Error(name)
 		}

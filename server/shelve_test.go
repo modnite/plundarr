@@ -176,6 +176,9 @@ func TestSeason(t *testing.T) {
 	if len(b.told) != 3 || b.told["The Show - S01E01 - Part of 1 WEBDL-1080p.mkv"] != "The.Show.S01E01.WEB-GRP" || b.told["The Show - S01E03 - Part of 3 WEBDL-1080p.mkv"] != "" {
 		t.Error(b.told)
 	}
+	if l := s.register.of("sonarr"); len(l) != 0 {
+		t.Error("files that Sonarr has by now are still added to its answers:", len(l))
+	}
 	// What was found stays as it was when the files turn out to be something else. Otherwise nothing can be written down any more.
 	if err := s.store.Change(func(*data) {}); err != nil {
 		t.Error(err)

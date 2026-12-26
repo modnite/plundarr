@@ -26,9 +26,13 @@ func TestQuestions(t *testing.T) {
 	if l := questions(film, &indexer{Protocol: "torrent"}, c); len(l) != 1 || !l[0].Has("q") {
 		t.Errorf("a torrent site is asked by name only, got %v", l)
 	}
-	show := &target{Engine: "sonarr", title: "Archer (2009)", Season: 1, Episode: 5, number: 2, tvdb: 110381}
+	show := &target{Engine: "sonarr", title: "Archer (2009)", Season: 1, Episode: 5, number: 2, asSeason: 1, as: 2, tvdb: 110381}
 	if l := questions(show, news, c); l[0].Get("tvdbid") != "110381" || l[0].Get("season") != "1" || l[0].Get("ep") != "2" {
 		t.Errorf("an episode is asked by id, season and number, got %v", l)
+	}
+	anime := &target{Engine: "sonarr", title: "Frieren: Beyond Journey's End", Season: 1, Episode: 5, number: 33, asSeason: 2, as: 5, fans: "Sousou no Frieren"}
+	if l := questions(anime, &indexer{Protocol: "torrent"}, c); len(l) != 2 || l[0].Get("season") != "2" || l[0].Get("ep") != "5" || l[1].Get("q") != "Sousou no Frieren 05" {
+		t.Errorf("an anime is asked the way fansubs write it too, got %v", l)
 	}
 }
 
