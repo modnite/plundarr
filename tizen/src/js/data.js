@@ -28,6 +28,8 @@ export function rebuildClients() {
   data.movieError = data.showError = data.matchesError = null;
 }
 
+const again = {};
+
 export function reloadLibrary(service) {
   const c = data.clients[service];
   if (!c) return Promise.resolve();
@@ -43,6 +45,10 @@ export function reloadLibrary(service) {
   }, (e) => {
     if (service === 'RADARR') { data.movies = data.movies || []; data.movieError = e.message; } else { data.shows = data.shows || []; data.showError = e.message; }
     changed();
+    // Nothing to show and no answer at all: ask again by itself, so the page comes back when the connection does.
+    clearTimeout(again[service]);
+    if (/\b[45]\d\d\b/.test(e.message)) return;
+    again[service] = setTimeout(() => { if (data.clients[service] === c && !((service === 'RADARR' ? data.movies : data.shows) || []).length) reloadLibrary(service); }, 20000);
   });
 }
 
