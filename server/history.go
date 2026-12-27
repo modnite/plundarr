@@ -43,8 +43,13 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 		what := strings.Trim(strings.TrimPrefix(strings.ToLower(r.URL.Path), "/"+e.ID+"/api/"+e.API+"/"), "/")
 		id, _ := strconv.Atoi(what[strings.LastIndex(what, "/")+1:])
 		if r.Method == http.MethodGet {
-			q := r.URL.Query()
-			r = r.WithContext(context.WithValue(r.Context(), spareKey{}, func(w http.ResponseWriter) bool { return s.fromCopy(e, what, q, w) }))
+			q, name := r.URL.Query(), pictureIn(e, r.URL.Path)
+			r = r.WithContext(context.WithValue(r.Context(), spareKey{}, func(w http.ResponseWriter) bool {
+				if name != "" {
+					return s.picture(e, name, w)
+				}
+				return s.fromCopy(e, what, q, w)
+			}))
 		}
 		if r.Method == http.MethodPost && (what == "series" && e.ID == "sonarr" || what == "movie" && e.ID == "radarr") {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))

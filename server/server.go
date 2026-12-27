@@ -32,6 +32,7 @@ type Server struct {
 	limit    limiter
 	client   *http.Client
 	slow     *http.Client // for backups and tests that take a while
+	pictures *http.Client
 
 	mu      sync.Mutex
 	setup   claim
@@ -86,7 +87,8 @@ type deviceCode struct {
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), catalog: newCatalog(filepath.Dir(store.path)), past: newPast(filepath.Dir(store.path)), seen: newSeen(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
-		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute}}
+		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute},
+		pictures: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	for _, e := range engines {
 		if _, err := url.Parse(e.URL); err != nil {
 			return nil, fmt.Errorf("%s address: %w", e.Name, err)
