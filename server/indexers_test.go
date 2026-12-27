@@ -241,8 +241,11 @@ func TestFeeds(t *testing.T) {
 	c, s, _ := newCatalogWorld(t)
 	old := `{"id":50,"name":"Geek (Prowlarr)","fields":[{"name":"baseUrl","value":"http://prowlarr:9696/11/"},{"name":"apiPath","value":"/api"},{"name":"apiKey","value":"********"}]}`
 	c.arr = []fields{fieldsOf(json.RawMessage(old)), fieldsOf(json.RawMessage(`{"id":51,"name":"Else","fields":[{"name":"baseUrl","value":"http://x/9/"}]}`))}
-	if err := s.feedArrs(t.Context(), true); err != nil {
-		t.Fatal(err)
+	if did, err := s.settleFeeds(t.Context(), false); did || err != nil {
+		t.Fatal(did, err)
+	}
+	if did, err := s.settleFeeds(t.Context(), true); !did || err != nil {
+		t.Fatal(did, err)
 	}
 	if c.levels != "disabled" || fieldText(c.arr[0], "baseUrl") != "http://plundarr:7575/plundarr/v1/indexers/11/" || fieldText(c.arr[0], "apiKey") != s.catalog.Key || fieldText(c.arr[1], "baseUrl") != "http://x/9/" {
 		t.Fatal(c.levels, string(toRaw(c.arr)))
@@ -297,6 +300,9 @@ func TestFeeds(t *testing.T) {
 	// And back.
 	s.catalog.Items[0]["enable"] = toRaw(true)
 	c.arr = []fields{fieldsOf(json.RawMessage(strings.Replace(old, "http://prowlarr:9696/11/", innerURL()+"11/", 1)))}
+	if did, err := s.settleFeeds(t.Context(), true); did || err != nil {
+		t.Fatal(did, err)
+	}
 	if err := s.feedArrs(t.Context(), false); err != nil {
 		t.Fatal(err)
 	}
