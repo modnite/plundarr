@@ -62,6 +62,12 @@ func TestBook(t *testing.T) {
 			t.Errorf("%s isn't left to Radarr: %+v", name, p)
 		}
 	}
+	if p := b.guess("Twin.2011.REPACK.UHD.BluRay.2160p.DDP.7.1.DV.HDR.x265-GRP"); p == nil || p.Movie.ID != 3 {
+		t.Errorf("%+v", p)
+	}
+	if p := b.guess("Twin.2005.1080p.BluRay.x265-GRP"); p != nil {
+		t.Errorf("%+v", p)
+	}
 	if p := b.read("Some.Film.2021.FRENCH.1080p.BluRay.x265-GRP"); p == nil || string(p.Languages) != `[{"id":2,"name":"French"}]` {
 		t.Errorf("%+v", p)
 	}

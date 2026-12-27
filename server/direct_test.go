@@ -23,7 +23,7 @@ func TestDirect(t *testing.T) {
 	}))
 	defer w.Close()
 	_, s := newArrWorld(t)
-	x, err := newSource(11, "N", "Newznab", `{"baseUrl":"`+w.URL+`","apiPath":"/api","apiKey":"k","capabilities":{"movieSearchParams":["q","imdbId"]}}`)
+	x, err := newSource(11, "N", "Newznab", `{"baseUrl":"`+w.URL+`","apiPath":"/api","apiKey":"k","capabilities":{"movieSearchParams":["q","imdbId"]}}`, nil)
 	if err != nil || x.caps.movie != ",q,imdbid," {
 		t.Fatal(err, x)
 	}
@@ -76,7 +76,7 @@ func TestDirectAgain(t *testing.T) {
 	}))
 	defer w.Close()
 	_, s := newArrWorld(t)
-	x, _ := newSource(11, "N", "Newznab", `{"baseUrl":"`+w.URL+`","apiPath":"/api","apiKey":"k"}`)
+	x, _ := newSource(11, "N", "Newznab", `{"baseUrl":"`+w.URL+`","apiPath":"/api","apiKey":"k"}`, nil)
 	s.sources = newSources()
 	s.sources.list[11], s.sources.at = x, time.Now()
 	near, q := "http://prowlarr:9696/11", url.Values{"t": {"tvsearch"}, "q": {"a"}}

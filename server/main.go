@@ -54,6 +54,7 @@ func main() {
 	go srv.shareLoop(ctx)
 	go srv.watchLoop(ctx)
 	go srv.timesLoop(ctx)
+	go srv.catalogLoop(ctx)
 	go srv.refusalsLoop(ctx)
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := srv.engine(id); e != nil {

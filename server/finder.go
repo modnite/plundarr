@@ -449,7 +449,11 @@ func (s *Server) feed(ctx context.Context, address string, q url.Values, out any
 	if err != nil {
 		return err
 	}
-	r.Header.Set("X-Api-Key", s.engine("prowlarr").APIKey())
+	p := s.engine("prowlarr")
+	if p == nil || p.Addr() == "" {
+		return errors.New("Prowlarr isn't linked")
+	}
+	r.Header.Set("X-Api-Key", p.APIKey())
 	res, err := http.DefaultClient.Do(r)
 	if err != nil {
 		return errors.New("no answer")
@@ -466,8 +470,9 @@ var prowlarrPath = regexp.MustCompile(`^(.*)/(\d+)$`)
 // through gives the address of an indexer as Plundarr and as the server reach it, when it goes through Prowlarr.
 func (s *Server) through(i *indexer) (near, far string, ok bool) {
 	p := s.engine("prowlarr")
-	if p == nil || p.Addr() == "" || p.APIKey() == "" {
-		return "", "", false
+	at := "" // of Prowlarr, when it is there
+	if p != nil && p.APIKey() != "" {
+		at = p.Addr()
 	}
 	var base string
 	i.field("baseUrl", &base)
@@ -476,7 +481,10 @@ func (s *Server) through(i *indexer) (near, far string, ok bool) {
 	if m == nil || !strings.Contains(i.Name, "(Prowlarr)") {
 		return "", "", false
 	}
-	return p.Addr() + "/" + m[2], base, true
+	if at == "" && s.source(m[2]) == nil {
+		return "", "", false
+	}
+	return at + "/" + m[2], base, true
 }
 
 func (s *Server) ask(ctx context.Context, i *indexer, near string) caps {

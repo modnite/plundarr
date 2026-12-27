@@ -111,7 +111,8 @@ func (p *parsed) unlike(o *parsed) string {
 type book struct {
 	of      *shelf
 	film    bool
-	titles  map[string]*booked // nil when two have the same name
+	titles  map[string]*booked    // nil when two have the same name
+	dated   map[datedName]*booked // films, also those that share a name
 	formats []*format
 	scores  map[int]map[int]int     // of every format, by profile
 	made    map[int]json.RawMessage // the language each title was made in
@@ -127,6 +128,11 @@ type booked struct {
 	own               []string
 	seasons           map[int]int                // of every episode
 	running           [3]map[int][]parsedEpisode // by the number fansubs give it, by the usual one, and specials
+}
+
+type datedName struct {
+	name string
+	year int
 }
 
 type format struct {
@@ -169,7 +175,7 @@ func (s *Server) bookOf(id string) *book {
 }
 
 func newBook(h *shelf, film bool) *book {
-	b := &book{of: h, film: film, titles: map[string]*booked{}, scores: map[int]map[int]int{}, made: map[int]json.RawMessage{}}
+	b := &book{of: h, film: film, titles: map[string]*booked{}, dated: map[datedName]*booked{}, scores: map[int]map[int]int{}, made: map[int]json.RawMessage{}}
 	if b.formats = readFormats(h.Formats); b.formats == nil {
 		return b // nothing is read without knowing the formats
 	}
@@ -233,6 +239,14 @@ func newBook(h *shelf, film bool) *book {
 			if k == "" {
 				return
 			}
+			if film {
+				d := datedName{k, t.year}
+				if was, ok := b.dated[d]; !ok {
+					b.dated[d] = t
+				} else if was != nil && was.id != t.id {
+					b.dated[d] = nil
+				}
+			}
 			if was, ok := b.titles[k]; ok && (was == nil || was.id != t.id) {
 				t = nil
 			}
@@ -281,7 +295,7 @@ func (b *book) guess(title string) *parsed { return b.readAs(title, false) }
 // find looks for the title in the other ways people write one: in two languages, or with its year.
 func (b *book) find(name string, r *released) *released {
 	knows := func(r *released) bool {
-		if b.titles[plain(r.Title)] != nil {
+		if b.titles[plain(r.Title)] != nil || b.dated[datedName{plain(r.Title), r.Year}] != nil {
 			return true
 		}
 		bare := titleYear.ReplaceAllString(r.Title, "")
@@ -363,6 +377,9 @@ func (b *book) readAs(title string, sure bool) *parsed {
 		return nil
 	}
 	t := b.titles[plain(r.Title)]
+	if t == nil && !sure { // two films with one name: Radarr has the last word on those
+		t = b.dated[datedName{plain(r.Title), r.Year}]
+	}
 	if m := nameYear.FindStringSubmatchIndex(r.Title); t == nil && !b.film && m != nil && m[2] > 1 && m[3] == len(r.Title) {
 		if t = b.titles[plain(r.Title[:m[2]])]; t != nil && t.name != plain(r.Title[:m[2]]) { // "X-Men 97 2024"
 			return nil

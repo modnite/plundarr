@@ -25,6 +25,12 @@ func TestNotices(t *testing.T) {
 	if !strings.Contains(got, "Our Show: unclear") || !strings.Contains(got, `"A fix","source":"JellyfinFixCheck"`) || strings.Count(got, "IndexerLanguageCheck") != 1 {
 		t.Error("two files:", got)
 	}
+	os.Mkdir(filepath.Join(dir, "notices"), 0o700)
+	os.WriteFile(filepath.Join(dir, "notices", "x.json"), []byte(`[{"engine":"sonarr","message":"From the folder"}]`), 0o600)
+	if got := string(addNotices(dir, "sonarr", []byte(`[]`))); !strings.Contains(got, "From the folder") {
+		t.Error("the folder isn't read:", got)
+	}
+	os.RemoveAll(filepath.Join(dir, "notices"))
 	os.WriteFile(file, []byte(`{broken`), 0o600)
 	if got := string(addNotices(dir, "sonarr", []byte(`[]`))); !strings.Contains(got, "A fix") {
 		t.Error("one broken file hides the other:", got)

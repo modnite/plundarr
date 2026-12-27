@@ -44,6 +44,7 @@ search:
     date: {selector: added}
     seeders: {selector: up}
     leechers: {selector: down}
+    imdbid: {selector: imdb}
     description: {selector: gone, optional: true}
 `
 
@@ -77,7 +78,7 @@ func TestSites(t *testing.T) {
 		asked = append(asked, r.URL.String())
 		switch r.URL.Path {
 		case "/q.php":
-			w.Write([]byte(`{"count":2,"films":[{"name":"Alien {{.Config.by}} (1979)","files":[{"cat":201,"hash":"` + strings.Repeat("AB", 20) + `","bytes":"1500000000","added":"1700000000","up":5,"down":2},{"cat":999,"hash":"x"}]},{"name":"Other","files":null}]}`))
+			w.Write([]byte(`{"count":2,"films":[{"name":"Alien {{.Config.by}} (1979)","files":[{"cat":201,"imdb":null,"hash":"` + strings.Repeat("AB", 20) + `","bytes":"1500000000","added":"1700000000","up":5,"down":2},{"cat":999,"hash":"x"}]},{"name":"Other","files":null}]}`))
 		case "/find/a+b/":
 			w.Write([]byte(`<table><tr><td>head</td></tr><tr><td><a href="/t/1">A &amp; B 1080p</a></td><td><b class="film">x</b></td><td>1.5 GB</td><td>3 March 2024 10:00 +03:00</td></tr></table>`))
 		case "/t/1":

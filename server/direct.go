@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"encoding/xml"
@@ -41,12 +42,14 @@ type source struct {
 }
 
 type sources struct {
-	mu    sync.Mutex
-	at    time.Time
-	list  map[int]*source
-	rests map[int]time.Time
-	quiet map[int]int     // how often in a row there was no answer at all
-	said  map[string]bool // what was logged, once is enough
+	mu     sync.Mutex
+	at     time.Time
+	list   map[int]*source
+	rests  map[int]time.Time
+	quiet  map[int]int     // how often in a row there was no answer at all
+	said   map[string]bool // what was logged, once is enough
+	why    map[int]string  // Prowlarr has to be asked
+	counts map[int]*sourceCount
 }
 
 func prowlarrFile(name string) string {
@@ -65,7 +68,7 @@ func (s *Server) source(near string) *source {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if time.Since(d.at) > directFresh {
-		if l, err := d.read(); err == nil {
+		if l, err := d.read(s.catalog); err == nil {
 			d.list = l
 		} else if !d.said[err.Error()] {
 			d.said[err.Error()] = true
@@ -73,18 +76,24 @@ func (s *Server) source(near string) *source {
 		}
 		d.at = time.Now()
 	}
-	if time.Since(d.rests[id]) < directRest {
+	if time.Since(d.rests[id]) < directRest && !s.away.is("prowlarr") {
 		return nil
 	}
 	return d.list[id]
 }
 
-func (d *sources) read() (map[int]*source, error) {
+func (d *sources) read(c *catalog) (map[int]*source, error) {
 	rows, err := sqliteTable(prowlarrFile("prowlarr.db"), "Indexers")
+	if err != nil || c.leads() {
+		if own := c.rows(); len(own) > 0 {
+			rows, err = own, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	out := map[int]*source{}
+	d.why = map[int]string{}
 	for _, r := range rows {
 		id, _ := r["Id"].(int64)
 		name, _ := r["Name"].(string)
@@ -93,8 +102,9 @@ func (d *sources) read() (map[int]*source, error) {
 		if on, _ := r["Enable"].(int64); on == 0 {
 			continue
 		}
-		x, err := newSource(int(id), name, kind, text)
+		x, err := newSource(int(id), name, kind, text, c)
 		if err != nil {
+			d.why[int(id)] = err.Error()
 			if t := name + ": " + err.Error(); !d.said[t] {
 				d.said[t] = true
 				log.Printf("%s stays with Prowlarr: %v", name, err)
@@ -108,7 +118,7 @@ func (d *sources) read() (map[int]*source, error) {
 
 var siteName = regexp.MustCompile(`^[\w\-]+$`)
 
-func newSource(id int, name, kind, text string) (*source, error) {
+func newSource(id int, name, kind, text string, c *catalog) (*source, error) {
 	var set struct {
 		Base  string         `json:"baseUrl"`
 		Path  string         `json:"apiPath"`
@@ -146,6 +156,11 @@ func newSource(id int, name, kind, text string) (*source, error) {
 		if err != nil {
 			raw, err = os.ReadFile(prowlarrFile("Definitions/" + set.File + ".yml"))
 		}
+		if err != nil && c != nil {
+			if raw = c.site(set.File); raw != nil {
+				err = nil
+			}
+		}
 		if err != nil {
 			return nil, errors.New("its description isn't there")
 		}
@@ -162,11 +177,16 @@ func newSource(id int, name, kind, text string) (*source, error) {
 func (s *Server) direct(ctx context.Context, near string, q url.Values, to *[]feedItem) (*source, error) {
 	x := s.source(near)
 	if x == nil {
+		s.leftToProwlarr(near)
 		return nil, nil
 	}
 	c, cancel := context.WithTimeout(ctx, directWait)
 	defer cancel()
+	at := time.Now()
 	l, err := x.askTwice(c, q)
+	if ctx.Err() == nil {
+		s.sources.note(x.id, time.Since(at), err)
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return x, ctx.Err() // nobody waits for it any more
@@ -175,7 +195,7 @@ func (s *Server) direct(ctx context.Context, near string, q url.Values, to *[]fe
 		s.sources.quiet[x.id]++
 		again := errors.Is(err, errSilent) && s.sources.quiet[x.id] < 3
 		s.sources.mu.Unlock()
-		if again { // the connection failed, and it would for Prowlarr, which then leaves the indexer alone for a long time
+		if again || s.away.is("prowlarr") { // the connection failed, and it would for Prowlarr, which then leaves the indexer alone for a long time
 			return x, err
 		}
 		log.Printf("%s goes through Prowlarr for now: %v", x.name, err)
@@ -188,7 +208,19 @@ func (s *Server) direct(ctx context.Context, near string, q url.Values, to *[]fe
 	delete(s.sources.quiet, x.id)
 	s.sources.mu.Unlock()
 	*to = l
+	s.ledger.own("prowlarr", "questions to indexers")
 	return x, nil
+}
+
+func (s *Server) leftToProwlarr(near string) {
+	id, err := strconv.Atoi(path.Base(near))
+	if err != nil {
+		return
+	}
+	s.sources.mu.Lock()
+	why := cmp.Or(s.sources.why[id], "it didn't answer Plundarr just before")
+	s.sources.mu.Unlock()
+	s.ledger.left("prowlarr", leftAsking, s.catalog.named(id), why)
 }
 
 var errSilent = errors.New("no answer")
@@ -227,6 +259,21 @@ func (x *source) askTwice(ctx context.Context, q url.Values) ([]feedItem, error)
 			} else if open == 0 {
 				return nil, a.err
 			}
+		}
+	}
+}
+
+// askLong is for when nobody waits: a site that can't be reached is tried again until the time is up.
+func (x *source) askLong(ctx context.Context, q url.Values) ([]feedItem, error) {
+	for pause := 2 * time.Second; ; pause *= 2 {
+		l, err := x.askTwice(ctx, q)
+		if !errors.Is(err, errSilent) {
+			return l, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(pause):
 		}
 	}
 }
@@ -364,17 +411,30 @@ func (s *Server) getSources(w http.ResponseWriter, r *http.Request, _ *Session) 
 	}
 	s.sources.mu.Unlock()
 	slices.Sort(names)
-	reply(w, http.StatusOK, map[string]any{"own": !off, "direct": names})
+	s.catalog.mu.Lock()
+	feeds, waiting := s.catalog.Feeds, len(s.catalog.Changes)
+	s.catalog.mu.Unlock()
+	reply(w, http.StatusOK, map[string]any{"own": !off, "direct": names, "feeds": feeds, "waiting": waiting})
 }
 
 func (s *Server) saveSources(w http.ResponseWriter, r *http.Request, _ *Session) {
-	var in struct{ Own bool }
+	var in struct{ Own, Feeds *bool }
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if err := s.store.Change(func(d *data) { d.LeaveIndexers = !in.Own }); err != nil {
-		failErr(w, err)
-		return
+	if in.Own != nil {
+		if err := s.store.Change(func(d *data) { d.LeaveIndexers = !*in.Own }); err != nil {
+			failErr(w, err)
+			return
+		}
+	}
+	if in.Feeds != nil {
+		c, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
+		defer cancel()
+		if err := s.feedArrs(c, *in.Feeds); err != nil {
+			failErr(w, err)
+			return
+		}
 	}
 	ok(w)
 }
