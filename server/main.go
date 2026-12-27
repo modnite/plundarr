@@ -64,6 +64,7 @@ func main() {
 			go srv.stuckLoop(ctx, e)
 		}
 	}
+	go srv.feedsLoop(ctx, env("PLUNDARR_FEEDS", ""))
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 8*time.Second)

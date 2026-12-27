@@ -81,7 +81,7 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 Every few hours each indexer is asked the same question both ways, and `ledger.json` counts whether the answers match.
 
-**Letting Radarr and Sonarr search through Plundarr.** Off unless you turn it on. `PUT /plundarr/v1/indexers` with `{"feeds": true}`, signed in as an admin, points their indexers at Plundarr and stops Prowlarr from handing out its list. `{"feeds": false}` puts it all back, and needs Prowlarr to be there. `PLUNDARR_INNER_URL` is the address they reach Plundarr at, `http://plundarr:7575` unless you set it.
+**Letting Radarr and Sonarr search through Plundarr.** Off unless you turn it on. `PUT /plundarr/v1/indexers` with `{"feeds": true}`, signed in as an admin, points their indexers at Plundarr and stops Prowlarr from handing out its list. `{"feeds": false}` puts it all back, and needs Prowlarr to be there. Without signing in, set `PLUNDARR_FEEDS` to `on` or `off`: Plundarr then makes it so half a minute after it starts, and tries again every ten minutes until it works. `PLUNDARR_INNER_URL` is the address they reach Plundarr at, `http://plundarr:7575` unless you set it.
 
 **New releases.** Plundarr reads the newest releases of every indexer each ten minutes. When something you follow is among them, it looks everywhere for the best release and takes it, with the quality, size and delay settings from Radarr and Sonarr. Those two keep watching as well and see what Plundarr sent, so nothing is taken twice and nothing is missed when one of them is down. To leave it to them alone, an administrator sends `PUT /plundarr/v1/watching {"own": false}`.
 
@@ -145,6 +145,7 @@ For both:
 | `PLUNDARR_NAMES` | | `arr` has Radarr and Sonarr read every release name |
 | `PLUNDARR_STUCK` | | `leave` has downloads that Radarr and Sonarr stopped at wait for you |
 | `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
+| `PLUNDARR_FEEDS` | | `on` or `off`: whether Radarr and Sonarr search through Plundarr. Empty leaves it as it is |
 | `PLUNDARR_INNER_URL` | `http://plundarr:7575` | Where Radarr and Sonarr reach Plundarr |
 | `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
 | `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |

@@ -1268,6 +1268,42 @@ func innerURL() string {
 	return strings.TrimRight(env("PLUNDARR_INNER_URL", "http://plundarr:7575"), "/") + "/plundarr/v1/indexers/"
 }
 
+// feedsLoop follows PLUNDARR_FEEDS: "on" or "off". Anything else leaves it to the website.
+func (s *Server) feedsLoop(ctx context.Context, want string) {
+	if want != "on" && want != "off" {
+		return
+	}
+	for wait := 30 * time.Second; ; wait = 10 * time.Minute {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(wait):
+		}
+		done, err := s.settleFeeds(ctx, want == "on")
+		if err != nil {
+			log.Printf("error: can't turn the feeds for Radarr and Sonarr %s yet: %v", want, err)
+			continue
+		}
+		if done {
+			log.Printf("Radarr and Sonarr now search through %s", map[bool]string{true: "Plundarr", false: "Prowlarr"}[want == "on"])
+		}
+		return
+	}
+}
+
+// settleFeeds changes the feeds when they aren't as wanted, and says whether it had to.
+func (s *Server) settleFeeds(ctx context.Context, on bool) (bool, error) {
+	s.catalog.mu.Lock()
+	is := s.catalog.Feeds
+	s.catalog.mu.Unlock()
+	if is == on {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+	return true, s.feedArrs(ctx, on)
+}
+
 var throughAnyone = regexp.MustCompile(`/(\d+)/?$`)
 
 // feedArrs has Radarr and Sonarr search through Plundarr, or through Prowlarr again. Prowlarr would undo it, so it stops
