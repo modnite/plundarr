@@ -101,15 +101,20 @@ A film that comes out or an episode that is on counts as such right away. After 
 
 **The language keeper.** `keeper/keeper.py` runs beside Plundarr as a small program of its own, in the image `onerahmet/openai-whisper-asr-webservice`, and looks at what a name can't tell. It gives a new foreign show the profile "Any, no English version" when no release of it has English sound, and looks again every week. It listens to every new film and episode. Without English sound it must have English subtitles that follow the speech (within 0.4 seconds, with no drift). If they are missing, it takes them from Jellyfin's subtitle service and moves them into place. If none fit, it sets the file aside for two weeks, refuses that release and has another one looked for, three times at most. What it can't solve it leaves in `notices.json` in Plundarr's config folder, and Plundarr shows that among Sonarr's or Radarr's warnings.
 
-**Fixes from Jellyfin.** `jellyfin-watch` is a separate small service for people who run their own version of Jellyfin and don't want to follow every release. Twice a day it reads Jellyfin's code, its security reports and the public CVE list, and picks out what is worth having by fixed rules in `jellyfin-watch/watch.py`:
+**Fixes from Jellyfin.** `jellyfin-watch` is a separate small service for people who run their own version of Jellyfin and don't want to follow every release. Twice a day it reads Jellyfin's code, its security reports and the public CVE list, and picks out what is worth having by fixed rules, without any AI:
 
 - A security report counts when the version you run is in its range and the code it points at is still there.
-- Any other change counts from 5 points: 2 for touching playback, subtitles, the library, the database or accounts, 2 when Jellyfin put it in a stable release, 1 for being a fix, and up to 2 for words such as crash, hang or stale. Music, books, live TV, plugins, Windows and Mac are left out.
+- Any other change is judged by its code, in `jellyfin-watch/judge.py`. It gets points for what the code does: who may do something, file paths, what is stored or deleted, things that may be missing, how things wait for each other, how something is played. Being in a stable release, having a test and a title that says "crash" add to that. It is told about from 6 points.
+- Then it is compared with your own server: your log, what your files are, what gets converted, your settings, plugins and apps. That gives one of four answers, with the reason: it happens to you, you use this, it could affect you, or it doesn't affect you. A security hole is only ruled out if nobody can use it here.
 - It then tries whether the change fits your version. That compares text only. It doesn't build or test anything.
+
+Nothing is dropped without a word. What the rules can't judge and what doesn't affect you have their own lists in the report, and so does what was left out.
+
+What it knows about your server is in `config/plundarr/notices/jellyfin.json`. Plundarr Server writes that once a day with the Jellyfin key it already has, when nobody is watching. It holds numbers and names of programs, no titles, people or addresses. The service itself has no key.
 
 It asks Jellyfin which version it is, or looks at your own one with `OURS_REPO` and `OURS_REF`. What it finds is shown under Settings, System, Needs a look, and the phone app tells about it when "Other server warnings" is on. The full list is `report.md` in its own folder. A fix leaves the list by itself once your version has it. To turn one down, put its id on a line in `settled.txt` in the same folder. It changes nothing else, and it says so when it hasn't been able to look for a week.
 
-The rules only see file names, version numbers and the words people wrote. They miss a serious fix with a vague title, and they can't tell whether a problem ever happens to you.
+It can still be wrong. In a trial with 53 serious fixes whose titles say little, it told about 46 and put 7 with the ones it can't judge. A problem that leaves nothing in the log can only be "you use this" or "could affect you".
 
 **Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
 

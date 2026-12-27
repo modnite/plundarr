@@ -56,6 +56,7 @@ func main() {
 	go srv.timesLoop(ctx)
 	go srv.catalogLoop(ctx)
 	go srv.refusalsLoop(ctx)
+	go srv.aboutLoop(ctx)
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := srv.engine(id); e != nil {
 			go srv.importLoop(ctx, e)

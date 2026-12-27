@@ -1,6 +1,6 @@
 FROM alpine:3.23
 RUN apk add --no-cache git python3 ca-certificates
-COPY watch.py test_watch.py /app/
+COPY watch.py judge.py test_watch.py /app/
 RUN cd /app && PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -q test_watch && rm test_watch.py
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 VOLUME /state

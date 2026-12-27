@@ -2,6 +2,8 @@
 import json, os, re, subprocess, sys, tempfile, time, traceback, urllib.request
 from datetime import date, datetime, timedelta, timezone
 
+import judge
+
 E = os.environ.get
 STATE, NOTICES = E('STATE', '/state'), E('NOTICES', '/plundarr/notices-jellyfin.json')
 UPSTREAM = E('UPSTREAM', 'https://github.com/jellyfin/jellyfin.git')
@@ -12,20 +14,9 @@ GIT = ['git', '-c', 'safe.directory=*', '-C', os.path.join(STATE, 'jellyfin.git'
 ENGINE, HOURS, DAYS = E('ENGINE', 'radarr'), float(E('HOURS', '12')), int(E('DAYS', '14'))
 CVES = E('CVES', 'https://services.nvd.nist.gov/rest/json/cves/2.0?keywordSearch=jellyfin&resultsPerPage=2000')
 ADVISORIES = E('ADVISORIES', 'https://api.github.com/repos/jellyfin/jellyfin/security-advisories?per_page=100&state=published')
+ABOUT = E('ABOUT', os.path.join(os.path.dirname(NOTICES), 'jellyfin.json'))  # what Plundarr says about the Jellyfin that runs here
 PRIVATE = 'Merge commit from fork'  # how GitHub names a fix from a private security report
-ENOUGH = 5  # points a fix needs, see points()
-
-# The parts we use, by path. What isn't in here (music, books, live TV, plugins, their own web pages) doesn't count.
-AREAS = [('subtitles', r'subtitle'),
-         ('playback', r'mediaencoding|streaming|/(dynamichls|videos|mediainfo|hls\w*|playstate|trickplay)controller|transcod|dlna|/session/|mediasource'),
-         ('library', r'emby\.naming|emby\.server\.implementations/(library|io)/|mediabrowser\.(providers|localmetadata|xbmcmetadata)/|/library/'),
-         ('database', r'jellyfin\.server\.implementations/item|jellyfin\.database|/data/'),
-         ('accounts', r'/users?/|security|authenticat|authoriz|/(user|suggestions|items|playlists|image|quickconnect)\w*controller')]
-SKIP_PATH = r'(^|/)tests?/|\.tests/|music|audio(book|db)|/books?/|comic|lyric|livetv|listings|\.github/|\.md$|localization/core|/plugins?/|openapi|(snapshot|designer)\.cs$'
-SKIP_TITLE = r'windows|videotoolbox|macos|\b(ios|tvos)\b|music|audiobook|\bbooks?\b|comic|lyric|live ?tv|schedules direct|openapi|\btypos?\b|\bplugins?\b|^(update|bump) |renovate|weblate|translat|^revert|deprecat|artists? endpoint|\.net \d'
-SECURITY = r'\bcve-|ghsa-|security|vulnerab|bypass|traversal|injection|\bssrf\b|\bxss\b|unauthori[sz]ed|privilege'
-SEVERE = r'crash|hang(s|ing)?\b|dead ?lock|freez|corrupt|data loss|los(e|es|ing)\b|leak|exponential|infinite|too many|gaps?\b|out of sync|desync|\bstale\b|wrong|never |fail(s|ed|ing)?\b|full library scan|missing|\bslow|nullreference|foreign key|exception'
-FIX = r'\bfix|prevent|avoid|resolve[sd]?\b|\bdon.?t\b|\bstop\b|correct|handle|\bkeep\b|restore'
+ENOUGH = 6  # points a change needs to be told about, see judge.py
 
 
 def log(*a):
@@ -89,7 +80,7 @@ def ours(state):
 # ---- fixes
 
 def code(files):
-    return [p for p in files if p and not re.search(SKIP_PATH, p, re.I)]
+    return [p for p in files if p and not re.search(judge.NO_CODE, p, re.I)]
 
 
 def branches(base):
@@ -131,19 +122,26 @@ def changes(ref, base):
     return out
 
 
-def points(c):
-    """How much a fix is worth, and why. Only the names of files and the words people wrote count, nobody reads the code."""
-    if c['files'] and (c['private'] or re.search(SECURITY, c['title'], re.I)):
-        return 9, 'security'
-    area = next((a for a, r in AREAS if re.search(r, '\n'.join(c['files']), re.I)), '')
-    if not area or re.search(SKIP_TITLE, c['title'], re.I):
-        return 0, ''
-    n = 2 + (2 if c['stable'] else 0) + (1 if re.search(FIX, c['title'], re.I) else 0)
-    if re.search(SEVERE, c['title'], re.I):
-        n += 2
-    elif re.search(SEVERE, c['text'][:1500], re.I) and re.search(FIX, c['title'], re.I):
-        n += 1
-    return n, area
+def bring(commits):
+    """Gets all files that the changes touch at once. One by one takes minutes."""
+    ids = set()
+    for i in range(0, len(commits), 200):
+        out = git('diff-tree', '-r', '-m', '--first-parent', '--no-commit-id', '--no-renames', '--stdin', data='\n'.join(commits[i:i + 200]).encode())
+        for l in out.splitlines():
+            p = l.split()
+            if l.startswith(':') and l.endswith('.cs'):
+                ids |= {x for x in p[2:4] if x.strip('0')}
+    if not ids:
+        return
+    want = list(ids - set(git('cat-file', '--batch-all-objects', '--unordered', '--batch-check=%(objectname)').split()))
+    for i in range(0, len(want), 2000):
+        git('-c', 'fetch.negotiationAlgorithm=noop', 'fetch', '-q', '--no-tags', '--no-write-fetch-head', '--filter=blob:none', '--stdin', 'origin', ok=True, data='\n'.join(want[i:i + 2000]).encode())
+
+
+def taken_apart(c):
+    if 'parts' not in c:
+        c['parts'] = judge.Change(git('diff', '--no-renames', f"{c['commit']}^1", c['commit']))
+    return c['parts']
 
 
 def fits(ref, c, cache):
@@ -296,6 +294,19 @@ def what(text):
 
 
 FITS = {'fits': 'fits our version as it is', 'differs': 'needs changes to fit our version'}
+MATTERS = {judge.YES: 'It happens to you', judge.USED: 'You use this', judge.MAYBE: 'Could affect you', judge.NO: "Doesn't affect you"}
+ORDER = [judge.YES, judge.USED, judge.MAYBE, judge.NO]
+
+
+def about():
+    """What Plundarr says about the Jellyfin that runs here, or None. Old news doesn't count."""
+    try:
+        with open(ABOUT) as f:
+            a = json.load(f)
+        if datetime.now(timezone.utc) - datetime.fromisoformat(re.sub(r'\.\d+', '', a['at'])) < timedelta(days=10):
+            return a
+    except (FileNotFoundError, ValueError, KeyError, TypeError) as e:
+        log('nothing to compare with yet:', e)
 
 
 def look(state):
@@ -305,12 +316,13 @@ def look(state):
     at = git('rev-parse', ref + '^{commit}').strip()
     if state.get('at') != at:
         state['at'], state['fits'] = at, {}
-    cache = state['fits']
+    cache, here = state['fits'], about()
     all_changes = changes(ref, base)
+    bring([c['commit'] for c in all_changes])
     known, failed = reports()
-    found, used = [], set()
+    found, used, left = [], set(), []
     for r in known:
-        if not any(within(base, **{k: v for k, v in x.items()}) for x in r['ranges']):
+        if not any(within(base, **x) for x in r['ranges']):
             continue
         bad = pointed(r['links'])
         if remains(ref, bad) is False:
@@ -325,18 +337,27 @@ def look(state):
         part = next((m[1] for f in bad if (m := re.search(r'(\w+Controller)\.cs$', f))), '')
         if part and ' in ' not in title and part not in title:
             title += ' in ' + part
-        found.append({'id': r['id'], 'kind': 'security', 'points': 10 + r['score'], 'day': r['day'], 'title': title, 'score': r['score'], 'fix': c and c['id'], 'commit': c and c['commit'][:9], 'how': how, 'sure': sure, 'since': next((x['before'] for x in r['ranges'] if x.get('before')), None), 'more': short(r['text'], 600)})
+        parts = judge.Change('')
+        parts.files = list(bad)
+        if c:
+            parts = taken_apart(c)
+        found.append({'id': r['id'], 'kind': 'security', 'points': 10 + r['score'], 'day': r['day'], 'title': title, 'score': r['score'], 'fix': c and c['id'], 'commit': c and c['commit'][:9], 'how': how, 'sure': sure,
+                      'since': next((x['before'] for x in r['ranges'] if x.get('before')), None), 'more': short(r['text'], 600), 'here': judge.matters(parts, title, 'security', here), 'clear': True})
     for c in all_changes:
         if c['id'] in used:
             continue
-        n, area = points(c)
-        if n < ENOUGH:
+        parts = taken_apart(c)
+        n, kind, area, reasons = judge.judge(parts, c['title'], c['text'], c['stable'], c['private'])
+        if n <= 0:
+            left.append({**c, 'why': 'nothing in it looks like a repair' if area else reasons[0]})
             continue
         how = fits(ref, c, cache)
-        if how != 'have':
-            found.append({'id': c['id'], 'kind': area, 'points': n, 'day': c['day'], 'title': short(c['title']), 'fix': c['id'], 'commit': c['commit'][:9], 'how': how, 'stable': c['stable']})
-    found.sort(key=lambda f: (-f['points'], f['day']))
-    return found, failed, ref, base, len(all_changes)
+        if how == 'have':
+            continue
+        found.append({'id': c['id'], 'kind': kind or area, 'area': area, 'points': n, 'day': c['day'], 'title': short(c['title']), 'fix': c['id'], 'commit': c['commit'][:9], 'how': how, 'stable': c['stable'], 'reasons': reasons,
+                      'here': judge.matters(parts, c['title'], kind, here), 'clear': n >= ENOUGH})
+    found.sort(key=lambda f: (f['kind'] != 'security', ORDER.index(f['here'][0]), -f['points'], f['day']))
+    return found, left, failed, ref, base, len(all_changes), here
 
 
 def settled():
@@ -355,28 +376,34 @@ def repaired(f):
 
 
 def message(f):
-    if f['kind'] == 'security':
-        grade = {0: ''}.get(f.get('score', 0), f" ({f.get('score')} of 10)")
-        tail = repaired(f)
-        name = f['id'] if f['id'].startswith(('CVE', 'GHSA')) else ''
-        return f"Jellyfin security: {f['title']}{grade}. {tail}{' ' + name if name else ''}"
-    return f"Jellyfin fix worth having ({f['kind']}): {f['title']}. {f['fix']} {FITS[f['how']]}."
+    how, why = f['here']
+    here = f"{MATTERS[how]}: {why}."
+    if f['kind'] == 'security' and f.get('score') is not None:
+        grade = f" ({f['score']} of 10)" if f['score'] else ''
+        return f"Jellyfin security: {f['title']}{grade}. {here} {repaired(f)} {f['id']}"
+    # A check that isn't called security is told as what it is.
+    does = f" It {f['reasons'][0]}." if f['kind'] == 'guard' else ''
+    return f"Jellyfin {'security' if f['kind'] == 'security' else 'fix'}: {f['title']}.{does} {here} {f['fix']} {FITS[f['how']]}."
 
 
 def tell(state, found, today):
-    """Security stays until it is settled. Security without a repair, and other fixes, are told for two weeks. After that they are only in the list."""
+    """What affects us, or could. Security with a repair stays until it is settled, the rest is told for two weeks. All of it stays in the list."""
     first, no = state.setdefault('first', {}), settled()
-    open_ = [f for f in found if f['id'] not in no]
+    open_ = [f for f in found if f['id'] not in no and f['here'][0] != judge.NO]
     for f in open_:
-        # A repair that comes later is news.
-        first.setdefault(f['id'] + ('+' if f['kind'] == 'security' and f['fix'] else ''), str(today))
-    fresh = lambda f: (today - date.fromisoformat(first[f['id']])).days < DAYS
-    safe = [f for f in open_ if f['kind'] == 'security' and (f['fix'] or f.get('since') or fresh(f))]
-    rest = [f for f in open_ if f['kind'] != 'security' and fresh(f)]
-    out = [message(f) for f in safe[:5]] + [message(f) for f in rest[:3]]
-    more = len(safe[5:]) + len(rest[3:])
-    if more:
-        out.append(f"Jellyfin has {more} more {'fix' if more == 1 else 'fixes'} worth having. See report.md in the jellyfin-watch folder.")
+        # A repair that comes later is news, and so is an error that turns up in the log.
+        key = f['id'] + ('+' if 'since' in f and f['fix'] else '') + ('!' if f['here'][0] == judge.YES else '')
+        f['key'] = key
+        first.setdefault(key, str(today))
+    fresh = lambda f: (today - date.fromisoformat(first[f['key']])).days < DAYS
+    clear = [f for f in open_ if f['clear']]
+    safe = [f for f in clear if f['kind'] == 'security' and 'since' in f and (f['fix'] or f['since'] or fresh(f))]
+    rest = [f for f in clear if f not in safe and 'since' not in f and fresh(f)]
+    out = [message(f) for f in safe[:5]] + [message(f) for f in rest[:4]]
+    more, dim = len(safe[5:]) + len(rest[4:]), sum(not f['clear'] and fresh(f) for f in open_)
+    if more or dim:
+        l = [f"{more} more worth having"] * bool(more) + [f"{dim} the rules can't judge"] * bool(dim)
+        out.append(f"Jellyfin has also {' and '.join(l)}. They are in report.md in the jellyfin-watch folder.")
     return out
 
 
@@ -387,26 +414,34 @@ def write(path, text):
     os.replace(path + '.new', path)
 
 
-def report(found, base, n, failed):
+def report(found, left, base, n, failed, here):
     no = settled()
-    o = ['# Jellyfin fixes for our version', '', f'Ours is based on {base}. {n} changes since then were looked at on {date.today()}.']
+    o = ['# Jellyfin fixes for our version', '', f'Ours is based on {base}. {n} changes since then were looked at on {date.today()}. Every one of them is in one of the lists below, or is already in our version.']
     o += [f'Not everything could be read: {x}' for x in failed]
-    for head, pick in (('Security', lambda f: f['kind'] == 'security' and f['id'] not in no), ('Other fixes', lambda f: f['kind'] != 'security' and f['id'] not in no), ('Turned down', lambda f: f['id'] in no)):
+    o += [f"Compared with this server as it was on {here['at'][:10]}: {here['files']} files, {here['accounts'].get('all', '?')} accounts, apps: {', '.join(sorted(here['apps'])) or 'none'}."] if here else ["Plundarr hasn't said yet what this server is used for, so nothing could be compared with it."]
+    if here and here['missing']:
+        o.append(f"Not known about this server: {', '.join(here['missing'])}. What depends on that counts as \"could affect you\".")
+    lists = [('Security', lambda f: f['kind'] == 'security' and f['clear'] and f['here'][0] != judge.NO), ('Other fixes', lambda f: f['kind'] != 'security' and f['clear'] and f['here'][0] != judge.NO),
+             ("The rules can't judge these", lambda f: not f['clear'] and f['here'][0] != judge.NO), ("Doesn't affect you", lambda f: f['here'][0] == judge.NO)]
+    for head, pick in lists + [('Turned down', None)]:
         o += ['', f'## {head}', '']
-        o += [f"- {f['id']}: {f['title']}. {f['day']}, {f['points']:g} points, {f['kind']}. " + repaired(f) + (f" Commit {f['commit']}." if f['fix'] else '') + (f"\n  {f['more']}" if f.get('more') else '') for f in found if pick(f)] or ['Nothing.']
+        l = [f for f in found if (f['id'] in no if pick is None else f['id'] not in no and pick(f))]
+        o += [f"- {f['id']}: {f['title']}. {MATTERS[f['here'][0]]}: {f['here'][1]}. {repaired(f)}{' Commit ' + f['commit'] + '.' if f['fix'] else ''} {f['day']}, {f['points']:g} points, {f['kind']}{': ' + ', '.join(f['reasons']) if f.get('reasons') else ''}."
+              + (f"\n  {f['more']}" if f.get('more') else '') for f in l] or ['Nothing.']
+    o += ['', '## Left out', ''] + [f"- {c['id']}: {short(c['title'])}. {c['day']}, {c['why']}." for c in left]
     write(os.path.join(STATE, 'report.md'), '\n'.join(o) + '\n')
 
 
 def once(state):
     today = date.today()
     try:
-        found, failed, ref, base, n = look(state)
+        found, left, failed, ref, base, n, here = look(state)
         if not failed:
             state['good'] = str(today)
-        report(found, base, n, failed)
+        report(found, left, base, n, failed, here)
         state['said'] = tell(state, found, today)
         state['base'] = base
-        log(f'ours is {base}, {n} changes since, {len(found)} worth having, telling {len(state["said"])}', *failed)
+        log(f'ours is {base}, {n} changes since, {sum(f['clear'] and f['here'][0] != judge.NO for f in found)} worth having, telling {len(state["said"])}', *failed)
         ok = not failed
     except Exception:
         traceback.print_exc()

@@ -1,5 +1,5 @@
 import json, os, subprocess, tempfile, unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 ROOT = tempfile.mkdtemp()
 WORK = os.path.join(ROOT, 'jellyfin')
@@ -7,6 +7,7 @@ os.environ.update(STATE=os.path.join(ROOT, 'state'), NOTICES=os.path.join(ROOT, 
                   CVES='file://' + os.path.join(ROOT, 'cves.json'), ADVISORIES='file://' + os.path.join(ROOT, 'advisories.json'))
 os.environ.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='protocol.file.allow', GIT_CONFIG_VALUE_0='always')
 os.makedirs(os.environ['STATE'])
+import judge  # noqa: E402
 import watch  # noqa: E402  the settings above have to be there first
 
 PLAYLISTS, HELPER = 'Jellyfin.Api/Controllers/PlaylistsController.cs', 'MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs'
@@ -34,6 +35,70 @@ def cve(i, text, links=(), score=7.1):
 def put(name, what):
     with open(os.path.join(ROOT, name), 'w') as f:
         json.dump(what, f)
+
+
+def facts(**more):
+    f = {'at': datetime.now(timezone.utc).isoformat(), 'version': '12.4', 'accounts': {'all': 3, 'admins': 1}, 'apps': {'Plundarr': 2}, 'plugins': [], 'kinds': {'movies': 1}, 'has': {'tuners': 0, 'songs': 0, 'books': 0, 'photos': 0, 'playlists': 2, 'collections': 0},
+         'on': {}, 'hardware': 'none', 'files': 90, 'formats': {'video hevc': 60, 'range SDR': 90}, 'converts': {'transcode': 7}, 'errors': [], 'missing': []}
+    return {**f, **more}
+
+
+def change(name, minus='', plus='', where='public class Thing'):
+    return judge.Change(f'diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -10,3 +10,3 @@ {where}\n' + ''.join(f'-{x}\n' for x in minus.splitlines()) + ''.join(f'+{x}\n' for x in plus.splitlines()))
+
+
+UNKNOWN = "Could affect you: Plundarr hasn't said yet what this Jellyfin is used for."
+DIM = "Jellyfin has also 1 the rules can't judge. They are in report.md in the jellyfin-watch folder."
+
+
+class Judge(unittest.TestCase):
+    """The code decides, and what is on the server."""
+
+    def matters(self, c, title='', kind='', f=None):
+        return judge.matters(c, title, kind, facts() if f is None else f)
+
+    def test_vague_titles(self):
+        for name, minus, plus, kind in (
+                ('Jellyfin.Api/Controllers/UserController.cs', '    public ActionResult Get(Guid id)', '    if (!RequestHelpers.AssertCanUpdateUser(User, id)) { return Forbid(); }', 'guard'),
+                ('Emby.Server.Implementations/Library/LibraryManager.cs', '_cache.Clear();', 'lock (_cacheLock) { _cache.Clear(); }\nif (item is null) { return; }', None)):
+            n, k, *_ = judge.judge(change(name, minus, plus), 'Small changes')
+            self.assertGreater(n, 0, name)
+            if kind:
+                self.assertGreaterEqual(n, watch.ENOUGH)
+                self.assertEqual(k, kind)
+
+    def test_moved_code_is_no_check(self):
+        line = '    if (!User.HasPermission(PermissionKind.IsAdministrator)) { return Forbid(); }'
+        self.assertNotIn(judge.judge(change('Jellyfin.Api/Controllers/UserController.cs', line, '    ' + line), 'Move')[1], ('guard', 'security'))
+
+    def test_no_code(self):
+        self.assertEqual(judge.judge(change('tests/Some.Tests/A.cs', 'a', 'b'))[0], 0)
+        self.assertEqual(judge.judge(change('Emby.Server.Implementations/Localization/Core/de.json', 'a', 'b'))[0], 0)
+
+    def test_not_used_here(self):
+        guide = change('src/Jellyfin.LiveTv/Guide/GuideManager.cs', 'a();', 'b();')
+        self.assertEqual(self.matters(guide), ('no', 'no TV tuner is set up'))
+        self.assertEqual(self.matters(guide, f=facts(has={**facts()['has'], 'tuners': 1}))[0], 'used')
+        self.assertEqual(self.matters(guide, f=facts(missing=['tuners']))[0], 'maybe')
+        self.assertEqual(judge.matters(guide, '', '', None)[0], 'maybe')
+        # Somebody else can use a hole in it all the same.
+        self.assertEqual(self.matters(guide, kind='security')[0], 'maybe')
+
+    def test_title_that_names_one_of_several(self):
+        c = change('Jellyfin.Server.Implementations/Item/Items.cs', 'Save(all);', 'foreach (var part in all.Chunk(500)) { Save(part); }')
+        self.assertEqual(self.matters(c, 'Fix saving large batches and music')[0], 'maybe')
+
+    def test_one(self):
+        for text, say in (('{n} files have HDR', '1 file has HDR'), ('there are {n} books', 'there is 1 book'), ('{n} more people have an account', '1 more person has an account'), ('{n} tuners are set up', '1 tuner is set up')):
+            self.assertEqual(judge.tell(text, 1), say)
+
+    def test_in_the_log(self):
+        c = change('Emby.Server.Implementations/Library/Finder.cs', 'x.Name;', 'x?.Name;', 'public string FindName(Item x)')
+        e = [{'kind': 'NullReferenceException', 'place': ['Emby.Server.Implementations.Library.Finder.FindName'], 'times': 4, 'last': '2026-12-26'}]
+        how, why = self.matters(c, f=facts(errors=e))
+        self.assertEqual((how, '4 times' in why), ('happens', True))
+        e[0]['place'] = ['Emby.Server.Implementations.Library.Finder.Other']
+        self.assertEqual(self.matters(c, f=facts(errors=e))[0], 'maybe')
 
 
 class Watch(unittest.TestCase):
@@ -73,12 +138,30 @@ class Watch(unittest.TestCase):
         return [n['message'] for n in l]
 
     def test_what_counts(self):
-        self.assertEqual(self.told(), ['Jellyfin security: information disclosure in PlaylistsController (7.1 of 10). No repair found in Jellyfin yet. CVE-1',
-                                       'Jellyfin fix worth having (playback): Fix audio gaps after a restart. #1 fits our version as it is.'])
+        self.assertEqual(self.told(), ['Jellyfin security: information disclosure in PlaylistsController (7.1 of 10). ' + UNKNOWN + ' No repair found in Jellyfin yet. CVE-1',
+                                       'Jellyfin fix: Fix audio gaps after a restart. ' + UNKNOWN + ' #1 fits our version as it is.', DIM])
+
+    def test_compared_with_the_server(self):
+        put('jellyfin.json', facts())
+        try:
+            l = self.told()
+            self.assertIn('Jellyfin fix: Fix audio gaps after a restart. You use this: 7 plays were converted in the last two weeks. #1 fits our version as it is.', l)
+            self.assertFalse(any("can't judge" in x for x in l))  # the guide, without a tuner
+            put('jellyfin.json', facts(at='2020-01-01T00:00:00.123456789Z'))
+            self.assertIn(UNKNOWN, self.told()[0])
+        finally:
+            os.remove(os.path.join(ROOT, 'jellyfin.json'))
+
+    def test_nothing_is_dropped(self):
+        self.told()
+        with open(os.path.join(ROOT, 'state/report.md')) as f:
+            l = f.read()
+        for i in ('#1:', '#2:', '#3:', 'CVE-1:'):
+            self.assertIn(f'\n- {i} ', l)
 
     def test_turned_down(self):
         with open(os.path.join(ROOT, 'state/settled.txt'), 'w') as f:
-            f.write('#1 not for us\nCVE-1\n')
+            f.write('#1 not for us\nCVE-1\n#2\n')
         self.assertEqual(self.told(), [])
 
     def test_two_weeks(self):
@@ -99,7 +182,7 @@ class Watch(unittest.TestCase):
             git('checkout', 'repaired', '--', PLAYLISTS, HELPER)
             commit('Ours')
             watch.OURS_REPO, watch.OURS_REF = 'file://' + WORK, 'ours'
-            self.assertEqual(self.told(), [])
+            self.assertEqual(self.told(), [DIM.replace('also 1', 'also 2')])  # the guide and the names
         finally:
             watch.OURS_REPO, watch.OURS_REF = '', 'v12.4'
             git('branch', '-D', 'release-13.z')
@@ -109,7 +192,7 @@ class Watch(unittest.TestCase):
         put('advisories.json', [{'ghsa_id': 'GHSA-aaaa-bbbb-cccc', 'cve_id': None, 'summary': 'Names can be read by anyone', 'severity': 'high', 'html_url': 'https://github.com/jellyfin/jellyfin/security/advisories/GHSA-aaaa-bbbb-cccc',
                                  'published_at': '2026-12-01T00:00:00Z', 'vulnerabilities': [{'vulnerable_version_range': '>= 12.0, < 12.5'}], 'cvss': {'score': None}}])
         try:
-            self.assertIn('Jellyfin security: Names can be read by anyone (8 of 10). Repaired in Jellyfin 12.5. GHSA-aaaa-bbbb-cccc', self.told())
+            self.assertIn('Jellyfin security: Names can be read by anyone (8 of 10). ' + UNKNOWN + ' Repaired in Jellyfin 12.5. GHSA-aaaa-bbbb-cccc', self.told())
         finally:
             put('advisories.json', [])
 
