@@ -35,6 +35,25 @@ services:
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
 
+  # Looks twice a day for Jellyfin fixes worth having and tells about them in Plundarr. Delete it if you just update Jellyfin.
+  jellyfin-watch:
+    build: ./jellyfin-watch
+    container_name: jellyfin-watch
+    environment:
+      JELLYFIN_URL: http://jellyfin:8096
+      # Only for a version of Jellyfin of your own: where it is, and the branch or tag in use.
+      # OURS_REPO: https://github.com/you/jellyfin.git
+      # OURS_REF: main
+    volumes:
+      - ./config/jellyfin-watch:/state
+      - ./config/plundarr:/plundarr
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
   # None of these need a port of their own. Add one, such as ports: ["7878:7878"], if another app should reach it directly.
   # PUID and PGID are the user who owns your media folder (run "id" to see yours).
   radarr:

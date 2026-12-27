@@ -1,0 +1,136 @@
+import json, os, subprocess, tempfile, unittest
+from datetime import date, timedelta
+
+ROOT = tempfile.mkdtemp()
+WORK = os.path.join(ROOT, 'jellyfin')
+os.environ.update(STATE=os.path.join(ROOT, 'state'), NOTICES=os.path.join(ROOT, 'notices.json'), UPSTREAM='file://' + WORK, OURS_REF='v12.4',
+                  CVES='file://' + os.path.join(ROOT, 'cves.json'), ADVISORIES='file://' + os.path.join(ROOT, 'advisories.json'))
+os.environ.update(GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='protocol.file.allow', GIT_CONFIG_VALUE_0='always')
+os.makedirs(os.environ['STATE'])
+import watch  # noqa: E402  the settings above have to be there first
+
+PLAYLISTS, HELPER = 'Jellyfin.Api/Controllers/PlaylistsController.cs', 'MediaBrowser.Controller/MediaEncoding/EncodingHelper.cs'
+
+
+def git(*a):
+    subprocess.run(['git', '-C', WORK, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', *a], check=True, capture_output=True)
+
+
+def commit(title, body='', **files):
+    for name, text in files.pop('files', {}).items():
+        path = os.path.join(WORK, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(text)
+    git('add', '-A')
+    git('commit', '-q', '--allow-empty', '-m', title, *(['-m', body] if body else []))
+
+
+def cve(i, text, links=(), score=7.1):
+    return {'cve': {'id': i, 'published': str(date.today()) + 'T00:00:00', 'descriptions': [{'lang': 'en', 'value': text}], 'references': [{'url': u} for u in links],
+                    'metrics': {'cvssMetricV31': [{'cvssData': {'baseScore': score}}]}}}
+
+
+def put(name, what):
+    with open(os.path.join(ROOT, name), 'w') as f:
+        json.dump(what, f)
+
+
+class Watch(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        os.makedirs(WORK)
+        git('init', '-q', '-b', 'master')
+        git('config', 'uploadpack.allowFilter', 'true')
+        git('config', 'uploadpack.allowAnySHA1InWant', 'true')
+        body = 'line one of the playlist code\n' * 3 + 'ItemIds = everything.Select(x => x.Id).ToList();\n' + 'the last line of the playlist\n'
+        commit('Start', files={PLAYLISTS: body, HELPER: 'a\nb\nc\n', 'Emby.Naming/Names.cs': 'x\n', 'Emby.Server.Implementations/LiveTv/Guide.cs': 'x\n'})
+        git('tag', 'v12.4')
+        git('branch', 'release-12.z')
+        git('checkout', '-q', 'release-12.z')
+        commit('Fix audio gaps after a restart (#1)', files={HELPER: 'a\nb\nc\nd\n'})
+        commit('Fix guide crash (#2)', files={'Emby.Server.Implementations/LiveTv/Guide.cs': 'y\n'})
+        commit('Update the playback wording (#3)', files={HELPER: 'a\nb\nc\nd\n// said better\n'})
+        git('checkout', '-q', 'master')
+        commit('Backport pull request #1 from jellyfin/release-12.z', files={HELPER: 'a\nb\nc\nd\n'})
+        commit('Fix a typo in names (#4)', files={'Emby.Naming/Names.cs': 'z\n'})
+        put('advisories.json', [])
+
+    def setUp(self):
+        put('cves.json', {'vulnerabilities': [
+            cve('CVE-1', 'Jellyfin through 12.4 contains an information disclosure vulnerability that lets users see ids.', [f'https://github.com/jellyfin/jellyfin/blob/v12.4/{PLAYLISTS}#L4']),
+            cve('CVE-2', 'Jellyfin is a media server. Prior to version 12.0, a file can be read.'),
+            cve('CVE-3', 'Seerr is a request manager for Jellyfin. Through 99.0 it has a problem.')]})
+        for f in ('state/state.json', 'state/settled.txt', 'notices.json'):
+            if os.path.exists(os.path.join(ROOT, f)):
+                os.remove(os.path.join(ROOT, f))
+
+    def told(self, state=None):
+        self.assertTrue(watch.once({} if state is None else state))
+        with open(watch.NOTICES) as f:
+            l = json.load(f)
+        self.assertTrue(all(n['engine'] == 'radarr' and n['source'] == 'JellyfinFixCheck' for n in l))
+        return [n['message'] for n in l]
+
+    def test_what_counts(self):
+        self.assertEqual(self.told(), ['Jellyfin security: information disclosure in PlaylistsController (7.1 of 10). No repair found in Jellyfin yet. CVE-1',
+                                       'Jellyfin fix worth having (playback): Fix audio gaps after a restart. #1 fits our version as it is.'])
+
+    def test_turned_down(self):
+        with open(os.path.join(ROOT, 'state/settled.txt'), 'w') as f:
+            f.write('#1 not for us\nCVE-1\n')
+        self.assertEqual(self.told(), [])
+
+    def test_two_weeks(self):
+        state = {}
+        self.told(state)
+        state['first'] = {k: str(date.today() - timedelta(days=14)) for k in state['first']}
+        self.assertEqual(self.told(state), [])
+
+    def test_repair_and_ours(self):
+        git('checkout', '-q', '-b', 'repaired', 'master')
+        with open(os.path.join(WORK, PLAYLISTS)) as f:
+            commit('Only show what the user may see (#9)', files={PLAYLISTS: f.read().replace('everything.Select', 'allowed.Select')})
+        git('branch', '-f', 'release-13.z')
+        try:
+            self.assertIn('Probably repaired in #9, which fits our version as it is.', self.told()[0])
+            # Our own version has both repairs, made by hand.
+            git('checkout', '-q', '-b', 'ours', 'v12.4')
+            git('checkout', 'repaired', '--', PLAYLISTS, HELPER)
+            commit('Ours')
+            watch.OURS_REPO, watch.OURS_REF = 'file://' + WORK, 'ours'
+            self.assertEqual(self.told(), [])
+        finally:
+            watch.OURS_REPO, watch.OURS_REF = '', 'v12.4'
+            git('branch', '-D', 'release-13.z')
+            git('checkout', '-q', 'master')
+
+    def test_jellyfins_own_report(self):
+        put('advisories.json', [{'ghsa_id': 'GHSA-aaaa-bbbb-cccc', 'cve_id': None, 'summary': 'Names can be read by anyone', 'severity': 'high', 'html_url': 'https://github.com/jellyfin/jellyfin/security/advisories/GHSA-aaaa-bbbb-cccc',
+                                 'published_at': '2026-12-01T00:00:00Z', 'vulnerabilities': [{'vulnerable_version_range': '>= 12.0, < 12.5'}], 'cvss': {'score': None}}])
+        try:
+            self.assertIn('Jellyfin security: Names can be read by anyone (8 of 10). Repaired in Jellyfin 12.5. GHSA-aaaa-bbbb-cccc', self.told())
+        finally:
+            put('advisories.json', [])
+
+    def test_broken_is_told(self):
+        state = {}
+        before = self.told(state)
+        with open(os.path.join(ROOT, 'cves.json'), 'w') as f:
+            f.write('no')
+        self.assertFalse(watch.once(state))
+        state['good'] = str(date.today() - timedelta(days=8))
+        watch.once(state)
+        with open(watch.NOTICES) as f:
+            l = [n['message'] for n in json.load(f)]
+        self.assertIn("hasn't fully worked since", l[-1])
+        self.assertEqual(before[1], l[0])
+
+    def test_versions(self):
+        for text, v, yes in (('Jellyfin through 12.4 has', 'v12.4', True), ('Jellyfin through 12.4 has', 'v12.4.1', True), ('Jellyfin through 12.4 has', 'v12.5', False), ('Prior to 10.11.9, a', 'v10.11.8', True),
+                             ('Prior to 10.11.9, a', 'v10.11.9', False), ('From 10.9.0 until 10.11.10, the', 'v10.8.2', False), ('In Jellyfin 10.8.x through 10.8.3, the', 'v10.8.3', True)):
+            self.assertEqual(watch.within(v, **watch.said(text)), yes, (text, v))
+
+
+if __name__ == '__main__':
+    unittest.main()

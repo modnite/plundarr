@@ -10,16 +10,21 @@ import (
 )
 
 // notice is something another program beside Plundarr has to say, such as the language keeper. It leaves notices.json in the config
-// folder. They are shown among Radarr's or Sonarr's own warnings, so every app tells about them.
+// folder, or a file of its own such as notices-jellyfin.json. They are shown among Radarr's or Sonarr's own warnings, so every app tells about them.
 type notice struct {
 	Engine  string `json:"engine"`
 	Message string `json:"message"`
+	Source  string `json:"source"`
 }
 
 func addNotices(dir, engine string, body []byte, own ...notice) []byte {
 	var said []notice
-	if raw, err := os.ReadFile(filepath.Join(dir, "notices.json")); err == nil && json.Unmarshal(raw, &said) != nil {
-		said = nil
+	files, _ := filepath.Glob(filepath.Join(dir, "notices*.json"))
+	for _, f := range files {
+		var l []notice
+		if raw, err := os.ReadFile(f); err == nil && json.Unmarshal(raw, &l) == nil {
+			said = append(said, l...)
+		}
 	}
 	var list []json.RawMessage
 	if json.Unmarshal(body, &list) != nil {
@@ -29,8 +34,12 @@ func addNotices(dir, engine string, body []byte, own ...notice) []byte {
 		if n.Engine != engine || n.Message == "" {
 			continue
 		}
-		// The apps go by the source, and warn about anything with an indexer. It is about finding releases, so it belongs there.
-		one, _ := json.Marshal(map[string]any{"source": "IndexerLanguageCheck", "type": "warning", "message": n.Message, "wikiUrl": ""})
+		// The apps go by the source, and warn about anything with an indexer. What doesn't say its own is about finding releases, so it
+		// belongs there.
+		if n.Source == "" {
+			n.Source = "IndexerLanguageCheck"
+		}
+		one, _ := json.Marshal(map[string]any{"source": n.Source, "type": "warning", "message": n.Message, "wikiUrl": ""})
 		list = append(list, one)
 	}
 	if out, err := json.Marshal(list); err == nil && len(list) > 0 {

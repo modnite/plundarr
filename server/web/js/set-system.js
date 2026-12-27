@@ -90,7 +90,7 @@ function troubles() {
     const old = out.find((y) => y.msg === x.message);
     if (old) { old[2] += ' and ' + NAMES[s]; return; }
     const to = /indexer/i.test(x.source) ? ['indexers', 'Open Indexers', '#/settings/indexers'] : /download|remotepath|import/i.test(x.source) ? ['download', 'Open Downloaders', '#/settings/downloaders'] : /root|recycle|mount/i.test(x.source) ? ['folder', 'Open Folders', '#/settings/folders'] : /list/i.test(x.source) ? ['lists', 'Open Import lists', '#/settings/lists'] : /notification/i.test(x.source) ? ['bell', 'Open Notifications', '#/settings/notifications'] : ['info', '', ''];
-    const o = [to[0], x.message, 'Reported by ' + NAMES[s], to[1], to[2]]; o.msg = x.message; out.push(o);
+    const o = [to[0], x.message, x.source === 'JellyfinFixCheck' ? 'Found in Jellyfin’s own changes' : 'Reported by ' + NAMES[s], to[1], to[2]]; o.msg = x.message; out.push(o);
   }));
   return out;
 }

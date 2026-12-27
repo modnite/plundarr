@@ -19,7 +19,17 @@ func TestNotices(t *testing.T) {
 	if !strings.HasPrefix(got, `[{"source":"UpdateCheck","type":"ok"},{`) || !strings.Contains(got, "Our Show: unclear") || strings.Contains(got, "Our Film") {
 		t.Error(got)
 	}
+	other := filepath.Join(dir, "notices-jellyfin.json")
+	os.WriteFile(other, []byte(`[{"engine":"sonarr","source":"JellyfinFixCheck","message":"A fix"}]`), 0o600)
+	got = string(addNotices(dir, "sonarr", []byte(`[]`)))
+	if !strings.Contains(got, "Our Show: unclear") || !strings.Contains(got, `"A fix","source":"JellyfinFixCheck"`) || strings.Count(got, "IndexerLanguageCheck") != 1 {
+		t.Error("two files:", got)
+	}
 	os.WriteFile(file, []byte(`{broken`), 0o600)
+	if got := string(addNotices(dir, "sonarr", []byte(`[]`))); !strings.Contains(got, "A fix") {
+		t.Error("one broken file hides the other:", got)
+	}
+	os.Remove(other)
 	if got := string(addNotices(dir, "sonarr", []byte(`[]`))); got != `[]` {
 		t.Error("with a broken file:", got)
 	}
