@@ -162,12 +162,19 @@ func (s *Server) libraryLoop(ctx context.Context, e *Engine) {
 		if err == nil {
 			err = s.copyLibrary(c, e)
 		}
+		if err == nil {
+			err = s.copyPast(c, e)
+		}
+		if err == nil {
+			err = s.copyScreens(c, e)
+		}
 		if len(s.soons.of(e.ID))+len(s.changes.of(e.ID)) > 0 {
 			wait = soonEvery
 		}
 		if err == nil && time.Since(compared) > compareEvery {
 			if err = s.compare(c, e); err == nil {
 				compared = time.Now()
+				s.compareScreens(ctx, e)
 			}
 		}
 		cancel()
@@ -729,7 +736,10 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 		titles, one = "movie", "movie"
 	}
 	var out any
+	own, known := s.answer(e, h, what, q)
 	switch base, id, _ := strings.Cut(what, "/"); {
+	case known:
+		out = own
 	case what == titles:
 		l := make([]json.RawMessage, 0, len(h.Titles))
 		for _, id := range slices.Sorted(func(yield func(int) bool) {
@@ -742,8 +752,6 @@ func (s *Server) fromCopy(e *Engine, what string, q url.Values, w http.ResponseW
 			l = append(l, h.Titles[id])
 		}
 		out = l
-	case slices.Contains([]string{"indexer", "downloadclient", "importlist"}, base):
-		return false // they can't be changed here, and it would look as if a key is missing
 	case strings.HasPrefix(what, "config/") && h.Also[configOf(what)] != nil:
 		out = h.Also[configOf(what)]
 	case what == "collection" && q.Get("tmdbId") != "":

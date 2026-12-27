@@ -30,6 +30,7 @@ const (
 	leftSave     = "saving"
 	leftNumber   = "numbering an episode"
 	leftSetting  = "keeping a setting"
+	leftAnswer   = "answering a question"
 )
 
 type leftThing struct {

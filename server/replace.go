@@ -48,6 +48,8 @@ func (s *Server) oldFile(ctx context.Context, e *Engine, kind string, id int, mi
 }
 
 // alone says whether the old file is there, in the folder the new one goes to, without subtitles of its own.
+var errOldSubs = errors.New("the file it has now comes with subtitles")
+
 func (o *oldFile) alone(to string) error {
 	if i, err := os.Lstat(o.Path); err != nil || !i.Mode().IsRegular() {
 		return errors.New("the file it has now isn't where it should be")
@@ -62,7 +64,7 @@ func (o *oldFile) alone(to string) error {
 	name := strings.TrimSuffix(path.Base(o.Path), path.Ext(o.Path))
 	for _, x := range l {
 		if strings.HasPrefix(x.Name(), name) && subtitleFile.MatchString(x.Name()) {
-			return errors.New("the file it has now comes with subtitles")
+			return errOldSubs
 		}
 	}
 	return nil

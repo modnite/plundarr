@@ -46,6 +46,10 @@ type qbTorrent struct {
 	RatioLimit   float64 `json:"ratio_limit"`
 	Shared       float64 `json:"seeding_time"`       // seconds
 	TimeLimit    float64 `json:"seeding_time_limit"` // minutes
+	Size         float64 `json:"size"`
+	Left         float64 `json:"amount_left"`
+	ETA          float64 `json:"eta"`      // seconds, 8640000 when nobody knows
+	Added        int64   `json:"added_on"` // seconds since 1970
 }
 
 type qbFile struct {
@@ -139,6 +143,13 @@ func (q *qbit) torrents(ctx context.Context, hashes ...string) ([]qbTorrent, err
 		return nil, nil
 	}
 	err := q.call(ctx, "GET", "torrents/info", url.Values{"hashes": {strings.ToLower(strings.Join(hashes, "|"))}}, &list)
+	return list, err
+}
+
+// kind lists the torrents of a category.
+func (q *qbit) kind(ctx context.Context, category string) ([]qbTorrent, error) {
+	var list []qbTorrent
+	err := q.call(ctx, "GET", "torrents/info", url.Values{"category": {category}}, &list)
 	return list, err
 }
 

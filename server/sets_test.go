@@ -56,7 +56,7 @@ func TestOtherSettings(t *testing.T) {
 			t.Error(n, "changed the shelf in use")
 		}
 	}
-	for _, what := range []string{"indexer/1", "config/host", "collection"} {
+	for _, what := range []string{"indexer/schema", "config/host", "collection"} {
 		if c := (change{Engine: "radarr", Method: "PUT", What: what}); c.known() {
 			t.Error(what, "is known")
 		}
@@ -68,7 +68,7 @@ func TestOtherSettings(t *testing.T) {
 	_, s := newArrWorld(t)
 	s.library, s.soons = newLibrary(t.TempDir()), newSoons(t.TempDir())
 	s.library.shelf["radarr"] = h
-	for what, want := range map[string]string{"config/naming": "renameMovies", "collection": `"title":"C"`, "qualitydefinition": "maxSize", "collection?tmdbId=100": "movies", "indexer": ""} {
+	for what, want := range map[string]string{"config/naming": "renameMovies", "collection": `"title":"C"`, "qualitydefinition": "maxSize", "collection?tmdbId=100": "movies", "indexer": `[{"id":1}]`, "wanted/other": ""} {
 		w := httptest.NewRecorder()
 		p, query, _ := strings.Cut(what, "?")
 		q, _ := url.ParseQuery(query)

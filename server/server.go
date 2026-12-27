@@ -57,6 +57,9 @@ type Server struct {
 	times   *times
 	catalog *catalog
 	away    awayList
+	past    *past
+	seen    *seen // screens with settings
+	orders  orders
 	changes *changes // that wait for Radarr or Sonarr
 	soons   *soons   // titles that wait for Radarr or Sonarr
 	books   books
@@ -82,7 +85,7 @@ type deviceCode struct {
 }
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
-	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), catalog: newCatalog(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
+	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), catalog: newCatalog(filepath.Dir(store.path)), past: newPast(filepath.Dir(store.path)), seen: newSeen(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
 		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute}}
 	for _, e := range engines {
 		if _, err := url.Parse(e.URL); err != nil {

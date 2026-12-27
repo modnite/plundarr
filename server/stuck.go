@@ -200,7 +200,7 @@ func (s *Server) unstick(ctx context.Context, e *Engine) error {
 		Records []queued `json:"records"`
 	}
 	p := "queue?pageSize=" + strconv.Itoa(importListed) + "&includeUnknownMovieItems=true&includeUnknownSeriesItems=true&includeEpisode=true&includeSeries=true"
-	if err := s.arr(ctx, e, "GET", p, nil, &q); err != nil {
+	if err := s.askArr(ctx, e, "GET", p, nil, &q); err != nil {
 		return err
 	}
 	groups := map[string][]queued{}
@@ -376,7 +376,7 @@ func (s *Server) meantFor(ctx context.Context, e *Engine, g []queued) (*meant, e
 				} `json:"data"`
 			} `json:"records"`
 		}
-		if err := s.arr(ctx, e, "GET", "history?pageSize=500&downloadId="+url.QueryEscape(id), nil, &h); err != nil {
+		if err := s.askArr(ctx, e, "GET", "history?pageSize=500&downloadId="+url.QueryEscape(id), nil, &h); err != nil {
 			return nil, err
 		}
 		for _, r := range h.Records {
@@ -448,7 +448,7 @@ func (s *Server) refuse(ctx context.Context, e *Engine, g []queued, m *meant, wh
 		}
 	})
 	p := fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=true&skipRedownload=%v", g[0].ID, m.own || !again)
-	if err := s.arr(ctx, e, "DELETE", p, nil, nil); err != nil {
+	if err := s.askArr(ctx, e, "DELETE", p, nil, nil); err != nil {
 		return err
 	}
 	log.Printf("Refused %s: %s. Looking for another one: %v", g[0].Title, why, again)
@@ -477,7 +477,7 @@ func (s *Server) aside(ctx context.Context, e *Engine, g []queued, why string) e
 			return err
 		}
 		go s.poke(e.ID)
-	} else if err := s.arr(ctx, e, "DELETE", fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=true&skipRedownload=true", g[0].ID), nil, nil); err != nil {
+	} else if err := s.askArr(ctx, e, "DELETE", fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=true&skipRedownload=true", g[0].ID), nil, nil); err != nil {
 		return err
 	}
 	log.Printf("Took %s out of %s's queue: %s", g[0].Title, e.Name, why)
@@ -521,7 +521,7 @@ func (s *Server) unblock(ctx context.Context, e *Engine, g []queued) error {
 	// The title may have been removed from the library after its download was started.
 	gone := !m.known && m.movie == 0 && m.series == 0
 	if !gone {
-		err := s.arr(ctx, e, "GET", map[bool]string{true: "movie/" + strconv.Itoa(m.movie), false: "series/" + strconv.Itoa(m.series)}[e.ID == "radarr"], nil, nil)
+		err := s.askArr(ctx, e, "GET", map[bool]string{true: "movie/" + strconv.Itoa(m.movie), false: "series/" + strconv.Itoa(m.series)}[e.ID == "radarr"], nil, nil)
 		if gone = codeOf(err) == 404; err != nil && !gone {
 			return err
 		}
@@ -529,7 +529,7 @@ func (s *Server) unblock(ctx context.Context, e *Engine, g []queued) error {
 	if gone {
 		if m.known && g[0].Protocol == "usenet" { // nobody can use it any more, and SABnzbd would keep it for good
 			log.Printf("Removed %s: it is for something that isn't in the library any more", g[0].Title)
-			return s.arr(ctx, e, "DELETE", fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=false&skipRedownload=true", g[0].ID), nil, nil)
+			return s.askArr(ctx, e, "DELETE", fmt.Sprintf("queue/%d?removeFromClient=true&blocklist=false&skipRedownload=true", g[0].ID), nil, nil)
 		}
 		if g[0].Protocol == "torrent" {
 			return s.aside(ctx, e, g, "it is for something that isn't in the library")
@@ -539,7 +539,7 @@ func (s *Server) unblock(ctx context.Context, e *Engine, g []queued) error {
 	}
 
 	var l []looked
-	err = s.arr(ctx, e, "GET", "manualimport?filterExistingFiles=true&downloadId="+url.QueryEscape(g[0].Download), nil, &l)
+	err = s.askArr(ctx, e, "GET", "manualimport?filterExistingFiles=true&downloadId="+url.QueryEscape(g[0].Download), nil, &l)
 	l = slices.DeleteFunc(l, func(f looked) bool { return !videoFile.MatchString(f.Path) && !discFile.MatchString(f.Path) })
 	trouble := err != nil || len(l) > 0 && slices.ContainsFunc(l, func(f looked) bool { return f.says(stuckPasses) }) || len(l) == 0 && slices.ContainsFunc(why, stuckPasses.MatchString)
 	if trouble { // the download itself may be fine
@@ -564,7 +564,7 @@ func (s *Server) unblockFilm(ctx context.Context, e *Engine, g []queued, m *mean
 		Year    int    `json:"year"`
 		Runtime int    `json:"runtime"`
 	}
-	if err := s.arr(ctx, e, "GET", "movie/"+strconv.Itoa(m.movie), nil, &film); err != nil {
+	if err := s.askArr(ctx, e, "GET", "movie/"+strconv.Itoa(m.movie), nil, &film); err != nil {
 		return err
 	}
 	switch {
@@ -637,7 +637,7 @@ func (s *Server) unblockEpisodes(ctx context.Context, e *Engine, g []queued, m *
 	var show struct {
 		Runtime int `json:"runtime"`
 	}
-	if err := errors.Join(s.arr(ctx, e, "GET", "episode?seriesId="+strconv.Itoa(m.series), nil, &all), s.arr(ctx, e, "GET", "series/"+strconv.Itoa(m.series), nil, &show)); err != nil {
+	if err := errors.Join(s.askArr(ctx, e, "GET", "episode?seriesId="+strconv.Itoa(m.series), nil, &all), s.askArr(ctx, e, "GET", "series/"+strconv.Itoa(m.series), nil, &show)); err != nil {
 		return err
 	}
 	var orders []map[string]any
@@ -738,6 +738,10 @@ func (s *Server) bringIn(ctx context.Context, e *Engine, g []queued, m *meant, f
 	k.tried[id]++
 	try := k.tried[id]
 	k.mu.Unlock()
+	if try > 2 && s.away.is(e.ID) { // the release may be fine, so it waits
+		k.say(id, e.ID, fmt.Sprintf("%s is downloaded, but Plundarr can't save it without %s: %s", g[0].Title, e.Name, said))
+		return nil
+	}
 	if try > 2 {
 		return s.refuse(ctx, e, g, m, e.Name+" can't take it in: "+said, true)
 	}
@@ -746,7 +750,7 @@ func (s *Server) bringIn(ctx context.Context, e *Engine, g []queued, m *meant, f
 			ID     int    `json:"id"`
 			Status string `json:"status"`
 		}
-		if err := s.arr(ctx, e, "POST", "command", cmd, &c); err != nil {
+		if err := s.askArr(ctx, e, "POST", "command", cmd, &c); err != nil {
 			return err
 		}
 		for end := time.Now().Add(2 * time.Minute); c.ID != 0 && c.Status != "completed" && time.Now().Before(end); {
@@ -758,7 +762,7 @@ func (s *Server) bringIn(ctx context.Context, e *Engine, g []queued, m *meant, f
 				return ctx.Err()
 			case <-time.After(stuckPoll):
 			}
-			if err := s.arr(ctx, e, "GET", "command/"+strconv.Itoa(c.ID), nil, &c); err != nil {
+			if err := s.askArr(ctx, e, "GET", "command/"+strconv.Itoa(c.ID), nil, &c); err != nil {
 				return err
 			}
 		}
@@ -796,14 +800,14 @@ func (s *Server) arrived(ctx context.Context, e *Engine, m *meant, files []map[s
 		var film struct {
 			Have bool `json:"hasFile"`
 		}
-		err := s.arr(ctx, e, "GET", "movie/"+strconv.Itoa(m.movie), nil, &film)
+		err := s.askArr(ctx, e, "GET", "movie/"+strconv.Itoa(m.movie), nil, &film)
 		return film.Have, err
 	}
 	var all []struct {
 		ID   int  `json:"id"`
 		Have bool `json:"hasFile"`
 	}
-	if err := s.arr(ctx, e, "GET", "episode?seriesId="+strconv.Itoa(m.series), nil, &all); err != nil {
+	if err := s.askArr(ctx, e, "GET", "episode?seriesId="+strconv.Itoa(m.series), nil, &all); err != nil {
 		return false, err
 	}
 	for _, f := range files {
@@ -843,7 +847,7 @@ func (s *Server) nameLate(ctx context.Context, e *Engine) error {
 			Old  string `json:"existingPath"`
 			New  string `json:"newPath"`
 		}
-		if err := s.arr(ctx, e, "GET", "rename?seriesId="+strconv.Itoa(x.ID), nil, &l); err != nil {
+		if err := s.askArr(ctx, e, "GET", "rename?seriesId="+strconv.Itoa(x.ID), nil, &l); err != nil {
 			return err
 		}
 		var ids []int
@@ -854,7 +858,7 @@ func (s *Server) nameLate(ctx context.Context, e *Engine) error {
 			}
 		}
 		if ids != nil {
-			if err := s.arr(ctx, e, "POST", "command", map[string]any{"name": "RenameFiles", "seriesId": x.ID, "files": ids}, nil); err != nil {
+			if err := s.askArr(ctx, e, "POST", "command", map[string]any{"name": "RenameFiles", "seriesId": x.ID, "files": ids}, nil); err != nil {
 				return err
 			}
 		}
