@@ -24,16 +24,36 @@ NO_CODE = r'(^|/)tests?/|\.tests/|\.github/|\.(md|json|yml|yaml|props|targets|ed
 FIX = r'\bfix|prevent|avoid|resolve[sd]?\b|\bdon.?t\b|\bdo not\b|\bstop\b|correct|handle|\bkeep\b|restore|\bskip\b|ensure|always|\bonly\b|\bproperly\b'
 BAD = r'crash|hang(s|ing)?\b|dead ?lock|freez|corrupt|data loss|los(e|es|ing)\b|leak|exponential|infinite|too many|gaps?\b|out of sync|desync|\bstale\b|wrong|never |fail(s|ed|ing)?\b|full library scan|missing|\bslow|nullreference|foreign key|exception|bypass|vulnerab|security|cve-|ghsa|traversal|inject'
 # Says that it is about security. Without one of these a check in the code is only that, a check.
-SAYS_SECURITY = r'secur|vulnerab|cve-|ghsa|bypass|travers|inject|\bxss|\bssrf|\bxxe|spoof|permission|unauthori[sz]|authori[sz]ation|authenticat|access (check|control)|parental|sanitiz|\bleak(s|ing)? (user|token|password|key)|expos(e|es|ing)\b.*(user|token|password|key|path)|arbitrary'
+SAYS_SECURITY = r'\bsecrets?\b|\blog(ging)?\b.*(token|password)|secur|vulnerab|cve-|ghsa|bypass|travers|inject|\bxss|\bssrf|\bxxe|spoof|permission|unauthori[sz]|authori[sz]ation|authenticat|access (check|control)|parental|sanitiz|\bleak(s|ing)? (user|token|password|key)|expos(e|es|ing)\b.*(user|token|password|key|path)|arbitrary'
 CLEAN_UP = r'typos?\b|spelling|warnings?\b|comments?\b|obsolete|deprecat|clean ?-?up|refactor|renam'
 WORDING = re.compile(r'^\s*($|//|/?\*|using [\w.= ]+;|[{}();\[\],]+$|\[(Obsolete|Produces|SuppressMessage|ApiExplorerSettings|Tags|EndpointName|Description)|#(region|endregion|pragma|nullable)|_?logger\.|namespace )|<(summary|param|returns|remarks|inheritdoc)', re.I)
+
+
+LOG = re.compile(r'^\s*_?logger\.', re.I)
+SECRET = r'(?<!cancellation)token|secret|passw(or)?d|\b(api|access|private|encryption)?[ _]?key\b|api_?key|credential'
+
+
+def moved(parts, wording):
+    """Lines that are in another order now, or in another block. Whole files that shift don't count."""
+    out, files = [], {}
+    for file, _, body in parts:
+        files.setdefault(file, []).extend(body)
+    for body in files.values():
+        if any(re.match(r'[+-]\s*namespace ', x) for x in body):
+            continue
+        minus, plus = ([x[1:].rstrip() for x in body if x[0] == s and not wording(x[1:])] for s in '-+')
+        both = {x.strip() for x in minus} & {x.strip() for x in plus}
+        minus, plus = ([x for x in l if x.strip() in both] for l in (minus, plus))
+        if minus != plus:
+            out += plus
+    return out
 
 
 class Change:
     """A change taken apart: files it touches, lines it adds and takes away, and the methods they are in."""
 
-    def __init__(self, diff):
-        self.files, self.plus, self.minus, self.parts, self.tests = [], [], [], [], 0
+    def __init__(self, diff, title=''):
+        self.files, self.plus, self.minus, self.parts, self.tests, self.moved, self.unsaid = [], [], [], [], 0, [], []
         file, part = '', None
         for l in diff.splitlines():
             if l.startswith('diff --git '):
@@ -49,13 +69,21 @@ class Change:
             elif part and l[:1] in '+-' and not l.startswith(('+++', '---')):
                 if self.files and self.files[-1] == file:
                     (self.plus if l[0] == '+' else self.minus).append(l[1:])
-                    part[2].append(l[1:])
+                    part[2].append(l)
                 elif l[0] == '+' and re.search(r'\[(Fact|Theory|InlineData|MemberData)', l):
                     self.tests += 1
-        # A line that only moved is no change.
+        # What goes into the log is only wording, unless it is a secret.
+        logs = [x for x in self.minus if LOG.search(x)]
+        secret = bool(re.search(SECRET, '\n'.join(logs), re.I)) or bool(logs and re.search(SECRET, title, re.I))
+        self.unsaid = [x for x in logs if x.strip() not in {y.strip() for y in self.plus}] if secret else []
+        self.wording = lambda x: bool(WORDING.search(x)) and not (secret and LOG.search(x))
+        self.moved = moved(self.parts, self.wording)
+        # A line that only moved is told apart from one that is new.
         there, gone = {x.strip() for x in self.plus}, {x.strip() for x in self.minus}
-        self.plus = [x for x in self.plus if x.strip() not in gone and not WORDING.search(x)]
-        self.minus = [x for x in self.minus if x.strip() not in there and not WORDING.search(x)]
+        self.plus = [x for x in self.plus if x.strip() not in gone and not self.wording(x)]
+        self.minus = [x for x in self.minus if x.strip() not in there and not self.wording(x)]
+        for p in self.parts:
+            p[2] = [x[1:] for x in p[2]]
 
     def methods(self):
         """The names of the methods around the changed lines, by file."""
@@ -69,7 +97,7 @@ class Change:
 def judge(c, title='', text='', stable=False, private=False):
     """Gives (points, kind, area, reasons). The code decides. The title can only add to it."""
     size = len(c.plus) + len(c.minus)
-    if not c.files or not size:
+    if not c.files or not size and not c.moved:
         return 0, '', '', ['no code of the program changes']
     area = next(a for a, r in AREAS if re.search(r, '\n'.join(c.files), re.I))
     plus, every = '\n'.join(c.plus), '\n'.join(c.plus + c.minus)
@@ -81,6 +109,14 @@ def judge(c, title='', text='', stable=False, private=False):
         if re.search(what, {'+': plus, '-': '\n'.join(c.minus), '*': every}[where], re.I if k == SECURITY else 0):
             found[k] = max(found.get(k, 0), n)
             reasons.append(say)
+    if c.unsaid and len(re.findall(SECRET, '\n'.join(c.minus), re.I)) > len(re.findall(SECRET, plus, re.I)):
+        found[SECURITY] = 6
+        reasons.insert(0, 'keeps secrets out of the log')
+    # The same lines in another order or block can do something else.
+    for k, n, where, what, say in SIGNS:
+        if k not in found and where != '-' and re.search(what, '\n'.join(c.moved), re.I if k == SECURITY else 0):
+            found[k] = n - 2
+            reasons.append(say + ', in lines that moved')
     # Strings of ffmpeg options, or code that decides how something is played.
     if re.search(VIDEO, '\n'.join(c.files), re.I):
         found[PLAYBACK] = 4
@@ -116,6 +152,10 @@ def judge(c, title='', text='', stable=False, private=False):
         reasons.append('small and aimed at one thing')
     if kind == SECURITY and not private and not re.search(SAYS_SECURITY, title + '\n' + text, re.I):
         kind = GUARD
+    # Code of the program that says nothing is still for a person to look at.
+    if n <= 0 and size <= 150:
+        n = 1
+        reasons.append('only a few lines, and nothing says what they are for' if size else 'only moves lines')
     return n, kind, area, reasons
 
 
@@ -201,7 +241,9 @@ ABOUT = [
     ('DTS and TrueHD', r'\bdts|truehd|\bmlp\b', _formats(r'audio (dts.*|truehd|dca|mlp)'), '{n} files have DTS or TrueHD sound', 'no file has DTS or TrueHD sound'),
     ('trickplay pictures', r'trick-?play', _on('library EnableTrickplayImageExtraction', 'libraries'), 'trickplay pictures are on', 'trickplay pictures are off'),
     ('chapter pictures', r'chapter ?image', _on('library EnableChapterImageExtraction', 'libraries'), 'chapter pictures are on', 'chapter pictures are off'),
-    ('watching folders', r'real-?time ?monitor|librarymonitor|filerefresher|filesystemwatcher', _on('library EnableRealtimeMonitor', 'libraries'), 'Jellyfin watches the folders for changes', "Jellyfin doesn't watch the folders by itself"),
+    ('watching folders', r'real-?time ?monitor|filesystemwatcher', _on('library EnableRealtimeMonitor', 'libraries'), 'Jellyfin watches the folders for changes', "Jellyfin doesn't watch the folders by itself"),
+    # The same code runs when a program names a folder that changed. Plundarr wrote these facts, so it is there, and it does that.
+    ('announced folders', r'librarymonitor|filerefresher|reportfilesystemchang|media/updated', lambda f: None if f is None else 1, 'Plundarr tells Jellyfin about new films and episodes this way', ''),
     ('Quick Connect', r'quick ?connect', _on('QuickConnectAvailable'), 'Quick Connect is on', 'Quick Connect is off'),
     ('logs from apps', r'clientlog', _on('AllowClientLogUpload'), 'apps may send their logs', "apps can't send their logs"),
     ('playlists', r'playlistmanager|playlistscontroller|playlist(resolver|sprovider|item)|/playlists/|\bplaylists\b', _has('playlists'), 'there are {n} playlists', 'there are no playlists'),
@@ -223,7 +265,7 @@ YES, USED, MAYBE, NO = 'happens', 'used', 'maybe', 'no'
 
 def concerns(c, title, what):
     """How far a change is about one thing. 2: all of its files, all places it changes, or half of those and a title that names nothing else, 1: its title or most of those places, 0: not."""
-    parts = [(head, [x for x in body if not WORDING.search(x)]) for _, head, body in c.parts]
+    parts = [(head, [x for x in body if not c.wording(x)]) for _, head, body in c.parts]
     near = [bool(re.search(what, '\n'.join([head, *body]), re.I)) for head, body in parts if body]
     if c.files and all(re.search(what, f, re.I) for f in c.files) or near and all(near):
         return 2
