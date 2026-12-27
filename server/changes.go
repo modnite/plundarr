@@ -180,6 +180,8 @@ func (c *change) known() bool {
 	put, del := c.Method == http.MethodPut, c.Method == http.MethodDelete
 	titles := map[string]string{"radarr": "movie", "sonarr": "series"}[c.Engine]
 	switch kind {
+	case "downloadclient", "indexer", "importlist", "notification", "releaseprofile", "remotepathmapping", "autotagging", "metadata":
+		return (one || id == "bulk") && (put || del) || id == "" && c.Method == http.MethodPost
 	case "collection":
 		return c.Engine == "radarr" && one && put
 	case "qualitydefinition":
@@ -197,7 +199,7 @@ func (c *change) known() bool {
 	case "qualityprofile", "tag", "customformat", "rootfolder":
 		return one && (put && kind != "rootfolder" || del) || id == "" && c.Method == http.MethodPost
 	case map[string]string{"radarr": "moviefile", "sonarr": "episodefile"}[c.Engine]:
-		return del && (one || id == "bulk")
+		return del && (one || id == "bulk") || put && (one || id == "editor" || id == "bulk")
 	}
 	return false
 }
@@ -225,6 +227,9 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 	body := fieldsOf(c.Body)
 	if id == "update" {
 		return n.sizes(kind, c.Body)
+	}
+	if c.Method == http.MethodPut && (kind == "moviefile" || kind == "episodefile") {
+		return n.refile(c)
 	}
 	if c.Method == http.MethodPut && body == nil {
 		return nil, nil, errors.New("it can't be read")
@@ -287,15 +292,25 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 	if list == nil {
 		return nil, nil, errNotOurs
 	}
-	defer func() { n.put(kind, *list) }()
+	defer func() {
+		if id != "bulk" {
+			n.put(kind, *list)
+		}
+	}()
 	if strings.HasPrefix(kind, "config/") {
 		*list = toRaw(over(fieldsOf(*list), body))
 		return &n, *list, nil
 	}
 	var l []json.RawMessage
 	json.Unmarshal(*list, &l)
+	if id == "bulk" {
+		return n.bulk(kind, l, c.Method == http.MethodDelete, body)
+	}
+	if slices.Contains(secretLists, kind) {
+		body = fieldsOf(hide(toRaw(body)))
+	}
 	if c.Method == http.MethodPost {
-		if body == nil {
+		if body == nil || string(toRaw(body)) == "null" {
 			return nil, nil, errors.New("it can't be read")
 		}
 		same := map[string]string{"tag": "label", "rootfolder": "path"}[kind]
@@ -345,6 +360,36 @@ func (h *shelf) apply(c change) (*shelf, any, error) {
 	l[at] = toRaw(body)
 	*list = toRaw(l)
 	return &n, l[at], nil
+}
+
+// bulk changes several settings of a kind at once, or removes them.
+func (h *shelf) bulk(kind string, l []json.RawMessage, remove bool, body fields) (*shelf, any, error) {
+	var ids []int
+	json.Unmarshal(body["ids"], &ids)
+	next, done := []json.RawMessage{}, []json.RawMessage{}
+	for _, raw := range l {
+		var x struct{ ID int }
+		if json.Unmarshal(raw, &x) == nil && slices.Contains(ids, x.ID) {
+			if remove {
+				continue
+			}
+			f := fieldsOf(raw)
+			for k, v := range body {
+				if string(v) != "null" && !slices.Contains([]string{"ids", "id", "tags", "applyTags"}, k) {
+					f[k] = v
+				}
+			}
+			edit(f, fields{"tags": body["tags"], "applyTags": body["applyTags"]})
+			raw = toRaw(f)
+			done = append(done, raw)
+		}
+		next = append(next, raw)
+	}
+	h.put(kind, toRaw(next))
+	if remove {
+		return h, map[string]any{}, nil
+	}
+	return h, done, nil
 }
 
 // over gives what something is after a change that may not name everything.
@@ -501,6 +546,13 @@ func (h *shelf) files(c change) (ids []int) {
 	if nr, err := strconv.Atoi(id); err == nil {
 		return []int{nr}
 	}
+	var l []struct{ ID int }
+	if json.Unmarshal(c.Body, &l) == nil {
+		for _, x := range l {
+			ids = append(ids, x.ID)
+		}
+		return ids
+	}
 	json.Unmarshal(fieldsOf(c.Body)[map[string]string{"moviefile": "movieFileIds", "episodefile": "episodeFileIds"}[kind]], &ids)
 	return ids
 }
@@ -561,6 +613,73 @@ func (h *shelf) fileless(files []int) (ids []int) {
 		ids = append(ids, id)
 	}
 	return ids
+}
+
+// refile changes what is said about files. It is only called on a shelf of one's own.
+func (h *shelf) refile(c change) (*shelf, any, error) {
+	_, id, _ := strings.Cut(c.What, "/")
+	now := map[int]fields{}
+	var l []fields
+	if json.Unmarshal(c.Body, &l) == nil {
+		for _, f := range l {
+			n, _ := strconv.Atoi(string(f["id"]))
+			now[n] = f
+		}
+	} else {
+		for _, n := range h.files(c) {
+			now[n] = fieldsOf(c.Body)
+		}
+	}
+	done := map[int]json.RawMessage{}
+	in := func(raw json.RawMessage, key string) json.RawMessage {
+		all := fieldsOf(raw)
+		f := fieldsOf(all[key])
+		n, _ := strconv.Atoi(string(f["id"]))
+		if n == 0 || now[n] == nil {
+			return nil
+		}
+		for _, k := range []string{"quality", "languages", "releaseGroup", "sceneName", "edition", "indexerFlags", "releaseType"} {
+			if v := now[n][k]; v != nil && string(v) != "null" {
+				f[k] = v
+			}
+		}
+		delete(f, "customFormats") // they are worked out again
+		delete(f, "customFormatScore")
+		all[key], done[n] = toRaw(f), toRaw(f)
+		return toRaw(all)
+	}
+	for id, raw := range h.Titles {
+		if x := in(raw, "movieFile"); x != nil {
+			h.Titles[id] = x
+		}
+	}
+	for id, show := range h.Episodes {
+		var list []json.RawMessage
+		for i, raw := range show.List {
+			if x := in(raw, "episodeFile"); x != nil {
+				if list == nil {
+					list = slices.Clone(show.List)
+				}
+				list[i] = x
+			}
+		}
+		if list != nil {
+			x := *show
+			x.List, x.Mark = list, 0
+			h.Episodes[id] = &x
+		}
+	}
+	if len(done) == 0 {
+		return nil, nil, &statusError{code: http.StatusNotFound}
+	}
+	if n, err := strconv.Atoi(id); err == nil {
+		return h, done[n], nil
+	}
+	out := []json.RawMessage{}
+	for _, n := range slices.Sorted(maps.Keys(done)) {
+		out = append(out, done[n])
+	}
+	return h, out, nil
 }
 
 // touched are the titles a change is about.
@@ -737,6 +856,9 @@ func (s *Server) tellMore(ctx context.Context, e *Engine) error {
 			body = nil
 		}
 		p := c.What
+		if kind, _ := c.kind(); slices.Contains(secretLists, kind) && c.Method != http.MethodDelete && !strings.Contains(c.Query, "forceSave") {
+			c.Query = strings.Trim(c.Query+"&forceSave=true", "&") // it was told to be saved already
+		}
 		if c.Query != "" {
 			p += "?" + c.Query
 		}
@@ -855,6 +977,9 @@ func (s *Server) checkSetting(e *Engine, c change, kind string, mine *shelf, wro
 		if s.arr(ctx, e, "GET", k, nil, &raw) != nil {
 			return
 		}
+		if slices.Contains(secretLists, k) {
+			raw = hide(raw)
+		}
 		fresh[k] = raw
 	}
 	why := ""
@@ -902,6 +1027,20 @@ func alike(a, b json.RawMessage) bool {
 			delete(f, "accessible")
 			delete(f, "totalSpace")
 			delete(f, "missingMovies")
+			delete(f, "presets")
+			delete(f, "message")
+			var own []fields
+			if json.Unmarshal(f["fields"], &own) == nil && own != nil { // only what they are set to
+				set := map[string]json.RawMessage{}
+				for _, x := range own {
+					var name string
+					json.Unmarshal(x["name"], &name)
+					if v := string(x["value"]); v != "" && v != "null" && v != `""` && v != "[]" {
+						set[name] = x["value"]
+					}
+				}
+				f["fields"] = toRaw(set)
+			}
 			var items []fields
 			if json.Unmarshal(f["formatItems"], &items) == nil && items != nil {
 				for _, i := range items {

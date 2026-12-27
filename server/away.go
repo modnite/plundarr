@@ -29,7 +29,8 @@ const (
 )
 
 // alsoKept are the settings that aren't lists of titles, which searching and saving go by.
-var alsoKept = []string{"downloadclient", "indexer", "qualitydefinition", "delayprofile", "config/naming", "config/mediamanagement", "config/downloadclient", "config/indexer", "config/importlist", "importlist"}
+var alsoKept = []string{"downloadclient", "indexer", "qualitydefinition", "delayprofile", "config/naming", "config/mediamanagement", "config/downloadclient", "config/indexer", "config/importlist", "importlist",
+	"config/ui", "notification", "releaseprofile", "remotepathmapping", "autotagging", "metadata"}
 
 func alsoOf(engine string) []string {
 	if engine == "radarr" {
@@ -104,13 +105,14 @@ func (s *Server) spare(e *Engine, p string) json.RawMessage {
 	switch {
 	case nr >= soonTitle && nr < soonEpisode:
 		return nil // it isn't in the library yet
-	case base == "queue" || base == "blocklist":
-		return json.RawMessage(`{"records":[],"totalRecords":0}`)
-	case base == "history":
-		return json.RawMessage(`[]`)
+	case slices.Contains(secretLists, what):
+		if h.Also[what] == nil {
+			return nil
+		}
+		return withoutSecrets(h.Also[what])
 	case slices.Contains(alsoKept, what):
 		return h.Also[what]
-	case base == "moviefile" || base == "episodefile":
+	case nr != 0 && (base == "moviefile" || base == "episodefile"):
 		return h.fileNamed(nr)
 	}
 	q, err := url.ParseQuery(query)
@@ -119,6 +121,9 @@ func (s *Server) spare(e *Engine, p string) json.RawMessage {
 	}
 	k := &kept{head: http.Header{}, code: http.StatusOK}
 	if !s.fromCopy(e, what, q, k) || k.code != http.StatusOK {
+		if what == "queue" { // the download clients aren't there either, so nothing comes in
+			return json.RawMessage(`{"records":[],"totalRecords":0}`)
+		}
 		return nil
 	}
 	return k.body.Bytes()
@@ -150,7 +155,7 @@ func (h *shelf) fileNamed(id int) json.RawMessage {
 
 var secretField = re(`key|pass|cookie|token|secret|user`)
 
-// keepAlso copies the settings that searching and saving go by, without anything secret.
+// keepAlso copies the settings that searching and saving go by, without keys and passwords.
 func (s *Server) keepAlso(ctx context.Context, e *Engine, old map[string]json.RawMessage) map[string]json.RawMessage {
 	out := map[string]json.RawMessage{}
 	for _, what := range alsoOf(e.ID) {
@@ -161,16 +166,8 @@ func (s *Server) keepAlso(ctx context.Context, e *Engine, old map[string]json.Ra
 			}
 			continue
 		}
-		var l []fields
-		if json.Unmarshal(raw, &l) == nil && (what == "indexer" || what == "downloadclient" || what == "importlist") {
-			for _, x := range l {
-				var f []fields
-				json.Unmarshal(x["fields"], &f)
-				x["fields"] = toRaw(slices.DeleteFunc(f, func(f fields) bool {
-					return secretField.Match(f["name"]) || f["privacy"] != nil && string(f["privacy"]) != `"normal"`
-				}))
-			}
-			raw = toRaw(l)
+		if slices.Contains(secretLists, what) {
+			raw = hide(raw)
 		}
 		out[what] = raw
 	}

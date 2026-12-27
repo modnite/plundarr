@@ -172,7 +172,7 @@ function insideFile(item) {
   const mi = item.raw.movieFile && item.raw.movieFile.mediaInfo;
   if (!mi) return [];
   const word = (k) => { const v = mi[k]; return v && String(v) !== '0' ? String(v) : ''; };
-  const list = (k) => word(k).split(/[/,]/).map((x) => x.trim()).filter((x, i, a) => x && a.indexOf(x) === i).map((c) => { const l = language(c); return (l && l.name) || c; });
+  const list = (k) => word(k).split(/[/,]/).map((x) => x.trim()).filter((x, i, a) => x && x !== 'und' && a.indexOf(x) === i).map((c) => { const l = language(c); return (l && l.name) || c; });
   const hdr = word('videoDynamicRangeType') ? word('videoDynamicRangeType').replace(/^DV.*/, 'Dolby Vision') : word('videoDynamicRange'), subs = list('subtitles');
   return [['Picture', [word('resolution').replace('x', ' × '), hdr, word('videoCodec')].filter(Boolean).join(', ')], ['Sound', [list('audioLanguages')[0], word('audioCodec'), word('audioChannels')].filter(Boolean).join(' ')], ['Subtitles', subs.slice(0, 3).join(', ') + (subs.length > 3 ? ' and ' + (subs.length - 3) + ' more' : '')]].filter((x) => x[1]);
 }

@@ -82,15 +82,16 @@ const arrList = () => ['radarr', 'sonarr', 'prowlarr'].filter(linked);
 const vers = (v) => String(v || '').split('.').slice(0, 2).join('.');
 
 /** Problems the servers report themselves, the same one said by two of them only once. */
-function troubles() {
+function troubles(down) {
+  const away = (s) => down.some((x) => x.id === s), by = (s) => (away(s) ? 'Plundarr' : NAMES[s]);
   const out = [], bad = failing(), ix = bad.length ? use('prowlarr', 'indexer', null, 120000).data || [] : [];
   bad.forEach((b) => { const x = ix.find((y) => y.id === b.indexerId); out.push(['indexers', `${x ? x.name : 'An indexer'} is paused after errors`, `Prowlarr tries it again on its own, ${until(b.disabledTill)}`, 'Open Indexers', '#/settings/indexers', 'var(--pw)']); });
-  arrList().forEach((s) => (use(s, 'health', null, 60000).data || []).filter((x) => x.type !== 'ok' && !/^(Application)?Update/.test(x.source)).forEach((x) => {
+  arrList().forEach((s) => (use(s, 'health', null, 60000).data || []).filter((x) => x.type !== 'ok' && !/^(Application)?Update/.test(x.source) && !(away(s) && x.source === 'ServerAwayCheck')).forEach((x) => {
     if (bad.length && /IndexerStatus|IndexerLongTermStatus/.test(x.source)) return;
     const old = out.find((y) => y.msg === x.message);
-    if (old) { old[2] += ' and ' + NAMES[s]; return; }
+    if (old) { if (!old[2].endsWith(by(s))) old[2] += ' and ' + by(s); return; }
     const to = /indexer/i.test(x.source) ? ['indexers', 'Open Indexers', '#/settings/indexers'] : /download|remotepath|import/i.test(x.source) ? ['download', 'Open Downloaders', '#/settings/downloaders'] : /root|recycle|mount/i.test(x.source) ? ['folder', 'Open Folders', '#/settings/folders'] : /list/i.test(x.source) ? ['lists', 'Open Import lists', '#/settings/lists'] : /notification/i.test(x.source) ? ['bell', 'Open Notifications', '#/settings/notifications'] : ['info', '', ''];
-    const o = [to[0], x.message, x.source === 'JellyfinFixCheck' ? 'Found in Jellyfin’s own changes' : 'Reported by ' + NAMES[s], to[1], to[2]]; o.msg = x.message; out.push(o);
+    const o = [to[0], x.message, x.source === 'JellyfinFixCheck' ? 'Found in Jellyfin’s own changes' : 'Reported by ' + by(s), to[1], to[2]]; o.msg = x.message; out.push(o);
   }));
   return out;
 }
@@ -110,13 +111,12 @@ function disks() {
   return l.sort((a, b) => !!b.media - !!a.media || !!b.conf - !!a.conf);
 }
 function overview() {
-  const st = use('plundarr', 'status', null, 60000), up = use('plundarr', 'updates', null, 36e5), tr = troubles(), dk = disks(), upd = {};
+  const st = use('plundarr', 'status', null, 60000), up = use('plundarr', 'updates', null, 36e5), down = (st.data ? st.data.servers : []).filter((x) => !x.off && !x.ok), tr = troubles(down), dk = disks(), upd = {};
   arrList().forEach((s) => { upd[s] = (use(s, 'update', null, 36e5).data || []).find((x) => x.latest && !x.installed && x.installable !== false); });
-  const down = (st.data ? st.data.servers : []).filter((x) => !x.off && !x.ok);
   const word = (n, v) => (n && newer(n, v) ? `*${n} is available` : up.busy && !up.data ? 'Checking' : 'Up to date');
   const names = [['Plundarr', S.me.version, word((up.data || {}).plundarr, S.me.version)], ...(st.data ? st.data.servers : []).filter((x) => !x.off).map((x) => [x.name, vers(x.version) || '–', !x.ok ? '*Not connected' : x.id === 'jellyfin' ? word((up.data || {}).jellyfin, x.version) : upd[x.id] ? `*${upd[x.id].version} is available` : 'Up to date'])];
-  const needs = [...down.map((x) => ['servers', `${x.name} didn’t answer`, x.error || '', 'Open Servers', '#/settings/servers']), ...tr];
-  return tabs('') + sep('Needs a look', '', 0) + (needs.map(([, a, b, l, h]) => line('info', a, b, l ? bb('', l, { h }) : '')).join('') || para('Nothing right now.', '', 'var(--mut)'))
+  const needs = [...down.map((x) => ['servers', `${x.name} didn’t answer`, /^(rad|son)arr$/.test(x.id) ? 'Plundarr does its work until it is back' : x.error || '', 'Open Servers', '#/settings/servers']), ...tr];
+  return tabs('') + sep('Needs a look', '', 0) + (needs.map(([, a, b, l, h]) => line('info', a, b, l ? bb('', l, { h }) : '', { whole: true })).join('') || para('Nothing right now.', '', 'var(--mut)'))
     + sep('Disk space') + (waiting(...both().map((s) => use(s, 'diskspace', null, 60000))) || dk.map((d) => `<div style="padding: 4px 0 12px"><div style="${flex} margin-bottom: 9px">${t(d.name, 16.5, 500, '', 'flex: 1')}${t(`${bytes(d.freeSpace)} free of ${bytes(d.totalSpace)}`, 15.5, 400)}</div>${bar(100 * (1 - d.freeSpace / d.totalSpace), 6)}</div>`).join(''))
     + sep('Versions', bb('refresh', 'Check again', { f: async () => { await own.get('updates', { fresh: 1 }).catch(() => {}); await stale('plundarr/updates', 'plundarr/status', ...arrList().map((s) => s + '/update')); toast('Checked'); } }), 8) + (waiting(st) || names.map(([a, b, c]) => line(null, a, '', t(`${b} · ${c.replace('*', '')}`, 15.5, c[0] === '*' ? 600 : 400, c[0] === '*' ? 'var(--fg)' : 'var(--lt)'), { min: 42, w: 500, z: 16.5 })).join(''))
     + para('All five are updated together, after they have been tested as a set. The steps are in the release notes.', 'margin-top: 10px; font-size: 14.5px', 'var(--mut)')

@@ -272,6 +272,9 @@ func (s *Server) jellyfinAbout(ctx context.Context, x *Session, now time.Time) (
 	}
 	if err := s.jellyfinFormats(ctx, x, a); err != nil {
 		a.Files, a.Formats, a.Missing = 0, map[string]int{}, append(a.Missing, "formats")
+	} else if _, err := os.Stat(arrivingDir()); err == nil {
+		// They come and go with every download that is watched before it is finished. There may be none just now.
+		a.Formats["container strm"] = max(a.Formats["container strm"], 1)
 	}
 	var logs []struct {
 		Name         string
@@ -378,6 +381,7 @@ func (s *Server) anyoneWatching(ctx context.Context, x *Session) bool {
 // two days at most.
 func (s *Server) aboutLoop(ctx context.Context) {
 	file := filepath.Join(filepath.Dir(s.store.path), "notices", "jellyfin.json")
+	began := time.Now()
 	for wait := time.Minute; ; wait = 20 * time.Minute {
 		select {
 		case <-ctx.Done():
@@ -391,8 +395,11 @@ func (s *Server) aboutLoop(ctx context.Context) {
 		if raw, err := os.ReadFile(file); err == nil {
 			json.Unmarshal(raw, &old)
 		}
+		if old.At.IsZero() {
+			old.At = began // the first time is no reason to be in the way either
+		}
 		x, age := s.jellyKey(), time.Since(old.At)
-		if x.Token == "" || age < 24*time.Hour || age < 72*time.Hour && s.anyoneWatching(ctx, x) {
+		if x.Token == "" || age < 24*time.Hour && old.Version != "" || age < 72*time.Hour && s.anyoneWatching(ctx, x) {
 			continue
 		}
 		a, err := s.jellyfinAbout(ctx, x, time.Now().UTC())

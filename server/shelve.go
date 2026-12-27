@@ -48,15 +48,13 @@ type shelfEpisode struct {
 	Number int    `json:"episodeNumber"`
 	Have   bool   `json:"hasFile"`
 	File   int    `json:"episodeFileId"`
+	Air    string `json:"airDate"`
 }
 
 // shelve brings finished videos into the library, with the names Radarr or Sonarr would give them, and tells them. Anything out
 // of the ordinary is an error before anything has moved, and then they do it. A torrent that is one file has no dir.
 func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string) error {
-	e, client := s.engine(x.Engine), "SABnzbd"
-	if x.Torrent {
-		client = "qBittorrent"
-	}
+	e := s.engine(x.Engine)
 	var n naming
 	var how mediaRules
 	var hands struct {
@@ -80,10 +78,6 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 
 	var l []*placing
 	var root string
-	rescan, files, id := "RescanSeries", "episodefile?seriesId=", x.Series
-	if x.Movie != 0 {
-		rescan, files, id = "RescanMovie", "moviefile?movieId=", x.Movie
-	}
 	verdict := func(error) {}
 	for own := true; ; own = false {
 		var err error
@@ -116,6 +110,19 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 			verdict = func(theirs error) { s.checkVerdict(e, x, why, theirs) }
 		}
 	}
+	return s.settleIn(ctx, e, x, l, root, dir, &how)
+}
+
+// settleIn puts files that have their names in the library, and tells everyone.
+func (s *Server) settleIn(ctx context.Context, e *Engine, x Sent, l []*placing, root, dir string, how *mediaRules) error {
+	client := "SABnzbd"
+	if x.Torrent {
+		client = "qBittorrent"
+	}
+	rescan, files, id := "RescanSeries", "episodefile?seriesId=", x.Series
+	if x.Movie != 0 {
+		rescan, files, id = "RescanMovie", "moviefile?movieId=", x.Movie
+	}
 	if _, err := os.Stat(root); err != nil { // the disk may be gone, so it isn't made
 		return errors.New("Plundarr can't reach the library's folder")
 	}
@@ -124,7 +131,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 			if how.Bin != "" || how.Unwatch || how.Drop {
 				return errors.New("its settings ask for more than replacing the file")
 			}
-			if err := p.old.alone(p.to); err != nil {
+			if err := p.old.alone(p.to); err != nil && !(errors.Is(err, errOldSubs) && s.away.is(e.ID)) {
 				return err
 			}
 			if x.Torrent && s.watched(ctx, p.old.Path) { // Radarr and Sonarr can't see it, so it can wait
@@ -161,6 +168,9 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		}
 		s.mendSaved(p.to)
 		bring(subs, p, x.Torrent)
+		if p.old != nil && s.away.is(e.ID) { // Radarr and Sonarr see to these themselves
+			alongside(p.old.Path, p.to)
+		}
 		var events []Event
 		about := map[string]string{"importedPath": p.to, "droppedPath": p.video, "downloadClient": client, "downloadClientName": client, "indexer": x.Indexer, "releaseGroup": p.look.Group}
 		for _, ep := range p.look.Episodes {
@@ -303,10 +313,6 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 				ID   int
 				Name string
 			} `json:"quality"`
-			Revision struct {
-				Version int `json:"version"`
-				Real    int `json:"real"`
-			} `json:"revision"`
 		}
 		if json.Unmarshal(p.look.Quality, &quality) != nil || quality.Quality.Name == "" || quality.Quality.Name == "Unknown" {
 			return nil, errors.New("its quality isn't clear")
@@ -314,13 +320,7 @@ func (s *Server) examine(ctx context.Context, e *Engine, x Sent, dir string, vid
 		if x.Torrent && quality.Quality.ID != x.Quality.Quality.ID { // its files can have other names than the release
 			return nil, errors.New("the files say another quality than the release")
 		}
-		if quality.Revision.Real > 0 {
-			return nil, errors.New("it is an unusual release")
-		}
-		p.quality = quality.Quality.Name
-		if quality.Revision.Version > 1 {
-			p.quality += " v" + strconv.Itoa(quality.Revision.Version)
-		}
+		p.quality = qualityText(p.look.Quality)
 		p.look.Edition = told.Movie.Edition
 		if told.Episode.Whole {
 			p.look.Kind = "seasonPack"
@@ -389,14 +389,60 @@ func (i *importable) unlike(o *importable) string {
 // sceneName says whether Radarr and Sonarr keep a name with the file.
 func sceneName(name string) bool { return !strings.Contains(name, " ") && strings.Contains(name, ".") }
 
-var versionTail = regexp.MustCompile(` v\d+$`)
+var properTail = regexp.MustCompile(` v\d+( REAL)?$`)
+
+var versionTail = regexp.MustCompile(` v\d+( REAL)?$| REAL$`)
 
 // proper is how a corrected release is written: anime has a number.
 func (p *placing) proper(anime bool) string {
 	if anime {
 		return p.quality
 	}
-	return versionTail.ReplaceAllString(p.quality, " Proper")
+	return properTail.ReplaceAllString(p.quality, " Proper$1")
+}
+
+// film is the name of a film's file, without its ending.
+func (n *naming) film(title string, year int, p *placing) (string, bool) {
+	return n.fill(n.Movie, map[string]string{"quality full": p.proper(false), "quality title": versionTail.ReplaceAllString(p.quality, ""), "movie title": title, "release year": strconv.Itoa(year)})
+}
+
+// shelfNamed is what a show's files are named by.
+type shelfNamed struct {
+	Title   string `json:"title"`
+	Path    string `json:"path"`
+	Type    string `json:"seriesType"`
+	Folders bool   `json:"seasonFolder"`
+}
+
+var errName = errors.New("the name has something in it that Plundarr doesn't know")
+
+// episodes is the name of a file with these episodes, in its folder and without its ending.
+func (n *naming) episodes(show *shelfNamed, eps []shelfEpisode, p *placing) (string, error) {
+	about := map[string]string{"quality full": p.proper(show.Type == "anime"), "quality title": versionTail.ReplaceAllString(p.quality, ""), "series title": show.Title,
+		"episode title": episodeTitles(eps), "season": strconv.Itoa(eps[0].Season), "episode": strconv.Itoa(eps[0].Number)}
+	format, folder := n.Standard, ""
+	switch show.Type {
+	case "anime":
+		format = n.Anime
+	case "daily":
+		format, about["air-date"], about["air date"] = n.Daily, eps[0].Air, strings.ReplaceAll(eps[0].Air, "-", " ")
+	}
+	ok := true
+	if len(eps) > 1 {
+		if format, ok = n.several(format, eps); !ok {
+			return "", errors.New("Plundarr doesn't know how it names several episodes")
+		}
+	}
+	name, ok := n.fill(format, about)
+	if ok && show.Folders {
+		if folder, ok = n.fill(n.SeasonFolder, about); eps[0].Season == 0 {
+			folder, ok = n.fill(n.Specials, about)
+		}
+	}
+	if !ok {
+		return "", errName
+	}
+	return path.Join(folder, name), nil
 }
 
 func (s *Server) nameFilm(ctx context.Context, e *Engine, n *naming, x Sent, p *placing) (root string, err error) {
@@ -418,7 +464,7 @@ func (s *Server) nameFilm(ctx context.Context, e *Engine, n *naming, x Sent, p *
 	if !n.Rename || p.look.Movie == nil || p.look.Movie.ID != x.Movie || m.Path == "" {
 		return "", errors.New("it holds something else, or files keep their own names")
 	}
-	name, ok := n.fill(n.Movie, map[string]string{"quality full": p.proper(false), "quality title": versionTail.ReplaceAllString(p.quality, ""), "movie title": m.Title, "release year": strconv.Itoa(m.Year)})
+	name, ok := n.film(m.Title, m.Year, p)
 	if !ok {
 		return "", errors.New("the name has something in it that Plundarr doesn't know")
 	}
@@ -428,12 +474,7 @@ func (s *Server) nameFilm(ctx context.Context, e *Engine, n *naming, x Sent, p *
 
 func (s *Server) nameEpisodes(ctx context.Context, e *Engine, n *naming, x Sent, l []*placing, untitled bool) (root string, err error) {
 	var all []shelfEpisode
-	var show struct {
-		Title   string `json:"title"`
-		Path    string `json:"path"`
-		Type    string `json:"seriesType"`
-		Folders bool   `json:"seasonFolder"`
-	}
+	var show shelfNamed
 	if err := errors.Join(s.know(ctx, e, "episode?seriesId="+strconv.Itoa(x.Series), &all), s.know(ctx, e, "series/"+strconv.Itoa(x.Series), &show)); err != nil {
 		return "", err
 	}
@@ -474,28 +515,11 @@ func (s *Server) nameEpisodes(ctx context.Context, e *Engine, n *naming, x Sent,
 				}
 			}
 		}
-		about := map[string]string{"quality full": p.proper(show.Type == "anime"), "quality title": versionTail.ReplaceAllString(p.quality, ""), "series title": show.Title,
-			"episode title": episodeTitles(eps), "season": strconv.Itoa(eps[0].Season), "episode": strconv.Itoa(eps[0].Number)}
-		format, folder := n.Standard, ""
-		if show.Type == "anime" {
-			format = n.Anime
+		name, err := n.episodes(&show, eps, p)
+		if err != nil {
+			return "", err
 		}
-		ok := true
-		if len(eps) > 1 {
-			if format, ok = n.several(format, eps); !ok {
-				return "", errors.New("Plundarr doesn't know how it names several episodes")
-			}
-		}
-		name, ok := n.fill(format, about)
-		if ok && show.Folders {
-			if folder, ok = n.fill(n.SeasonFolder, about); eps[0].Season == 0 {
-				folder, ok = n.fill(n.Specials, about)
-			}
-		}
-		if !ok {
-			return "", errors.New("the name has something in it that Plundarr doesn't know")
-		}
-		if p.to = path.Join(show.Path, folder, name+strings.ToLower(path.Ext(p.video))); names[p.to] {
+		if p.to = path.Join(show.Path, name+strings.ToLower(path.Ext(p.video))); names[p.to] {
 			return "", errors.New("two files would get the same name")
 		}
 		names[p.to] = true
@@ -511,7 +535,7 @@ var partTail = regexp.MustCompile(`(?i):?\s?(?:\(\d+\)|(?:part|pt\.?)\s?\d+)$`)
 // episodeTitles is the title of a file. Parts of one story are written once.
 func episodeTitles(eps []shelfEpisode) string {
 	if len(eps) == 1 {
-		return strings.TrimRight(eps[0].Title, " .?")
+		return strings.TrimLeft(strings.TrimRight(eps[0].Title, " .?"), ".")
 	}
 	var l []string
 	for _, e := range eps {

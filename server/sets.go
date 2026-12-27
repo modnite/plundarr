@@ -17,7 +17,8 @@ import (
 // while Radarr is away, and holds what is in them against Radarr's the rest of the time.
 
 // alsoLists are the settings beside the ones the shelf names that are a list, in which one thing can be changed.
-var alsoLists = []string{"collection", "exclusions", "importlistexclusion", "qualitydefinition", "delayprofile"}
+var alsoLists = []string{"collection", "exclusions", "importlistexclusion", "qualitydefinition", "delayprofile",
+	"downloadclient", "indexer", "importlist", "notification", "releaseprofile", "remotepathmapping", "autotagging", "metadata"}
 
 type setFacts struct {
 	At    time.Time      `json:"at"`

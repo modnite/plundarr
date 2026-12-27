@@ -194,7 +194,7 @@ export function renderLibrary(service) {
       last = sig;
       const list = movies ? data.movies : data.shows, err = movies ? data.movieError : data.showError;
       // Keep the remote on the same title when the rows are rebuilt.
-      const a = document.activeElement, mine = a && v.contains(a), had = mine && a._item, hadRow = had && a.closest('[data-row]').dataset.row, hadKey = mine && a.dataset.k;
+      const a = document.activeElement, mine = a && v.contains(a), had = mine && a._item, rowOf = had && a.closest('[data-row]'), hadRow = rowOf && rowOf.dataset.row, hadKey = mine && a.dataset.k;
       clear(rows);
       scroller._gscrollTop = null; scroller.scrollTop = 0;
       hero = null;
@@ -222,7 +222,7 @@ export function renderLibrary(service) {
     };
     const firstThing = () => rows.querySelector('.hero .btn, .poster.f, .shot.f') || preferred(v);
     const picture = () => { art.style.backgroundImage = hero && hero.fanart ? 'url("' + sizedImageUrl(hero.fanart, 1280) + '")' : ''; v.classList.toggle('away', !hero); };
-    rows.addEventListener('focusin', (e) => { const r = e.target.closest('[data-row]').dataset.row; v.classList.toggle('away', !hero || (r !== 'hero' && r !== 'recent')); });
+    rows.addEventListener('focusin', (e) => { const w = e.target.closest('[data-row]'), r = w && w.dataset.row; v.classList.toggle('away', !hero || (r !== 'hero' && r !== 'recent')); });
 
     const mark = () => { Array.prototype.forEach.call(rows.querySelectorAll('.poster.f'), (b) => b.parentNode.classList.toggle('picked', picks.has(b._item.key))); syncBar(); };
     v._enter = firstThing;

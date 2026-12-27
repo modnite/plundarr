@@ -85,6 +85,7 @@ type sabClient struct {
 
 // arrClient is a download client as Radarr and Sonarr have it.
 type arrClient struct {
+	Name     string `json:"name"`
 	Kind     string `json:"implementation"`
 	On       bool   `json:"enable"`
 	Remove   bool   `json:"removeCompletedDownloads"`
@@ -207,6 +208,15 @@ type sabSlot struct {
 	Why     string `json:"fail_message"`
 	Loading int    `json:"download_time"` // seconds
 	Working int    `json:"postproc_time"` // for repairing and unpacking
+
+	File  string          `json:"filename"` // in the queue
+	Name  string          `json:"name"`     // in the history
+	Cat   string          `json:"cat"`
+	Cat2  string          `json:"category"`
+	MB    json.RawMessage `json:"mb"`
+	Left  json.RawMessage `json:"mbleft"`
+	Time  string          `json:"timeleft"`
+	Bytes float64         `json:"bytes"`
 }
 
 func (c *sabClient) slots(ctx context.Context, mode string) ([]sabSlot, error) {
@@ -219,6 +229,13 @@ func (c *sabClient) slots(ctx context.Context, mode string) ([]sabSlot, error) {
 func (c *sabClient) forget(ctx context.Context, id string) error {
 	var got any
 	return c.call(ctx, url.Values{"mode": {"history"}, "name": {"delete"}, "del_files": {"1"}, "archive": {"0"}, "value": {id}}, nil, "", &got)
+}
+
+// drop takes a download out of SABnzbd with its files, wherever it is by now.
+func (c *sabClient) drop(ctx context.Context, id string) error {
+	var got any
+	err := c.call(ctx, url.Values{"mode": {"queue"}, "name": {"delete"}, "del_files": {"1"}, "value": {id}}, nil, "", &got)
+	return cmp.Or(err, c.forget(ctx, id))
 }
 
 // fetch gets a release's list of articles from the indexer.
@@ -811,6 +828,7 @@ type naming struct {
 	Movie        string          `json:"standardMovieFormat"`
 	Standard     string          `json:"standardEpisodeFormat"`
 	Anime        string          `json:"animeEpisodeFormat"`
+	Daily        string          `json:"dailyEpisodeFormat"`
 	SeasonFolder string          `json:"seasonFolderFormat"`
 	Specials     string          `json:"specialsFolderFormat"`
 }

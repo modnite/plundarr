@@ -43,8 +43,13 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 		what := strings.Trim(strings.TrimPrefix(strings.ToLower(r.URL.Path), "/"+e.ID+"/api/"+e.API+"/"), "/")
 		id, _ := strconv.Atoi(what[strings.LastIndex(what, "/")+1:])
 		if r.Method == http.MethodGet {
-			q := r.URL.Query()
-			r = r.WithContext(context.WithValue(r.Context(), spareKey{}, func(w http.ResponseWriter) bool { return s.fromCopy(e, what, q, w) }))
+			q, name := r.URL.Query(), pictureIn(e, r.URL.Path)
+			r = r.WithContext(context.WithValue(r.Context(), spareKey{}, func(w http.ResponseWriter) bool {
+				if name != "" {
+					return s.picture(e, name, w)
+				}
+				return s.fromCopy(e, what, q, w)
+			}))
 		}
 		if r.Method == http.MethodPost && (what == "series" && e.ID == "sonarr" || what == "movie" && e.ID == "radarr") {
 			body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
@@ -78,6 +83,20 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 			r.Body, r.ContentLength, c.Body = io.NopCloser(bytes.NewReader(body)), int64(len(body)), body
 			s.changing(e, c, next, w, r)
 			return
+		}
+		alone := false // Plundarr did it, because Radarr or Sonarr doesn't answer
+		if r.Method == http.MethodGet && strings.HasPrefix(what, "command/") && id >= ownEvents {
+			if x, ok := s.orders.answer(what); ok {
+				reply(w, http.StatusOK, x)
+				return
+			}
+		}
+		if (r.Method == http.MethodPost || r.Method == http.MethodDelete || r.Method == http.MethodPut) && what != "movie" && what != "series" {
+			var err error
+			if r, err = s.spareAct(e, what, r, &alone); err != nil {
+				fail(w, http.StatusBadRequest, "Plundarr can't read that.")
+				return
+			}
 		}
 		switch {
 		case r.Method == http.MethodGet && slices.Contains([]string{"history", "history/since", "history/movie", "history/series", "blocklist"}, what):
@@ -138,7 +157,9 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 				ids = idsIn(r)
 			}
 			names := s.inQueue(r.Context(), e, ids)
-			next.ServeHTTP(w, r)
+			if next.ServeHTTP(w, r); alone {
+				return
+			}
 			s.blockOwn(e.ID, func(x *Event) bool { return slices.Contains(names, x.DownloadID) }, !strings.EqualFold(r.URL.Query().Get("skipRedownload"), "true"))
 		case r.Method == http.MethodPost && what == "movie":
 			s.addAndGet(e, next, w, r)
@@ -206,7 +227,7 @@ func (s *Server) inQueue(ctx context.Context, e *Engine, ids []int) (names []str
 			DownloadID string `json:"downloadId"`
 		} `json:"records"`
 	}
-	s.arr(ctx, e, "GET", "queue?pageSize="+strconv.Itoa(importListed), nil, &q)
+	s.know(ctx, e, "queue?pageSize="+strconv.Itoa(importListed), &q)
 	for _, r := range q.Records {
 		if slices.Contains(ids, r.ID) && r.DownloadID != "" {
 			names = append(names, r.DownloadID)
@@ -256,7 +277,7 @@ func (s *Server) another(t *target, try int) {
 		var ep struct {
 			Season int `json:"seasonNumber"`
 		}
-		s.arr(c, s.engine(t.Engine), "GET", "episode/"+strconv.Itoa(t.Episode), nil, &ep)
+		s.know(c, s.engine(t.Engine), "episode/"+strconv.Itoa(t.Episode), &ep)
 		t.Season = ep.Season
 	}
 	if got, err := s.get(c, t, try); err != nil {
