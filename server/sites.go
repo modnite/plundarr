@@ -450,6 +450,9 @@ func (s *site) ask(ctx context.Context, q url.Values) ([]feedItem, error) {
 		}
 		for _, r := range l {
 			if len(r.cats) == 0 || slices.ContainsFunc(r.cats, fits) {
+				for _, c := range r.cats {
+					r.Attrs = append(r.Attrs, feedAttr{"category", strconv.Itoa(c)})
+				}
 				out = append(out, r.feedItem)
 			}
 		}
@@ -601,6 +604,9 @@ type siteElement interface {
 	pick(p *sitePick, selector string) (string, bool)
 }
 
+// siteNeeds are the fields a result is nothing without.
+var siteNeeds = []string{"title", "details", "comments", "download", "magnet", "infohash", "size", "date", "seeders", "leechers", "category"}
+
 func (s *site) read(r siteElement, v siteVars, at *url.URL) *siteRow {
 	got := map[string]string{}
 	mine := siteVars{}
@@ -614,6 +620,10 @@ func (s *site) read(r siteElement, v siteVars, at *url.URL) *siteRow {
 	for _, f := range s.search.Fields {
 		name, _, _ := strings.Cut(f.name, "|")
 		t, ok, err := mine.value(r, f)
+		if _, data := r.(*jsonElement); err == nil && !ok && data && !slices.Contains(siteNeeds, name) {
+			got[name] = "" // such as the IMDb number of a film that has none yet
+			continue
+		}
 		if err != nil || !ok && !f.Optional {
 			return nil // an advert or a heading
 		}

@@ -77,6 +77,12 @@ Plundarr hands a film to Jellyfin while it is still on its way, as if it were co
 
 **Finding releases.** Plundarr reads the list of indexers from Prowlarr's own folder (`/engines/prowlarr`, read-only) and asks them itself, all at once. That saves the two seconds that Prowlarr leaves between questions. Sites that need signing in or check for a person, and any indexer that doesn't answer, still go through Prowlarr, and Radarr and Sonarr keep using it for new releases. Set `PLUNDARR_INDEXERS` to `prowlarr` to send every search through Prowlarr again.
 
+**When Prowlarr is away.** Plundarr keeps its own copy of the indexers with their keys, the descriptions of all sites and the forms to add one (`indexers.json`, `indexer-sites.gz` and `indexer-kinds.gz` in the config folder, so keep that folder private). While Prowlarr doesn't answer, searches go on, the indexer screens show the copy without the keys, and an indexer can be tested, added, changed or removed. Prowlarr hears of it when it is back. Site descriptions then come from the same place Prowlarr gets them. Indexers that check for a person can't be asked without Prowlarr.
+
+Every few hours each indexer is asked the same question both ways, and `ledger.json` counts whether the answers match.
+
+**Letting Radarr and Sonarr search through Plundarr.** Off unless you turn it on. `PUT /plundarr/v1/indexers` with `{"feeds": true}`, signed in as an admin, points their indexers at Plundarr and stops Prowlarr from handing out its list. `{"feeds": false}` puts it all back, and needs Prowlarr to be there. `PLUNDARR_INNER_URL` is the address they reach Plundarr at, `http://plundarr:7575` unless you set it.
+
 **New releases.** Plundarr reads the newest releases of every indexer each ten minutes. When something you follow is among them, it looks everywhere for the best release and takes it, with the quality, size and delay settings from Radarr and Sonarr. Those two keep watching as well and see what Plundarr sent, so nothing is taken twice and nothing is missed when one of them is down. To leave it to them alone, an administrator sends `PUT /plundarr/v1/watching {"own": false}`.
 
 **Reading names.** Plundarr reads clear release names itself: the title, year or episode, quality and custom formats. Names with another language, fansub numbering, dates or anything else out of the ordinary are still read by Radarr and Sonarr, and so are all of them when a custom format goes by something other than the name. `PLUNDARR_NAMES=arr` leaves every name to them.
@@ -132,6 +138,7 @@ For both:
 | `PLUNDARR_NAMES` | | `arr` has Radarr and Sonarr read every release name |
 | `PLUNDARR_STUCK` | | `leave` has downloads that Radarr and Sonarr stopped at wait for you |
 | `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
+| `PLUNDARR_INNER_URL` | `http://plundarr:7575` | Where Radarr and Sonarr reach Plundarr |
 | `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
 | `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |
 | `PLUNDARR_ARRIVING` | `/data/arriving` | Where the stand-ins for unfinished downloads go. Jellyfin has to see it at the same path |

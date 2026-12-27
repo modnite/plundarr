@@ -55,6 +55,7 @@ type Server struct {
 	ledger  *ledger
 	stuck   *stuck
 	times   *times
+	catalog *catalog
 	away    awayList
 	changes *changes // that wait for Radarr or Sonarr
 	soons   *soons   // titles that wait for Radarr or Sonarr
@@ -81,7 +82,7 @@ type deviceCode struct {
 }
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
-	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
+	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), catalog: newCatalog(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
 		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute}}
 	for _, e := range engines {
 		if _, err := url.Parse(e.URL); err != nil {
@@ -133,6 +134,8 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("PUT /plundarr/v1/downloads", s.admin(s.saveDownloads))
 	h("GET /plundarr/v1/indexers", s.admin(s.getSources))
 	h("PUT /plundarr/v1/indexers", s.admin(s.saveSources))
+	h("GET /plundarr/v1/indexers/{id}/api", s.getFeed)
+	h("GET /plundarr/v1/indexers/{id}/get", s.getLink)
 	h("GET /plundarr/v1/watching", s.admin(s.getWatching))
 	h("PUT /plundarr/v1/watching", s.admin(s.saveWatching))
 	h("GET /plundarr/v1/tmdb", s.admin(s.getTMDb))
@@ -161,7 +164,7 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/setup/finish", s.admin(s.setupFinish))
 
 	for _, e := range engines {
-		s.mux.Handle("/"+e.ID+"/", s.guard(e, s.withOwn(e, proxyFor(e))))
+		s.mux.Handle("/"+e.ID+"/", s.guard(e, s.withOwn(e, s.withCatalog(e, proxyFor(e)))))
 	}
 	return s, nil
 }

@@ -46,7 +46,7 @@ services:
       # OURS_REF: main
     volumes:
       - ./config/jellyfin-watch:/state
-      - ./config/plundarr:/plundarr
+      - ./config/plundarr/notices:/plundarr
     read_only: true
     tmpfs: [/tmp]
     cap_drop: [ALL]

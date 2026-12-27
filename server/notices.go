@@ -10,7 +10,7 @@ import (
 )
 
 // notice is something another program beside Plundarr has to say, such as the language keeper. It leaves notices.json in the config
-// folder, or a file of its own such as notices-jellyfin.json. They are shown among Radarr's or Sonarr's own warnings, so every app tells about them.
+// folder, or a file of its own in the folder notices. They are shown among Radarr's or Sonarr's own warnings, so every app tells about them.
 type notice struct {
 	Engine  string `json:"engine"`
 	Message string `json:"message"`
@@ -20,6 +20,8 @@ type notice struct {
 func addNotices(dir, engine string, body []byte, own ...notice) []byte {
 	var said []notice
 	files, _ := filepath.Glob(filepath.Join(dir, "notices*.json"))
+	more, _ := filepath.Glob(filepath.Join(dir, "notices", "*.json")) // of programs that shouldn't see the rest of the config folder
+	files = append(files, more...)
 	for _, f := range files {
 		var l []notice
 		if raw, err := os.ReadFile(f); err == nil && json.Unmarshal(raw, &l) == nil {
