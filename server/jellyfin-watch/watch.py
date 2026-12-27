@@ -140,7 +140,7 @@ def bring(commits):
 
 def taken_apart(c):
     if 'parts' not in c:
-        c['parts'] = judge.Change(git('diff', '--no-renames', f"{c['commit']}^1", c['commit']))
+        c['parts'] = judge.Change(git('diff', '--no-renames', f"{c['commit']}^1", c['commit']), c['title'])
     return c['parts']
 
 

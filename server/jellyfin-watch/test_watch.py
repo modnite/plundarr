@@ -43,12 +43,17 @@ def facts(**more):
     return {**f, **more}
 
 
-def change(name, minus='', plus='', where='public class Thing'):
-    return judge.Change(f'diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -10,3 +10,3 @@ {where}\n' + ''.join(f'-{x}\n' for x in minus.splitlines()) + ''.join(f'+{x}\n' for x in plus.splitlines()))
+def diff(name, minus='', plus='', where='public class Thing'):
+    return (f'diff --git a/{name} b/{name}\n--- a/{name}\n+++ b/{name}\n@@ -10,3 +10,3 @@ {where}\n' + ''.join(f'-{x}\n' for x in minus.splitlines()) + ''.join(f'+{x}\n' for x in plus.splitlines()))
+
+
+
+def change(*a, **k):
+    return judge.Change(diff(*a, **k))
 
 
 UNKNOWN = "Could affect you: Plundarr hasn't said yet what this Jellyfin is used for."
-DIM = "Jellyfin has also 1 the rules can't judge. They are in report.md in the jellyfin-watch folder."
+DIM = "Jellyfin has also 2 the rules can't judge. They are in report.md in the jellyfin-watch folder."
 
 
 class Judge(unittest.TestCase):
@@ -69,7 +74,34 @@ class Judge(unittest.TestCase):
 
     def test_moved_code_is_no_check(self):
         line = '    if (!User.HasPermission(PermissionKind.IsAdministrator)) { return Forbid(); }'
-        self.assertNotIn(judge.judge(change('Jellyfin.Api/Controllers/UserController.cs', line, '    ' + line), 'Move')[1], ('guard', 'security'))
+        self.assertLess(judge.judge(change('Jellyfin.Api/Controllers/UserController.cs', line, '    ' + line), 'Move')[0], watch.ENOUGH)
+
+    def test_moved_lines_are_a_change(self):
+        inside = change('MediaBrowser.MediaEncoding/Encoder/MediaEncoder.cs', 'if (result is null) { throw new FfmpegException(); }', '    if (result is null) { throw new FfmpegException(); }')
+        other = change('Emby.Server.Implementations/Library/A.cs', 'Save(a);\nTell(a);', 'Tell(a);\nSave(a);')
+        for c in (inside, other):
+            self.assertEqual((c.plus, c.minus), ([], []))
+            self.assertGreater(judge.judge(c, 'Stop it in time')[0], 0)
+        # Not when a whole file shifts, or only its imports do.
+        self.assertEqual(judge.judge(change('Emby.Server.Implementations/Library/A.cs', 'namespace A\n    Save(a);', 'namespace A;\nSave(a);'))[0], 0)
+        self.assertEqual(judge.judge(change('Emby.Server.Implementations/Library/A.cs', 'using System;\nusing Abc;', 'using Abc;\nusing System;'))[0], 0)
+
+    def test_secrets_in_the_log(self):
+        name = 'Emby.Server.Implementations/Session/SessionManager.cs'
+        old, new = '_logger.LogInformation("Logging out access token {0}", device.AccessToken);', '_logger.LogInformation("Logging out {0}", device.DeviceName);'
+        n, kind, _, why = judge.judge(change(name, old, new), 'Do not log secrets or access tokens')
+        self.assertGreaterEqual(n, watch.ENOUGH)
+        self.assertEqual((kind, why[0]), ('security', 'keeps secrets out of the log'))
+        # Titles that don't say it, and secrets that only the title names.
+        self.assertGreaterEqual(judge.judge(change(name, old, new), 'Small changes')[0], watch.ENOUGH)
+        self.assertGreater(judge.judge(judge.Change(diff(name, '_logger.LogDebug("Got {0}", x);', '_logger.LogDebug("Got it");'), 'Keep passwords private'))[0], 0)
+        self.assertEqual(judge.judge(change(name, '_logger.LogDebug("Got {0}", x);', '_logger.LogDebug("Got it");'), 'Say it better')[0], 0)
+
+    def test_announced_folders(self):
+        c = change('Emby.Server.Implementations/IO/FileRefresher.cs', 'a();', 'b();')
+        how, why = self.matters(c, 'Prevent full library scan when real-time monitoring detects folder changes', f=facts(on={'library EnableRealtimeMonitor': False}))
+        self.assertEqual((how, why), ('used', 'Plundarr tells Jellyfin about new films and episodes this way'))
+        self.assertEqual(judge.matters(c, '', '', None)[0], 'maybe')
 
     def test_no_code(self):
         self.assertEqual(judge.judge(change('tests/Some.Tests/A.cs', 'a', 'b'))[0], 0)
@@ -146,7 +178,7 @@ class Watch(unittest.TestCase):
         try:
             l = self.told()
             self.assertIn('Jellyfin fix: Fix audio gaps after a restart. You use this: 7 plays were converted in the last two weeks. #1 fits our version as it is.', l)
-            self.assertFalse(any("can't judge" in x for x in l))  # the guide, without a tuner
+            self.assertIn(DIM.replace('also 2', 'also 1'), l)  # the guide, without a tuner
             put('jellyfin.json', facts(at='2020-01-01T00:00:00.123456789Z'))
             self.assertIn(UNKNOWN, self.told()[0])
         finally:
@@ -161,7 +193,7 @@ class Watch(unittest.TestCase):
 
     def test_turned_down(self):
         with open(os.path.join(ROOT, 'state/settled.txt'), 'w') as f:
-            f.write('#1 not for us\nCVE-1\n#2\n')
+            f.write('#1 not for us\nCVE-1\n#2\n#4\n')
         self.assertEqual(self.told(), [])
 
     def test_two_weeks(self):
@@ -182,7 +214,7 @@ class Watch(unittest.TestCase):
             git('checkout', 'repaired', '--', PLAYLISTS, HELPER)
             commit('Ours')
             watch.OURS_REPO, watch.OURS_REF = 'file://' + WORK, 'ours'
-            self.assertEqual(self.told(), [DIM.replace('also 1', 'also 2')])  # the guide and the names
+            self.assertEqual(self.told(), [DIM])  # the guide and the names
         finally:
             watch.OURS_REPO, watch.OURS_REF = '', 'v12.4'
             git('branch', '-D', 'release-13.z')
