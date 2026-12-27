@@ -108,7 +108,7 @@ A film that comes out or an episode that is on counts as such right away. After 
 - Then it is compared with your own server: your log, what your files are, what gets converted, your settings, plugins and apps. That gives one of four answers, with the reason: it happens to you, you use this, it could affect you, or it doesn't affect you. A security hole is only ruled out if nobody can use it here.
 - It then tries whether the change fits your version. That compares text only. It doesn't build or test anything.
 
-Nothing is dropped without a word. What the rules can't judge and what doesn't affect you have their own lists in the report, and so does what was left out.
+Nothing is dropped without a word. What the rules can't judge and what doesn't affect you have their own lists in the report, and so does what was left out: changes without program code, and large ones in which nothing looks like a repair.
 
 What it knows about your server is in `config/plundarr/notices/jellyfin.json`. Plundarr Server writes that once a day with the Jellyfin key it already has, when nobody is watching. It holds numbers and names of programs, no titles, people or addresses. The service itself has no key.
 
