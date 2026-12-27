@@ -27,6 +27,7 @@ type mediaRules struct {
 	Drop    bool   `json:"autoUnmonitorPreviouslyDownloadedEpisodes"`
 	Extra   bool   `json:"importExtraFiles"`
 	Endings string `json:"extraFileExtensions"`
+	Titles  string `json:"episodeTitleRequired"`
 }
 
 // placing is one video on its way into the library.
@@ -96,7 +97,7 @@ func (s *Server) shelve(ctx context.Context, x Sent, dir string, videos []string
 		if x.Movie != 0 {
 			root, err = s.nameFilm(ctx, e, &n, x, l[0])
 		} else {
-			root, err = s.nameEpisodes(ctx, e, &n, x, l)
+			root, err = s.nameEpisodes(ctx, e, &n, x, l, how.Titles == "never")
 		}
 		if err == nil && !(l[0].own && slices.ContainsFunc(l, func(p *placing) bool { return p.old != nil })) {
 			break
@@ -425,7 +426,7 @@ func (s *Server) nameFilm(ctx context.Context, e *Engine, n *naming, x Sent, p *
 	return path.Dir(path.Clean(m.Path)), nil
 }
 
-func (s *Server) nameEpisodes(ctx context.Context, e *Engine, n *naming, x Sent, l []*placing) (root string, err error) {
+func (s *Server) nameEpisodes(ctx context.Context, e *Engine, n *naming, x Sent, l []*placing, untitled bool) (root string, err error) {
 	var all []shelfEpisode
 	var show struct {
 		Title   string `json:"title"`
@@ -459,7 +460,7 @@ func (s *Server) nameEpisodes(ctx context.Context, e *Engine, n *naming, x Sent,
 			if ep.Season != x.Season {
 				return "", errors.New("it holds more seasons")
 			}
-			if ep.Title == "" || strings.EqualFold(ep.Title, "TBA") {
+			if ep.Title == "" || strings.EqualFold(ep.Title, "TBA") && !untitled { // Sonarr calls it TBA then, and nameLate puts it right
 				return "", errors.New("the episode has no title yet")
 			}
 			if ep.Have && (p.old == nil || p.old.ID != ep.File) {

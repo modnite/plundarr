@@ -99,7 +99,7 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 			next.ServeHTTP(k, r)
 			body := k.body.Bytes()
 			if k.code == 200 {
-				body = addNotices(filepath.Dir(s.store.path), e.ID, body)
+				body = addNotices(filepath.Dir(s.store.path), e.ID, body, s.stuck.notices()...)
 			}
 			for n, v := range k.head {
 				w.Header()[n] = v

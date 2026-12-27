@@ -65,7 +65,7 @@ func (s *Server) second(t *target, f *found, sent string, list []*found) {
 			return
 		}
 		file, err := s.torrent(c, x)
-		if err != nil || strings.EqualFold(file.hash, sent) { // the same torrent is often on more than one site
+		if err != nil || len(file.files) > 0 && wrongFiles(file.files) != "" || strings.EqualFold(file.hash, sent) { // the same torrent is often on more than one site
 			continue
 		}
 		if have, err := w.q.torrents(c, file.hash); err != nil || len(have) > 0 { // it is someone's already

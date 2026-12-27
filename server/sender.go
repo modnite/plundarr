@@ -205,6 +205,8 @@ type sabSlot struct {
 	Status  string `json:"status"`
 	Storage string `json:"storage"`
 	Why     string `json:"fail_message"`
+	Loading int    `json:"download_time"` // seconds
+	Working int    `json:"postproc_time"` // for repairing and unpacking
 }
 
 func (c *sabClient) slots(ctx context.Context, mode string) ([]sabSlot, error) {
@@ -333,6 +335,38 @@ type weakErr struct{ error }
 
 func (w *weakErr) Unwrap() error { return w.error }
 
+// packedErr is about a release that is fine but has to be unpacked after it was downloaded.
+type packedErr struct{ raw []byte }
+
+func (*packedErr) Error() string { return "it is packed in an archive" }
+
+// packedNzb says whether most of a release is in archives.
+func packedNzb(raw []byte) bool {
+	doc, err := parseNzb(bytes.NewReader(raw))
+	if err != nil {
+		return false
+	}
+	var packed, rest int64
+	for _, f := range doc.Files {
+		size := int64(0)
+		for _, x := range f.Segments {
+			size += x.Bytes
+		}
+		switch {
+		case packedName.MatchString(f.Subject):
+			packed += size
+		case !repairName.MatchString(f.Subject):
+			rest += size
+		}
+	}
+	return packed > rest
+}
+
+var (
+	packedName = regexp.MustCompile(`(?i)\.(rar|r\d\d|7z|zip|7z\.\d+|zip\.\d+)(?:["\s]|&quot;|$)`)
+	repairName = regexp.MustCompile(`(?i)\.par2`)
+)
+
 // errTaken means something as good is on its way already.
 var errTaken = errors.New("something as good is on its way")
 
@@ -393,6 +427,9 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 		case <-time.After(checkWait):
 		case <-ctx.Done():
 		}
+	}
+	if f.choosy && packedNzb(x.raw) {
+		return &packedErr{x.raw}
 	}
 	id, err := c.add(ctx, f.as, x.raw)
 	if err != nil {
@@ -715,7 +752,7 @@ func (s *Server) follow(ctx context.Context, engine string, list []Sent, missing
 				go s.poke(engine)
 				continue
 			}
-			log.Printf("Saved %s to the library in %.1f s", x.Title, time.Since(at).Seconds())
+			log.Printf("Saved %s to the library in %.1f s. SABnzbd took %d s to download and %d s to repair and unpack it", x.Title, time.Since(at).Seconds(), h.Loading, h.Working)
 			s.ledger.own(engine, "saved")
 			s.done(x)
 		}

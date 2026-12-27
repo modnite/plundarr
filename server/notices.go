@@ -16,17 +16,16 @@ type notice struct {
 	Message string `json:"message"`
 }
 
-func addNotices(dir, engine string, body []byte) []byte {
-	raw, err := os.ReadFile(filepath.Join(dir, "notices.json"))
-	if err != nil {
-		return body
-	}
+func addNotices(dir, engine string, body []byte, own ...notice) []byte {
 	var said []notice
+	if raw, err := os.ReadFile(filepath.Join(dir, "notices.json")); err == nil && json.Unmarshal(raw, &said) != nil {
+		said = nil
+	}
 	var list []json.RawMessage
-	if json.Unmarshal(raw, &said) != nil || json.Unmarshal(body, &list) != nil {
+	if json.Unmarshal(body, &list) != nil {
 		return body
 	}
-	for _, n := range said {
+	for _, n := range append(said, own...) {
 		if n.Engine != engine || n.Message == "" {
 			continue
 		}
