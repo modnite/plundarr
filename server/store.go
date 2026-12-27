@@ -68,6 +68,8 @@ type data struct {
 	LeaveWatching  bool            `json:"leaveWatching,omitempty"`  // only Radarr and Sonarr watch for new releases
 	Sent           map[string]Sent `json:"sent,omitempty"`           // what Plundarr sent, by SABnzbd's id
 	Events         []Event         `json:"events,omitempty"`         // oldest first
+
+	Refused map[string][]time.Time `json:"refused,omitempty"` // when stuck downloads of a title were refused
 }
 
 type Store struct {

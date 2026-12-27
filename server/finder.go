@@ -108,6 +108,7 @@ type found struct {
 	eps      []int   // the episodes in it
 	whole    bool    // a season
 	unknown  bool    // Radarr or Sonarr can't tell from the name that it is this title
+	choosy   bool    // when it is packed in an archive, it is better to look at another one first
 	link     string  // as Radarr or Sonarr can reach it
 	near     string  // as Plundarr can reach it
 	from     *source // who found it, when Prowlarr had no part in it
@@ -1274,6 +1275,24 @@ func (s *Server) postGet(w http.ResponseWriter, r *http.Request) {
 	reply(w, http.StatusOK, got)
 }
 
+// twins are other releases that are as good, in case this one is packed in an archive.
+func (f *found) twins(rest []*found) (l []*found) {
+	if f.Protocol != "usenet" || f.unknown {
+		return nil
+	}
+	for _, x := range rest {
+		if x.Rejected || len(l) == checkAhead {
+			break
+		}
+		if x.Protocol == "usenet" && !x.unknown && x.rank == f.rank && x.Score >= f.Score && x.whole == f.whole && slices.Equal(x.eps, f.eps) {
+			l = append(l, x)
+		}
+	}
+	return l
+}
+
+const unpackWait = 4 * time.Second // for finding the same release without an archive
+
 func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, error) {
 	at := time.Now()
 	l, err := s.find(ctx, b, true)
@@ -1285,7 +1304,10 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		b.others = l
 	}
 	why, handed := "", 0
-	var weak *found
+	var weak, packed *found
+	var raw []byte // of the packed one
+	var twins []*found
+	var since time.Time
 	ahead := map[*found]chan offer{}
 	early, shown := func() {}, ""
 	drop := func() { // what Jellyfin was told already
@@ -1307,17 +1329,41 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		if n > 0 && s.finder.hushed(f.Indexer) {
 			continue
 		}
+		if packed != nil && (len(twins) == 0 || time.Since(since) > unpackWait) {
+			break
+		}
+		if packed != nil && !slices.Contains(twins, f) {
+			continue
+		}
 		looked := time.Since(at)
 		if weak != nil && (f.Protocol != "usenet" || f.unknown || f.rank < weak.rank) {
 			break // repairing the better one is quicker than that
 		}
-		if k := jobKey(f.as); (n == 0 || weak != nil) && k != shown {
+		if k := jobKey(f.as); (n == 0 || weak != nil || packed != nil) && k != shown {
 			drop()
 			early, shown = s.early(b, f), k
 		}
+		if packed == nil {
+			twins = f.twins(l[n+1:])
+			f.choosy = len(twins) > 0
+		} else {
+			f.choosy = true
+		}
 		err := s.send(ctx, b, f, b.want, try, true, ahead[f])
+		f.choosy = false
 		if err == nil {
 			return sent(f)
+		}
+		if p := (*packedErr)(nil); errors.As(err, &p) {
+			if packed == nil { // the same without an archive saves the unpacking
+				packed, raw, since = f, p.raw, time.Now()
+				for _, x := range twins {
+					if ahead[x] == nil {
+						ahead[x] = s.offer(ctx, x)
+					}
+				}
+			}
+			continue
 		}
 		if w := (*weakErr)(nil); errors.As(err, &w) {
 			log.Printf("%s is passed over: %v", f.Title, err)
@@ -1340,7 +1386,7 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 			log.Printf("%s wasn't taken: %v", f.Title, err)
 			continue
 		}
-		if weak != nil {
+		if weak != nil || packed != nil {
 			break
 		}
 		handed++
@@ -1387,6 +1433,18 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		log.Printf("%s wasn't taken: %s", f.Title, strings.Join(why, ", "))
 		if slices.ContainsFunc(why, func(x string) bool { return strings.Contains(x, "release in queue") }) {
 			return map[string]any{"result": "queued"}, nil
+		}
+	}
+	if packed != nil {
+		if shown != jobKey(packed.as) {
+			drop()
+			early = s.early(b, packed)
+		}
+		again := make(chan offer, 1)
+		again <- offer{raw, nil}
+		if s.send(ctx, b, packed, b.want, try, false, again) == nil {
+			log.Printf("%s has to be unpacked: there is no other one as good without an archive", packed.Title)
+			return sent(packed)
 		}
 	}
 	if weak != nil && shown != jobKey(weak.as) {

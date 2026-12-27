@@ -75,6 +75,7 @@ func (s *Server) torrentWay(ctx context.Context, engine string) (*torrentWay, er
 type torrentFile struct {
 	hash, magnet string
 	raw          []byte
+	files        []qbFile // not known of a magnet link
 }
 
 var magnetHash = regexp.MustCompile(`(?i)[?&]xt=urn:btih:([a-z0-9]+)`)
@@ -151,11 +152,67 @@ func readTorrent(raw []byte) (*torrentFile, error) {
 				return nil, errors.New("it is a kind of torrent Plundarr doesn't know")
 			}
 			h := sha1.Sum(info)
-			return &torrentFile{hash: hex.EncodeToString(h[:]), raw: raw}, nil
+			return &torrentFile{hash: hex.EncodeToString(h[:]), raw: raw, files: torrentFiles(info)}, nil
 		}
 		at = next
 	}
 	return nil, bad
+}
+
+// bencode reads one value: a number, a text, a list or a map.
+func bencode(raw []byte, deep int) (v any, rest []byte, ok bool) {
+	rest, ok = skipBencode(raw, deep)
+	if !ok {
+		return nil, nil, false
+	}
+	switch raw[0] {
+	case 'i':
+		n, err := strconv.ParseInt(string(raw[1:len(raw)-len(rest)-1]), 10, 64)
+		return n, rest, err == nil
+	case 'l', 'd':
+		var l []any
+		at := raw[1:]
+		for at[0] != 'e' {
+			var x any
+			if x, at, ok = bencode(at, deep+1); !ok {
+				return nil, nil, false
+			}
+			l = append(l, x)
+		}
+		if raw[0] == 'l' {
+			return l, rest, true
+		}
+		m := map[string]any{}
+		for i := 0; i+1 < len(l); i += 2 {
+			if k, ok := l[i].(string); ok {
+				m[k] = l[i+1]
+			}
+		}
+		return m, rest, true
+	}
+	return string(raw[bytes.IndexByte(raw, ':')+1 : len(raw)-len(rest)]), rest, true
+}
+
+// torrentFiles lists what a torrent holds.
+func torrentFiles(info []byte) (l []qbFile) {
+	v, _, _ := bencode(info, 0)
+	m, _ := v.(map[string]any)
+	size := func(m map[string]any) int64 { n, _ := m["length"].(int64); return n }
+	many, _ := m["files"].([]any)
+	for _, x := range many {
+		f, _ := x.(map[string]any)
+		parts, _ := f["path"].([]any)
+		var name []string
+		for _, p := range parts {
+			t, _ := p.(string)
+			name = append(name, t)
+		}
+		l = append(l, qbFile{Name: strings.Join(name, "/"), Size: size(f)})
+	}
+	if name, _ := m["name"].(string); many == nil && name != "" {
+		l = append(l, qbFile{Name: name, Size: size(m)})
+	}
+	return l
 }
 
 // torrent gets the torrent of a release.
@@ -279,6 +336,9 @@ func (s *Server) sendTorrent(ctx context.Context, t *target, f *found, want *rul
 	x := <-got
 	if x.err != nil {
 		return x.err
+	}
+	if why := wrongFiles(x.file.files); why != "" && len(x.file.files) > 0 {
+		return errors.New(why)
 	}
 	if l, err := w.q.torrents(ctx, x.file.hash); err != nil || len(l) > 0 { // it has that one already
 		return errLeave

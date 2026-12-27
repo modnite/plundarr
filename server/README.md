@@ -120,6 +120,7 @@ For both:
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
 | `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
 | `PLUNDARR_NAMES` | | `arr` has Radarr and Sonarr read every release name |
+| `PLUNDARR_STUCK` | | `leave` has downloads that Radarr and Sonarr stopped at wait for you |
 | `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
 | `PLUNDARR_SABNZBD_CONFIG` | `/engines/sabnzbd/sabnzbd.ini` | SABnzbd's settings file. When it is there, films play from Usenet before they are complete |
 | `PLUNDARR_USENET_CONNECTIONS` | `30` | How many connections to the Usenet provider Plundarr may use |
@@ -128,6 +129,19 @@ For both:
 | `PLUNDARR_JELLYFIN_BACKUPS` | found by itself | Jellyfin's backup folder |
 | `PLUNDARR_CA` | `ca.crt` in the config folder | Your own certificate authority, handed to phones |
 | `PLUNDARR_CAST_URL` | | Plain address for Chromecasts and Samsung TVs |
+
+## Downloads that get stuck
+
+Radarr and Sonarr stop at a finished download when anything about it is unclear, and then wait for someone to look. Plundarr settles these itself, a minute and a half after they stopped:
+
+- What was downloaded for a title you have, and is as long as that film or episode should be, goes into the library. That covers "matched by ID", episodes without a title yet and odd names.
+- What can't be used is removed and blocked, and another release is looked for: programs posing as videos, archives in torrents, samples, files without sound, another film or episode. After three in a week for one title it waits for a new release.
+- What isn't needed is taken out of the queue. A torrent stays in the download client and is still shared, in the category with `-imported` behind it.
+- A full disk or a folder that can't be reached isn't the download's fault. Plundarr waits, and after an hour it says so among the server's warnings.
+
+Torrents are looked at as soon as their list of files is known, so a fake is gone within seconds. A torrent from more than a day before its episode is on is refused too, unless you picked it or it is anime, and so is one that got nothing for six hours. Downloads that someone put in the client by hand are never removed.
+
+When a Usenet release is packed in archives, Plundarr looks for one that is as good without them first, and takes the packed one only when there is none.
 
 ## How fast downloads show up
 
