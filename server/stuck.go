@@ -84,7 +84,7 @@ func (k *stuck) say(key, engine, text string) {
 	if k.said[key].Message != text {
 		log.Print("Someone has to look: ", text)
 	}
-	k.said[key] = notice{engine, text}
+	k.said[key] = notice{Engine: engine, Message: text}
 }
 
 // waited says for how long a download has been waiting.

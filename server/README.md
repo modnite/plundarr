@@ -95,6 +95,16 @@ A film that comes out or an episode that is on counts as such right away. After 
 
 **The language keeper.** `keeper/keeper.py` runs beside Plundarr as a small program of its own, in the image `onerahmet/openai-whisper-asr-webservice`, and looks at what a name can't tell. It gives a new foreign show the profile "Any, no English version" when no release of it has English sound, and looks again every week. It listens to every new film and episode. Without English sound it must have English subtitles that follow the speech (within 0.4 seconds, with no drift). If they are missing, it takes them from Jellyfin's subtitle service and moves them into place. If none fit, it sets the file aside for two weeks, refuses that release and has another one looked for, three times at most. What it can't solve it leaves in `notices.json` in Plundarr's config folder, and Plundarr shows that among Sonarr's or Radarr's warnings.
 
+**Fixes from Jellyfin.** `jellyfin-watch` is a separate small service for people who run their own version of Jellyfin and don't want to follow every release. Twice a day it reads Jellyfin's code, its security reports and the public CVE list, and picks out what is worth having by fixed rules in `jellyfin-watch/watch.py`:
+
+- A security report counts when the version you run is in its range and the code it points at is still there.
+- Any other change counts from 5 points: 2 for touching playback, subtitles, the library, the database or accounts, 2 when Jellyfin put it in a stable release, 1 for being a fix, and up to 2 for words such as crash, hang or stale. Music, books, live TV, plugins, Windows and Mac are left out.
+- It then tries whether the change fits your version. That compares text only. It doesn't build or test anything.
+
+It asks Jellyfin which version it is, or looks at your own one with `OURS_REPO` and `OURS_REF`. What it finds is shown under Settings, System, Needs a look, and the phone app tells about it when "Other server warnings" is on. The full list is `report.md` in its own folder. A fix leaves the list by itself once your version has it. To turn one down, put its id on a line in `settled.txt` in the same folder. It changes nothing else, and it says so when it hasn't been able to look for a week.
+
+The rules only see file names, version numbers and the words people wrote. They miss a serious fix with a vague title, and they can't tell whether a problem ever happens to you.
+
 **Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
 
 For movies this needs a TMDB API key of your own, which is free for personal use. Enter it on the website under Settings, Servers, Movie details, or set `PLUNDARR_TMDB_KEY`. The key stays on the server and is never shown again. With a key, Plundarr also asks TMDB about your movies once a day and compares its details with Radarr's.
