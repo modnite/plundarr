@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-type picked func(*http.Request) (*http.Response, error)
+type pretendWeb func(*http.Request) (*http.Response, error)
 
-func (f picked) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+func (f pretendWeb) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
 func TestPictureFrom(t *testing.T) {
 	raw := json.RawMessage(`{"images":[{"coverType":"poster","remoteUrl":"https://image.tmdb.org/t/p/original/a.jpg"},{"coverType":"fanart","remoteUrl":"https://artworks.thetvdb.com/banners/v4/series/1/backgrounds/b.jpg"},{"coverType":"banner","remoteUrl":"http://10.0.0.1/c.jpg"},{"coverType":"clearlogo","remoteUrl":"https://example.com/d.png"}]}`)
@@ -37,7 +37,7 @@ func TestPicturesWhileAway(t *testing.T) {
 	s.library, s.soons = newLibrary(dir), newSoons(dir)
 	s.library.shelf["radarr"] = &shelf{Titles: map[int]json.RawMessage{7: json.RawMessage(`{"id":7,"images":[{"coverType":"poster","remoteUrl":"https://image.tmdb.org/t/p/original/a.jpg"}]}`)}}
 	kind, asked := "image/jpeg", ""
-	s.pictures = &http.Client{Transport: picked(func(r *http.Request) (*http.Response, error) {
+	s.pictures = &http.Client{Transport: pretendWeb(func(r *http.Request) (*http.Response, error) {
 		asked = r.URL.String()
 		if len(r.Header) != 0 {
 			t.Error("it passes on", r.Header)
