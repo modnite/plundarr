@@ -50,7 +50,7 @@ fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
     var quiet by remember { mutableStateOf(false) }
     var state by remember(*keys) { mutableStateOf<Load<T>>(Load.Loading) }
     LaunchedEffect(*keys, tick) {
-        if (state !is Load.Ok) state = Load.Loading
+        if (state !is Load.Ok && !quiet) state = Load.Loading
         val keepOnError = quiet && state is Load.Ok
         quiet = false
         state = try {
@@ -66,6 +66,15 @@ fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
         }
     }
     return Loader(state, reload = { tick++ }, refresh = { quiet = true; tick++ })
+}
+
+/** Asks again by itself while a page says the server can't be reached. */
+@Composable
+fun RetryQuietly(loader: Loader<*>) = LaunchedEffect(Unit) {
+    while (true) {
+        kotlinx.coroutines.delay(20_000)
+        loader.refresh()
+    }
 }
 
 @Composable

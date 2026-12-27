@@ -79,6 +79,7 @@ import dev.arrhub.ui.collectionName
 import dev.arrhub.ui.rememberSay
 import dev.arrhub.ui.soft
 import dev.arrhub.ui.tileStatus
+import dev.arrhub.ui.RetryQuietly
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -148,6 +149,7 @@ fun TvLibrary(
     val what = if (movies) "movies" else "shows"
     val failed = loader.state as? Load.Failed
     if (failed != null) {
+        if (failed.unreachable) RetryQuietly(loader)
         SideEffect { place.hero = null }
         MessagePage(
             if (failed.unreachable) "Can't reach your $what" else "${service.displayName} didn't open the library",

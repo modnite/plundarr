@@ -164,7 +164,7 @@ fun MediaFilesDialog(client: ArrClient, item: MediaItem, /** The season on the p
 private fun insideFile(item: MediaItem): List<Pair<String, String>> {
     val mi = item.raw.obj("movieFile")?.obj("mediaInfo") ?: return emptyList()
     fun word(k: String) = (mi[k] as? kotlinx.serialization.json.JsonPrimitive)?.content?.takeIf { it.isNotBlank() && it != "0" && it != "null" }
-    fun names(k: String) = word(k)?.split("/", ",")?.map { it.trim() }?.filter { it.isNotEmpty() }?.distinct()?.map { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }.orEmpty()
+    fun names(k: String) = word(k)?.split("/", ",")?.map { it.trim() }?.filter { it.isNotEmpty() && it != "und" }?.distinct()?.map { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH).ifBlank { it } }.orEmpty()
     val hdr = word("videoDynamicRangeType")?.let { if (it.startsWith("DV")) "Dolby Vision" else it } ?: word("videoDynamicRange")
     val picture = listOfNotNull(word("resolution")?.replace("x", " × "), hdr, word("videoCodec")).joinToString(", ")
     val sound = listOfNotNull(names("audioLanguages").firstOrNull(), word("audioCodec"), word("audioChannels")).joinToString(" ")

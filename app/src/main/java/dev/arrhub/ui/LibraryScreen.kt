@@ -197,6 +197,7 @@ fun LibraryScreen(
     val page: @Composable () -> Unit = {
         when {
             failed != null -> Column(Modifier.fillMaxSize()) {
+                if (failed.unreachable) RetryQuietly(loader)
                 LibraryHeader(name)
                 MessagePage(
                     if (failed.unreachable) "Can't reach your ${name.lowercase()}" else "${client.service.displayName} didn't open the library",
