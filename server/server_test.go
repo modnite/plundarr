@@ -134,7 +134,7 @@ func TestPrivatePathsAndStrangers(t *testing.T) {
 			t.Error("reachable:", p)
 		}
 	}
-	for _, k := range []string{"", "nope", realKey} {
+	for _, k := range []string{"", "nope", realKey + "x", realKey[1:]} {
 		if res, _ := do(t, "GET", front.URL+"/radarr/api/v3/movie", "", map[string]string{"X-Api-Key": k}); res.StatusCode != 401 {
 			t.Error("a stranger got in with", k)
 		}
@@ -144,6 +144,35 @@ func TestPrivatePathsAndStrangers(t *testing.T) {
 	}
 	if res, _ := do(t, "GET", front.URL+"/plundarr/v1/devices", "", map[string]string{"X-Api-Key": key}); res.StatusCode != 401 {
 		t.Error("a device key must not manage devices")
+	}
+}
+
+// Programs beside Plundarr, such as the language keeper, come with Radarr's own key. It opens Radarr's address and nothing else.
+func TestRadarrsOwnKeyOnItsAddress(t *testing.T) {
+	front, _, _ := setup(t)
+	own := map[string]string{"X-Api-Key": realKey}
+	if res, _ := do(t, "GET", front.URL+"/radarr/api/v3/movie", "", own); res.StatusCode != 200 {
+		t.Error("its own key was refused:", res.StatusCode)
+	}
+	for _, p := range []string{"/radarr/api/v3/config/host", "/radarr/api/v3/system/backup", "/radarr/initialize.json", "/radarr/api/v3/movie?apikey=" + realKey,
+		"/plundarr/v1/devices", "/plundarr/v1/indexers", "/plundarr/v1/users"} {
+		with := own
+		if strings.Contains(p, "apikey") {
+			with = nil
+		}
+		if res, _ := do(t, "GET", front.URL+p, "", with); res.StatusCode == 200 {
+			t.Error("reachable with Radarr's key:", p)
+		}
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("X-Api-Key", realKey)
+	for id, want := range map[string]bool{"radarr": true, "sonarr": true, "prowlarr": false, "jellyfin": false} {
+		if itsOwnKey(&Engine{ID: id, Key: realKey}, r) != want {
+			t.Error(id, "should be", want)
+		}
+	}
+	if itsOwnKey(&Engine{ID: "sonarr", Key: "another"}, r) || itsOwnKey(&Engine{ID: "sonarr"}, r) {
+		t.Error("Radarr's key opened Sonarr")
 	}
 }
 

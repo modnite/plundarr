@@ -9,6 +9,7 @@ import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
 ENGINES, STATE, NOTICES, HOLD = (os.environ.get(k, d) for k, d in (('ENGINES', '/engines'), ('STATE', '/state/state.json'), ('NOTICES', '/plundarr/notices.json'), ('HOLD', '/state/refused')))
+VIA = os.environ.get('VIA', 'http://localhost:7575')  # Plundarr, which also answers while Radarr or Sonarr is away. Empty: ask those two directly
 PORTS = {'sonarr': 8989, 'radarr': 7878}
 OWN = 'Any, no English version'          # the profile that lets a show's own language through
 OWN_ANYWAY = {'English', 'Japanese', 'Korean', 'Unknown', 'Original'}  # these need no profile of their own
@@ -27,7 +28,8 @@ def call(url, method='GET', data=None, headers={}, timeout=120, raw=False):
 
 def arr(app, path, method='GET', data=None, timeout=120):
     key = ET.parse(f'{ENGINES}/{app}/config.xml').getroot().findtext('ApiKey')
-    return call(f'http://localhost:{PORTS[app]}/api/v3/{path}', method, data, {'X-Api-Key': key}, timeout)
+    at = f'{VIA}/{app}' if VIA else f'http://localhost:{PORTS[app]}'
+    return call(f'{at}/api/v3/{path}', method, data, {'X-Api-Key': key}, timeout)
 
 
 def jelly(path, method='GET', raw=False, timeout=90):
@@ -74,6 +76,9 @@ def english_version(show, releases):
     return ('no' if len(others) >= 3 else 'unclear'), len(english), len(others)
 
 
+LATER = {}  # shows whose search failed, and when to try again
+
+
 def shows(state, only=None):
     profiles = {p['name']: p['id'] for p in arr('sonarr', 'qualityprofile')}
     own = profiles.get(OWN)
@@ -89,14 +94,15 @@ def shows(state, only=None):
             continue
         if was and was['profile'] != s['qualityProfileId']:
             continue  # someone chose another one
-        if was and time.time() < was['next'] and not only:
+        if (was and time.time() < was['next'] or time.time() < LATER.get(k, 0)) and not only:
             continue
         season = min([x['seasonNumber'] for x in s['seasons'] if x['seasonNumber'] > 0] or [1])
         try:
             found = arr('sonarr', f"release?seriesId={s['id']}&seasonNumber={season}", timeout=900)
         except Exception as e:
-            log(s['title'], 'search failed:', e)
-            found = []
+            log(s['title'], 'search failed, again in an hour:', e)
+            LATER[k] = time.time() + 3600  # Sonarr may be away: that says nothing about the show, so its profile stays
+            continue
         is_, n, m = english_version(s, found)
         before = was['before'] if was else s['qualityProfileId']
         want = own if is_ == 'no' else (profiles.get('Any', 1) if before == own else before)
