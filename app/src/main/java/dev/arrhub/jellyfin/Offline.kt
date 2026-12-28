@@ -482,10 +482,10 @@ object Offline {
         if (!choice.converted && p.playMethod != "DirectPlay") throw JellyfinException("This phone can't play the original file. Download the smaller copy.")
         val d = itemDir(item.id).apply { mkdirs() }
         runCatching { segments(context).put(item.id, client.segments(item.id)) }
-        // Text subtitles in every language the file has (they are tiny); picture ones can't be shown offline.
+        // Subtitles in every language the file has (text ones are tiny, Blu-ray pictures some MB); DVD ones can't be shown offline.
         val subs = withContext(Dispatchers.IO) {
-            p.subtitleStreams.filter { it.isText }.mapNotNull { s ->
-                val f = File(d, "sub-${s.index}.vtt")
+            p.subtitleStreams.filter { it.drawn }.mapNotNull { s ->
+                val f = File(d, "sub-${s.index}.${if (s.isText) "vtt" else "sup"}")
                 runCatching { fetch(client.subtitleUrl(p, s.index), client.authorization, f) }
                     .onFailure { Log.w(TAG, "subtitle ${s.index} not saved: ${it.message}") }
                     .getOrNull()?.let { OfflineStream.of(s, f.path) }

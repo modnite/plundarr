@@ -465,6 +465,7 @@ h1, h2, h3 { font-weight: 400; white-space: nowrap; }
 
 /* ---- the player: always dark, over the picture */
 .player { background: #000; color: #f4f4f4; --hi: #fff; --hink: #0a0a0a; }
+.ppics { position: absolute; display: none; }
 .player video { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 video::cue { font: 500 48px 'Albert Sans', sans-serif; color: #fff; background: none; text-shadow: 0 2px 10px #000, 0 0 4px #000; }
 .osd { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; opacity: 0; transition: opacity .2s; pointer-events: none; }

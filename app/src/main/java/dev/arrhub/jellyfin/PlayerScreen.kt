@@ -282,6 +282,13 @@ fun PlayerScreen(
         // Under the subtitles, so that they stay bright.
         if (!inPip) AnimatedVisibility(visible = controlsUp, enter = fadeIn(), exit = fadeOut()) { Box(Modifier.fillMaxSize().background(if (c.item?.isEpisode == true) EpisodeShade else PictureShade)) }
 
+        // Blu-ray picture subtitles, over the video itself.
+        val shape = c.exo?.videoSize
+        PictureSubtitles(
+            c.picture.takeUnless { moving || c.casting }, ((shape?.width ?: 0) * (shape?.pixelWidthHeightRatio ?: 1f)).toInt(), shape?.height ?: 0,
+            lift = if (!inPip && controlsUp) (if (isTv) 190.dp else 152.dp) else 0.dp, Modifier.fillMaxSize(),
+        )
+
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
             modifier = Modifier.fillMaxSize()

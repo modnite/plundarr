@@ -127,7 +127,7 @@ data class JfMediaStream(
     val title: String,
     val language: String?,
     val codec: String?,
-    /** Subtitles only: text (we render it, with delay and styling) vs image (burned in by Jellyfin). */
+    /** Subtitles only: text (we render it, with delay and styling) vs image (see [drawn]). */
     val isText: Boolean,
     val isExternal: Boolean,
     val isDefault: Boolean,
@@ -137,7 +137,12 @@ data class JfMediaStream(
     val name: String? = null,
     /** External files only: where the file is on the server. Indexes shift when a file is added; this doesn't. */
     val path: String? = null,
-)
+) {
+    /** Blu-ray picture subtitles, which Plundarr draws itself (see [PictureTrack]). */
+    val isBluray: Boolean get() = !isText && codec?.lowercase() in setOf("pgssub", "hdmv_pgs_subtitle", "pgs", "sup")
+    /** Plundarr draws it over the video. The rest (DVD, DVB) is burned in by Jellyfin, which has to convert the video for it. */
+    val drawn: Boolean get() = isText || isBluray
+}
 
 data class JfPlayback(
     val itemId: String,
@@ -386,7 +391,8 @@ private fun reasonsFrom(url: String): List<String> =
 
 /** Jellyfin converts any text subtitle (external or inside the file) to WebVTT at this URL. */
 fun JellyfinClient.subtitleUrl(p: JfPlayback, index: Int, withToken: Boolean = false): String {
-    val u = url("Videos/${p.itemId}/${p.mediaSourceId}/Subtitles/$index/0/Stream.vtt").toString()
+    val kind = if (p.subtitleStreams.any { it.index == index && it.isBluray }) "sup" else "vtt"
+    val u = url("Videos/${p.itemId}/${p.mediaSourceId}/Subtitles/$index/0/Stream.$kind").toString()
     // A cast device fetches it itself and can't send headers.
     return if (withToken && !config.token.isNullOrBlank()) u + (if ('?' in u) "&" else "?") + "api_key=" + config.token else u
 }

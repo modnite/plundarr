@@ -4,6 +4,10 @@ import android.media.MediaCodecInfo
 import android.media.MediaCodecInfo.CodecProfileLevel
 import android.media.MediaCodecList
 import android.os.Build
+import androidx.annotation.OptIn
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.decoder.ffmpeg.FfmpegLibrary
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
@@ -26,6 +30,10 @@ object DeviceProfile {
 
     private fun has(mime: String) = mime in decoders
 
+    /** Dolby and DTS sound: most phones have no decoder for it, so Plundarr brings its own (FFmpeg). */
+    @OptIn(UnstableApi::class)
+    private fun hears(mime: String) = has(mime) || runCatching { FfmpegLibrary.isAvailable() && FfmpegLibrary.supportsFormat(mime) }.getOrDefault(false)
+
     fun build(maxBitrate: Int?): JsonObject {
         val video = buildList {
             add("h264")
@@ -39,12 +47,13 @@ object DeviceProfile {
         // AAC, MP3, Opus, FLAC and Vorbis are always available (platform or ExoPlayer's own decoders).
         val audio = buildList {
             addAll(listOf("aac", "mp3", "opus", "flac", "vorbis", "pcm_s16le", "pcm_s24le"))
-            if (has("audio/ac3")) add("ac3")
-            if (has("audio/eac3")) add("eac3")
-            if (has("audio/vnd.dts")) add("dts")
-            if (has("audio/true-hd")) add("truehd")
+            if (hears(MimeTypes.AUDIO_AC3)) add("ac3")
+            if (hears(MimeTypes.AUDIO_E_AC3)) add("eac3")
+            if (hears(MimeTypes.AUDIO_DTS)) add("dts")
+            if (hears(MimeTypes.AUDIO_TRUEHD)) add("truehd")
         }.joinToString(",")
-        val transcodeAudio = if (has("audio/ac3")) "aac,ac3" else "aac"
+        // Sound that plays here is copied along when only the picture has to be converted.
+        val transcodeAudio = listOfNotNull("aac", "ac3".takeIf { hears(MimeTypes.AUDIO_AC3) }, "eac3".takeIf { hears(MimeTypes.AUDIO_E_AC3) }).joinToString(",")
         val bitrate = maxBitrate ?: 120_000_000
 
         return buildJsonObject {
@@ -141,14 +150,16 @@ object DeviceProfile {
 
     /**
      * Text subtitles stay in the file or come as separate files: Plundarr draws them itself (so delay,
-     * size and colour can be changed). Image subtitles (PGS, DVD, DVB) are burned in by Jellyfin when chosen.
+     * size and colour can be changed). Blu-ray picture subtitles (PGS) are drawn by Plundarr too. The older image
+     * ones (DVD, DVB) are burned in by Jellyfin when chosen.
      */
     private fun subtitleProfiles() = buildJsonArray {
         for (f in listOf("srt", "subrip", "ass", "ssa", "vtt", "webvtt", "mov_text", "ttml")) {
             add(buildJsonObject { put("Format", f); put("Method", "Embed") })
             add(buildJsonObject { put("Format", f); put("Method", "External") })
         }
-        for (f in listOf("pgssub", "pgs", "dvdsub", "dvbsub", "vobsub")) {
+        for (f in listOf("pgssub", "pgs")) add(buildJsonObject { put("Format", f); put("Method", "External") })
+        for (f in listOf("dvdsub", "dvbsub", "vobsub")) {
             add(buildJsonObject { put("Format", f); put("Method", "Encode") })
         }
     }
