@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -225,7 +226,7 @@ func (s *Server) guard(e *Engine, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if _, ok := s.store.DeviceFor(keyFrom(r)); !ok {
+		if _, ok := s.store.DeviceFor(keyFrom(r)); !ok && !itsOwnKey(e, r) {
 			if x == nil {
 				fail(w, http.StatusUnauthorized, "Sign in to Plundarr, or use a device key.")
 				return
@@ -241,6 +242,16 @@ func (s *Server) guard(e *Engine, next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// itsOwnKey says whether a request to Radarr or Sonarr carries that server's own key, as programs that run beside Plundarr do.
+// It counts nowhere else, not even for the other of the two, and only as a header, so it doesn't end up in addresses.
+func itsOwnKey(e *Engine, r *http.Request) bool {
+	if e.ID != "radarr" && e.ID != "sonarr" {
+		return false
+	}
+	own := e.APIKey()
+	return own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(r.Header.Get("X-Api-Key"))) == 1
 }
 
 // guardJellyfin lets apps through as they are, since Jellyfin checks them. A browser gets its own Jellyfin sign-in added.

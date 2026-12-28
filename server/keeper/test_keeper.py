@@ -67,4 +67,18 @@ assert K.english_version(show, [L('The.Dual.S01E0%d.1080p' % i) for i in range(5
 assert K.english_version(show, [L('The.Dual.S01E0%d.DUAL.1080p' % i) for i in range(5)])[0] == 'yes'
 assert K.english_version(show, [])[0] == 'unclear'
 assert K.cues_of_text(K.shift('1\n00:00:01,500 --> 00:00:02,000\nHello\n', 1.25)) == [[2.75, 3.25]]
+
+# a search that fails, because Sonarr is away, changes nothing about the show
+def away(app, path, method='GET', data=None, timeout=0):
+    if path == 'qualityprofile': return [dict(name='Any', id=1), dict(name=K.OWN, id=7)]
+    if path == 'series': return [dict(show, qualityProfileId=7, seasons=[dict(seasonNumber=1)])]
+    if path.startswith('release'): seen.append(path); raise OSError('502')
+    raise AssertionError((method, path))
+
+
+K.arr, seen[:] = away, []
+s['shows'] = {'9': {'title': 'Show', 'english': 'no', 'profile': 7, 'before': 1, 'next': 0}}
+K.shows(s)
+K.shows(s)
+assert s['shows']['9']['profile'] == 7 and s['shows']['9']['next'] == 0 and len(seen) == 1, 'asked again an hour later, not at once'
 print('all good')
