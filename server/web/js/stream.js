@@ -67,9 +67,10 @@ function profile(bitrate) {
       { Type: 'Video', Codec: 'h264', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoProfile', Value: 'high|main|baseline|constrained baseline', IsRequired: false }, { Condition: 'NotEquals', Property: 'IsInterlaced', Value: 'true', IsRequired: false }, { Condition: 'EqualsAny', Property: 'VideoRangeType', Value: 'SDR', IsRequired: false }] },
       { Type: 'Video', Codec: 'hevc,av1,vp9', Conditions: [{ Condition: 'EqualsAny', Property: 'VideoRangeType', Value: 'SDR|HDR10|HDR10Plus|HLG|DOVIWithHDR10|DOVIWithHDR10Plus|DOVIWithHLG|DOVIWithSDR|DOVIWithEL|DOVIWithELHDR10Plus', IsRequired: false }] },
     ],
-    // Text subtitles come as WebVTT and are drawn by the page; picture ones are burned in. Jellyfin burns ASS and
-    // SSA in as well unless they are listed, though it hands them over as WebVTT like the rest.
-    SubtitleProfiles: [...['vtt', 'ass', 'ssa'].map((Format) => ({ Format, Method: 'External' })), ...['pgssub', 'dvdsub', 'dvbsub'].map((Format) => ({ Format, Method: 'Encode' }))],
+    // Text subtitles come as WebVTT and are drawn by the page; so are those of Blu-rays (PGS, see pgs.js).
+    // Only DVD ones are burned in. Jellyfin burns ASS and SSA in as well unless they are listed, though it hands
+    // them over as WebVTT like the rest.
+    SubtitleProfiles: [...['vtt', 'ass', 'ssa', 'pgssub'].map((Format) => ({ Format, Method: 'External' })), ...['dvdsub', 'dvbsub'].map((Format) => ({ Format, Method: 'Encode' }))],
   };
 }
 
@@ -126,9 +127,11 @@ function autoSubtitle(src, o) {
   if (f != null) return f;
   return cur && forcedLike(cur) && !speaks(o.lang, cur.Language) && !speaks(o.spoken, cur.Language) ? -1 : null;
 }
+/** Blu-ray picture subtitles, which the page draws itself. */
+const bluray = (s) => /^(pgssub|hdmv_pgs_subtitle|pgs|sup)$/i.test(s.Codec || '');
 const subtitle = (id, src) => (s) => ({
   index: s.Index, name: subName(s), tag: subTag(s), label: label(s), picture: s.IsTextSubtitleStream === false, path: s.Path || null, external: !!s.IsExternal, language: s.Language || '', kind: kindOf(s),
-  url: s.IsTextSubtitleStream === false ? null : `/jellyfin/Videos/${id}/${src.Id}/Subtitles/${s.Index}/0/Stream.vtt`,
+  url: s.IsTextSubtitleStream === false && !bluray(s) ? null : `/jellyfin/Videos/${id}/${src.Id}/Subtitles/${s.Index}/0/Stream.${bluray(s) ? 'sup' : 'vtt'}`,
 });
 
 /** Asks Jellyfin how to play [item] here: the file itself when the browser can, otherwise converted as it plays. */
@@ -158,7 +161,7 @@ export async function playbackInfo(item, o = {}) {
     if (sub == null) { const d = subs.find((s) => s.Index === def); if (d && !d.IsTextSubtitleStream) sub = -1; }
     if ((sub != null ? sub : def) < 0 && pref.downloadSubtitles) find = !off && (kind ? kind !== 'forced' : pref.autoSubtitles) ? 'full' : 'forced';
   }
-  const pic = subs.find((s) => s.Index === sub), burn = !!pic && !pic.IsTextSubtitleStream, subChange = sub != null && sub !== def && (burn || src.TranscodingUrl || (o.sub == null && sub === -1));
+  const pic = subs.find((s) => s.Index === sub), burn = !!pic && !pic.IsTextSubtitleStream && (!!o.profile || !bluray(pic)), subChange = sub != null && sub !== def && (burn || src.TranscodingUrl || (o.sub == null && sub === -1));
   if (change || subChange) {
     const b = { ...body, MediaSourceId: src.Id };
     if (want != null) b.AudioStreamIndex = want;

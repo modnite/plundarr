@@ -51,7 +51,7 @@ export async function castItem(item, at, tracks) {
   meta.title = item.name; if (item.seriesId) { meta.seriesTitle = item.seriesName; meta.season = item.season; meta.episode = item.episode; }
   meta.images = [new window.chrome.cast.Image(full(jfImage(item.seriesId || item.id, 'Primary', 720)))];
   info.metadata = meta; info.streamType = M.StreamType.BUFFERED; info.duration = item.length;
-  const text = p.subtitles.filter((x) => x.url);
+  const text = p.subtitles.filter((x) => x.url && !x.picture);
   info.tracks = text.map((x) => { const tr = new M.Track(x.index + 1, M.TrackType.TEXT); tr.trackContentId = full(x.url); tr.trackContentType = 'text/vtt'; tr.subtype = M.TextTrackType.SUBTITLES; tr.name = x.name; tr.language = x.language || 'en'; return tr; });
   const req = new M.LoadRequest(info);
   req.currentTime = at; req.autoplay = true;
