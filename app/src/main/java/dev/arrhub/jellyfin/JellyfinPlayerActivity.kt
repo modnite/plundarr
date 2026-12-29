@@ -207,7 +207,11 @@ class JellyfinPlayerActivity : AppCompatActivity() {
                 this, 0, Intent(this, JellyfinPlayerActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            session = MediaSession.Builder(this, exo).setId("plundarr-player").setSessionActivity(open).build().also {
+            // The picture in the notification comes from the same server, which may have a home certificate only Plundarr's own client knows.
+            val pictures = androidx.media3.datasource.DataSourceBitmapLoader.Builder(this)
+                .setDataSourceFactory(androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(dev.arrhub.api.ArrHttp.client)).build()
+            session = MediaSession.Builder(this, exo).setId("plundarr-player").setSessionActivity(open)
+                .setBitmapLoader(androidx.media3.session.CacheBitmapLoader(pictures)).build().also {
                 BackgroundPlayback.session = it
             }
             runCatching { startService(Intent(this, BackgroundPlayService::class.java)) }

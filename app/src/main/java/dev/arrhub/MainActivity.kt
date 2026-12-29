@@ -29,6 +29,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppGraph.init(this)
+        dev.arrhub.api.LastSeen.readEarly()
         ThemePrefs.init(this)
         dev.arrhub.notify.Notifier.createChannels(this)
         dev.arrhub.notify.Notifier.schedule(this)

@@ -145,7 +145,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private var client: JellyfinClient? = null
     private var userId: String? = null
     private var subtitleTrack: SubtitleTrack? = null
+    /** A Blu-ray track of a download is read whole; a streamed one a minute at a time, once the film is playing. */
     private var pictureTrack: PictureTrack? = null
+    private var pictureStream: PictureStream? = null
+    private var pictureJob: Job? = null
     private var triedTranscode = false
     /** Send HEVC to the cast device as-is; turned off for the session if the receiver can't play it. */
     private var castHevc = true
@@ -382,6 +385,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             )
             .build()
         val player = activePlayer ?: return
+        startAtPicture = startTicks > 0 && !p.isHls && player === exo && !sync.inGroup
         player.setMediaItem(media, startTicks / TICKS_PER_MS)
         player.prepare()
         if (castSub != null) scope.launch { delay(2_500); applyCastSubtitleStyle(castContext) }
@@ -541,9 +545,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         return if (i.seriesName != null) listOfNotNull(i.episodeLabel, i.name).joinToString(" ") else i.year?.toString()
     }
 
+    /**
+     * The film has its own HTTP/1.1 connection. Over HTTP/2 a skip shares one with everything else, and what the server
+     * already sent for the old spot has to arrive before the first byte of the new one.
+     */
+    private val filmClient by lazy {
+        ArrHttp.client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectionPool(okhttp3.ConnectionPool()).build()
+    }
+
     private fun createExo(c: JellyfinClient): ExoPlayer {
         // Auth in a header, so the token never shows up in stream URLs or logs.
-        val http = OkHttpDataSource.Factory(ArrHttp.client).setDefaultRequestProperties(mapOf("Authorization" to c.authorization))
+        val http = OkHttpDataSource.Factory(filmClient).setDefaultRequestProperties(mapOf("Authorization" to c.authorization))
         // Phones can also read their downloads (offline viewing); anything not downloaded streams as usual.
         val source = if (Offline.supported(activity)) Offline.playbackFactory(http) else http
         // Dolby and DTS sound goes to the phone's own decoder (or the TV's receiver) when it has one, else to FFmpeg.
@@ -552,10 +564,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(source))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
-            // Start after 1 s of video instead of ExoPlayer's default 2.5 s; keep a deeper buffer once playing.
+            // Start after half a second of video instead of ExoPlayer's default 2.5 s; keep a deeper buffer once playing.
             .setLoadControl(
                 DefaultLoadControl.Builder()
-                    .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
+                    .setBufferDurationsMs(15_000, 50_000, 500, 2_000)
                     .setPrioritizeTimeOverSizeThresholds(true)
                     // What was just watched stays in memory, so a short skip back needs nothing from the server.
                     .setBackBuffer(30_000, true)
@@ -611,7 +623,17 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             if (started) { val pos = ticks(); report { c, pb -> c.reportProgress(pb, pos, !playing) } }
         }
 
-        override fun onTracksChanged(tracks: Tracks) { applyPendingAudio(); refreshAudioOptions() }
+        override fun onTracksChanged(tracks: Tracks) {
+            applyPendingAudio(); refreshAudioOptions()
+            val p = exo
+            if (startAtPicture && !tracks.isEmpty && p != null) {
+                // Now the player knows where the full pictures are: carry on from the one before the saved spot (see seekNear).
+                startAtPicture = false
+                p.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+                p.seekTo(p.currentPosition)
+                p.setSeekParameters(SeekParameters.EXACT)
+            }
+        }
 
         override fun onPlayerError(error: PlaybackException) {
             val target = item ?: return
@@ -632,6 +654,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             }
         }
     }
+
+    private var startAtPicture = false
 
     private fun ticks(): Long = (activePlayer?.currentPosition ?: 0L) * TICKS_PER_MS
 
@@ -1016,7 +1040,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun currentStream(): JfMediaStream? = playback?.subtitleStreams?.firstOrNull { it.index == subtitleIndex }
 
     private suspend fun loadSubtitleTrack() {
-        subtitleTrack = null; pictureTrack = null; cues = emptyList(); picture = null
+        subtitleTrack = null; pictureTrack = null; pictureStream = null; pictureJob?.cancel(); cues = emptyList(); picture = null
         val p = playback ?: return
         val c = client ?: return
         val stream = p.subtitleStreams.firstOrNull { it.index == subtitleIndex } ?: return
@@ -1036,10 +1060,11 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         // Jellyfin may need a while to pull a track out of a big file the first time, and the network can drop
         // while the phone sleeps or another app is in front: try a few times before giving up for now.
         val url = c.subtitleUrl(p, stream.index)
+        if (stream.isBluray) { pictureStream = PictureStream(url, c.authorization, (item?.runTimeTicks ?: 0L) / 10); return }
         var wait = 2_000L
         for (attempt in 1..4) {
             try {
-                if (stream.isBluray) pictureTrack = PictureTrack.load(url, c.authorization) else subtitleTrack = SubtitleTrack.load(url, c.authorization)
+                subtitleTrack = SubtitleTrack.load(url, c.authorization)
                 subtitleFailures = 0
                 return
             } catch (e: CancellationException) {
@@ -1063,7 +1088,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
      * Called when the player comes back to the front, and every so often by the subtitle loop.
      */
     fun ensureSubtitles(force: Boolean = false) {
-        if (casting || subtitleTrack != null || pictureTrack != null || subtitleJob?.isActive == true) return
+        if (casting || subtitleTrack != null || pictureTrack != null || pictureStream != null || subtitleJob?.isActive == true) return
         val stream = currentStream()?.takeIf { it.drawn } ?: return
         if (!force && (subtitleFailures >= 6 || System.currentTimeMillis() - lastSubtitleTry < 30_000L)) return
         if (force) subtitleFailures = 0
@@ -1072,6 +1097,33 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         subtitleJob = scope.launch { loadSubtitleTrack() }
     }
 
+    /**
+     * Loads the next minute of a picture track. The film goes first: only once it plays with two seconds to spare, or
+     * after a while anyway on a connection that never gets that far ahead.
+     */
+    private fun followPictures(stream: PictureStream, player: ExoPlayer, timeUs: Long) {
+        if (pictureJob?.isActive == true || stream.enough(timeUs)) return
+        if (player.playbackState != Player.STATE_READY) { readySince = 0L; return }
+        val now = System.currentTimeMillis()
+        if (readySince == 0L) readySince = now
+        if (player.totalBufferedDuration < 2_000 && now - readySince < 3_000) return
+        if (now < pictureRetryAt) return
+        pictureJob = scope.launch {
+            try {
+                stream.load(timeUs)
+                subtitleFailures = 0
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w(TAG, "picture subtitles failed to load: ${e.message}")
+                pictureRetryAt = System.currentTimeMillis() + minOf(30_000L, 2_000L shl minOf(subtitleFailures, 4))
+                if (++subtitleFailures == 4) toast = "Couldn't load those subtitles. Plundarr will keep trying."
+            }
+        }
+    }
+    private var readySince = 0L
+    private var pictureRetryAt = 0L
+
     private fun startSubtitleLoop() {
         scope.launch {
             var ticks = 0
@@ -1079,21 +1131,24 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             var shownOf: PictureTrack? = null
             while (isActive) {
                 val track = subtitleTrack
-                val pictures = pictureTrack
                 val player = exo
+                val spot = ((player?.currentPosition ?: 0L) - subtitleDelayMs) * 1000
+                val streamed = pictureStream
+                if (streamed != null && player != null && !casting) followPictures(streamed, player, spot)
+                val pictures = pictureTrack ?: streamed?.takeIf { it.knows(spot) }?.track
                 if (track != null && player != null && !casting) {
                     val t = (player.currentPosition - subtitleDelayMs) * 1000
                     val now = track.cuesAt(t)
                     if (now != cues) cues = now
                 } else if (cues.isNotEmpty()) cues = emptyList()
-                val n = if (pictures != null && player != null && !casting) pictures.at((player.currentPosition - subtitleDelayMs) * 1000) else -1
+                val n = if (pictures != null && player != null && !casting) pictures.at(spot) else -1
                 if (n != shown || pictures !== shownOf || (n >= 0 && picture == null)) {
                     shown = n; shownOf = pictures
                     val now = if (n >= 0 && pictures != null) withContext(Dispatchers.Default) { runCatching { pictures.picture(n) }.getOrNull() } else null
-                    if (pictureTrack === pictures) picture = now
+                    if (pictureStream === streamed) picture = now
                 }
                 // Self-repair about every 5 s: a chosen text track must have its cues loaded.
-                if (++ticks % 100 == 0 && track == null && pictures == null && player != null && !casting) ensureSubtitles()
+                if (++ticks % 100 == 0 && track == null && pictures == null && streamed == null && player != null && !casting) ensureSubtitles()
                 delay(50)
             }
         }

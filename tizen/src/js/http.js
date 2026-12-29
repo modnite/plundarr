@@ -17,7 +17,7 @@ export function request(method, url, opts) {
     if (opts.binary) x.responseType = 'arraybuffer';
     const headers = opts.headers || {};
     Object.keys(headers).forEach((k) => x.setRequestHeader(k, headers[k]));
-    x.onload = () => resolve(opts.binary ? { status: x.status, bytes: x.response } : { status: x.status, text: x.responseText || '' });
+    x.onload = () => resolve(opts.binary ? { status: x.status, bytes: x.response, range: x.getResponseHeader('Content-Range') } : { status: x.status, text: x.responseText || '' });
     x.onerror = () => reject(new HttpError(0, "Couldn't reach the server."));
     x.ontimeout = () => reject(new HttpError(0, 'The server took too long to answer.'));
     x.send(opts.body == null ? null : opts.body);

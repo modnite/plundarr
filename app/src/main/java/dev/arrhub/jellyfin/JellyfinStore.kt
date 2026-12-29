@@ -45,6 +45,7 @@ class EncryptedJellyfinStore(context: Context) : JellyfinStore {
     override suspend fun clear() {
         dataStore.edit { it.clear() }
         cipher.deleteKey()
+        dev.arrhub.api.LastSeen.clear()
     }
 
     private fun decode(blob: String?): JellyfinConfig? {

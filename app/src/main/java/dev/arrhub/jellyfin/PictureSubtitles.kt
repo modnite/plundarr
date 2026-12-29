@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import dev.arrhub.api.ArrHttp
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import okhttp3.Request
 import kotlin.math.max
@@ -36,6 +37,8 @@ class PictureTrack(private val b: ByteArray) {
     private class Place(val id: Int, val x: Int, val y: Int, val crop: IntArray?)
 
     private val shows = ArrayList<Show>()
+    private val starts = ArrayList<Int>()
+    private var whole = 0
     private val palettes = HashMap<Int, IntArray>()
     private val pieces = HashMap<Int, Piece>()
     private var last = -1
@@ -50,11 +53,20 @@ class PictureTrack(private val b: ByteArray) {
         while (i + 13 <= b.size && u8(i) == 0x50 && u8(i + 1) == 0x47) {
             val type = u8(i + 10); val at = i + 13; val end = at + u16(i + 11)
             if (end > b.size) break
-            if (type == SHOW && end - at >= 11) shows += Show(u32(i + 2) * 100 / 9, u8(at + 7) and 0xC0 != 0, u8(at + 10) > 0)
-            if (type != END) shows.lastOrNull()?.parts?.add(intArrayOf(type, at, end))
+            if (type == SHOW && end - at >= 11) { shows += Show(u32(i + 2) * 100 / 9, u8(at + 7) and 0xC0 != 0, u8(at + 10) > 0); starts += i }
+            if (type != END) shows.lastOrNull()?.parts?.add(intArrayOf(type, at, end)) else whole = shows.size
             i = end
         }
+        // Part of a longer track: its last picture may be cut off.
+        while (shows.size > whole) { shows.removeAt(shows.size - 1); starts.removeAt(starts.size - 1) }
     }
+
+    /** When the first and last picture in here start. */
+    val fromUs get() = shows.firstOrNull()?.fromUs ?: 0L
+    val untilUs get() = shows.lastOrNull()?.fromUs ?: 0L
+
+    /** Where the newest picture that needs nothing before it, and starts before [timeUs], begins in the bytes. */
+    fun freshStart(timeUs: Long): Int = shows.indices.lastOrNull { shows[it].fresh && shows[it].fromUs <= timeUs }?.let { starts[it] } ?: 0
 
     val size get() = shows.size
 
@@ -150,17 +162,98 @@ class PictureTrack(private val b: ByteArray) {
         private const val SHOW = 0x16
         private const val END = 0x80
 
-        /** The first time, Jellyfin may read the whole film to pull the track out. */
-        private val client by lazy { ArrHttp.client.newBuilder().readTimeout(600, java.util.concurrent.TimeUnit.SECONDS).build() }
+        suspend fun loadFile(file: java.io.File): PictureTrack = withContext(Dispatchers.IO) { PictureTrack(file.readBytes()) }
+    }
+}
 
-        suspend fun load(url: String, authorization: String): PictureTrack = withContext(Dispatchers.IO) {
-            client.newCall(Request.Builder().url(url).header("Authorization", authorization).build()).execute().use { resp ->
-                if (!resp.isSuccessful) throw JellyfinException("Couldn't load subtitles (HTTP ${resp.code}).", resp.code)
-                PictureTrack(resp.body?.bytes() ?: ByteArray(0))
-            }
+/**
+ * A picture track on the server, read a minute at a time around the spot being watched. The whole track is often 10 to
+ * 40 MB: on ordinary Wi-Fi that held up the film itself for many seconds.
+ */
+class PictureStream(private val url: String, private val authorization: String, private val durationUs: Long) {
+    private var size = -1L
+    private var bytes = ByteArray(0)
+    private var from = 0L
+
+    /** What is loaded now. */
+    @Volatile var track: PictureTrack? = null; private set
+
+    private val atEnd get() = size >= 0 && from + bytes.size >= size
+
+    /** Whether it is known what is on screen at [timeUs]. */
+    fun knows(timeUs: Long): Boolean {
+        val t = track ?: return false
+        return (from == 0L || t.fromUs <= timeUs) && (atEnd || t.untilUs > timeUs)
+    }
+
+    /** Whether [timeUs] and the half minute after it are loaded. */
+    fun enough(timeUs: Long): Boolean = knows(timeUs) && (atEnd || knows(timeUs + 30_000_000))
+
+    /** Loads what is missing for [timeUs] and the minute after it. */
+    suspend fun load(timeUs: Long): Unit = withContext(Dispatchers.IO) {
+        if (!knows(timeUs)) { from = find(max(0L, timeUs - 10_000_000)); bytes = ByteArray(0); track = null }
+        var now = PictureTrack(bytes)
+        while (!atEnd && (now.size == 0 || now.untilUs < timeUs + 60_000_000)) {
+            ensureActive()
+            val more = read(from + bytes.size, CHUNK)
+            if (more.isEmpty()) break
+            bytes += more
+            now = PictureTrack(bytes)
+        }
+        // What was watched more than a minute ago can go; a skip back that far loads it again.
+        val cut = now.freshStart(timeUs - 60_000_000)
+        if (cut > CHUNK) { bytes = bytes.copyOfRange(cut, bytes.size); from += cut; now = PictureTrack(bytes) }
+        track = now
+    }
+
+    /** A place in the file shortly before [timeUs]. Pictures are in order of time, so a few looks are enough to find it. */
+    private fun find(timeUs: Long): Long {
+        if (size < 0) read(0, 1)
+        var lo = 0L; var loUs = 0L
+        var hi = size; var hiUs = max(durationUs, timeUs + 1)
+        for (look in 1..12) {
+            if (hi - lo <= CHUNK / 2 || timeUs - loUs < 30_000_000) break
+            val part = if (look <= 6) (timeUs - loUs).toDouble() / (hiUs - loUs).coerceAtLeast(1) else 0.5
+            val at = (lo + ((hi - lo) * part).toLong() - LOOK / 2).coerceIn(lo + 1, hi - 1)
+            val seen = read(at, LOOK).let { firstSegment(it) ?: firstSegment(read(at, LOOK * 6)) }
+            if (seen == null) { hi = at; continue }
+            if (seen.second <= timeUs) { lo = at + seen.first; loUs = seen.second } else { hi = at; hiUs = seen.second }
+        }
+        return lo
+    }
+
+    private fun read(at: Long, count: Int): ByteArray {
+        val request = Request.Builder().url(url).header("Authorization", authorization).header("Range", "bytes=$at-${at + count - 1}")
+        return client.newCall(request.build()).execute().use { r ->
+            if (r.code == 416) { if (size < 0) size = 0; return ByteArray(0) }
+            if (!r.isSuccessful) throw JellyfinException("Couldn't load subtitles (HTTP ${r.code}).", r.code)
+            val body = r.body?.bytes() ?: ByteArray(0)
+            if (r.code == 206) { size = r.header("Content-Range")?.substringAfterLast('/')?.toLongOrNull() ?: (at + body.size); body }
+            // A server that can't send parts sent it all.
+            else { size = body.size.toLong(); body.copyOfRange(min(at, size).toInt(), min(at + count, size).toInt()) }
+        }
+    }
+
+    companion object {
+        private const val CHUNK = 256 * 1024
+        private const val LOOK = 24 * 1024
+
+        /** Not the film's connection. The first time, Jellyfin may read the whole film to pull the track out. */
+        private val client by lazy {
+            ArrHttp.client.newBuilder().connectionPool(okhttp3.ConnectionPool()).readTimeout(600, java.util.concurrent.TimeUnit.SECONDS).build()
         }
 
-        suspend fun loadFile(file: java.io.File): PictureTrack = withContext(Dispatchers.IO) { PictureTrack(file.readBytes()) }
+        /** Place and time of the first segment that starts in [b]: two in a row, so that picture data isn't taken for one. */
+        internal fun firstSegment(b: ByteArray): Pair<Int, Long>? {
+            fun u8(i: Int) = b[i].toInt() and 0xFF
+            fun starts(i: Int) = i + 13 <= b.size && u8(i) == 0x50 && u8(i + 1) == 0x47 && u8(i + 10).let { it in 0x14..0x17 || it == 0x80 }
+            for (i in 0..b.size - 13) {
+                if (!starts(i) || !starts(i + 13 + ((u8(i + 11) shl 8) or u8(i + 12)))) continue
+                val pts = (u8(i + 2).toLong() shl 24) or (u8(i + 3).toLong() shl 16) or (u8(i + 4).toLong() shl 8) or u8(i + 5).toLong()
+                return i to pts * 100 / 9
+            }
+            return null
+        }
     }
 }
 

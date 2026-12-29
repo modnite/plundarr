@@ -120,7 +120,7 @@ fun LibraryScreen(
     /** Percent done by library id, for titles downloading right now. */
     downloading: Map<Int, Int> = emptyMap(),
 ) {
-    val own = if (shared == null) rememberLoader(client) { client.library() } else null
+    val own = if (shared == null) rememberLoader(client, last = { client.lastLibrary() }) { client.library() } else null
     val loader = shared ?: own!!
     val radarr = client as? RadarrClient
     val movies = radarr != null

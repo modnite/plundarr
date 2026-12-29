@@ -2,6 +2,9 @@ package dev.arrhub.api
 
 import dev.arrhub.auth.ArrService
 import dev.arrhub.auth.ServerConfig
+import kotlinx.serialization.json.JsonElement
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.serialization.json.JsonObject
 import java.time.Instant
 import java.time.LocalDate
@@ -37,8 +40,11 @@ class RadarrClient(override val config: ServerConfig) : ArrClient {
 
     override suspend fun title(id: Int) = (ArrHttp.get(config, "movie/$id").objOrNull() ?: error("It isn't in Radarr any more.")).toItem()
 
-    override suspend fun library() =
-        ArrHttp.get(config, "movie").objects().map { it.toItem() }.sortedBy { it.title.lowercase() }
+    override suspend fun library() = ArrHttp.get(config, "movie").let { answer ->
+        withContext(Dispatchers.Default) { LastSeen.write(lastKey, answer.toString()); items(answer) }
+    }
+    override suspend fun readLastLibrary() = LastSeen.read(lastKey)?.let { withContext(Dispatchers.Default) { runCatching { items(ArrJson.parseToJsonElement(it)) }.getOrNull() } }
+    private fun items(answer: JsonElement) = answer.objects().map { it.toItem() }.sortedBy { it.title.lowercase() }
 
     override suspend fun cast(item: MediaItem): List<CastMember> {
         // In the library: Radarr's own credits endpoint.
