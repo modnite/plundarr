@@ -81,4 +81,21 @@ s['shows'] = {'9': {'title': 'Show', 'english': 'no', 'profile': 7, 'before': 1,
 K.shows(s)
 K.shows(s)
 assert s['shows']['9']['profile'] == 7 and s['shows']['9']['next'] == 0 and len(seen) == 1, 'asked again an hour later, not at once'
+
+# subtitles that are pictures are taken out ahead of time, but not while someone watches
+P = lambda i, *subs: dict(Id=i, DateCreated=i, MediaSources=[dict(Id='m' + i, Size=1, MediaStreams=[dict(Type='Subtitle', Index=n, Language=l, Codec=c, IsTextSubtitleStream=c != 'PGSSUB') for n, (l, c) in enumerate(subs)])])
+films, on, got = [P('1', ('fre', 'PGSSUB'), ('eng', 'PGSSUB')), P('2', ('eng', 'subrip'), ('eng', 'PGSSUB')), P('3', ('eng', 'PGSSUB')), P('4', ('fre', 'PGSSUB'))], [dict(NowPlayingItem={})], []
+def jelly(path, method='GET', raw=False, timeout=90):
+    if path.startswith('Items'): return dict(Items=films)
+    if path == 'Sessions': return on
+    got.append(path); return b''
+K.jelly, K.save = jelly, lambda s: None
+on[0]['NowPlayingItem'] = {'Name': 'x'}
+K.ready(s)
+assert not got
+on.clear()
+K.ready(s); K.ready(s)
+assert got == ['Videos/3/m3/Subtitles/0/0/Stream.sup', 'Videos/1/m1/Subtitles/1/0/Stream.sup'], got
+films.pop(0); K.ready(s)
+assert list(s['pictures']) == ['m3 1']
 print('all good')
