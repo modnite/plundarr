@@ -171,7 +171,7 @@ object QrSync {
         val servers = AppGraph.credentialStore.allConfigs.first().values.toList()
         val jellyfin = AppGraph.jellyfinStore.current()
         val sealed = BackupCodec.seal(ticket.key, servers, jellyfin, AppSettings.snapshot(context))
-        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
+        val client = OkHttpClient.Builder().dns(dev.arrhub.api.ServerNames).connectTimeout(8, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS).build()
         val host = if (':' in ticket.host) "[${ticket.host}]" else ticket.host
         val request = Request.Builder()
             .url("http://$host:${ticket.port}/sync")

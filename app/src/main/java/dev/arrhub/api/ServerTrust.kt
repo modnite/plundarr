@@ -74,7 +74,7 @@ object ServerTrust {
             override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String, engine: SSLEngine) = Unit
             override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
         }
-        val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
+        val client = OkHttpClient.Builder().dns(ServerNames).connectTimeout(8, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
             .followRedirects(false).sslSocketFactory(factory(unchecked), unchecked).build()
         val body = client.newCall(okhttp3.Request.Builder().url("$address/plundarr/v1/certificate").build()).execute().use { r ->
             if (!r.isSuccessful) return null
