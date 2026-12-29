@@ -42,6 +42,7 @@ type Sent struct {
 	Size    int64        `json:"size"`
 	Quality foundQuality `json:"quality"`
 	Try     int          `json:"try"`
+	Picked  bool         `json:"picked,omitempty"` // by someone, from the list
 	At      time.Time    `json:"at"`
 	Left    bool         `json:"left,omitempty"` // to Radarr or Sonarr
 	Torrent bool         `json:"torrent,omitempty"`
@@ -69,7 +70,7 @@ type Event struct {
 
 const (
 	eventsKept = 500
-	sendTries  = 3
+	sendTries  = 8               // releases for one title that may fail in a row
 	checkWait  = 4 * time.Second // for knowing whether a release is complete
 	checkAhead = 3               // releases to look at together once one wasn't complete
 	checkMost  = 8               // releases to check before settling for one that isn't
@@ -240,6 +241,9 @@ func (c *sabClient) drop(ctx context.Context, id string) error {
 
 // fetch gets a release's list of articles from the indexer.
 func (s *Server) fetch(ctx context.Context, f *found) ([]byte, error) {
+	if s.finder.isGone(f) {
+		return nil, errNewsGone
+	}
 	c, cancel := context.WithTimeout(ctx, fetchWait)
 	defer cancel()
 	r, err := http.NewRequestWithContext(c, "GET", f.near, nil)
@@ -272,7 +276,10 @@ func (s *Server) fetch(ctx context.Context, f *found) ([]byte, error) {
 	pool := s.news.pool
 	s.news.mu.Unlock()
 	if pool != nil {
-		if err := pool.probe(doc); err != nil {
+		if err := pool.probe(doc); errors.Is(err, errNewsGone) {
+			s.finder.markGone(f)
+			return nil, err
+		} else if err != nil {
 			return raw, &weakErr{err}
 		}
 	}
@@ -298,17 +305,26 @@ func (s *Server) offer(ctx context.Context, f *found) chan offer {
 func (s *Server) taken(ctx context.Context, t *target, f *found, want *rules) (busy bool, err error) {
 	var q struct {
 		Records []struct {
-			Movie   int          `json:"movieId"`
-			Episode int          `json:"episodeId"`
-			State   string       `json:"trackedDownloadState"`
-			Quality foundQuality `json:"quality"`
+			Download string       `json:"downloadId"`
+			Movie    int          `json:"movieId"`
+			Episode  int          `json:"episodeId"`
+			State    string       `json:"trackedDownloadState"`
+			Quality  foundQuality `json:"quality"`
 		} `json:"records"`
 	}
 	if err := s.know(ctx, s.engine(t.Engine), "queue?pageSize="+strconv.Itoa(importListed), &q); err != nil {
 		return false, err
 	}
+	over := map[string]bool{} // Radarr and Sonarr list a download for up to a minute after it failed here
+	s.store.Read(func(d *data) {
+		for _, e := range d.Events {
+			if e.EventType == "downloadFailed" && e.DownloadID != "" {
+				over[strings.ToLower(e.DownloadID)] = true
+			}
+		}
+	})
 	for _, r := range q.Records {
-		if t.Movie == r.Movie && t.about(r.Episode) && !strings.HasPrefix(r.State, "failed") && want.rank[r.Quality.Quality.ID] >= f.rank {
+		if !over[strings.ToLower(r.Download)] && t.Movie == r.Movie && t.about(r.Episode) && !strings.HasPrefix(r.State, "failed") && want.rank[r.Quality.Quality.ID] >= f.rank {
 			return true, nil
 		}
 	}
@@ -453,7 +469,7 @@ func (s *Server) send(ctx context.Context, t *target, f *found, want *rules, try
 		log.Printf("error: can't send %s to SABnzbd: %v", f.Title, err)
 		return errLeave
 	}
-	s.sent(t, f, Sent{ID: id, Try: try}, map[string]string{"downloadClient": "SABnzbd", "downloadClientName": "SABnzbd"})
+	s.sent(t, f, Sent{ID: id, Try: try, Picked: t.picked}, map[string]string{"downloadClient": "SABnzbd", "downloadClientName": "SABnzbd"})
 	return nil
 }
 
@@ -797,9 +813,10 @@ func (s *Server) failed(ctx context.Context, c *sabClient, x Sent, why string) {
 		log.Print("error: can't clean up a failed download: ", err)
 	}
 	var how struct {
-		Again bool `json:"autoRedownloadFailed"`
+		Again  bool  `json:"autoRedownloadFailed"`
+		Picked *bool `json:"autoRedownloadFailedFromInteractiveSearch"`
 	}
-	if s.know(ctx, s.engine(x.Engine), "config/downloadclient", &how) != nil || !how.Again || x.Try >= sendTries {
+	if s.know(ctx, s.engine(x.Engine), "config/downloadclient", &how) != nil || !how.Again || x.Picked && how.Picked != nil && !*how.Picked || x.Try >= sendTries {
 		return
 	}
 	ids := x.episodes()

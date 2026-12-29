@@ -349,7 +349,7 @@ func (s *Server) sendTorrent(ctx context.Context, t *target, f *found, want *rul
 	}
 	// Radarr and Sonarr write these numbers in capitals.
 	id := strings.ToUpper(x.file.hash)
-	s.sent(t, f, Sent{ID: id, Torrent: true, Try: try}, torrentAbout(f))
+	s.sent(t, f, Sent{ID: id, Torrent: true, Try: try, Picked: t.picked}, torrentAbout(f))
 	if t.others != nil {
 		go s.second(t, f, id, t.others)
 	}

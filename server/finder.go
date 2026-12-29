@@ -31,6 +31,9 @@ const (
 	findLong  = 9 * time.Second // while nothing suits
 	findKeep  = 30 * time.Minute
 	findTry   = 4               // how many releases to offer before leaving it to Radarr or Sonarr
+	findGone  = 6 * time.Hour   // how long a release that is gone from Usenet isn't looked at again
+	goneMost  = 3               // releases that turn out to be gone before torrents go first
+	findMost  = 24              // releases to look at for one title, whatever is wrong with them
 	findQuiet = 3 * time.Minute // how long nobody waits for an indexer that gave no answer
 )
 
@@ -59,6 +62,7 @@ type target struct {
 	early           bool // not everything has been on yet
 	want            *rules
 	waited          bool     // by someone, so that it has to start soon
+	picked          bool     // by someone, from the list
 	others          []*found // what else can be started when it doesn't
 	off, showOff    bool     // not monitored
 	daily, anything bool     // daily shows go by date, which only Sonarr knows how to ask for
@@ -169,6 +173,9 @@ type finder struct {
 	caps  map[string]caps
 	names map[string]cachedIndexers
 	quiet map[string]time.Time // when an indexer last gave no answer
+	gone  map[string]time.Time // when too much of a release was missing on Usenet
+
+	look func(ctx context.Context, t *target, quick bool) ([]*found, error) // only for tests
 }
 
 type cachedIndexers struct {
@@ -182,7 +189,44 @@ type caps struct {
 }
 
 func newFinder() *finder {
-	return &finder{known: map[string]*found{}, caps: map[string]caps{}, names: map[string]cachedIndexers{}, quiet: map[string]time.Time{}}
+	return &finder{known: map[string]*found{}, caps: map[string]caps{}, names: map[string]cachedIndexers{}, quiet: map[string]time.Time{}, gone: map[string]time.Time{}}
+}
+
+func (f *found) key() string { return jobKey(f.as) + " " + strconv.FormatInt(f.Size, 10) }
+
+// markGone remembers that a release can't be downloaded any more, so that nobody waits for that twice.
+func (f *finder) markGone(x *found) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for k, at := range f.gone {
+		if time.Since(at) > findGone {
+			delete(f.gone, k)
+		}
+	}
+	f.gone[x.key()] = time.Now()
+}
+
+func (f *finder) isGone(x *found) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return x.Protocol == "usenet" && time.Since(f.gone[x.key()]) < findGone
+}
+
+// goneLast puts what is left in order once releases of a title turn out to be gone from Usenet. They are mostly taken down
+// all together, so torrents that are as sharp go first then.
+func goneLast(rest []*found, rank int) {
+	place := func(f *found) int {
+		switch {
+		case f.Rejected:
+			return 3
+		case f.Protocol == "usenet":
+			return 1
+		case f.rank >= rank:
+			return 0
+		}
+		return 2
+	}
+	slices.SortStableFunc(rest, func(a, b *found) int { return place(a) - place(b) })
 }
 
 // hush remembers that an indexer doesn't answer. For a few minutes it is still asked, but nobody waits for it.
@@ -1170,7 +1214,15 @@ func (s *Server) getReleases(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("Found %d releases for %s in %.1f s", len(l), t.title, time.Since(at).Seconds())
-	reply(w, http.StatusOK, map[string]any{"items": l})
+	shown := slices.Clone(l)
+	for i, f := range l {
+		if s.finder.isGone(f) {
+			x := *f
+			x.Rejected, x.Rejections = true, append(slices.Clone(f.Rejections), "Too much of it is missing on your Usenet server")
+			shown[i] = &x
+		}
+	}
+	reply(w, http.StatusOK, map[string]any{"items": shown})
 }
 
 // postRelease takes one release someone picked from the list.
@@ -1192,9 +1244,19 @@ func (s *Server) postRelease(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 4*time.Minute)
 	defer cancel()
-	// A pick is a pick: only a download client that is missing leads to Radarr or Sonarr.
+	// A pick is a pick: only a download client that is missing leads to Radarr or Sonarr. When it can't be had any more, or
+	// fails later, the next best one is taken.
 	if s.aim(ctx, s.engine(b.Engine), &b.target) == nil {
-		err := s.send(ctx, &b.target, f, nil, sendTries, false, nil)
+		b.picked = true
+		err := s.send(ctx, &b.target, f, nil, 1, false, nil)
+		if b.picked = false; errors.Is(err, errNewsGone) {
+			log.Printf("%s was picked, but %v", f.Title, err)
+			b.waited = true
+			if got, e := s.get(ctx, &b.target, 1); e == nil && got["result"] == "grabbed" {
+				reply(w, http.StatusOK, map[string]any{"title": got["title"], "instead": true})
+				return
+			}
+		}
 		if err == nil {
 			reply(w, http.StatusOK, map[string]any{"title": f.Title})
 			return
@@ -1303,7 +1365,11 @@ const unpackWait = 4 * time.Second // for finding the same release without an ar
 
 func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, error) {
 	at := time.Now()
-	l, err := s.find(ctx, b, true)
+	look := s.find
+	if s.finder.look != nil {
+		look = s.finder.look
+	}
+	l, err := look(ctx, b, true)
 	if err != nil {
 		log.Printf("Leaving the search to %s: %v", b.Engine, err)
 		s.ledger.left(b.Engine, leftSearch, cmp.Or(b.title, "a title"), err.Error())
@@ -1326,8 +1392,44 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		log.Printf("Sent %s after %.1f s", f.Title, time.Since(at).Seconds())
 		return map[string]any{"result": "grabbed", "title": f.Title, "quality": f.Quality.Quality.Name}, nil
 	}
-	for n, f := range l {
-		if f.Rejected || n == checkMost || handed == findTry {
+	l = slices.Clone(l) // the rest can change places, and there can come more
+	lost, gone := 0, 0  // of Usenet: what can't be had, and how many of those are missing there
+	var all chan []*found
+	// A quick search stops before the torrents are in, so everything is looked for as soon as one from Usenet can't be had.
+	lose := func() {
+		if lost++; lost == 1 {
+			all = make(chan []*found, 1)
+			t := *b
+			go func() {
+				l, _ := look(ctx, &t, false)
+				all <- l
+			}()
+		}
+	}
+	join := func(n, rank int) {
+		if all == nil {
+			return
+		}
+		for _, x := range <-all {
+			if !slices.ContainsFunc(l, func(f *found) bool { return f.GUID == x.GUID }) {
+				l = append(l, x)
+			}
+		}
+		all = nil
+		goneLast(l[n:], rank)
+		if b.others != nil {
+			b.others = l
+		}
+	}
+	for n := 0; ; n++ {
+		if (n == len(l) || l[n].Rejected) && weak == nil && packed == nil {
+			join(n, 0)
+		}
+		if n == len(l) {
+			break
+		}
+		f := l[n]
+		if f.Rejected || n-lost >= checkMost || n == findMost || handed == findTry {
 			if n == 0 {
 				why = strings.Join(f.Rejections, ". ")
 				log.Printf("Nothing suits %s. The best one: %s (%s)", b.title, f.Title, strings.Join(f.Rejections, ", "))
@@ -1392,6 +1494,20 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		if !errors.Is(err, errLeave) {
 			drop()
 			log.Printf("%s wasn't taken: %v", f.Title, err)
+			if f.Protocol != "usenet" {
+				continue
+			}
+			if lose(); errors.Is(err, errNewsGone) {
+				gone++
+				for _, x := range l[n+1 : min(n+1+checkAhead, len(l))] {
+					if ahead[x] == nil && !x.Rejected && !x.unknown && x.Protocol == "usenet" && gone < goneMost {
+						ahead[x] = s.offer(ctx, x)
+					}
+				}
+			}
+			if gone >= goneMost && weak == nil && packed == nil {
+				join(n+1, f.rank)
+			}
 			continue
 		}
 		if weak != nil || packed != nil {
@@ -1463,6 +1579,10 @@ func (s *Server) get(ctx context.Context, b *target, try int) (map[string]any, e
 		return sent(weak)
 	}
 	drop()
+	if gone > 0 && handed == 0 { // Radarr and Sonarr don't look whether a release is complete, so they would only take these
+		log.Printf("What there is of %s is gone from Usenet, and there is no torrent that suits. New releases are watched", b.title)
+		return map[string]any{"result": "searching", "found": 0, "why": "Every copy is missing parts on your Usenet server, and there is no torrent that fits"}, nil
+	}
 	cmd := map[string]any{"name": "MoviesSearch", "movieIds": []int{b.Movie}}
 	if b.Engine == "sonarr" {
 		cmd = map[string]any{"name": "EpisodeSearch", "episodeIds": []int{b.Episode}}

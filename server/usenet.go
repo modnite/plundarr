@@ -29,6 +29,8 @@ import (
 const (
 	newsAhead = 24       // articles to read ahead while playing
 	newsProbe = 12       // how many articles to look for before calling a release complete
+	newsMore  = 36       // and how many more to see how bad it is when one of those is missing
+	newsLost  = 15       // percent that can't be repaired any more: most releases come with 5 to 10 percent for that
 	nzbMost   = 64 << 20 // no list of articles is larger
 	newsFresh = 3 * time.Minute
 )
@@ -704,7 +706,8 @@ func (v *newsVideo) whole() error {
 	return nil
 }
 
-// probe asks for a few articles of a release, wherever they are. It says less than opening it, but much sooner.
+// probe asks for a few articles of a release, wherever they are. It says less than opening it, but much sooner. errNoArticle
+// means it may have to be repaired, and errNewsGone that it can't be: most of what is missing altogether was taken down.
 func (p *newsPool) probe(doc *nzbDoc) error {
 	var ids []string
 	for _, f := range doc.Files {
@@ -712,17 +715,34 @@ func (p *newsPool) probe(doc *nzbDoc) error {
 			ids = append(ids, s.ID)
 		}
 	}
-	bad := make(chan error, newsProbe)
-	for range newsProbe {
-		go func() { bad <- p.has(ids[rand.IntN(len(ids))]) }()
-	}
-	var err error
-	for range newsProbe {
-		if e := <-bad; errors.Is(e, errNoArticle) {
-			err = e
+	look := func(n int) (missing, known int) {
+		got := make(chan error, n)
+		for range n {
+			go func() { got <- p.has(ids[rand.IntN(len(ids))]) }()
 		}
+		for range n {
+			switch e := <-got; {
+			case errors.Is(e, errNoArticle):
+				missing++
+				known++
+			case e == nil:
+				known++
+			}
+		}
+		return missing, known
 	}
-	return err
+	missing, known := look(newsProbe)
+	if missing == 0 {
+		return nil
+	}
+	if 2*missing < known || known < newsProbe/2 {
+		m, k := look(newsMore)
+		missing, known = missing+m, known+k
+	}
+	if known >= newsProbe/2 && 100*missing > newsLost*known {
+		return errNewsGone
+	}
+	return errNoArticle
 }
 
 // has asks for an article without reading it.
