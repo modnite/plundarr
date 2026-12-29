@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/netip"
 	"strings"
 	"testing"
 )
@@ -207,10 +206,54 @@ func TestAppsMoveByThemselves(t *testing.T) {
 	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, `"service":"RADARR"`) || strings.Contains(b, "SONARR") || !strings.Contains(b, `"urlBase":"/jellyfin"`) || strings.Contains(b, realKey) {
 		t.Fatal(w.Code, b)
 	}
-	a := netip.MustParseAddr(abroad)
-	homeIP.Store(&a)
-	defer homeIP.Store(nil)
-	if w := from(front, abroad, "POST", "/plundarr/v1/adopt", good, https); w.Code != 200 {
-		t.Fatal("someone at home who came by the public address:", w.Code)
+}
+
+func TestFilmsComeStraightFromTheHouse(t *testing.T) {
+	front, _, _ := setup(t)
+	t.Setenv("PLUNDARR_PUBLIC_URL", "https://plundarr.example.com")
+	t.Setenv("PLUNDARR_FILMS_URL", "https://films.example.com:44444")
+	const films = "https://films.example.com:44444/jellyfin"
+	header := map[string]string{"X-Emby-Token": "jf-token"}
+	for _, x := range []struct {
+		path string
+		h    map[string]string
+		code int
+		to   string
+	}{
+		{"/jellyfin/Videos/abc/stream.mkv?static=true&ApiKey=jf-token", nil, 302, films + "/Videos/abc/stream.mkv?static=true&ApiKey=jf-token"},
+		{"/jellyfin/Videos/abc/stream?static=true", header, 302, films + "/Videos/abc/stream?static=true&ApiKey=jf-token"},
+		{"/jellyfin/videos/abc/master.m3u8?api_key=jf-token", nil, 302, films + "/videos/abc/master.m3u8?api_key=jf-token"},
+		{"/jellyfin/videos/abc/hls1/main/0.ts?ApiKey=jf-token", nil, 302, films + "/videos/abc/hls1/main/0.ts?ApiKey=jf-token"},
+		{"/jellyfin/emby/Audio/abc/universal", header, 302, films + "/emby/Audio/abc/universal?ApiKey=jf-token"},
+		{"/jellyfin/Items/abc/Download", header, 302, films + "/Items/abc/Download?ApiKey=jf-token"},
+		{"/jellyfin/Videos/abc/stream?static=true", nil, 401, ""}, // nobody is sent on without a sign-in
+		{"/jellyfin/Videos/abc/def/Subtitles/2/0/Stream.vtt", header, 200, ""},
+		{"/jellyfin/Items/abc", header, 200, ""},
+	} {
+		w := from(front, abroad, "GET", x.path, "", x.h)
+		if w.Code != x.code || w.Header().Get("Location") != x.to {
+			t.Errorf("%s: %d %s", x.path, w.Code, w.Header().Get("Location"))
+		}
+	}
+	at := func(ip, host, path string) int {
+		r := httptest.NewRequest("GET", "https://"+host+path, nil)
+		r.RemoteAddr = ip + ":5000"
+		w := httptest.NewRecorder()
+		front.Config.Handler.ServeHTTP(w, r)
+		return w.Code
+	}
+	for p, want := range map[string]int{
+		"/jellyfin/Videos/abc/stream?ApiKey=jf-token": 200, "/jellyfin/Videos/abc/stream": 401,
+		"/": 404, "/plundarr/v1/state": 404, "/jellyfin/Users/AuthenticateByName": 404,
+	} {
+		if got := at(abroad, "films.example.com:44444", p); got != want {
+			t.Error("at the address for films:", p, got)
+		}
+	}
+	if got := at("192.168.1.5", "plundarr.example.com", "/jellyfin/Videos/abc/stream"); got != 200 {
+		t.Error("films at home take a detour:", got)
+	}
+	if c := from(front, abroad, "GET", "/", "", nil).Header().Get("Content-Security-Policy"); !strings.Contains(c, "media-src 'self' https://films.example.com:44444") || !strings.Contains(c, "connect-src 'self' https://films.example.com:44444") {
+		t.Error("the page may not play from there:", c)
 	}
 }

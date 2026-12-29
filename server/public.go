@@ -17,7 +17,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 )
 
@@ -31,6 +30,22 @@ func publicAddress() string {
 		return ""
 	}
 	return a
+}
+
+// filmAddress is where films come straight from the house, such as https://films.example.com:44444, when the public address
+// goes through a service that shouldn't carry video. Nobody has to know it: whoever asks for a film is sent on to it.
+func filmAddress() string {
+	a := strings.TrimRight(env("PLUNDARR_FILMS_URL", ""), "/")
+	if u, err := url.Parse(a); err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Path != "" || publicAddress() == "" {
+		return ""
+	}
+	return a
+}
+
+// atFilms says whether a request came by the address for films.
+func atFilms(r *http.Request) bool {
+	u, err := url.Parse(filmAddress())
+	return err == nil && u.Host != "" && strings.EqualFold(r.Host, u.Host)
 }
 
 // trustedProxies are the addresses in PLUNDARR_PROXIES. Only what comes from there may say who is really asking.
@@ -84,39 +99,10 @@ func callerFrom(r *http.Request, proxies []netip.Prefix) netip.Addr {
 }
 
 // outside says whether someone asks from the internet, and not from home or over a private network such as WireGuard.
+// The house's own public address isn't home: providers let many customers share one.
 func outside(r *http.Request) bool {
 	a := caller(r)
-	if h := homeIP.Load(); h != nil && a == *h {
-		return false // the router turned someone at home around who used the public address
-	}
 	return !(a.IsPrivate() || a.IsLoopback() || a.IsLinkLocalUnicast())
-}
-
-// homeIP is the house's own address on the internet.
-var homeIP atomic.Pointer[netip.Addr]
-
-func (s *Server) homeLoop(ctx context.Context) {
-	u, _ := url.Parse(publicAddress())
-	if u == nil || u.Hostname() == "" {
-		return
-	}
-	// Asked elsewhere, as the name often leads straight to the server when it is asked at home.
-	ask := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 5 * time.Second}).DialContext(ctx, network, "1.1.1.1:53")
-	}}
-	for {
-		c, stop := context.WithTimeout(ctx, 15*time.Second)
-		if l, err := ask.LookupNetIP(c, "ip4", u.Hostname()); err == nil && len(l) == 1 {
-			a := l[0].Unmap()
-			homeIP.Store(&a)
-		}
-		stop()
-		select {
-		case <-ctx.Done():
-			return
-		case <-time.After(5 * time.Minute):
-		}
-	}
 }
 
 const homeOnly = "That only works at home, or over your private network."
@@ -164,7 +150,9 @@ func homeSetting(method, p string) bool {
 
 var (
 	jellyfinPicture = regexp.MustCompile(`^/(items|artists|genres|musicgenres|persons|studios|years)/[^/]+/images/[a-z]+(/\d+)?$|^/userimage$|^/users/[^/]+/images/[a-z]+$`)
-	jellyfinOpen    = []string{"/system/info/public", "/system/ping", "/branding/configuration", "/branding/css", "/branding/css.css", "/branding/splashscreen",
+	// Film and sound itself. Subtitles and pictures are small and stay where they are.
+	jellyfinFilm = regexp.MustCompile(`^/(videos|audio)/[^/]+/(stream|universal|main|master|live|original|hls|hls1)([./].*)?$|^/videos/[^/]+/[^/]+/(stream|main|master|live|original|hls|hls1)([./].*)?$|^/items/[^/]+/(download|file)$|^/livetv/live(streamfiles|recordings)/.+$`)
+	jellyfinOpen = []string{"/system/info/public", "/system/ping", "/branding/configuration", "/branding/css", "/branding/css.css", "/branding/splashscreen",
 		"/quickconnect/enabled", "/quickconnect/connect"}
 	jellyfinSignIn = []string{"/users/authenticatebyname", "/users/authenticatewithquickconnect", "/quickconnect/initiate"}
 	// With these someone who guessed an administrator's password could take over the server itself.
@@ -262,6 +250,10 @@ func (s *Server) answerOutside(w http.ResponseWriter, r *http.Request) bool {
 		denied(w, http.StatusForbidden, homeOnly)
 		return false
 	}
+	if atFilms(r) && !strings.HasPrefix(low, "/jellyfin/videos/") && !strings.HasPrefix(low, "/jellyfin/audio/") && !strings.HasPrefix(low, "/jellyfin/items/") && !strings.HasPrefix(low, "/jellyfin/livetv/") {
+		http.NotFound(w, r)
+		return false
+	}
 	rest, ok := strings.CutPrefix(low, "/jellyfin/")
 	if !ok || r.Method == http.MethodOptions { // asking permission carries no data
 		return true
@@ -290,11 +282,23 @@ func (s *Server) answerOutside(w http.ResponseWriter, r *http.Request) bool {
 	case slices.Contains(jellyfinSignIn, p):
 		return s.outsideSignIn(w, r, p)
 	}
+	token := jellyfinToken(r)
 	if x := s.session(r); x != nil && x.Token != "" && !ownJellyfinKey(r) {
-		return true
-	}
-	if !s.goodToken(r.Context(), jellyfinToken(r)) {
+		token = x.Token
+	} else if !s.goodToken(r.Context(), token) {
 		denied(w, http.StatusUnauthorized, "Sign in first.")
+		return false
+	}
+	if to := filmAddress(); to != "" && read && !atFilms(r) && jellyfinFilm.MatchString(p) {
+		q := r.URL.RawQuery
+		if u := *r.URL; jellyfinToken(&http.Request{URL: &u}) == "" { // a cookie or header doesn't come along to another address
+			q = strings.TrimPrefix(q+"&ApiKey="+url.QueryEscape(token), "&")
+		}
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Set("Location", to+r.URL.EscapedPath()+"?"+q)
+		w.WriteHeader(http.StatusFound)
 		return false
 	}
 	return true

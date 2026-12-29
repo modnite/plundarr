@@ -19,6 +19,7 @@ services:
       # Only when Plundarr can be reached from the internet, through a web server with a certificate. See the README.
       # PLUNDARR_PUBLIC_URL: https://plundarr.example.com
       # PLUNDARR_PROXIES: 172.18.0.1
+      # PLUNDARR_FILMS_URL: https://films.example.com:44444
     volumes:
       - ./config/plundarr:/config
       # Lets Plundarr make the movie and show folders during setup.

@@ -154,6 +154,7 @@ For both:
 | `PLUNDARR_JELLYFIN_BACKUPS` | found by itself | Jellyfin's backup folder |
 | `PLUNDARR_CA` | `ca.crt` in the config folder | Your own certificate authority, handed to phones |
 | `PLUNDARR_PUBLIC_URL` | | Plundarr's https address on the internet, for example `https://plundarr.example.com`. See below |
+| `PLUNDARR_FILMS_URL` | | Where films come from when the public address shouldn't carry them, for example `https://films.example.com:44444`. See below |
 | `PLUNDARR_PROXIES` | | Addresses or networks of the web server in front of Plundarr, separated by commas. Only these are believed when they say who is calling |
 | `PLUNDARR_CAST_URL` | | Plain address for Chromecasts and Samsung TVs |
 
@@ -163,7 +164,8 @@ Put a web server that has a real certificate, such as Caddy, in front of Plundar
 
 - Everyone outside has to sign in, and Jellyfin is reached through Plundarr, under `/jellyfin`. Its list of users and its admin pages stay closed there.
 - After ten wrong tries an address has to wait. Radarr's and Sonarr's own API keys aren't accepted from outside, only those Plundarr gave to a device.
-- Setup, servers, backups, logs and adding a device work only at home. Your own public address counts as home too, because many routers send people at home around that way.
+- Setup, servers, backups, logs and adding a device work only at home. Your own public address doesn't count as home, because providers often share one between customers. Let the name lead straight to the server in your own network.
+- When the provider keeps port 443 closed, a service such as Cloudflare can pass visitors on to a port that is open. Films shouldn't go through it, so give them an address of their own in `PLUNDARR_FILMS_URL`, straight to your house. Whoever plays something is sent on to it, without seeing it. Only films and sound answer there, with a sign-in.
 - Linked phones and TVs are told the address when they are at home, try it, and use it from then on, so what they send is encrypted both at home and outside.
 
 ## Downloads that get stuck
