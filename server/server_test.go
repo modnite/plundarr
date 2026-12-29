@@ -88,11 +88,11 @@ func do(t *testing.T, method, url, body string, h map[string]string) (*http.Resp
 	return res, string(raw)
 }
 
-// An app linked straight to Radarr has only Radarr's key: enough to watch what arrives, not for anything else here.
-func TestArrivingTakesRadarrsOwnKey(t *testing.T) {
+// An app linked straight to Radarr has only Radarr's key: enough to find the encrypted address, not for anything else here.
+func TestAddressTakesRadarrsOwnKey(t *testing.T) {
 	front, _, _ := setup(t)
 	for key, want := range map[string]int{realKey: 200, "": 401, realKey + "x": 401, realKey[1:]: 401} {
-		if res, _ := do(t, "GET", front.URL+"/plundarr/v1/arriving?engine=radarr&id=1", "", map[string]string{"X-Api-Key": key}); res.StatusCode != want {
+		if res, _ := do(t, "GET", front.URL+"/plundarr/v1/address", "", map[string]string{"X-Api-Key": key}); res.StatusCode != want {
 			t.Fatal(len(key), res.StatusCode, "wanted", want)
 		}
 	}
@@ -155,6 +155,12 @@ func TestPrivatePathsAndStrangers(t *testing.T) {
 func TestRadarrsOwnKeyOnItsAddress(t *testing.T) {
 	front, _, _ := setup(t)
 	own := map[string]string{"X-Api-Key": realKey}
+	for _, p := range []string{"GET arriving?engine=radarr&id=1", "POST arriving/play", "POST get", "GET releases?engine=radarr&movieId=1", "POST releases", "GET history?engine=radarr"} {
+		how, p, _ := strings.Cut(p, " ")
+		if res, _ := do(t, how, front.URL+"/plundarr/v1/"+p, "{}", own); res.StatusCode != 401 {
+			t.Errorf("Radarr's key opens %s: %d", p, res.StatusCode)
+		}
+	}
 	if res, _ := do(t, "GET", front.URL+"/radarr/api/v3/movie", "", own); res.StatusCode != 200 {
 		t.Error("its own key was refused:", res.StatusCode)
 	}
