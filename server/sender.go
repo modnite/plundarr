@@ -886,8 +886,11 @@ func (s *Server) followOthers(ctx context.Context, engine string, going map[stri
 		}
 	})
 	for id := range going {
-		if going[id]++; going[id] > 5 || mine[id] {
+		if mine[id] {
 			delete(going, id)
+		} else if going[id]++; going[id] > 5 { // someone removed it
+			delete(going, id)
+			s.steps.Delete(strings.ToUpper(id))
 		}
 	}
 	for _, x := range queue {
