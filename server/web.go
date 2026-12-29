@@ -96,7 +96,11 @@ func webFiles() http.Handler {
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Vary", "Accept-Encoding")
 		if p == "/index.html" {
-			h.Set("Content-Security-Policy", policy)
+			own := policy
+			if a := filmAddress(); a != "" { // the player is sent on to it
+				own = strings.NewReplacer("media-src 'self'", "media-src 'self' "+a, "connect-src 'self'", "connect-src 'self' "+a).Replace(own)
+			}
+			h.Set("Content-Security-Policy", own)
 			h.Set("X-Frame-Options", "DENY")
 		}
 		if r.Header.Get("If-None-Match") == f.tag {

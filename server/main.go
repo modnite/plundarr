@@ -46,7 +46,6 @@ func main() {
 	h := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	go srv.homeLoop(ctx)
 	go srv.backupLoop(ctx)
 	go srv.arrivingLoop(ctx)
 	go srv.newsLoop(ctx)
