@@ -94,7 +94,7 @@ fun PlayerScreen(
     // Moving with a remote: where it would play from. It goes there on OK, or by itself after a moment.
     var scrub by remember { mutableStateOf<Long?>(null) }
     var scrubTick by remember { mutableIntStateOf(0) }
-    fun playHere() { scrub?.let { c.seekTo(it); position = it; scrub = null; if (!controlsVisible) seekFlash++ } }
+    fun playHere() { scrub?.let { c.seekNear(it); position = it; scrub = null; if (!controlsVisible) seekFlash++ } }
     fun scrubBy(by: Long) { if (duration > 0) { scrub = ((scrub ?: position) + by).coerceIn(0, duration); scrubTick++; interaction++ } }
     LaunchedEffect(scrubTick) { if (scrub != null) { delay(1_000); playHere() } }
 
@@ -282,6 +282,13 @@ fun PlayerScreen(
         // Under the subtitles, so that they stay bright.
         if (!inPip) AnimatedVisibility(visible = controlsUp, enter = fadeIn(), exit = fadeOut()) { Box(Modifier.fillMaxSize().background(if (c.item?.isEpisode == true) EpisodeShade else PictureShade)) }
 
+        // Blu-ray picture subtitles, over the video itself.
+        val shape = c.exo?.videoSize
+        PictureSubtitles(
+            c.picture.takeUnless { moving || c.casting }, ((shape?.width ?: 0) * (shape?.pixelWidthHeightRatio ?: 1f)).toInt(), shape?.height ?: 0,
+            lift = if (!inPip && controlsUp) (if (isTv) 190.dp else 152.dp) else 0.dp, Modifier.fillMaxSize(),
+        )
+
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
             modifier = Modifier.fillMaxSize()
@@ -313,7 +320,7 @@ fun PlayerScreen(
                 ) } else PhonePlayerControls(
                     c = c, position = position, duration = duration, dragging = dragging,
                     onDrag = { dragging = it; interaction++ },
-                    onDragEnd = { dragging?.let { f -> c.seekTo((f * duration).toLong()) }; dragging = null },
+                    onDragEnd = { dragging?.let { f -> c.seekNear((f * duration).toLong()) }; dragging = null },
                     onBack = { if (menu != Menu.NONE) menu = menu.parent ?: Menu.NONE else onBack() }, panel = menu != Menu.NONE, onStopCasting = { stopCasting(ctx) }, onMenu = { menu = it; interaction++ },
                     extras = phone, onPip = onPip.takeIf { pipSupported },
                     onInteract = { interaction++ },

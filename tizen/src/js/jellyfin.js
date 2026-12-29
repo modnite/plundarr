@@ -262,7 +262,7 @@ export class Jellyfin {
     const fileAudio = (audioStreams.filter((x) => x.IsDefault)[0] || audioStreams[0] || {}).Index;
     const audioChange = want != null && fileAudio != null && want !== fileAudio;
     // Subtitles, like the phone. On a fresh start (no track asked for): a text track in the chosen language
-    // turns on by itself, or a picture one (PGS) that Jellyfin burns in. With subtitles off (the setting, or
+    // turns on by itself, or a picture one (Blu-ray's, drawn by pgs.js). With subtitles off (the setting, or
     // Off picked earlier this session) the "foreign parts only" track in the spoken language still comes on.
     // A picture default nobody asked for is turned off so the video can play directly.
     const subs = (src.MediaStreams || []).filter((x) => x.Type === 'Subtitle');
@@ -288,7 +288,7 @@ export class Jellyfin {
       if (chosen < 0 && this.cfg.downloadSubtitles) autoSearch = wantSubs ? 'full' : 'forced';
     }
     const subStream = subs.filter((x) => x.Index === subWant)[0];
-    const burn = !!subStream && !subStream.IsTextSubtitleStream;
+    const burn = !!subStream && !subStream.IsTextSubtitleStream && !isBluray(subStream);
     const subChange = subWant != null && subWant !== (src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1)
       && (burn || src.TranscodingUrl || opts.subtitleIndex == null && subWant === -1);
     if ((audioChange && !opts.forceTranscode) || subChange) {
@@ -328,9 +328,11 @@ export class Jellyfin {
         index: s.Index,
         label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
         name: trackName(s), tag: subtitleTag(s),
-        url: s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
+        // Text only: every track with an address here is fetched as the film starts, and picture ones are some 30 MB each.
+        url: s.IsTextSubtitleStream !== false && s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
         burnedIn: s.DeliveryMethod === 'Encode',
         picture: s.IsTextSubtitleStream === false,
+        sup: isBluray(s) && s.DeliveryMethod !== 'Encode' ? withKey(base + '/Videos/' + itemId + '/' + src.Id + '/Subtitles/' + s.Index + '/0/Stream.sup', this.cfg.token) : null,
         path: s.Path || null,
         external: !!s.IsExternal,
         language: s.Language || '',
@@ -388,6 +390,7 @@ export class Jellyfin {
         ? withKey(base + (s.DeliveryUrl || '/Videos/' + itemId + '/' + (src.Id || mediaSourceId) + '/Subtitles/' + s.Index + '/0/Stream.vtt'), this.cfg.token) : null,
       burnedIn: false,
       picture: s.IsTextSubtitleStream === false,
+      sup: isBluray(s) ? withKey(base + '/Videos/' + itemId + '/' + (src.Id || mediaSourceId) + '/Subtitles/' + s.Index + '/0/Stream.sup', this.cfg.token) : null,
       path: s.Path || null,
       external: !!s.IsExternal,
       language: s.Language || '',
@@ -408,6 +411,9 @@ export class Jellyfin {
 
 // Some Jellyfin versions want the key on subtitle files too; a key already in the URL is left alone.
 const withKey = (u, token) => (/[?&]api_key=/i.test(u) ? u : u + (u.indexOf('?') >= 0 ? '&' : '?') + 'api_key=' + encodeURIComponent(token));
+
+/** Blu-ray picture subtitles (PGS), which the TV app draws itself. */
+const isBluray = (s) => /^(pgssub|hdmv_pgs_subtitle|pgs|sup)$/i.test(s.Codec || '');
 
 const isCommentary = (s) => /commentary/i.test((s.Title || '') + ' ' + (s.DisplayTitle || ''));
 
@@ -547,9 +553,10 @@ function deviceProfile(bitrate) {
       { Format: 'vtt', Method: 'External' },
       { Format: 'srt', Method: 'External' },
       { Format: 'subrip', Method: 'External' },
-      { Format: 'ass', Method: 'Encode' },
-      { Format: 'ssa', Method: 'Encode' },
-      { Format: 'pgssub', Method: 'Encode' },
+      // Jellyfin hands ASS and SSA over as WebVTT. Burned in, they'd make it convert the whole video.
+      { Format: 'ass', Method: 'External' },
+      { Format: 'ssa', Method: 'External' },
+      { Format: 'pgssub', Method: 'External' },
       { Format: 'dvdsub', Method: 'Encode' },
     ],
   };

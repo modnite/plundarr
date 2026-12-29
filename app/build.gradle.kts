@@ -13,8 +13,8 @@ android {
         applicationId = "dev.arrhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 60
-        versionName = "2.0.4"
+        versionCode = 61
+        versionName = "2.0.5"
     }
 
     // Release key: set plundarr.storeFile/storePassword/keyAlias/keyPassword in ~/.gradle/gradle.properties
@@ -84,11 +84,13 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.0")
 
     // Optional Jellyfin in-app playback (dev.arrhub.jellyfin)
-    val media3 = "1.5.1"
+    val media3 = "1.9.3"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
+    // Dolby and DTS sound on phones without a decoder for it. Built by Jellyfin, under the GPL 3 (see README).
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     // Chromecast for the Jellyfin player (cast button needs AppCompat + MediaRouter)
     implementation("androidx.media3:media3-cast:$media3")
     implementation("androidx.media3:media3-session:$media3")

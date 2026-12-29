@@ -34,10 +34,12 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.appcompat.app.AppCompatActivity
 import android.util.Log
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import dev.arrhub.AppGraph
@@ -102,6 +104,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var toast by mutableStateOf<String?>(null)
     var isPlaying by mutableStateOf(false); private set
     var cues by mutableStateOf<List<Cue>>(emptyList()); private set
+    /** The Blu-ray picture subtitle on screen now. */
+    var picture by mutableStateOf<SubtitlePicture?>(null); private set
     /** Jellyfin index of the chosen subtitle; -1 = off. */
     var subtitleIndex by mutableIntStateOf(-1); private set
     var subtitleDelayMs by mutableLongStateOf(0L)
@@ -141,6 +145,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private var client: JellyfinClient? = null
     private var userId: String? = null
     private var subtitleTrack: SubtitleTrack? = null
+    private var pictureTrack: PictureTrack? = null
     private var triedTranscode = false
     /** Send HEVC to the cast device as-is; turned off for the session if the receiver can't play it. */
     private var castHevc = true
@@ -285,7 +290,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         itemId = s.itemId, mediaSourceId = s.mediaSourceId, playSessionId = null, url = "", isHls = s.converted,
         playMethod = "DirectPlay",
         audioStreams = s.audio.map { it.toStream(isText = false) },
-        subtitleStreams = s.subtitles.filter { it.file != null }.map { it.toStream(isText = true) },
+        subtitleStreams = s.subtitles.filter { it.file != null }.map { it.toStream(isText = !it.file.orEmpty().endsWith(".sup")) },
         audioIndex = s.audioIndex, subtitleIndex = null,
     )
 
@@ -320,9 +325,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         var searchForced = false
         if (subtitle == null && !casting) {
             autoPick(p)?.let { idx ->
-                val picture = p.subtitleStreams.firstOrNull { it.index == idx }?.isText == false
+                val picture = p.subtitleStreams.firstOrNull { it.index == idx }?.drawn == false
                 p = if (picture && idx != p.subtitleIndex) {
-                    // Picture subtitles are burned in, so Jellyfin has to build the stream with them.
+                    // DVD subtitles are burned in, so Jellyfin has to build the stream with them.
                     pendingAudio = null
                     fetchPlan(target.id, forceTranscode, p.audioIndex, idx)
                 } else p.copy(subtitleIndex = idx)
@@ -439,7 +444,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val player = exo ?: return
         if (local || casting || sync.inGroup || switching || !started || error != null || target.id != saved.itemId) return
         if (player.playbackState == Player.STATE_ENDED || player.playbackState == Player.STATE_IDLE) return
-        val burnedIn = streamed.subtitleStreams.firstOrNull { it.index == streamed.subtitleIndex }?.isText == false
+        val burnedIn = streamed.subtitleStreams.firstOrNull { it.index == streamed.subtitleIndex }?.drawn == false
         if (burnedIn) { keptStreaming += target.id; toast = "Downloaded. It plays from the phone next time."; return }
         switching = true
         try {
@@ -476,12 +481,12 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     /**
      * Asks Jellyfin how to play the item. If the only reason it wants to convert the video is a picture-based
-     * default subtitle (PGS/DVD), ask again with subtitles off: direct play starts in about a second, while
+     * default subtitle (DVD), ask again with subtitles off: direct play starts in about a second, while
      * burning subtitles in means waiting for the server to start converting.
      */
     private suspend fun fetchPlan(itemId: String, forceTranscode: Boolean, audio: Int?, subtitle: Int?): JfPlayback {
         val p = askPlan(itemId, forceTranscode, audio, subtitle)
-        val picture = subtitle != null && p.subtitleStreams.any { it.index == subtitle && !it.isText }
+        val picture = subtitle != null && p.subtitleStreams.any { it.index == subtitle && !(if (casting) it.isText else it.drawn) }
         if (!picture || p.playMethod == "Transcode") return p
         // A picture subtitle only shows when Jellyfin burns it in. Playing the file as is would leave it
         // picked in the menu with nothing on screen.
@@ -541,7 +546,9 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val http = OkHttpDataSource.Factory(ArrHttp.client).setDefaultRequestProperties(mapOf("Authorization" to c.authorization))
         // Phones can also read their downloads (offline viewing); anything not downloaded streams as usual.
         val source = if (Offline.supported(activity)) Offline.playbackFactory(http) else http
-        return ExoPlayer.Builder(activity)
+        // Dolby and DTS sound goes to the phone's own decoder (or the TV's receiver) when it has one, else to FFmpeg.
+        val renderers = DefaultRenderersFactory(activity).setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON).setEnableDecoderFallback(true)
+        return ExoPlayer.Builder(activity, renderers)
             .setMediaSourceFactory(DefaultMediaSourceFactory(activity).setDataSourceFactory(source))
             .setAudioAttributes(AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(), true)
             .setHandleAudioBecomingNoisy(true)
@@ -550,6 +557,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 DefaultLoadControl.Builder()
                     .setBufferDurationsMs(15_000, 50_000, 1_000, 2_500)
                     .setPrioritizeTimeOverSizeThresholds(true)
+                    // What was just watched stays in memory, so a short skip back needs nothing from the server.
+                    .setBackBuffer(30_000, true)
                     .build()
             )
             .setSeekBackIncrementMs(10_000)
@@ -648,6 +657,18 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val target = beforeNext(ms.coerceAtLeast(0))
         if (sync.inGroup) scope.launch { runCatching { syncPlay?.requestSeek(target * TICKS_PER_MS) } }
         else activePlayer?.seekTo(target)
+    }
+
+    /**
+     * For dragging along the bar. A film has a full picture only every few seconds, and showing any other spot means decoding
+     * everything since the last one. Nobody aims a long skip to the second, so it starts at that picture: at once, and never too far.
+     */
+    fun seekNear(ms: Long) {
+        val p = activePlayer as? ExoPlayer
+        if (p == null || sync.inGroup || kotlin.math.abs(ms - p.currentPosition) < 60_000) return seekTo(ms)
+        p.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+        seekTo(ms)
+        p.setSeekParameters(SeekParameters.EXACT)
     }
 
     /** Skipping past the end of an episode stops where the countdown to the next one begins, so it can still be cancelled. */
@@ -840,11 +861,19 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     /**
      * The subtitle to turn on by itself: a text track in the chosen language (full ones before forced or SDH).
-     * Null keeps Jellyfin's choice. Picture subtitles Jellyfin is already burning in are left alone.
+     * Null keeps Jellyfin's choice. DVD subtitles Jellyfin is already burning in are left alone.
      */
     private fun autoPick(p: JfPlayback): Int? {
-        val current = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }
-        if (current != null && !current.isText) return null
+        val def = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }
+        if (def != null && !def.drawn) return null
+        if (def == null || def.isText) return autoPick(p, def)
+        // The file's own Blu-ray picture track: a text copy is easier to restyle, and one in a language the viewer
+        // doesn't read goes off.
+        if (!subLanguage.matches(def.language) && !spokenLanguage(p).matches(def.language)) return autoPick(p, null) ?: -1
+        return (if (subsOff || seriesSubKind != null) null else textTwin(p, def)?.index) ?: autoPick(p, def)
+    }
+
+    private fun autoPick(p: JfPlayback, current: JfMediaStream?): Int? {
         // Subtitles not wanted (setting off, or Off picked for an earlier film): still show the "foreign parts
         // only" track, so lines spoken in another language in an English film aren't left untranslated.
         // Off picked during this film stays fully off until the next one.
@@ -872,7 +901,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val order = compareBy<JfMediaStream> { forcedLike(it) }.thenBy { hearingImpairedLike(it) }.thenByDescending { it.isDefault }.thenBy { it.isExternal }.thenByDescending { it.index }
         val inLanguage = p.subtitleStreams.filter { subLanguage.matches(it.language) }
         // Text first (instant, no re-encode). Blu-ray rips often only carry picture (PGS) subtitles:
-        // then use the full (not forced) picture track, which Jellyfin burns in.
+        // then use the full (not forced) picture track.
         return inLanguage.filter { it.isText }.sortedWith(order).firstOrNull()?.index
             ?: inLanguage.filter { !it.isText && !forcedLike(it) }.sortedWith(order).firstOrNull()?.index
             ?: forcedPick(p)
@@ -953,7 +982,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         return "forced" in label || "foreign" in label || "signs" in label
     }
 
-    /** -1 turns subtitles off. Text subtitles switch instantly; image ones are burned in by Jellyfin. */
+    /** -1 turns subtitles off. Subtitles Plundarr draws switch instantly; DVD ones are burned in by Jellyfin. */
     fun selectSubtitle(index: Int, byViewer: Boolean = true) {
         val p = playback ?: return
         val target = item ?: return
@@ -967,8 +996,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                 stream != null && lang != null -> { seriesSubKind = kindOf(stream); rememberForSeries("sub", "${lang.code}:${kindOf(stream)}") }
             }
         }
-        val burnedIn = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.let { !it.isText } == true
-        val needsReload = casting || burnedIn || (stream != null && !stream.isText)
+        val burnedIn = p.subtitleStreams.firstOrNull { it.index == p.subtitleIndex }?.let { !it.drawn } == true
+        val needsReload = casting || burnedIn || (stream != null && !stream.drawn)
         subtitleIndex = index
         if (needsReload) {
             val at = ticks()
@@ -987,15 +1016,19 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun currentStream(): JfMediaStream? = playback?.subtitleStreams?.firstOrNull { it.index == subtitleIndex }
 
     private suspend fun loadSubtitleTrack() {
-        subtitleTrack = null; cues = emptyList()
+        subtitleTrack = null; pictureTrack = null; cues = emptyList(); picture = null
         val p = playback ?: return
         val c = client ?: return
         val stream = p.subtitleStreams.firstOrNull { it.index == subtitleIndex } ?: return
         // A delay set earlier for this video's track comes back, so an out-of-sync file only needs fixing once.
         subtitleDelayMs = delayKey(stream)?.let { subMemory.getLong(it, 0L) } ?: 0L
-        if (!stream.isText || casting) return
+        if (!stream.drawn || casting) return
         if (local) {
-            subtitleTrack = runCatching { SubtitleTrack.loadFile(java.io.File(stream.path ?: return)) }
+            val file = java.io.File(stream.path ?: return)
+            if (stream.isBluray) pictureTrack = runCatching { PictureTrack.loadFile(file) }
+                .onFailure { Log.w(TAG, "saved subtitle ${stream.index} unreadable: ${it.message}"); toast = "Couldn't read those subtitles." }
+                .getOrNull()
+            else subtitleTrack = runCatching { SubtitleTrack.loadFile(file) }
                 .onFailure { Log.w(TAG, "saved subtitle ${stream.index} unreadable: ${it.message}"); toast = "Couldn't read those subtitles." }
                 .getOrNull()
             return
@@ -1006,7 +1039,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         var wait = 2_000L
         for (attempt in 1..4) {
             try {
-                subtitleTrack = SubtitleTrack.load(url, c.authorization)
+                if (stream.isBluray) pictureTrack = PictureTrack.load(url, c.authorization) else subtitleTrack = SubtitleTrack.load(url, c.authorization)
                 subtitleFailures = 0
                 return
             } catch (e: CancellationException) {
@@ -1030,8 +1063,8 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
      * Called when the player comes back to the front, and every so often by the subtitle loop.
      */
     fun ensureSubtitles(force: Boolean = false) {
-        if (casting || subtitleTrack != null || subtitleJob?.isActive == true) return
-        val stream = currentStream()?.takeIf { it.isText } ?: return
+        if (casting || subtitleTrack != null || pictureTrack != null || subtitleJob?.isActive == true) return
+        val stream = currentStream()?.takeIf { it.drawn } ?: return
         if (!force && (subtitleFailures >= 6 || System.currentTimeMillis() - lastSubtitleTry < 30_000L)) return
         if (force) subtitleFailures = 0
         Log.i(TAG, "subtitle ${stream.index} is chosen but not loaded; loading it again")
@@ -1042,16 +1075,25 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     private fun startSubtitleLoop() {
         scope.launch {
             var ticks = 0
+            var shown = -1
+            var shownOf: PictureTrack? = null
             while (isActive) {
                 val track = subtitleTrack
+                val pictures = pictureTrack
                 val player = exo
                 if (track != null && player != null && !casting) {
                     val t = (player.currentPosition - subtitleDelayMs) * 1000
                     val now = track.cuesAt(t)
                     if (now != cues) cues = now
                 } else if (cues.isNotEmpty()) cues = emptyList()
+                val n = if (pictures != null && player != null && !casting) pictures.at((player.currentPosition - subtitleDelayMs) * 1000) else -1
+                if (n != shown || pictures !== shownOf || (n >= 0 && picture == null)) {
+                    shown = n; shownOf = pictures
+                    val now = if (n >= 0 && pictures != null) withContext(Dispatchers.Default) { runCatching { pictures.picture(n) }.getOrNull() } else null
+                    if (pictureTrack === pictures) picture = now
+                }
                 // Self-repair about every 5 s: a chosen text track must have its cues loaded.
-                if (++ticks % 100 == 0 && track == null && player != null && !casting) ensureSubtitles()
+                if (++ticks % 100 == 0 && track == null && pictures == null && player != null && !casting) ensureSubtitles()
                 delay(50)
             }
         }
@@ -1386,7 +1428,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             // The TV fetches the video from Jellyfin itself, even when this phone has it downloaded.
             local = false
             casting = true; playerVersion++
-            cues = emptyList()
+            cues = emptyList(); picture = null
             scope.launch { safely { load(target, at, audio = playback?.audioIndex, subtitle = subtitleIndex) } }
         }
 

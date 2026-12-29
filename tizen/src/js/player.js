@@ -9,6 +9,7 @@ import { h, clear, icon, toast, clock, spinner, panel, prow, prose, label, butto
 import { page } from './details.js';
 import { request } from './http.js';
 import { language, languageMatches } from './languages.js';
+import { readSup, supAt, drawSup } from './pgs.js';
 
 function screenSaver(on) {
   try {
@@ -102,7 +103,8 @@ export function playJellyfin(item, resume) {
       tAim, seek, h('div', { class: 'ptimes' }, tLeft, tRight), h('div', { class: 'phint', text: 'Left and right to move, OK to play from here' }), btnRow);
     // "Skip intro" and the countdown to the next episode, bottom right while the controls are hidden.
     const promptBox = h('div', { class: 'pprompt' });
-    el.appendChild(video); el.appendChild(promptBox); el.appendChild(osd); el.appendChild(stateIcon); el.appendChild(loading);
+    const pics = h('canvas', { class: 'ppics' });
+    el.appendChild(video); el.appendChild(pics); el.appendChild(promptBox); el.appendChild(osd); el.appendChild(stateIcon); el.appendChild(loading);
 
     const press = (b, onClick) => { b.addEventListener('click', () => { onClick(); poke(); }); return b; };
     const ibtn = (name, text, onClick, size, cls) => press(h('div', { class: 'ibtn f' + (cls || ''), tabindex: '-1' }, icon(name, size || 54), label(text)), onClick);
@@ -200,7 +202,24 @@ export function playJellyfin(item, resume) {
       rawSubs[s.index] = r.text;
       putTrack(s, r.text);
     }, () => null);
+    // Blu-ray picture subtitles are drawn over the video, so they need no other stream. Only the chosen one is fetched:
+    // it is some megabytes, and the first time Jellyfin may read the whole film for it.
+    let sups = {}, supWanted = null;
+    const paintPics = () => {
+      const s = info && info.subtitles.filter((x) => x.index === info.subtitleIndex)[0], sup = s && s.sup ? sups[s.index] : null;
+      if (s && s.sup && !sup && supWanted !== s.sup) {
+        const p = info;
+        supWanted = s.sup;
+        request('GET', s.sup, { timeout: 600000, binary: true }).then((r) => {
+          if (r.status !== 200) throw new Error();
+          if (info === p) sups[s.index] = readSup(r.bytes);
+        }).catch(() => { if (info === p) toast("Couldn't load those subtitles."); });
+      }
+      drawSup(pics, video, sup, sup ? supAt(sup, pos() / 1e7 - trackDelay(s) / 1000) : -1, controlsUp() ? 420 : 0);
+    };
+    const picTimer = setInterval(paintPics, 100);
     const attachAll = (p) => {
+      sups = {}; supWanted = null;
       Array.prototype.slice.call(video.querySelectorAll('track')).forEach((t) => t.remove());
       rawSubs = {};
       p.subtitles.forEach((s) => { if (s.url) attachSub(s, p); });
@@ -334,6 +353,7 @@ export function playJellyfin(item, resume) {
       stopped = true;
       clearInterval(progressTimer);
       clearInterval(promptTimer);
+      clearInterval(picTimer);
       // The list is reloaded once Jellyfin has the new position, so "Continue watching" is right straight away.
       const saved = info ? jf.report('stop', info, cur.id, typeof at === 'number' ? at : pos(), false) : null;
       try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* gone */ }
@@ -352,9 +372,9 @@ export function playJellyfin(item, resume) {
     const openPanel = (titleText, from, build) => panel(titleText, build, { player: true, onClose: () => { if (!stopped) showOsd(from); } });
     const subtitleRows = (body, p) => {
       const playing = cur;
-      // A picture subtitle is part of the video Jellyfin sends, so leaving it needs a new stream.
+      // A DVD subtitle is part of the video Jellyfin sends, so leaving it needs a new stream.
       const track = info.subtitles.filter((s) => s.index === info.subtitleIndex)[0];
-      const burned = !!track && (track.picture || !track.url);
+      const burned = !!track && !track.sup && (track.picture || !track.url);
       const rows = [prow('Off', () => {
         subsOff = true;
         seriesTracks.set(playing, 'sub', 'off');
@@ -368,12 +388,12 @@ export function playJellyfin(item, resume) {
         subsOff = false;
         const lang = language(s.language);
         if (lang) seriesTracks.set(playing, 'sub', lang.code + ':' + (s.kind || 'full'));
-        if (s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
+        if (s.sup ? !burned : s.url && !s.picture && !burned && info.method !== 'Transcode') { info.subtitleIndex = s.index; applySubs(); } else choose({ subtitleIndex: s.index });
       }, { value: s === track ? 'On now' : null, tick: s === track, autofocus: s === track })));
       if (rows.length === 1) body.appendChild(prose('This video has no subtitles.'));
       rows.push(prow('Find more online', () => { p.close(); onlinePanel(track); }, { go: true }));
       // Timing for a text track the TV draws itself; it's remembered for this video's file.
-      if (track && track.url && !track.picture && rawSubs[track.index] != null) {
+      if (track && (track.sup || track.url && !track.picture && rawSubs[track.index] != null)) {
         rows.push(prow('Timing and size', () => { p.close(); timingPanel(track); }, { value: trackDelay(track) ? delayLabel(trackDelay(track)) : '', go: true }));
       }
       return rows;
