@@ -8,14 +8,17 @@ import { QUALITIES, download } from './play.js';
 import { shortcuts } from './shortcuts.js';
 import { RATES, language, speaks, memory, rememberTrack, delayKey, blocked, playbackInfo, subtitleTracks, report, searchSubtitles, downloadSubtitle, deleteSubtitle, cues, segments } from './stream.js';
 import { sync, openLine, letGo, groups, create, join, leave, setQueue, askPause, askPlay, askSeek, ready, buffering } from './sync.js';
+import { readSup, supAt, drawSup } from './pgs.js';
 import { cast, loadCast, pickDevice, castItem, stopCast } from './cast.js';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], TAIL = 15;
-const video = document.createElement('video'), shade = document.createElement('div'), subs = document.createElement('div');
+const video = document.createElement('video'), shade = document.createElement('div'), subs = document.createElement('div'), pics = document.createElement('canvas');
 video.playsInline = true; video.preload = 'auto'; video.disableRemotePlayback = true;
 video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain;display:block';
 shade.style.cssText = 'position:absolute;inset:0;pointer-events:none';
 subs.style.cssText = 'position:absolute;left:0;right:0;pointer-events:none;text-align:center;font-weight:600;line-height:1.32;padding:0 4%';
+
+pics.style.cssText = 'position:absolute;display:none;pointer-events:none';
 
 /** Everything about what is on now. A new object for each visit, so late answers from an old one are ignored. */
 let P = null, hls = null, Hls = null, speed = 1;
@@ -29,7 +32,7 @@ const episode = () => P.item && P.item.type === 'Episode';
 // ---- loading a video
 async function begin(id, at) {
   const me = P;
-  P.item = null; P.info = null; P.error = ''; P.waiting = true; P.next = null; P.nextKnown = false; P.marks = []; P.skipped = {}; P.stay = false; P.left = 5; P.prompt = null; P.lines = []; P.raw = {}; P.moving = false; P.stuck = 0; P.seekTo = null; P.tried = false; P.startAt = 0;
+  P.item = null; P.info = null; P.error = ''; P.waiting = true; P.next = null; P.nextKnown = false; P.marks = []; P.skipped = {}; P.stay = false; P.left = 5; P.prompt = null; P.lines = []; P.sup = null; P.raw = {}; P.moving = false; P.stuck = 0; P.seekTo = null; P.tried = false; P.startAt = 0;
   draw();
   try {
     const o = await jf.get('Items/' + id, { userId: S.me.userId });
@@ -151,20 +154,21 @@ const track = () => P.info && P.info.subtitles.find((s) => s.index === P.info.su
 const delayOf = (s) => memory.get(delayKey(P.item.id, s)) || 0;
 async function showSubs() {
   const s = track(), me = P, info = P.info;
-  P.lines = []; subs.innerHTML = ''; P.shown = '';
+  P.lines = []; P.sup = null; subs.innerHTML = ''; P.shown = '';
   if (!s || !s.url) return;
-  if (P.raw[s.index]) { P.lines = P.raw[s.index]; return; }
+  if (P.raw[s.index]) { if (s.picture) P.sup = P.raw[s.index]; else P.lines = P.raw[s.index]; return; }
   try {
     const r = await fetch(s.url, { credentials: 'same-origin' });
     if (!r.ok) throw new Error();
-    const lines = cues(await r.text());
+    const lines = s.picture ? readSup(await r.arrayBuffer()) : cues(await r.text());
     if (P !== me || P.info !== info) return;
     P.raw[s.index] = lines;
-    if (track() === s) P.lines = lines;
+    if (track() === s) { if (s.picture) P.sup = lines; else P.lines = lines; }
   } catch (e) { if (P === me && P.info === info) toast('Jellyfin couldn’t hand over these subtitles.'); }
 }
 function paintSubs() {
-  const s = track();
+  const s = track(), sup = s && P.sup && !P.casting && !P.error ? P.sup : null;
+  drawSup(pics, video, sup, sup ? supAt(sup, video.currentTime - delayOf(s)) : -1, controls() ? 192 * scale() : 0);
   let html = '', top = false;
   if (s && P.lines.length && !P.casting && !P.error) {
     const at = video.currentTime - delayOf(s), now = P.lines.filter((c) => at >= c.from && at < c.to);
@@ -210,7 +214,7 @@ async function fetchSub(p, item, r, forced, lang) {
   throw new Error('Jellyfin saved the subtitles but hasn’t listed them yet. Try again in a minute.');
 }
 function pickSub(s) {
-  const p = P.info, cur = track(), burned = !!cur && cur.picture;
+  const p = P.info, cur = track(), burned = !!cur && cur.picture && !cur.url;
   if (!s) { P.off = true; rememberTrack(P.item, 'sub', 'off'); if (burned || P.casting) return change({ sub: -1 }); p.subIndex = -1; showSubs(); return; }
   if (s.index === p.subIndex) return;
   P.off = false;
@@ -487,7 +491,7 @@ ${P.panel ? panelBox() : ''}</div>`;
 }
 function attach() {
   const s = el('stage');
-  if (s && video.parentNode !== s) { s.append(video, shade, subs); }
+  if (s && video.parentNode !== s) { s.append(video, shade, pics, subs); }
   if (!P) return;
   const next = P.prompt && P.prompt.next;
   shade.style.background = P.error ? `linear-gradient(#000000A6, #000000C4)${P.item ? `, url("${jfImage(P.item.id, P.item.type === 'Episode' ? 'Primary' : 'Backdrop', 720)}") center / cover` : ''}` : next ? 'linear-gradient(90deg, #0003, #0007 55%, #000C)' : controls() ? SHADE : 'none';

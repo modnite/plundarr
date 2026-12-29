@@ -3,6 +3,8 @@
 1. A foreign show gets the quality profile that fits: English only when an English version exists, its own language when none does.
 2. A film or episode without English sound must have English subtitles that follow the speech. If they are missing, it looks for them;
    if none fit, a new download is refused and another one is looked for. Files that were there before are only reported.
+3. Where the only English subtitles are Blu-ray pictures, Jellyfin takes them out of the file ahead of time. The apps draw them over the video,
+   and the first viewer would otherwise wait for them while Jellyfin reads the whole film.
 """
 import base64, json, os, re, shutil, sqlite3, sys, time, traceback, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
@@ -512,6 +514,36 @@ def wanting(state):
         save(state)
 
 
+def pictures(items):
+    """The titles whose only English subtitles are Blu-ray pictures inside the file, newest first: (key, id, file id, track)."""
+    out = []
+    for i in sorted(items, key=lambda i: i.get('DateCreated') or '', reverse=True):
+        for m in i.get('MediaSources') or []:
+            subs = [t for t in m.get('MediaStreams') or [] if t.get('Type') == 'Subtitle' and (t.get('Language') or 'eng').lower() in ENG]
+            blu = [t for t in subs if (t.get('Codec') or '').lower() in ('pgssub', 'hdmv_pgs_subtitle') and not t.get('IsExternal')]
+            if blu and not any(t.get('IsTextSubtitleStream') for t in subs):
+                out.append((f"{m['Id']} {m.get('Size')}", i['Id'], m['Id'], blu[0]['Index']))
+    return out
+
+def ready(state, most=600):
+    """Has Jellyfin take those out, one film at a time and only while nobody is watching."""
+    todo = pictures(jelly('Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=MediaSources,DateCreated&collapseBoxSetItems=false')['Items'])
+    done, end = state.setdefault('pictures', {}), time.time() + most
+    for key in set(done) - {t[0] for t in todo}:
+        del done[key]
+    for key, item, source, track in todo:
+        if done.get(key, 0) >= 3:  # 3: taken out, or tried three times
+            continue
+        if time.time() > end or any(x.get('NowPlayingItem') for x in jelly('Sessions')):
+            return
+        try:
+            jelly(f'Videos/{item}/{source}/Subtitles/{track}/0/Stream.sup', raw=True, timeout=600)
+            done[key] = 3
+        except Exception as e:
+            done[key] = done.get(key, 0) + 1
+            log('subtitles of', item, 'not taken out:', repr(e)[:200])
+        save(state)
+
 def tidy():
     if os.path.isdir(HOLD):
         for x in os.scandir(HOLD):
@@ -540,7 +572,7 @@ def main():
         return shows(state, [int(x) for x in sys.argv[2:]])
     log('watching')
     while True:
-        for step in (shows, new_files, wanting):
+        for step in (shows, new_files, wanting, ready):
             try:
                 step(state)
             except Exception:
