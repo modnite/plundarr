@@ -165,8 +165,8 @@ private fun Home(
     val clients = remember(configs) { available.associateWith { ArrClient.forConfig(configs.getValue(it)) } }
     val radarrClient = clients[ArrService.RADARR]
     val sonarrClient = clients[ArrService.SONARR]
-    val radarrLib = radarrClient?.let { c -> rememberLoader(c) { c.library() } }
-    val sonarrLib = sonarrClient?.let { c -> rememberLoader(c) { c.library() } }
+    val radarrLib = radarrClient?.let { c -> rememberLoader(c, last = { c.lastLibrary() }) { c.library() } }
+    val sonarrLib = sonarrClient?.let { c -> rememberLoader(c, last = { c.lastLibrary() }) { c.library() } }
     val client = clients.getValue(selected)
     val library = (if (selected == ArrService.RADARR) radarrLib else sonarrLib)!!
     // One background summary per configured server, so both counts show whichever is selected.

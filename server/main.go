@@ -43,7 +43,7 @@ func main() {
 	if err != nil {
 		log.Fatal("error: ", err)
 	}
-	h := &http.Server{Addr: addr, Handler: srv, ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
+	h := &http.Server{Addr: addr, Handler: squeeze(srv), ReadHeaderTimeout: 15 * time.Second, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go srv.backupLoop(ctx)

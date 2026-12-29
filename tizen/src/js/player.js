@@ -9,7 +9,7 @@ import { h, clear, icon, toast, clock, spinner, panel, prow, prose, label, butto
 import { page } from './details.js';
 import { request } from './http.js';
 import { language, languageMatches } from './languages.js';
-import { readSup, supAt, drawSup } from './pgs.js';
+import { supFile, filmReady, supAt, drawSup } from './pgs.js';
 
 function screenSaver(on) {
   try {
@@ -202,24 +202,22 @@ export function playJellyfin(item, resume) {
       rawSubs[s.index] = r.text;
       putTrack(s, r.text);
     }, () => null);
-    // Blu-ray picture subtitles are drawn over the video, so they need no other stream. Only the chosen one is fetched:
-    // it is some megabytes, and the first time Jellyfin may read the whole film for it.
-    let sups = {}, supWanted = null;
+    // Blu-ray picture subtitles are drawn over the video, so they need no other stream. Only the next minute of the chosen
+    // one is fetched, once the film plays.
+    let sups = {};
     const paintPics = () => {
-      const s = info && info.subtitles.filter((x) => x.index === info.subtitleIndex)[0], sup = s && s.sup ? sups[s.index] : null;
-      if (s && s.sup && !sup && supWanted !== s.sup) {
-        const p = info;
-        supWanted = s.sup;
-        request('GET', s.sup, { timeout: 600000, binary: true }).then((r) => {
-          if (r.status !== 200) throw new Error();
-          if (info === p) sups[s.index] = readSup(r.bytes);
-        }).catch(() => { if (info === p) toast("Couldn't load those subtitles."); });
+      const p = info, s = p && p.subtitles.filter((x) => x.index === p.subtitleIndex)[0];
+      let sup = null, t = 0;
+      if (s && s.sup) {
+        const f = sups[s.index] || (sups[s.index] = supFile((range) => request('GET', s.sup, { timeout: 600000, binary: true, headers: { Range: range } }), dur() / 1e7));
+        t = pos() / 1e7 - trackDelay(s) / 1000;
+        sup = f.at(t, filmReady(video), () => { if (info === p) toast("Couldn't load those subtitles."); });
       }
-      drawSup(pics, video, sup, sup ? supAt(sup, pos() / 1e7 - trackDelay(s) / 1000) : -1, controlsUp() ? 420 : 0);
+      drawSup(pics, video, sup, sup ? supAt(sup, t) : -1, controlsUp() ? 420 : 0);
     };
     const picTimer = setInterval(paintPics, 100);
     const attachAll = (p) => {
-      sups = {}; supWanted = null;
+      sups = {};
       Array.prototype.slice.call(video.querySelectorAll('track')).forEach((t) => t.remove());
       rawSubs = {};
       p.subtitles.forEach((s) => { if (s.url) attachSub(s, p); });

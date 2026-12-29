@@ -9,6 +9,10 @@ interface ArrClient {
     val service: ArrService
     val config: ServerConfig
     suspend fun library(): List<MediaItem>
+    /** The library as it was the last time this device saw it, or null. */
+    suspend fun lastLibrary(): List<MediaItem>? = LastSeen.ready(lastKey) { readLastLibrary() }
+    suspend fun readLastLibrary(): List<MediaItem>?
+    val lastKey: String get() = "library " + config.baseUrl
     /** One title of the library, by its id. */
     suspend fun title(id: Int): MediaItem
     suspend fun lookup(term: String): List<MediaItem>

@@ -43,9 +43,9 @@ sealed interface Load<out T> {
  */
 class Loader<T>(val state: Load<T>, val reload: () -> Unit, val refresh: () -> Unit = reload)
 
-/** Runs [block] when a key changes or when reload() is called. Keeps the last value while reloading. */
+/** Runs [block] when a key changes or when reload() is called. Keeps the last value while reloading; [last] is shown until the first one is there. */
 @Composable
-fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
+fun <T> rememberLoader(vararg keys: Any?, last: (suspend () -> T?)? = null, block: suspend () -> T): Loader<T> {
     var tick by remember { mutableIntStateOf(0) }
     var quiet by remember { mutableStateOf(false) }
     var state by remember(*keys) { mutableStateOf<Load<T>>(Load.Loading) }
@@ -53,6 +53,7 @@ fun <T> rememberLoader(vararg keys: Any?, block: suspend () -> T): Loader<T> {
         if (state !is Load.Ok && !quiet) state = Load.Loading
         val keepOnError = quiet && state is Load.Ok
         quiet = false
+        if (state is Load.Loading && last != null) last()?.let { state = Load.Ok(it) }
         state = try {
             Load.Ok(block())
         } catch (e: CancellationException) {

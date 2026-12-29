@@ -61,6 +61,7 @@ class EncryptedCredentialStore(context: Context) : CredentialStore {
     override suspend fun clearAll() {
         dataStore.edit { it.clear() }
         cipher.deleteKey()
+        dev.arrhub.api.LastSeen.clear()
     }
 
     private suspend fun update(change: (Map<ArrService, ServerConfig>) -> Map<ArrService, ServerConfig>) {

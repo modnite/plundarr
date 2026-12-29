@@ -8,12 +8,18 @@ import android.content.Context
 import android.util.Log
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.arrhub.AppGraph
+import dev.arrhub.api.ArrJson
+import dev.arrhub.api.LastSeen
 import dev.arrhub.api.MediaItem
 import dev.arrhub.api.int
 import dev.arrhub.api.obj
@@ -157,12 +163,12 @@ internal class ProviderIndex(items: List<Pair<JfItem, JsonObject?>>) {
  * Every movie or series in Jellyfin, fetched in pages. A single unpaged request isn't safe: servers and proxies
  * can cap how many items one answer holds, which left only the first titles of the library matched.
  */
-private suspend fun JellyfinClient.index(userId: String, type: String, watched: (JfItem) -> Long = { it.lastPlayed }): ProviderIndex {
+private suspend fun index(ask: Ask, userId: String, type: String, watched: suspend () -> (JfItem) -> Long = { { it.lastPlayed } }): ProviderIndex {
     val all = ArrayList<Pair<JfItem, JsonObject?>>()
     var start = 0
     var total: Int? = null
     while (start < 100_000) {
-        val res = get("Items", mapOf(
+        val res = ask("Items", mapOf(
             "userId" to userId, "IncludeItemTypes" to type, "Recursive" to "true",
             "Fields" to "ProviderIds", "EnableImages" to "false", "EnableUserData" to "true",
             // Without this, a user with "Group movies into collections" on gets each collection back as one
@@ -187,7 +193,8 @@ private suspend fun JellyfinClient.index(userId: String, type: String, watched: 
         Log.i(LOG_TAG, "half-watched ${type.lowercase()}s: " + half.joinToString { (j, _) -> "${j.name} (${java.time.Instant.ofEpochMilli(j.lastPlayed)})" })
     }
     // When Jellyfin has a title twice (say an HD and a 4K library), use the copy that was watched last.
-    return ProviderIndex(all.sortedByDescending { watched(it.first) })
+    val time = watched()
+    return ProviderIndex(all.sortedByDescending { time(it.first) })
 }
 
 private const val PAGE = 500
@@ -199,31 +206,32 @@ private const val NEXT_UP_DAYS = 365L
  * Series to show under "Continue watching": ones with a half-watched episode (Jellyfin's Resume list) and
  * ones with a next episode after the last one watched (Next Up), each with the time you last watched it.
  */
-private suspend fun JellyfinClient.seriesInProgress(userId: String): Map<String, SeriesProgress> {
+private suspend fun seriesInProgress(ask: Ask, userId: String): Map<String, SeriesProgress> = coroutineScope {
     fun JsonElement?.list() = this?.let { (it as? JsonObject)?.get("Items") ?: it }?.objects()?.mapNotNull(::parseItem).orEmpty()
-    val halfWatched = runCatching {
-        get("UserItems/Resume", mapOf("userId" to userId, "IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
+    val halfWatchedNow = async { runCatching {
+        ask("UserItems/Resume", mapOf("userId" to userId, "IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
     }.recoverCatching {
-        get("Users/$userId/Items/Resume", mapOf("IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
+        ask("Users/$userId/Items/Resume", mapOf("IncludeItemTypes" to "Episode", "Limit" to "100", "EnableImages" to "false"))
     }.getOrNull().list().filter { it.seriesId != null }
-        .groupBy { it.seriesId!! }.mapValues { (_, eps) -> eps.maxBy { it.lastPlayed } }
+        .groupBy { it.seriesId!! }.mapValues { (_, eps) -> eps.maxBy { it.lastPlayed } } }
     // Next Up doesn't say when a show was last watched, so that comes from the episodes finished most recently.
-    val finished = runCatching {
-        get("Items", mapOf(
+    val finishedNow = async { runCatching {
+        ask("Items", mapOf(
             "userId" to userId, "IncludeItemTypes" to "Episode", "Recursive" to "true", "Filters" to "IsPlayed",
             "SortBy" to "DatePlayed", "SortOrder" to "Descending", "Limit" to "1000",
             "EnableImages" to "false", "EnableUserData" to "true", "EnableTotalRecordCount" to "false",
         ))
     }.getOrNull().list().filter { it.seriesId != null }
-        .groupBy { it.seriesId!! }.mapValues { (_, eps) -> eps.maxOf { it.lastPlayed } }
+        .groupBy { it.seriesId!! }.mapValues { (_, eps) -> eps.maxOf { it.lastPlayed } } }
     val cutoff = java.time.Instant.now().minus(NEXT_UP_DAYS, java.time.temporal.ChronoUnit.DAYS)
         .truncatedTo(java.time.temporal.ChronoUnit.SECONDS)
-    val nextUp = runCatching {
-        get("Shows/NextUp", mapOf("userId" to userId, "Limit" to "200", "EnableImages" to "false",
+    val nextUpNow = async { runCatching {
+        ask("Shows/NextUp", mapOf("userId" to userId, "Limit" to "200", "EnableImages" to "false",
             "EnableRewatching" to "false", "nextUpDateCutoff" to cutoff.toString()))
     }.getOrNull().list()
         // The very first episode means nothing has been watched yet.
-        .filterNot { it.season == 1 && it.episode == 1 && !it.canResume }
+        .filterNot { it.season == 1 && it.episode == 1 && !it.canResume } }
+    val halfWatched = halfWatchedNow.await(); val finished = finishedNow.await(); val nextUp = nextUpNow.await()
 
     val out = HashMap<String, SeriesProgress>()
     for ((id, ep) in halfWatched) {
@@ -237,19 +245,36 @@ private suspend fun JellyfinClient.seriesInProgress(userId: String): Map<String,
     val names = (halfWatched.values + nextUp).associate { it.seriesId to it.seriesName }
     Log.i(LOG_TAG, "series order: " + out.entries.sortedByDescending { it.value.lastWatched }.take(30)
         .joinToString { (id, p) -> "${names[id]} (${java.time.Instant.ofEpochMilli(p.lastWatched)})" })
-    return out
+    out
 }
 
-/** Builds the lookup. */
-suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches {
-    // Diagnostics: a user limited to some libraries only sees part of the server.
-    runCatching { get("Users/$userId") as? JsonObject }.getOrNull()?.obj("Policy")?.let { p ->
-        Log.i(LOG_TAG, "watch-as user policy: EnableAllFolders=${(p["EnableAllFolders"] as? JsonPrimitive)?.content}, " +
-            "EnabledFolders=${(p["EnabledFolders"] as? kotlinx.serialization.json.JsonArray)?.size ?: 0}, IsAdministrator=${(p["IsAdministrator"] as? JsonPrimitive)?.content}")
-    }
-    val progress = seriesInProgress(userId)
-    return JellyfinMatches(this, userId, index(userId, "Movie"),
-        index(userId, "Series") { progress[it.id]?.lastWatched ?: 0L }, progress)
+/** A question to Jellyfin, or to what it answered last time. */
+private typealias Ask = suspend (path: String, query: Map<String, String>) -> JsonElement
+
+/** The same question another day: Next Up's date moves along. */
+private fun question(path: String, query: Map<String, String>) = path + (query - "nextUpDateCutoff").toSortedMap()
+
+private fun JellyfinClient.lastKey(userId: String) = "jellyfin $userId ${config.baseUrl}"
+
+/** Builds the lookup. The questions go out together: one after another, each waits for the Wi-Fi again. */
+suspend fun JellyfinClient.loadMatches(userId: String): JellyfinMatches = withContext(Dispatchers.Default) {
+    val answers = java.util.concurrent.ConcurrentHashMap<String, JsonElement>()
+    val found = matches(userId) { path, query -> get(path, query).also { answers[question(path, query)] = it } }
+    LastSeen.write(lastKey(userId), JsonObject(answers).toString())
+    found
+}
+
+/** The lookup as it was the last time, or null. */
+suspend fun JellyfinClient.lastMatches(userId: String): JellyfinMatches? = withContext(Dispatchers.Default) {
+    val answers = LastSeen.read(lastKey(userId))?.let { runCatching { ArrJson.parseToJsonElement(it) as? JsonObject }.getOrNull() } ?: return@withContext null
+    runCatching { matches(userId) { path, query -> answers[question(path, query)] ?: throw java.io.IOException("not asked last time") } }.getOrNull()
+}
+
+private suspend fun JellyfinClient.matches(userId: String, ask: Ask): JellyfinMatches = coroutineScope {
+    val progress = async { seriesInProgress(ask, userId) }
+    val movies = async { index(ask, userId, "Movie") }
+    val series = async { index(ask, userId, "Series") { progress.await().let { p -> { item: JfItem -> p[item.id]?.lastWatched ?: 0L } } } }
+    JellyfinMatches(this@matches, userId, movies.await(), series.await(), progress.await())
 }
 
 /** One shared lookup for the whole app, so every screen that asks reuses the same data. */
@@ -259,6 +284,12 @@ private object MatchCache {
     val problem = MutableStateFlow<Pair<JellyfinConfig, String>?>(null)
     private val mutex = Mutex()
     private var loadedAt = 0L
+
+    /** What Jellyfin answered last time, until [refresh] knows better. */
+    suspend fun last(config: JellyfinConfig) = mutex.withLock {
+        val userId = config.userId ?: return@withLock
+        if (state.value?.first != config) JellyfinClient(config).lastMatches(userId)?.let { state.value = config to it }
+    }
 
     suspend fun refresh(config: JellyfinConfig, force: Boolean = false) = mutex.withLock {
         val userId = config.userId ?: return@withLock
@@ -283,6 +314,11 @@ private object MatchCache {
             // Jellyfin unreachable: keep the last result. The Radarr/Sonarr library still works without it.
         }
     }
+}
+
+/** Reads what Jellyfin answered last time while the app is still starting, so "Continue watching" is there from the first moment. */
+internal suspend fun readMatchesEarly() {
+    AppGraph.jellyfinStore.current()?.takeIf { it.isReady && it.playbackEnabled }?.let { MatchCache.last(it) }
 }
 
 /** Reloads the matches once Jellyfin has the new position, so "Continue watching" is right when the player closes. */
@@ -327,6 +363,7 @@ fun rememberJellyfinMatches(): JellyfinMatches? {
         if (c == null) return@LaunchedEffect
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
+                MatchCache.last(c)
                 MatchCache.refresh(c)
                 delay(60_000)
             }

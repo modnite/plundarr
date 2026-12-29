@@ -36,4 +36,41 @@ class PictureTrackTest {
             assertEquals(listOf(white, white, white, white, 0, 0, 0, white), one.pixels.toList())
         }
     }
+
+    /** A track of two hours with a picture every 6 seconds, some large, served in parts by a real server. */
+    @Test fun readsALongTrackInParts() = kotlinx.coroutines.runBlocking {
+        val file = (0 until 1200).map { n ->
+            val t = n * 6 + 10
+            show(t, 0x80, 0, 5, 0, 0, 0, 100, 3, 132) + segment(t, 0x14, 0, 0, 1, 235, 128, 128, 255) +
+                segment(t, 0x15, 0, 5, 0, 0xC0, 0, 0, 0, 0, 4, 0, 2, *IntArray(1000 + n * 7919 % 50000) { 1 }) + segment(t, 0x80) +
+                show(t + 3, 0) + segment(t + 3, 0x80)
+        }.fold(java.io.ByteArrayOutputStream()) { o, b -> o.apply { write(b) } }.toByteArray()
+        var sent = 0L; var requests = 0
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getLoopbackAddress())
+        kotlin.concurrent.thread(isDaemon = true) {
+            while (!server.isClosed) runCatching {
+                server.accept().use { x ->
+                    val asked = x.getInputStream().bufferedReader().lineSequence().takeWhile { it.isNotEmpty() }.toList()
+                    val (a, b) = asked.first { it.startsWith("Range: ") }.removePrefix("Range: bytes=").split("-").map { it.toInt() }
+                    val part = file.copyOfRange(a, minOf(b + 1, file.size))
+                    requests++; sent += part.size
+                    x.getOutputStream().apply {
+                        write("HTTP/1.1 206 OK\r\nConnection: close\r\nContent-Length: ${part.size}\r\nContent-Range: bytes $a-${a + part.size - 1}/${file.size}\r\n\r\n".toByteArray())
+                        write(part); flush()
+                    }
+                }
+            }
+        }
+        try {
+            val s = PictureStream("http://127.0.0.1:${server.localPort}/", "", 7_300_000_000)
+            for (at in listOf(4000, 4020, 4055, 4100, 700, 13, 7208, 0, 5000)) {
+                sent = 0; requests = 0
+                s.load(at * 1_000_000L)
+                assertEquals("known at $at", true, s.enough(at * 1_000_000L))
+                val t = s.track!!
+                assertEquals("on at $at", at >= 10 && (at - 10) % 6 < 3, t.at(at * 1_000_000L) >= 0)
+                assertEquals("$sent bytes in $requests requests for $at", true, sent < 1_500_000 && requests < 20)
+            }
+        } finally { server.close() }
+    }
 }

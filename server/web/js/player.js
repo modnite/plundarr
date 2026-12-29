@@ -8,7 +8,7 @@ import { QUALITIES, download } from './play.js';
 import { shortcuts } from './shortcuts.js';
 import { RATES, language, speaks, memory, rememberTrack, delayKey, blocked, playbackInfo, subtitleTracks, report, searchSubtitles, downloadSubtitle, deleteSubtitle, cues, segments } from './stream.js';
 import { sync, openLine, letGo, groups, create, join, leave, setQueue, askPause, askPlay, askSeek, ready, buffering } from './sync.js';
-import { readSup, supAt, drawSup } from './pgs.js';
+import { supFile, filmReady, supAt, drawSup } from './pgs.js';
 import { cast, loadCast, pickDevice, castItem, stopCast } from './cast.js';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], TAIL = 15;
@@ -156,19 +156,25 @@ async function showSubs() {
   const s = track(), me = P, info = P.info;
   P.lines = []; P.sup = null; subs.innerHTML = ''; P.shown = '';
   if (!s || !s.url) return;
-  if (P.raw[s.index]) { if (s.picture) P.sup = P.raw[s.index]; else P.lines = P.raw[s.index]; return; }
+  if (s.picture) {
+    // A minute at a time, once the film plays (see paintSubs).
+    P.sup = P.raw[s.index] = P.raw[s.index] || supFile(async (Range) => { const r = await fetch(s.url, { credentials: 'same-origin', headers: { Range } }); return { status: r.status, bytes: await r.arrayBuffer(), range: r.headers.get('Content-Range') }; }, dur());
+    return;
+  }
+  if (P.raw[s.index]) { P.lines = P.raw[s.index]; return; }
   try {
     const r = await fetch(s.url, { credentials: 'same-origin' });
     if (!r.ok) throw new Error();
-    const lines = s.picture ? readSup(await r.arrayBuffer()) : cues(await r.text());
+    const lines = cues(await r.text());
     if (P !== me || P.info !== info) return;
     P.raw[s.index] = lines;
-    if (track() === s) { if (s.picture) P.sup = lines; else P.lines = lines; }
+    if (track() === s) P.lines = lines;
   } catch (e) { if (P === me && P.info === info) toast('Jellyfin couldn’t hand over these subtitles.'); }
 }
 function paintSubs() {
-  const s = track(), sup = s && P.sup && !P.casting && !P.error ? P.sup : null;
-  drawSup(pics, video, sup, sup ? supAt(sup, video.currentTime - delayOf(s)) : -1, controls() ? 192 * scale() : 0);
+  const s = track(), me = P, t = s ? video.currentTime - delayOf(s) : 0;
+  const sup = s && P.sup && !P.casting && !P.error ? P.sup.at(t, filmReady(video), () => { if (P === me) toast('Jellyfin couldn’t hand over these subtitles.'); }) : null;
+  drawSup(pics, video, sup, sup ? supAt(sup, t) : -1, controls() ? 192 * scale() : 0);
   let html = '', top = false;
   if (s && P.lines.length && !P.casting && !P.error) {
     const at = video.currentTime - delayOf(s), now = P.lines.filter((c) => at >= c.from && at < c.to);

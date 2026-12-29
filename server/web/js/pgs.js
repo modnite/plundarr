@@ -5,15 +5,17 @@ const PALETTE = 0x14, OBJECT = 0x15, SHOW = 0x16, END = 0x80;
 /** Finds where every picture starts; the pictures themselves are only unpacked when they are shown. */
 export function readSup(buffer) {
   const b = new Uint8Array(buffer), v = new DataView(buffer), sets = [];
-  let now = null;
+  let now = null, whole = 0;
   for (let i = 0; i + 13 <= b.length;) {
     if (b[i] !== 0x50 || b[i + 1] !== 0x47) break;
     const type = b[i + 10], at = i + 13, end = at + v.getUint16(i + 11);
     if (end > b.length) break;
-    if (type === SHOW && end - at >= 11) sets.push(now = { from: v.getUint32(i + 2) / 90000, fresh: (b[at + 7] & 0xC0) !== 0, shows: b[at + 10] > 0, parts: [] });
-    if (now && type !== END) now.parts.push([type, at, end]);
+    if (type === SHOW && end - at >= 11) sets.push(now = { at: i, from: v.getUint32(i + 2) / 90000, fresh: (b[at + 7] & 0xC0) !== 0, shows: b[at + 10] > 0, parts: [] });
+    if (now && type !== END) now.parts.push([type, at, end]); else whole = sets.length;
     i = end;
   }
+  // Part of a longer track: its last picture may be cut off.
+  sets.length = whole;
   return { b, v, sets, last: -1, state: null };
 }
 
@@ -23,6 +25,83 @@ export function supAt(sup, t) {
   let lo = 0, hi = s.length;
   while (lo < hi) { const m = (lo + hi) >> 1; if (s[m].from <= t) lo = m + 1; else hi = m; }
   return lo > 0 && s[lo - 1].shows ? lo - 1 : -1;
+}
+
+const CHUNK = 256 * 1024, LOOK = 24 * 1024;
+
+/** Place and time of the first segment that starts in [b]: two in a row, so that picture data isn't taken for one. */
+function firstSegment(b) {
+  const starts = (i) => i + 13 <= b.length && b[i] === 0x50 && b[i + 1] === 0x47 && (b[i + 10] >= 0x14 && b[i + 10] <= 0x17 || b[i + 10] === END);
+  for (let i = 0; i + 13 <= b.length; i++) {
+    if (starts(i) && starts(i + 13 + b[i + 11] * 256 + b[i + 12])) return { at: i, time: (b[i + 2] * 16777216 + b[i + 3] * 65536 + b[i + 4] * 256 + b[i + 5]) / 90000 };
+  }
+  return null;
+}
+
+/**
+ * A track on the server, read a minute at a time around the spot being watched. The whole track is often 10 to 40 MB:
+ * on ordinary Wi-Fi that held up the film itself for many seconds. [ask] gets { status, bytes, range } for a Range
+ * header ([range] is the answer's Content-Range), [length] is the film's in seconds.
+ */
+export function supFile(ask, length) {
+  let size = -1, from = 0, bytes = new Uint8Array(0), sup = null, busy = false, waitUntil = 0, failed = 0;
+  const atEnd = () => size >= 0 && from + bytes.length >= size;
+  const last = () => (sup && sup.sets.length ? sup.sets[sup.sets.length - 1].from : -1);
+  const knows = (t) => !!sup && (from === 0 || !!sup.sets.length && sup.sets[0].from <= t) && (atEnd() || last() > t);
+  const read = async (at, count) => {
+    const r = await ask('bytes=' + at + '-' + (at + count - 1));
+    if (r.status === 416) { if (size < 0) size = 0; return new Uint8Array(0); }
+    if (r.status !== 200 && r.status !== 206) throw new Error('HTTP ' + r.status);
+    const b = new Uint8Array(r.bytes), total = r.status === 206 && /\/(\d+)$/.exec(r.range || '');
+    if (total) { size = +total[1]; return b; }
+    if (r.status === 206) throw new Error('no size');
+    size = b.length; // A server that can't send parts sent it all.
+    return b.subarray(at, at + count);
+  };
+  const find = async (t) => {
+    if (size < 0) await read(0, 1);
+    let lo = 0, loT = 0, hi = size, hiT = Math.max(length || 0, t + 1);
+    for (let look = 1; look <= 12 && hi - lo > CHUNK / 2 && t - loT >= 30; look++) {
+      const part = look <= 6 ? (t - loT) / Math.max(hiT - loT, 0.001) : 0.5, at = Math.max(lo + 1, Math.min(hi - 1, Math.floor(lo + (hi - lo) * part - LOOK / 2)));
+      const seen = firstSegment(await read(at, LOOK)) || firstSegment(await read(at, LOOK * 6));
+      if (!seen) hi = at; else if (seen.time <= t) { lo = at + seen.at; loT = seen.time; } else { hi = at; hiT = seen.time; }
+    }
+    return lo;
+  };
+  const load = async (t) => {
+    if (!knows(t)) { const at = await find(Math.max(0, t - 10)); from = at; bytes = new Uint8Array(0); sup = null; }
+    let now = readSup(bytes.buffer);
+    while (!atEnd() && (!now.sets.length || now.sets[now.sets.length - 1].from < t + 60)) {
+      const more = await read(from + bytes.length, CHUNK);
+      if (!more.length) break;
+      const all = new Uint8Array(bytes.length + more.length);
+      all.set(bytes); all.set(more, bytes.length); bytes = all;
+      now = readSup(bytes.buffer);
+    }
+    // What was watched more than a minute ago can go; a skip back that far loads it again.
+    const cut = now.sets.filter((s) => s.fresh && s.from <= t - 60).pop();
+    if (cut && cut.at > CHUNK) { bytes = bytes.slice(cut.at); from += cut.at; now = readSup(bytes.buffer); }
+    sup = now;
+  };
+  return {
+    /** What to draw from at [t] seconds, or null while it isn't known. Loads more when [ready]: the film goes first. */
+    at(t, ready, onFail) {
+      if (ready && !busy && Date.now() >= waitUntil && !(knows(t) && (atEnd() || knows(t + 30)))) {
+        busy = true;
+        load(t).then(() => { failed = 0; }, () => { waitUntil = Date.now() + Math.min(30000, 2000 << Math.min(failed, 4)); if (++failed === 4 && onFail) onFail(); }).then(() => { busy = false; });
+      }
+      return knows(t) ? sup : null;
+    },
+  };
+}
+
+/** Whether [video] plays with two seconds to spare, or is as far ahead as it gets. */
+export function filmReady(video) {
+  if (video.readyState < 3 || video.seeking) { video._ready = 0; return false; }
+  video._ready = video._ready || Date.now();
+  const t = video.currentTime, b = video.buffered;
+  for (let i = 0; i < b.length; i++) if (b.start(i) <= t + 0.1 && b.end(i) >= Math.min(t + 2, (video.duration || Infinity) - 0.5)) return true;
+  return Date.now() - video._ready > 3000;
 }
 
 function colours(b, at, end, hd) {

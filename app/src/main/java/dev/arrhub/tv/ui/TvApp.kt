@@ -124,8 +124,8 @@ private fun TvHome(store: CredentialStore, configs: Map<ArrService, ServerConfig
     // Libraries load once and stay loaded while you move around; places remember scroll and focus.
     val radarr = clients[ArrService.RADARR]
     val sonarr = clients[ArrService.SONARR]
-    val movies = radarr?.let { c -> rememberLoader(c) { c.library() } }
-    val shows = sonarr?.let { c -> rememberLoader(c) { c.library() } }
+    val movies = radarr?.let { c -> rememberLoader(c, last = { c.lastLibrary() }) { c.library() } }
+    val shows = sonarr?.let { c -> rememberLoader(c, last = { c.lastLibrary() }) { c.library() } }
     // Libraries follow the queue (a grab, an import or an add), like the phone. The light queue poll
     // behind the phone's Queue badge reports what changed.
     val radarrQueue = radarr?.let { dev.arrhub.ui.rememberQueueSummary(it) }
