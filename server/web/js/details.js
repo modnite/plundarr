@@ -1,7 +1,7 @@
 // One movie or show, choosing a release for it, adding it, and changing where it is kept.
 import { draw, esc, bytes, date, plural, length, left, timecode, toast, close } from './ui.js';
 import { flex, t, cut, prose, B, sw, box, bar, bb, big, grow, primary, panel, hd, backB, art, wide, scene, face, words, line, table, two, dialog, cancel, closeB, pick, val, inp, cols, row, gap, loading, empty, ask } from './kit.js';
-import { S, can, linked, jfFor, jfImage, jfItem, itemOf, arrOf, serverOf, serverName, backdrop, inQueue, search, searchOne, setMonitored, upgradeAndTell, refreshItem, loadLibrary, loadMatches, loadQueue, loadSessions, nextRelease, poster, lowWord, epCode, patch, cleanIndexer, arrivingFor } from './data.js';
+import { S, can, linked, jfFor, jfImage, jfItem, itemOf, arrOf, serverOf, serverName, backdrop, inQueue, search, searchOne, setMonitored, upgradeAndTell, refreshItem, loadLibrary, loadMatches, loadQueue, loadSessions, nextRelease, poster, lowWord, epCode, patch, cleanIndexer, arrivingFor, coming } from './data.js';
 import { use, need, stale, radarr, sonarr, jf, own } from './api.js';
 import { page } from './shell.js';
 import { pref } from './prefs.js';
@@ -91,7 +91,7 @@ function moviePage([id]) {
   const r = it.raw, j = jfFor(it), q = inQueue(it).find((x) => x.phase !== 'imported'), credits = use('radarr', 'credit', { movieId: it.id }, 3600000).data || [], f = r.movieFile;
   const cast = castOf(credits.filter((c) => c.type === 'cast').sort((a, b) => a.order - b.order)), a = !j && !it.onDisk ? arrivingFor(it) : null;
   const meta = [it.year, r.runtime ? length(r.runtime * 60) : null, r.certification, (r.genres || [])[0], it.rating ? '★ ' + it.rating.toFixed(1) : null].filter(Boolean).join(' · ');
-  const state = q ? [q.word + (q.phase === 'downloading' ? ` ${Math.round(a ? a.progress * 100 : q.percent)}%` : ''), a ? (a.left ? left(a.left) : '') : q.left].filter(Boolean).join(' · ')
+  const state = q ? [q.phase === 'downloading' ? coming(q, a ? a.progress * 100 : q.percent) : q.word, a ? (a.left ? left(a.left) : '') : q.left].filter(Boolean).join(' · ')
     : a ? 'Downloading' : it.onDisk ? [it.low ? lowWord(it.low) + ' copy' : 'On disk', it.quality, bytes(it.size), it.monitored ? null : 'Not monitored'].filter(Boolean).join(' · ')
       : [it.monitored ? (it.released ? 'Missing' : 'Not released') : 'Not monitored', nextRelease(r)].filter(Boolean).join(' · ');
   const why = it.onDisk && !linked('jellyfin') ? 'Link Jellyfin to play it here.' : it.onDisk && S.matches && !j ? 'Jellyfin hasn’t found it yet.' : '';
@@ -150,7 +150,7 @@ function episodeDialog(it, e0) {
 }
 function episodeRow(it, e) {
   const j = e.j, up = e.air > Date.now() || !e.air, miss = !e.s.hasFile && !j, name = `${e.n}. ${e.title}`, a = miss ? arrivingFor(it, e.s.id) : null, now = a && a.state === 'ready';
-  const st = e.q ? (e.q.phase === 'downloading' ? `*Downloading ${Math.round(a ? a.progress * 100 : e.q.percent)}%` : '*' + e.q.word) : j && j.resume ? '*' + left(j.length - j.at) : j && j.played ? 'Watched' : j && j.length ? length(j.length) : !miss ? 'On disk' : up ? (e.air ? date(e.air) : 'No date yet') : e.s.monitored ? '*Missing' : 'Not monitored';
+  const st = e.q ? (e.q.phase === 'downloading' ? '*' + coming(e.q, a ? a.progress * 100 : e.q.percent) : '*' + e.q.word) : j && j.resume ? '*' + left(j.length - j.at) : j && j.played ? 'Watched' : j && j.length ? length(j.length) : !miss ? 'On disk' : up ? (e.air ? date(e.air) : 'No date yet') : e.s.monitored ? '*Missing' : 'Not monitored';
   const pic = wide(j && j.image ? jfImage(j.id, 'Primary', 180) : backdrop(it, 300), it.title, `width: 124px; height: 70px; border-radius: 12px${j ? '' : '; opacity: 0.5'}`, j && j.resume ? `<span style="position: absolute; left: 8px; right: 8px; bottom: 7px">${bar(j.percent, 4, '#FFFFFF55')}</span>` : '');
   const main = `${pic}${two(name, st.replace(/^\*/, ''), { z: 17.5, z2: 15.5, c: st[0] === '*' ? 'var(--fg)' : 'var(--mut)' })}`, mst = `${flex} gap: 18px; min-width: 0; text-align: left; border-radius: 12px`;
   if (sel) { const v = sel.has(e.s.id); return `<div data-key="e${e.s.id}" class="row" style="height: 98px; ${flex}">${B(main.replace('124px; height: 70px', '150px; height: 84px') + grow + box(v), mst + '; width: 100%', { l: name, f: () => { if (!sel.delete(e.s.id)) sel.add(e.s.id); }, a: ` role="checkbox" aria-checked="${v}"` })}</div>`; }

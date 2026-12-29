@@ -121,11 +121,11 @@ fun rememberQueueSummary(client: ArrClient): QueueSummary {
                         serious = q.any { it.phase in SERIOUS },
                         reason = attentionReason(q.map { it.phase }),
                         percent = q.filter { it.phase == QueuePhase.DOWNLOADING && it.mediaId != null }.groupBy { it.mediaId!! }
-                            .mapValues { (_, l) -> l.sumOf { it.size }.let { all -> if (all > 0) ((all - l.sumOf { it.sizeLeft }) * 100 / all).toInt().coerceIn(0, 99) else 0 } },
+                            .mapValues { (_, l) -> if (l.all { it.step != null }) l.minOf { it.comingAt } else l.sumOf { it.size }.let { all -> if (all > 0) ((all - l.sumOf { it.sizeLeft }) * 100 / all).toInt().coerceIn(0, 99) else 0 } },
                     )
                     Percents.of[client.service] = summary.percent
                     if (client.service == dev.arrhub.auth.ArrService.SONARR) Percents.episodes = q.filter { it.phase == QueuePhase.DOWNLOADING }
-                        .mapNotNull { e -> e.raw.int("episodeId")?.let { it to (e.progress * 100).toInt() } }.toMap()
+                        .mapNotNull { e -> e.raw.int("episodeId")?.let { it to e.comingAt } }.toMap()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

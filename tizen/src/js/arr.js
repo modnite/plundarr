@@ -452,7 +452,7 @@ export class ArrClient {
         quality: (o.quality && o.quality.quality && o.quality.quality.name) || '',
         size, client: o.downloadClient || '', indexer: o.indexer || '',
         progress: done ? 1 : (size > 0 ? Math.max(0, Math.min(1, 1 - left / size)) : 0),
-        phase,
+        phase, step: phase === 'downloading' && ['checking', 'unpacking', 'saving'].indexOf(o.step) >= 0 ? o.step : '',
         status: info[0],
         attention: !!info[1],
         serious: !!info[2],

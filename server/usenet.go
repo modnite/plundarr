@@ -28,6 +28,9 @@ import (
 
 const (
 	newsAhead = 24       // articles to read ahead while playing
+	paceAfter = 32 << 20 // of one read at full speed
+	paceLeast = 4 << 20  // bytes a second after that, and at least
+	paceWhole = 900      // seconds for the whole film
 	newsProbe = 12       // how many articles to look for before calling a release complete
 	newsMore  = 36       // and how many more to see how bad it is when one of those is missing
 	newsLost  = 15       // percent that can't be repaired any more: most releases come with 5 to 10 percent for that
@@ -310,6 +313,22 @@ type newsReader struct {
 	v    *newsVideo
 	at   int64
 	disk *os.File
+	read int64     // in a row, without the disk
+	due  time.Time // when the next part may be fetched
+}
+
+// pace holds a long read back once it is well ahead. Whoever copies or converts a film otherwise takes all connections,
+// and then a skip in the same film has to wait for them.
+func (r *newsReader) pace(n int) {
+	if r.read += int64(n); r.read < paceAfter {
+		return
+	}
+	speed := max(paceLeast, r.v.Size/paceWhole)
+	if soon := time.Now().Add(-2 * time.Second); r.due.Before(soon) {
+		r.due = soon
+	}
+	r.due = r.due.Add(time.Duration(float64(n) / float64(speed) * float64(time.Second)))
+	time.Sleep(time.Until(r.due))
 }
 
 func (r *newsReader) Read(b []byte) (int, error) {
@@ -332,6 +351,7 @@ func (r *newsReader) Read(b []byte) (int, error) {
 	n, err := r.v.ReadAt(b, r.at)
 	r.at += int64(n)
 	if n > 0 {
+		r.pace(n)
 		return n, nil
 	}
 	return n, err
@@ -346,6 +366,9 @@ func (r *newsReader) Seek(to int64, whence int) (int64, error) {
 	}
 	if to < 0 {
 		return 0, errors.New("there is no such part")
+	}
+	if to != r.at {
+		r.read = 0
 	}
 	r.at = to
 	return to, nil
@@ -934,6 +957,15 @@ func (u *usenet) fresh() []*newsJob {
 		}
 	}
 	return l
+}
+
+// busy says whether SABnzbd has something in hand.
+func (u *usenet) busy() bool {
+	u.mu.Lock()
+	dir := u.conf.incomplete
+	u.mu.Unlock()
+	list, _ := os.ReadDir(dir)
+	return slices.ContainsFunc(list, func(d os.DirEntry) bool { return d.IsDir() && !strings.HasPrefix(d.Name(), "_") })
 }
 
 // look finds what SABnzbd has started on since the last look.

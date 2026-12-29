@@ -19,7 +19,7 @@ const st = { show: '', sel: null };
 const waits = (q) => (q.until ? 'For a better release, until ' + (daysAgo(q.until) === 0 ? clock(q.until) : when(q.until)) : 'For a better release');
 /** "1.2 of 4.0 GB", or "900 MB of 4.0 GB". */
 const sizeOf = (done, all) => { const [n, u] = bytes(done).split(' '), b = bytes(all); return `${b.endsWith(' ' + u) ? n : `${n} ${u}`} of ${b}`; };
-const metaOf = (q) => (q.phase === 'delayed' ? waits(q) : q.phase === 'downloading' ? [q.left || Math.round(q.percent) + '%', q.size ? sizeOf(q.size * q.percent / 100, q.size) : ''].filter(Boolean).join(' · ') : [q.word, q.size ? bytes(q.size) : ''].filter(Boolean).join(' · '));
+const metaOf = (q) => (q.phase === 'delayed' ? waits(q) : q.phase === 'downloading' && !q.step ? [q.left || Math.round(q.percent) + '%', q.size ? sizeOf(q.size * q.percent / 100, q.size) : ''].filter(Boolean).join(' · ') : [q.word, q.size ? bytes(q.size) : ''].filter(Boolean).join(' · '));
 const done = (q) => ['importPending', 'importBlocked', 'completed', 'warning'].includes(q.phase) && !!q.downloadId;
 const why = (q) => {
   const s = serverName(q.kind);

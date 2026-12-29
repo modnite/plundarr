@@ -695,6 +695,8 @@ func (s *Server) getEvents(w http.ResponseWriter, r *http.Request) {
 // one can take a few seconds and Radarr or Sonarr would be first with the other.
 func (s *Server) sentLoop(ctx context.Context, engine string) {
 	said, missing, wait := "", map[string]int{}, time.Second
+	others, looked := map[string]int{}, time.Time{}
+	early, asked := engine != "radarr", time.Time{}
 	for {
 		select {
 		case <-ctx.Done():
@@ -702,6 +704,11 @@ func (s *Server) sentLoop(ctx context.Context, engine string) {
 		case <-time.After(wait):
 		}
 		wait = time.Second
+		if !early && time.Since(asked) > time.Minute {
+			c, cancel := context.WithTimeout(ctx, 20*time.Second)
+			early, asked = s.unpackEarly(c), time.Now()
+			cancel()
+		}
 		var usenet, torrents []Sent
 		s.store.Read(func(d *data) {
 			for _, x := range d.Sent {
@@ -719,6 +726,10 @@ func (s *Server) sentLoop(ctx context.Context, engine string) {
 		})
 		c, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		var err error
+		if time.Since(looked) > 2*time.Second {
+			s.followOthers(c, engine, others)
+			looked = time.Now()
+		}
 		if usenet != nil {
 			err = s.follow(c, engine, usenet, missing)
 		}
@@ -772,7 +783,9 @@ func (s *Server) follow(ctx context.Context, engine string, list []Sent, missing
 			}
 			continue
 		}
-		switch h := over[n]; {
+		h := over[n]
+		s.steps.Store(strings.ToUpper(x.ID), sabStep(h.Status))
+		switch {
 		case h.Status == "Failed":
 			s.failed(ctx, c, x, h.Why)
 		case h.Status == "Completed" && h.Storage != "" && !x.Left: // the folder is told a moment later
@@ -793,7 +806,145 @@ func (s *Server) follow(ctx context.Context, engine string, list []Sent, missing
 	return nil
 }
 
+// sabStep is what SABnzbd is doing with a download that is in.
+func sabStep(status string) string {
+	switch status {
+	case "Failed":
+		return ""
+	case "Completed", "Moving", "Running":
+		return "saving"
+	case "Extracting":
+		return "unpacking"
+	}
+	return "checking"
+}
+
+func (s *Server) step(id string) string {
+	v, _ := s.steps.Load(strings.ToUpper(id))
+	x, _ := v.(string)
+	return x
+}
+
+// withSteps says in a queue of Radarr or Sonarr what happens to downloads that are in. They call it downloading until
+// it is all over, so it would stand at 100% for minutes.
+func (s *Server) withSteps(body []byte) []byte {
+	busy := false
+	s.steps.Range(func(any, any) bool { busy = true; return false })
+	if !busy {
+		return body
+	}
+	var page fields
+	var l []fields
+	if json.Unmarshal(body, &l) != nil {
+		if json.Unmarshal(body, &page) != nil || json.Unmarshal(page["records"], &l) != nil {
+			return body
+		}
+	}
+	changed := false
+	for _, x := range l {
+		var id, state string
+		json.Unmarshal(x["downloadId"], &id)
+		json.Unmarshal(x["trackedDownloadState"], &state)
+		if step := s.step(id); step != "" && state == "downloading" {
+			x["step"] = toRaw(step)
+			changed = true
+		}
+	}
+	if !changed {
+		return body
+	}
+	if page == nil {
+		return toRaw(l)
+	}
+	page["records"] = toRaw(l)
+	return toRaw(page)
+}
+
+// followOthers watches the downloads that Radarr or Sonarr sent themselves. Those two only look into SABnzbd every minute,
+// so they are told when one is in.
+func (s *Server) followOthers(ctx context.Context, engine string, going map[string]int) {
+	if len(going) == 0 && !s.news.busy() {
+		return
+	}
+	c, err := s.sab(ctx, engine)
+	if err != nil {
+		clear(going)
+		return
+	}
+	queue, err := c.slots(ctx, "queue")
+	if err != nil {
+		return
+	}
+	over, err := c.slots(ctx, "history")
+	if err != nil {
+		return
+	}
+	mine := map[string]bool{}
+	s.store.Read(func(d *data) {
+		for id := range d.Sent {
+			mine[id] = true
+		}
+	})
+	for id := range going {
+		if going[id]++; going[id] > 5 || mine[id] {
+			delete(going, id)
+		}
+	}
+	for _, x := range queue {
+		if cmp.Or(x.Cat, x.Cat2) == c.category && !mine[x.ID] {
+			going[x.ID] = 0
+		}
+	}
+	for _, x := range over {
+		if cmp.Or(x.Cat, x.Cat2) != c.category || mine[x.ID] {
+			continue
+		}
+		_, was := going[x.ID]
+		switch k := strings.ToUpper(x.ID); x.Status {
+		case "Completed":
+			if was && x.Storage != "" {
+				delete(going, x.ID)
+				s.steps.Store(k, sabStep(x.Status))
+				time.AfterFunc(2*time.Minute, func() { s.steps.Delete(k) })
+				go s.poke(engine)
+			}
+		case "Failed":
+			if was {
+				delete(going, x.ID)
+				s.steps.Delete(k)
+				go s.poke(engine)
+			}
+		default:
+			going[x.ID] = 0
+			s.steps.Store(k, sabStep(x.Status))
+		}
+	}
+}
+
+// unpackEarly has SABnzbd unpack an archive while it comes in, instead of after. It is only said once, so that whoever
+// turns it off again keeps it off.
+func (s *Server) unpackEarly(ctx context.Context) (over bool) {
+	s.store.Read(func(d *data) { over = d.UnpackSet || d.LeaveDownloads })
+	if over || env("PLUNDARR_UNPACK", "") == "leave" {
+		return true
+	}
+	c, err := s.sab(ctx, "radarr")
+	if err != nil {
+		return false
+	}
+	var got struct {
+		Config struct{ Misc map[string]any }
+	}
+	if c.call(ctx, url.Values{"mode": {"set_config"}, "section": {"misc"}, "keyword": {"direct_unpack"}, "value": {"1"}}, nil, "", &got) != nil || got.Config.Misc == nil {
+		return false
+	}
+	log.Print("SABnzbd now unpacks archives while they come in. Its own setting is called Direct Unpack")
+	s.store.Change(func(d *data) { d.UnpackSet = true })
+	return true
+}
+
 func (s *Server) done(x Sent) {
+	s.steps.Delete(strings.ToUpper(x.ID))
 	s.store.Change(func(d *data) {
 		if now := d.Sent[x.ID]; now.Second != nil {
 			d.Drop = append(d.Drop, now.Second.ID)

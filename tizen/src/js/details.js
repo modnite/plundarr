@@ -5,7 +5,7 @@ import { h, clear, icon, button, sheet, label, panel, prow, prose, bar, askPanel
 import { playJellyfin } from './player.js';
 import { lowQuality, formatBytes, nothingToSearch, sizedImageUrl } from './arr.js';
 import { addTitle, releasesPanel, chooseEpisode, filesPanel } from './manage.js';
-import { arriving, findNow, arrivingWords, onItsWay as downloads, whyNot, playArriving } from './arriving.js';
+import { arriving, findNow, arrivingWords, comingWords, onItsWay as downloads, whyNot, playArriving } from './arriving.js';
 import { Picks, tickMark, selectButton, fillBar, askMonitor, askWatched, markWatched, plural, titleActs } from './bulk.js';
 import { store } from './store.js';
 import { shell } from './shell.js';
@@ -90,7 +90,7 @@ export function openDetails(item, opts) {
       const again = (ms) => { timer = setTimeout(watchComing, ms); };
       if (!client || !item.inLibrary || (item.service === 'RADARR' && !item.missing)) { again(10000); return; }
       arriving(client, item).then((l) => {
-        const sig = (x) => JSON.stringify(x.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), Math.ceil(a.left / 60)])), pct = downloads.percent[item.key], changed = sig(l) !== sig(S.coming) || pct !== seenPct;
+        const sig = (x) => JSON.stringify(x.map((a) => [a.hash, a.file, a.state, a.step, Math.round(a.progress * 100), Math.ceil(a.left / 60)])), pct = downloads.percent[item.key], changed = sig(l) !== sig(S.coming) || pct !== seenPct;
         seenPct = pct;
         S.coming = l;
         if (changed) { draw(); if (S.sub) S.sub(); }
@@ -240,7 +240,7 @@ const seasonsIn = (show) => Object.keys(show).map(Number).sort((a, b) => (a || 1
 function episodeLine(S, e) {
   const jf = e.jf, upcoming = e.sonarr && e.sonarr.air > Date.now(), missing = !jf && !(e.sonarr && e.sonarr.hasFile) && !upcoming, a = comingFor(S, e), left = leftText(jf);
   const text = left || (jf ? (jf.played ? 'Watched' : jf.runTimeTicks ? minutesText(jf.runTimeTicks) : 'On disk')
-    : a ? arrivingWords(a) : missing && downloads.episodes[e.sonarr.id] != null ? 'Downloading ' + downloads.episodes[e.sonarr.id] + '%' : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
+    : a ? arrivingWords(a) : missing && downloads.episodes[e.sonarr.id] != null ? comingWords(downloads.episodes[e.sonarr.id]) : e.sonarr.hasFile ? 'On disk' : upcoming ? new Date(e.sonarr.air).toLocaleDateString([], { day: 'numeric', month: 'short' }) : 'Missing');
   return { text, missing, hot: missing || !!left };
 }
 
@@ -391,7 +391,7 @@ function metaLine(item) {
 function statusWords(item) {
   if (!item.inLibrary) return ['Not in your library', false];
   const off = item.monitored ? null : 'Unmonitored';
-  const pct = downloads.percent[item.key], coming = pct == null ? null : 'Downloading ' + pct + '%';
+  const pct = downloads.percent[item.key], coming = pct == null ? null : comingWords(pct);
   if (item.service === 'RADARR') {
     if (item.missing && coming) return [[coming, off].filter(Boolean).join(' · '), true];
     const low = lowQuality(item);

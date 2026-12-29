@@ -219,7 +219,7 @@ fun PictureCard(
     val fill = dev.arrhub.tv.tvHighlight(cs)
     val ink = if (fill.luminance() > 0.5f) Color(0xFF0A0A0A) else Color.White
     val quiet = if (fill.luminance() > 0.5f) Color(0xFF444444) else Color(0xFFD2D2D6)
-    val loud = sub.startsWith("Downloading") || sub == "Missing" || sub.endsWith("left")
+    val loud = sub.startsWith("Downloading") || dev.arrhub.api.isStep(sub) || sub == "Missing" || sub.endsWith("left")
     FocusBox(onClick, modifier.width(width), onFocused = onFocused, clipContent = false, plain = true) { focused ->
         Column(if (!focused) Modifier else Modifier.drawBehind {
             drawRoundRect(fill, androidx.compose.ui.geometry.Offset(-out.toPx(), -up.toPx()), androidx.compose.ui.geometry.Size(size.width + 2 * out.toPx(), size.height + up.toPx() + 9.dp.toPx()), androidx.compose.ui.geometry.CornerRadius(16.dp.toPx()))

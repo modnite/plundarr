@@ -112,6 +112,20 @@ func (s *Server) withOwn(e *Engine, next http.Handler) http.Handler {
 			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
 			w.WriteHeader(k.code)
 			w.Write(body)
+		case r.Method == http.MethodGet && (what == "queue" || what == "queue/details"):
+			r.Header.Del("Accept-Encoding")
+			k := &kept{head: http.Header{}, code: 200}
+			next.ServeHTTP(k, r)
+			body := k.body.Bytes()
+			if k.code == 200 {
+				body = s.withSteps(body)
+			}
+			for n, v := range k.head {
+				w.Header()[n] = v
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			w.WriteHeader(k.code)
+			w.Write(body)
 		case r.Method == http.MethodGet && what == "health":
 			r.Header.Del("Accept-Encoding")
 			k := &kept{head: http.Header{}, code: 200}

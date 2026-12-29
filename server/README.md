@@ -143,6 +143,7 @@ For both:
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
 | `PLUNDARR_QBITTORRENT_KEY` | | qBittorrent's API key (5.2 and newer, in its Web UI options). Or use `_USER` and `_PASSWORD` |
 | `PLUNDARR_NAMES` | | `arr` has Radarr and Sonarr read every release name |
+| `PLUNDARR_UNPACK` | | `leave` keeps Plundarr from turning on Direct Unpack in SABnzbd, which unpacks archives while they come in. It does so once; turned off in SABnzbd afterwards, it stays off |
 | `PLUNDARR_STUCK` | | `leave` has downloads that Radarr and Sonarr stopped at wait for you |
 | `PLUNDARR_INDEXERS` | | `prowlarr` sends every search through Prowlarr |
 | `PLUNDARR_FEEDS` | | `on` or `off`: whether Radarr and Sonarr search through Plundarr. Empty leaves it as it is |

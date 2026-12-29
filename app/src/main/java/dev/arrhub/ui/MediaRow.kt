@@ -84,7 +84,7 @@ fun MediaRow(
                 }
                 Text(state, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurface)
             }
-            val line = if (downloading != null) "Downloading $downloading%" else if (compact) listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), posterStatus(item)).joinToString(" · ")
+            val line = if (downloading != null) dev.arrhub.api.comingWords(downloading) else if (compact) listOfNotNull(item.year?.takeIf { it > 0 }?.toString(), posterStatus(item)).joinToString(" · ")
                 // The list has room for the size too; a show's status already carries it.
                 else listOfNotNull(item.status.ifBlank { null }, item.raw.long("sizeOnDisk")?.takeIf { item.inLibrary && it > 0 }?.let(::formatBytesPublic)).joinToString(" · ")
             if (line.isNotBlank()) {

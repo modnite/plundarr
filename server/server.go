@@ -66,6 +66,7 @@ type Server struct {
 	changes *changes // that wait for Radarr or Sonarr
 	soons   *soons   // titles that wait for Radarr or Sonarr
 	books   books
+	steps   sync.Map // what SABnzbd does with a download that is in, by its id in capitals
 	waits   sync.Map // when a torrent last had to wait for someone who is watching the file it replaces
 }
 

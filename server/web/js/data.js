@@ -107,13 +107,16 @@ export function timeleft(s) {
   const min = (+(m[1] || 0)) * 1440 + +m[2] * 60 + +m[3] + (+m[4] > 0 ? 1 : 0);
   return !min ? '' : min >= 1440 ? plural(Math.round(min / 1440), 'day') + ' left' : min >= 60 ? `${Math.floor(min / 60)} h ${min % 60} min left` : min + ' min left';
 }
+const STEPS = { checking: 'Checking the download', unpacking: 'Unpacking', saving: 'Moving to the library' };
+/** "Downloading 41%", or what happens to it once it is all in. */
+export const coming = (q, percent = q.percent) => (q.step ? q.word : `${q.word} ${Math.round(percent)}%`);
 function entry(kind, o) {
   const phase = phaseOf(o), size = o.size || 0, media = kind === 'movie' ? o.movie : o.series, ep = o.episode, lib = itemOf(kind, o.movieId || o.seriesId);
   const done = ['importPending', 'importBlocked', 'importing', 'imported', 'completed'].includes(phase), code = ep ? epCode(ep.seasonNumber, ep.episodeNumber) : '';
   const name = media ? media.title : lib ? lib.title : o.title || 'Unknown';
   return {
     kind, id: o.id, key: kind + ':' + o.id, raw: o, itemId: o.movieId || o.seriesId || null, episodeId: o.episodeId || null, name, code, title: name + (code ? ' ' + code : ''), poster: lib ? lib.poster : media ? poster(media) : null,
-    phase, word: PHASES[phase][0], attention: !!PHASES[phase][1], messages: messages(o), percent: done ? 100 : size > 0 ? Math.max(0, Math.min(100, 100 * (1 - (o.sizeleft || 0) / size))) : 0,
+    phase, step: (phase === 'downloading' && STEPS[o.step] && o.step) || '', word: (phase === 'downloading' && STEPS[o.step]) || PHASES[phase][0], attention: !!PHASES[phase][1], messages: messages(o), percent: done ? 100 : size > 0 ? Math.max(0, Math.min(100, 100 * (1 - (o.sizeleft || 0) / size))) : 0,
     quality: (o.quality && o.quality.quality && o.quality.quality.name) || '', size, left: timeleft(o.timeleft), release: o.title || '', client: o.downloadClient || '', indexer: cleanIndexer(o.indexer),
     protocol: o.protocol || '', path: o.outputPath || '', downloadId: o.downloadId || null, until: o.estimatedCompletionTime || null, added: o.added || null,
   };
@@ -151,7 +154,7 @@ export async function loadQueue(fresh) {
     } catch (e) { S.queueErr[s] = e; return S.queue.filter((x) => x.kind === kind); }
   };
   const next = merge((await Promise.all([one('movie'), one('show')])).flat()), before = S.queue;
-  const sig = JSON.stringify(next.map((x) => [x.key, x.phase, Math.round(x.percent), x.left, x.messages]));
+  const sig = JSON.stringify(next.map((x) => [x.key, x.phase, x.step, Math.round(x.percent), x.left, x.messages]));
   // Something left the queue, so the library may have changed.
   const gone = before.filter((x) => !next.some((y) => y.key === x.key));
   S.queue = next;
@@ -164,7 +167,7 @@ export async function loadQueue(fresh) {
 let arrivingNow = '';
 async function loadArriving(open) {
   if (!open && !S.queue.some((q) => q.phase === 'downloading') && !S.arriving.length) return;
-  const l = (await own.get('arriving').catch(() => null) || {}).items || [], sig = JSON.stringify(l.map((a) => [a.hash, a.file, a.state, Math.round(a.progress * 100), a.item]));
+  const l = (await own.get('arriving').catch(() => null) || {}).items || [], sig = JSON.stringify(l.map((a) => [a.hash, a.file, a.state, a.step, Math.round(a.progress * 100), a.item]));
   S.arriving = l;
   if (sig !== arrivingNow) { arrivingNow = sig; S.ver.queue++; draw(); }
 }
@@ -341,14 +344,14 @@ export async function remove(items, files, exclude) {
 /** The line under a poster: the thing you'd most want to know first. One that starts with * stands out. */
 export function movieStatus(it) {
   const q = inQueue(it).find((x) => x.phase !== 'imported'), j = jfFor(it);
-  if (q) return q.phase === 'downloading' ? `*Downloading ${Math.round(q.percent)}%` : '*' + q.word;
+  if (q) return q.phase === 'downloading' ? '*' + coming(q) : '*' + q.word;
   if (j && j.resume) return '*' + left(j.length - j.at);
   if (it.onDisk) return it.low ? lowWord(it.low) + ' copy' : 'On disk';
   return !it.monitored ? 'Not monitored' : it.released ? '*Missing' : 'Not released';
 }
 export function showStatus(it) {
   const q = inQueue(it).filter((x) => x.phase !== 'imported'), n = q.reduce((a, x) => a + Math.max(1, x.eps.length), 0);
-  if (q.length) return n > 1 ? `*Downloading ${n} episodes` : q[0].phase === 'downloading' ? `*Downloading ${Math.round(q[0].percent)}%` : '*' + q[0].word;
+  if (q.length) return n > 1 ? `*Downloading ${n} episodes` : q[0].phase === 'downloading' ? '*' + coming(q[0]) : '*' + q[0].word;
   if (!it.total) return it.raw.status === 'upcoming' ? 'Not released' : it.monitored ? 'Nothing aired yet' : 'Not monitored';
   return !it.have ? '*Missing' : (it.have < it.total ? `${it.have} of ${it.total}` : it.have) + ' on disk';
 }
