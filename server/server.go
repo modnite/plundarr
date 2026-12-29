@@ -31,6 +31,7 @@ type Server struct {
 	register register
 	engines  []*Engine
 	limit    limiter
+	tokens   tokens
 	client   *http.Client
 	slow     *http.Client // for backups and tests that take a while
 	pictures *http.Client
@@ -110,8 +111,10 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/quickconnect/{id}", s.quickCheck)
 	h("POST /plundarr/v1/pair", s.pair)
 	h("GET /plundarr/v1/certificate", s.certificate)
+	h("POST /plundarr/v1/adopt", s.adopt)
 	h("POST /plundarr/v1/logout", s.signed(s.logout))
 	h("GET /plundarr/v1/me", s.signed(s.me))
+	h("GET /plundarr/v1/address", s.known(s.address))
 	h("GET /plundarr/v1/stream-token", s.signed(s.streamToken))
 
 	h("GET /plundarr/v1/status", s.admin(s.status))
@@ -175,7 +178,17 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	return s, nil
 }
 
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.mux.ServeHTTP(w, r) }
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if outside(r) {
+		if strings.HasSuffix(strings.ToLower(r.URL.Path), "/authenticatebyname") {
+			w = &codeWriter{ResponseWriter: w}
+		}
+		if !s.answerOutside(w, r) {
+			return
+		}
+	}
+	s.mux.ServeHTTP(w, r)
+}
 
 func reply(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json")
@@ -247,7 +260,7 @@ func (s *Server) guard(e *Engine, next http.Handler) http.Handler {
 // itsOwnKey says whether a request to Radarr or Sonarr carries that server's own key, as programs that run beside Plundarr do.
 // It counts nowhere else, not even for the other of the two, and only as a header, so it doesn't end up in addresses.
 func itsOwnKey(e *Engine, r *http.Request) bool {
-	if e.ID != "radarr" && e.ID != "sonarr" {
+	if e.ID != "radarr" && e.ID != "sonarr" || outside(r) {
 		return false
 	}
 	own := e.APIKey()
@@ -510,8 +523,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "Enter your username and password.")
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	who := []string{"ip " + ip, "user " + strings.ToLower(in.Username)}
+	who := tries(r, in.Username)
 	if !s.limit.allowed(who...) {
 		fail(w, http.StatusTooManyRequests, "Too many tries. Wait 15 minutes.")
 		return
@@ -529,7 +541,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		failErr(w, err)
 		return
 	}
-	s.limit.clear(who...)
+	if outside(r) {
+		s.limit.clear(who[1]) // someone with an account of their own mustn't get endless tries at another's
+	} else {
+		s.limit.clear(who...)
+	}
 	reply(w, 200, s.who(x))
 }
 
@@ -981,29 +997,32 @@ func deviceName(w http.ResponseWriter, r *http.Request) (string, bool) {
 
 func (s *Server) addDevice(w http.ResponseWriter, r *http.Request, x *Session) {
 	if name, ok := deviceName(w, r); ok {
-		s.giveDevice(w, r, name, x.User)
+		s.giveDevice(w, r, name, x.User, s.engines)
 	}
 }
 
 // giveDevice makes a key and the setup file the apps open with "Restore from backup".
-func (s *Server) giveDevice(w http.ResponseWriter, r *http.Request, name, user string) {
+func (s *Server) giveDevice(w http.ResponseWriter, r *http.Request, name, user string, engines []*Engine) {
 	d, key, err := s.store.AddDevice(name, user)
 	if err != nil {
 		fail(w, http.StatusInternalServerError, "Couldn't save the device.")
 		return
 	}
-	https := isHTTPS(r)
-	host, portText, err := net.SplitHostPort(r.Host)
+	https, at := isHTTPS(r), r.Host
+	if a := publicAddress(); a != "" {
+		https, at = true, strings.TrimPrefix(a, "https://")
+	}
+	host, portText, err := net.SplitHostPort(at)
 	port, _ := strconv.Atoi(portText)
 	if err != nil {
-		host, port = r.Host, 80
+		host, port = at, 80
 		if https {
 			port = 443
 		}
 	}
 	servers := []map[string]any{}
 	var jellyfin map[string]any
-	for _, e := range s.engines {
+	for _, e := range engines {
 		if e.Addr() == "" {
 			continue
 		}
@@ -1041,7 +1060,9 @@ func (s *Server) addCode(w http.ResponseWriter, r *http.Request, x *Session) {
 	s.codes[hashKey(code)] = &deviceCode{name: name, user: x.User, until: time.Now().Add(codeLife)}
 	s.mu.Unlock()
 	out := map[string]any{"code": code, "seconds": int(codeLife.Seconds())}
-	if _, mark := authority(); mark != "" && isHTTPS(r) {
+	if a := publicAddress(); a != "" {
+		out["address"] = a
+	} else if _, mark := authority(); mark != "" && isHTTPS(r) {
 		out["certificate"] = mark
 	}
 	reply(w, 200, out)
@@ -1060,8 +1081,8 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &in) {
 		return
 	}
-	ip, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if !s.limit.allowed("pair " + ip) {
+	who := try{"pair " + caller(r).String(), limitTries}
+	if !s.limit.allowed(who) {
 		fail(w, http.StatusTooManyRequests, "Too many tries. Wait 15 minutes.")
 		return
 	}
@@ -1073,12 +1094,12 @@ func (s *Server) pair(w http.ResponseWriter, r *http.Request) {
 	}
 	s.mu.Unlock()
 	if !good {
-		s.limit.failed("pair " + ip)
+		s.limit.failed(who)
 		fail(w, http.StatusGone, "That code has run out. Show a new one in Plundarr under Settings, People and devices.")
 		return
 	}
 	w.Header().Set("Access-Control-Allow-Origin", "*")
-	s.giveDevice(w, r, c.name, c.user)
+	s.giveDevice(w, r, c.name, c.user, s.engines)
 }
 
 func (s *Server) removeDevice(w http.ResponseWriter, r *http.Request, _ *Session) {
@@ -1111,32 +1132,49 @@ func (l *limiter) recent(k string) []time.Time {
 	return keep
 }
 
-func (l *limiter) allowed(keys ...string) bool {
+// try is a count, and how many it may reach.
+type try struct {
+	key string
+	max int
+}
+
+func (l *limiter) allowed(keys ...try) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, k := range keys {
-		if len(l.recent(k)) >= limitTries {
+		if len(l.recent(k.key)) >= k.max {
 			return false
 		}
 	}
 	return true
 }
 
-func (l *limiter) failed(keys ...string) {
+func (l *limiter) failed(keys ...try) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.m == nil || len(l.m) > 10000 {
 		l.m = map[string][]time.Time{}
 	}
 	for _, k := range keys {
-		l.m[k] = append(l.recent(k), time.Now())
+		l.m[k.key] = append(l.recent(k.key), time.Now())
 	}
 }
 
-func (l *limiter) clear(keys ...string) {
+// undo takes back the latest one of each.
+func (l *limiter) undo(keys ...try) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for _, k := range keys {
-		delete(l.m, k)
+		if n := len(l.m[k.key]); n > 0 {
+			l.m[k.key] = l.m[k.key][:n-1]
+		}
+	}
+}
+
+func (l *limiter) clear(keys ...try) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, k := range keys {
+		delete(l.m, k.key)
 	}
 }

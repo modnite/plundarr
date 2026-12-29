@@ -153,7 +153,18 @@ For both:
 | `PLUNDARR_SELF_URL` | `http://plundarr:7575` | Plundarr's address as Jellyfin sees it |
 | `PLUNDARR_JELLYFIN_BACKUPS` | found by itself | Jellyfin's backup folder |
 | `PLUNDARR_CA` | `ca.crt` in the config folder | Your own certificate authority, handed to phones |
+| `PLUNDARR_PUBLIC_URL` | | Plundarr's https address on the internet, for example `https://plundarr.example.com`. See below |
+| `PLUNDARR_PROXIES` | | Addresses or networks of the web server in front of Plundarr, separated by commas. Only these are believed when they say who is calling |
 | `PLUNDARR_CAST_URL` | | Plain address for Chromecasts and Samsung TVs |
+
+## Reaching it from outside
+
+Put a web server that has a real certificate, such as Caddy, in front of Plundarr and forward only port 443 of your router to it. Then set `PLUNDARR_PUBLIC_URL` to that address and `PLUNDARR_PROXIES` to the address the web server calls from. Don't forward Plundarr's own port, or those of Radarr, Sonarr and Jellyfin.
+
+- Everyone outside has to sign in, and Jellyfin is reached through Plundarr, under `/jellyfin`. Its list of users and its admin pages stay closed there.
+- After ten wrong tries an address has to wait. Radarr's and Sonarr's own API keys aren't accepted from outside, only those Plundarr gave to a device.
+- Setup, servers, backups, logs and adding a device work only at home. Your own public address counts as home too, because many routers send people at home around that way.
+- Linked phones and TVs are told the address when they are at home, try it, and use it from then on, so what they send is encrypted both at home and outside.
 
 ## Downloads that get stuck
 

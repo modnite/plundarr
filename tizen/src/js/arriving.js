@@ -10,7 +10,7 @@ export const onItsWay = { percent: {}, episodes: {} };
 const roots = {};   // by server address: { at, root }, asked again after five minutes
 
 /** Plundarr's address: where Radarr or Sonarr is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. */
-function rootOf(client) {
+export function rootOf(client) {
   const base = baseUrl(client.config), known = roots[base];
   if (known && (known.root || Date.now() - known.at < 300000)) return Promise.resolve(known.root);
   const through = /^(.*)\/(radarr|sonarr)$/.exec(base), c = client.config;
