@@ -450,7 +450,7 @@ fun tileStatus(item: MediaItem, jf: JfItem?, matches: JellyfinMatches?, download
     val stats = item.raw.obj("statistics")
     val have = stats?.int("episodeFileCount"); val of = stats?.int("episodeCount")
     return when {
-        downloading != null -> "Downloading $downloading%"
+        downloading != null -> dev.arrhub.api.comingWords(downloading)
         now?.isEpisode != true && now?.leftText != null -> now.leftText!!
         have != null && of != null && of > 0 -> if (have == 0) "Missing" else "$have of $of on disk"
         item.lowQuality != null -> if (item.lowQuality!!.contains("tele", ignoreCase = true)) "Telesync copy" else "Cam copy"

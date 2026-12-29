@@ -60,8 +60,14 @@ export const takeRelease = (client, r, what) => (r.quick ? own(client, 'POST', '
 
 export const whyNot = (a) => ({ soon: 'Ready in a few seconds', slow: 'Too slow to watch yet', waiting: 'Waiting for the download' }[a.state] || 'Ready in a few seconds');
 
+/** What happens to a download once it is all in. */
+export const STEPS = { checking: 'Checking the download', unpacking: 'Unpacking', saving: 'Moving to the library' };
+/** "Downloading 14%", from how far it is or its step. */
+export const comingWords = (x) => STEPS[x] || 'Downloading ' + x + '%';
+
 /** "Downloading 14% · 6 min left" */
 export function arrivingWords(a) {
+  if (STEPS[a.step]) return STEPS[a.step];
   const m = Math.ceil((a.left || 0) / 60);
   return 'Downloading ' + Math.round(a.progress * 100) + '%' + (!m ? '' : ' · ' + (m < 60 ? m + ' min' : Math.round(m / 60) + ' h') + ' left');
 }

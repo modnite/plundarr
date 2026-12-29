@@ -38,7 +38,7 @@ import kotlin.math.roundToInt
 @Serializable
 data class Arriving(
     val hash: String, val file: Int, val engine: String = "", val mediaId: Int = 0, val episode: ArrivingEpisode? = null,
-    val progress: Float = 0f, val state: String = "", val left: Long = 0, val size: Long = 0,
+    val progress: Float = 0f, val state: String = "", val left: Long = 0, val size: Long = 0, val step: String = "",
 ) {
     val ready get() = state == "ready"
     /** " S02E04" for an episode, nothing for a movie. */
@@ -47,6 +47,7 @@ data class Arriving(
     val whyNot get() = when (state) { "slow" -> "Too slow to watch yet"; "waiting" -> "Waiting for the download"; else -> "Ready in a few seconds" }
     /** "Downloading 14% · 6 min left" */
     val words: String get() {
+        dev.arrhub.api.stepWords(step)?.let { return it }
         val min = ceil(left / 60.0).toInt()
         return "Downloading ${(progress * 100).roundToInt()}%" + if (min == 0) "" else " · " + (if (min < 60) "$min min" else "${(min / 60.0).roundToInt()} h") + " left"
     }

@@ -139,7 +139,7 @@ fun MediaTile(item: MediaItem, status: String, onClick: () -> Unit, modifier: Mo
 internal fun TileWords(title: String, status: String, small: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     // What needs noticing is white, the rest grey.
-    val loud = status.startsWith("Downloading") || status == "Missing"
+    val loud = status.startsWith("Downloading") || dev.arrhub.api.isStep(status) || status == "Missing"
     SlidingName(title, if (small) 14.sp else 16.sp, Modifier.padding(top = 8.dp))
     if (status.isNotEmpty()) SlimText(status, if (small) 13.sp else 14.sp, FontWeight.Normal, if (loud) cs.onSurface else cs.onSurfaceVariant, Modifier.padding(top = 1.dp), fit = true)
 }

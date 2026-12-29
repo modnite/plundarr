@@ -74,8 +74,9 @@ type arrivingItem struct {
 	Progress float64          `json:"progress"`
 	Speed    int64            `json:"speed"`
 	Seeds    int              `json:"seeds"`
-	State    string           `json:"state"` // ready, soon, slow or waiting
-	Left     int64            `json:"left"`  // seconds until it is complete, 0 when unknown
+	State    string           `json:"state"`          // ready, soon, slow or waiting
+	Left     int64            `json:"left"`           // seconds until it is complete, 0 when unknown
+	Step     string           `json:"step,omitempty"` // checking, unpacking or saving, once it is all in
 	Item     string           `json:"item,omitempty"`
 
 	tmdb, tvdb int
@@ -257,7 +258,9 @@ func (s *Server) arrivingNews(ctx context.Context, engine string, media int) ([]
 				it.Hash, it.State, it.news = strings.ToLower(d), state, jobKey(rec[0].Release)
 				it.pack = len(rec) > 1
 				it.Item = started[it.Hash+"/"+strconv.Itoa(it.File)].Item
-				if r := waiting[d]; r.Size > 0 {
+				if it.Step = s.step(d); it.Step != "" {
+					it.Progress, it.Left = 1, 0
+				} else if r := waiting[d]; r.Size > 0 {
 					it.Progress = min(1, max(0, 1-r.SizeLeft/r.Size))
 					if it.Size == 0 {
 						it.Size = int64(r.Size)
@@ -682,7 +685,7 @@ func (s *Server) addStandIn(ctx context.Context, it *arrivingItem) (string, erro
 			}
 			return id, nil
 		}
-		if id == "" && time.Since(told) > 2500*time.Millisecond { // it can miss one while it is busy with others
+		if id == "" && time.Since(told) > 8*time.Second { // it can miss one while it is busy, but each one is more work for it
 			s.toldJellyfin(ctx, x, strm, "Created")
 			told = time.Now()
 		}
@@ -945,6 +948,7 @@ func (s *Server) arrivingLoop(ctx context.Context) {
 		if s.watchingNews() {
 			s.arrivingNews(c, "", 0) // finds the copy that was saved meanwhile
 		}
+		s.torrentsAhead(c)
 		s.tidyArriving(c)
 		s.news.tidy(func(key string) bool {
 			used := false
@@ -956,6 +960,42 @@ func (s *Server) arrivingLoop(ctx context.Context) {
 			return used
 		})
 		cancel()
+	}
+}
+
+// torrentsAhead has Jellyfin know a torrent that comes in fast before anyone presses play, as newsLoop does for Usenet.
+func (s *Server) torrentsAhead(ctx context.Context) {
+	mine := map[string]bool{}
+	s.store.Read(func(d *data) {
+		for _, x := range d.Sent {
+			if x.Torrent && x.Second == nil && time.Since(x.At) < 6*time.Hour { // of two that race, one goes away again
+				mine[strings.ToLower(x.ID)] = true
+			}
+		}
+	})
+	if len(mine) == 0 || s.torrentClient() == nil || s.jellyKey().Token == "" {
+		return
+	}
+	list, err := s.arrivingTorrents(ctx, "", 0)
+	if err != nil {
+		return
+	}
+	for _, it := range list {
+		if !mine[it.Hash] || it.upgrade || it.pack || it.State != "ready" && (it.State != "soon" || it.Speed == 0) {
+			continue
+		}
+		id := it.Item
+		if id == "" {
+			if id, err = s.standIn(ctx, it); err != nil {
+				if ctx.Err() == nil {
+					log.Printf("error: can't show %s early: %v", it.Title, err)
+				}
+				return
+			}
+		}
+		if it.State == "ready" {
+			s.inspect(ctx, id)
+		}
 	}
 }
 

@@ -438,7 +438,7 @@ private fun queueFacts(e: QueueEntry): List<String> =
     } else listOfNotNull(
         e.quality,
         if (e.size > 0) formatBytes(e.size) else null,
-        e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: e.phase.label.takeIf { e.phase != QueuePhase.DOWNLOADING },
+        dev.arrhub.api.stepWords(e.step) ?: e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: e.phase.label.takeIf { e.phase != QueuePhase.DOWNLOADING },
     )
 
 private fun queueDetailRows(e: QueueEntry): List<Pair<String, String?>> = listOf(
@@ -636,7 +636,7 @@ internal fun plainReason(e: QueueEntry): String {
 
 /** "12 min left", "Waiting to start": the one line under a download. */
 private fun queueLine(e: QueueEntry): String = when (e.phase) {
-    QueuePhase.DOWNLOADING -> e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: "Downloading"
+    QueuePhase.DOWNLOADING -> dev.arrhub.api.stepWords(e.step) ?: e.timeLeft?.let { "${friendlyLeft(it)} left" } ?: "Downloading"
     QueuePhase.QUEUED -> "Waiting to start"
     QueuePhase.DELAYED -> "Waiting for a better release"
     else -> if (e.phase.needsAttention) "Needs attention" else e.phase.label

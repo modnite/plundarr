@@ -1,5 +1,5 @@
 // Activity: the downloads (what needs a hand as large pictures, the rest beside them) and the calendar.
-import { arriving, playArriving } from './arriving.js';
+import { arriving, playArriving, STEPS } from './arriving.js';
 import { data, reloadLibrary, reloadMatches } from './data.js';
 import { focus, preferred, glide } from './nav.js';
 import { h, clear, icon, button, label, panel, prose, bar, fit, fitRow, spinner, emptyPage, toast } from './ui.js';
@@ -82,7 +82,7 @@ function plainReason(e) {
 /** "12 min left", "Waiting to start": the one line under a download. */
 function queueLine(e) {
   if (e.attention) return plainReason(e);
-  if (e.phase === 'downloading') return timeLeft(e.timeleft) || 'Downloading';
+  if (e.phase === 'downloading') return STEPS[e.step] || timeLeft(e.timeleft) || 'Downloading';
   if (e.phase === 'queued') return 'Waiting to start';
   if (e.phase === 'delayed') { const at = untilText(e); return at ? 'Waiting until ' + at : 'Waiting for a better release'; }
   return e.status;
@@ -106,7 +106,7 @@ function queuePanel(e, reload) {
     const add = (x) => { if (x) body.appendChild(x); };
     if (e.phase === 'delayed') { const at = untilText(e); add(prose('Waiting for a better release' + (at ? ' until ' + at : '') + '. Your delay rule holds ' + (e.usenet ? 'Usenet downloads' : 'torrents') + ' for a while.')); }
     else if (e.attention) { const why = plainReason(e); add(prose(why + '.')); e.messages.filter((m) => m.trim().replace(/\.$/, '') !== why).slice(0, 4).forEach((m) => add(h('p', { class: 'prose names', text: m }))); }
-    else { add(h('div', { class: 'factrow' }, bar(e.progress, 'grow'))); add(h('div', { class: 'factrow strong', text: [Math.floor(e.progress * 100) + '%', e.phase === 'downloading' ? timeLeft(e.timeleft) : queueLine(e)].filter(Boolean).join(' · ') })); }
+    else { add(h('div', { class: 'factrow' }, bar(e.progress, 'grow'))); add(h('div', { class: 'factrow strong', text: [Math.floor(e.progress * 100) + '%', e.phase === 'downloading' && !e.step ? timeLeft(e.timeleft) : queueLine(e)].filter(Boolean).join(' · ') })); }
     [fact('Quality', e.quality), fact('Size', e.size ? (e.phase === 'downloading' && e.left > 0 ? formatBytes(e.size - e.left) + ' of ' : '') + formatBytes(e.size) : ''), fact('Downloader', e.client), fact('Found on', e.indexer)].forEach(add);
     const acts = queueActs([e], reload), act = (i, o) => { const a = acts[i]; return a && button(a[1], () => { p.close(); a[2](); }, Object.assign({ icon: a[0] }, o)); };
     const row = (...b) => { b = b.filter(Boolean); if (b.length) add(h('div', { class: 'foot side2' }, b)); };

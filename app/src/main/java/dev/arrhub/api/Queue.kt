@@ -25,6 +25,21 @@ enum class QueuePhase(val label: String, val needsAttention: Boolean = false) {
     UNKNOWN("Unknown"),
 }
 
+/** What happens to a download once it is all in, as Plundarr Server tells it. */
+fun stepWords(step: String?): String? = when (step) {
+    "checking" -> "Checking the download"
+    "unpacking" -> "Unpacking"
+    "saving" -> "Moving to the library"
+    else -> null
+}
+
+private val steps = listOf("checking", "unpacking", "saving")
+
+fun isStep(words: String) = steps.any { stepWords(it) == words }
+
+/** "Downloading 18%", or the step it is at, from [QueueEntry.comingAt]. */
+fun comingWords(at: Int): String = steps.getOrNull(at - 101)?.let(::stepWords) ?: "Downloading $at%"
+
 data class QueueEntry(
     val id: Int,
     val title: String,              // movie or series title
@@ -48,6 +63,11 @@ data class QueueEntry(
     val mediaId: Int?,              // movieId or seriesId
     val raw: JsonObject,
 ) {
+    val step: String? get() = if (phase == QueuePhase.DOWNLOADING) raw.str("step")?.takeIf { it in steps } else null
+
+    /** How far it is in percent, or over 100 for the steps after the download. */
+    val comingAt: Int get() = step?.let { 101 + steps.indexOf(it) } ?: (progress * 100).toInt()
+
     /** The movie's or series' poster, when the queue read included it. */
     val posterUrl: String?
         get() = ((raw["movie"] as? JsonObject) ?: (raw["series"] as? JsonObject))?.posterUrl()

@@ -1,7 +1,7 @@
 // Movies and Shows. Movies open on the one you are in the middle of, with its picture; then what came in last, and every
 // title in a grid. Shows open on what you are watching, as wide pictures. The row the remote moves onto settles at the
 // top of the list.
-import { onItsWay as downloads } from './arriving.js';
+import { onItsWay as downloads, comingWords, STEPS } from './arriving.js';
 import { data, onData, offData, reloadLibrary, reloadMatches, jfFor } from './data.js';
 import { focus, preferred } from './nav.js';
 import { h, clear, button, poster, name, bar, fadeLong, fit, leftText, runtimeText, spinner, emptyPage, pickPanel, toast } from './ui.js';
@@ -33,24 +33,24 @@ export function tileStatus(it) {
   const jf = jfFor(it), now = jf && data.matches ? data.matches.current(jf) || jf : jf, st = it.raw && it.raw.statistics, low = lowQuality(it);
   const left = now && now.type !== 'Episode' ? leftText(now) : '';
   let text;
-  if (percent[it.key] != null) text = 'Downloading ' + percent[it.key] + '%';
+  if (percent[it.key] != null) text = comingWords(percent[it.key]);
   else if (left) text = left;
   else if (it.service === 'SONARR' && st && st.episodeCount > 0) text = st.episodeFileCount ? st.episodeFileCount + ' of ' + st.episodeCount + ' on disk' : 'Missing';
   else if (low) text = /tele/i.test(low) ? 'Telesync copy' : 'Cam copy';
   else if (jf && jf.played && !it.missing) text = 'Watched';
   else text = it.missing ? it.status || 'Missing' : 'On disk';
-  return { text, hot: /^Downloading|^Missing$|left$/.test(text) };
+  return { text, hot: percent[it.key] != null || /^Missing$|left$/.test(text) };
 }
 
 export function setPercent(service, entries) {
   const next = {};
   Object.keys(percent).forEach((k) => { if (k.indexOf(service) !== 0) next[k] = percent[k]; });
-  entries.forEach((e) => { if (e.phase === 'downloading' && e.itemId) { const k = service + ':' + e.itemId; next[k] = Math.max(next[k] || 0, Math.round(e.progress * 100)); } });
+  entries.forEach((e) => { if (e.phase === 'downloading' && e.itemId) { const k = service + ':' + e.itemId; const n = Math.round(e.progress * 100); next[k] = e.step && (next[k] == null || STEPS[next[k]]) ? e.step : Math.max(+next[k] || 0, n); } });
   const touched = Object.keys(Object.assign({}, percent, next)).filter((k) => percent[k] !== next[k]);
   percent = next; downloads.percent = next;
   if (service === 'SONARR') {
     downloads.episodes = {};
-    entries.forEach((e) => { if (e.phase === 'downloading' && e.episodeId) downloads.episodes[e.episodeId] = Math.round(e.progress * 100); });
+    entries.forEach((e) => { if (e.phase === 'downloading' && e.episodeId) downloads.episodes[e.episodeId] = e.step || Math.round(e.progress * 100); });
   }
   touched.forEach((k) => (lines[k] || []).forEach((l) => { const st = tileStatus(l._item); l.textContent = st.text; l.classList.toggle('hot', st.hot); }));
 }

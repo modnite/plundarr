@@ -399,7 +399,7 @@ internal fun metaLine(item: MediaItem, facts: dev.arrhub.api.MediaFacts): String
 internal fun statusWords(item: MediaItem, service: ArrService, monitored: Boolean, jf: JfItem?): Pair<String, Boolean>? {
     if (!item.inLibrary) return null
     val off = "Unmonitored".takeIf { !monitored }
-    val coming = Percents.of[service]?.get(item.id)?.let { "Downloading $it%" }
+    val coming = Percents.of[service]?.get(item.id)?.let { dev.arrhub.api.comingWords(it) }
     if (service == ArrService.RADARR) {
         if (item.missing && coming != null) return listOfNotNull(coming, off).joinToString(" · ") to true
         val words = if (!item.missing) listOfNotNull("On disk", jf?.leftText, off)
@@ -497,7 +497,7 @@ class EpisodeRow(val number: Int?, val title: String, val sonarr: EpisodeRef?, v
         jf?.played == true -> "Watched"
         jf != null || sonarr?.hasFile == true -> "On disk"
         upcoming -> java.time.format.DateTimeFormatter.ofPattern("d MMM").withZone(java.time.ZoneId.systemDefault()).format(air)
-        else -> coming?.let { "Downloading $it%" } ?: "Missing"
+        else -> coming?.let { dev.arrhub.api.comingWords(it) } ?: "Missing"
     }
 }
 
