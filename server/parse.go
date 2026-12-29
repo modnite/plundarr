@@ -113,6 +113,7 @@ type book struct {
 	film    bool
 	titles  map[string]*booked    // nil when two have the same name
 	dated   map[datedName]*booked // films, also those that share a name
+	short   map[datedName]*booked // films without the small words in their names
 	formats []*format
 	scores  map[int]map[int]int     // of every format, by profile
 	made    map[int]json.RawMessage // the language each title was made in
@@ -175,7 +176,7 @@ func (s *Server) bookOf(id string) *book {
 }
 
 func newBook(h *shelf, film bool) *book {
-	b := &book{of: h, film: film, titles: map[string]*booked{}, dated: map[datedName]*booked{}, scores: map[int]map[int]int{}, made: map[int]json.RawMessage{}}
+	b := &book{of: h, film: film, titles: map[string]*booked{}, dated: map[datedName]*booked{}, short: map[datedName]*booked{}, scores: map[int]map[int]int{}, made: map[int]json.RawMessage{}}
 	if b.formats = readFormats(h.Formats); b.formats == nil {
 		return b // nothing is read without knowing the formats
 	}
@@ -252,6 +253,20 @@ func newBook(h *shelf, film bool) *book {
 			}
 			b.titles[k] = t
 		}
+		shorten := func(name string) {
+			if d := (datedName{fewWords(name), x.Year}); film && d.name != "" && x.Year != 0 {
+				if was, ok := b.short[d]; ok && (was == nil || was.id != t.id) {
+					b.short[d] = nil
+				} else {
+					b.short[d] = t
+				}
+			}
+		}
+		shorten(x.Title)
+		shorten(x.Original)
+		for _, o := range x.Others {
+			shorten(o.Title)
+		}
 		add(x.Title, t)
 		if film {
 			add(x.Original, t)
@@ -292,6 +307,23 @@ func (b *book) read(title string) *parsed { return b.readAs(title, true) }
 // guess reads a name as Plundarr sees it, also when they may see it in another way.
 func (b *book) guess(title string) *parsed { return b.readAs(title, false) }
 
+// seasonNumber says whether a name that titleNumber fits has a season and the number of an episode in it: "A Show S2  09".
+func (b *book) seasonNumber(m []string) bool {
+	t := b.titles[plain(tidyTitle(m[2]))]
+	season, _ := strconv.Atoi(m[3] + m[4])
+	n, _ := strconv.Atoi(m[5])
+	at := [2]int{season, n}
+	return t != nil && season > 0 && cmp.Or(t.scene[at], t.episodes[at]) != 0
+}
+
+var smallWords = re(`[^a-z0-9]+(?:a|an|the|and|or|of|&)(?:[^a-z0-9]+(?:a|an|the|and|or|of|&))*[^a-z0-9]+`)
+
+// fewWords is a plain name without small words inside it. Radarr passes over those too, so that
+// "Willy Wonka the Chocolate Factory" is "Willy Wonka & the Chocolate Factory".
+func fewWords(name string) string {
+	return plain(smallWords.ReplaceAllString(name, " "))
+}
+
 // find looks for the title in the other ways people write one: in two languages, or with its year.
 func (b *book) find(name string, r *released) *released {
 	knows := func(r *released) bool {
@@ -307,8 +339,10 @@ func (b *book) find(name string, r *released) *released {
 		}
 		return false
 	}
-	if m := titleNumber.FindStringSubmatch(name); m != nil && !b.film && len(r.Episodes) == 0 && !r.Whole {
-		x := *r
+	if m := titleNumber.FindStringSubmatch(name); m != nil && !b.film && len(r.Episodes) == 0 && (!r.Whole || b.seasonNumber(m)) {
+		r := *r
+		r.Whole = false // "S2  09" is one episode, not all of season 2
+		x := r
 		x.Title, x.Season, x.Running = tidyTitle(m[2]), -1, 0
 		if n, _ := strconv.Atoi(m[5]); n > 0 && (n < 1900 || n > 2100) && knows(&x) {
 			if x.Running = n; m[3]+m[4] != "" {
@@ -376,9 +410,15 @@ func (b *book) readAs(title string, sure bool) *parsed {
 	if sure && fansub.MatchString(title) && r.Title != "" && strings.ContainsAny(r.Title[len(r.Title)-1:], "0123456789") {
 		return nil
 	}
+	if m := titleNumber.FindStringSubmatch(title); sure && !b.film && r.Whole && m != nil && b.seasonNumber(m) {
+		return nil
+	}
 	t := b.titles[plain(r.Title)]
 	if t == nil && !sure { // two films with one name: Radarr has the last word on those
 		t = b.dated[datedName{plain(r.Title), r.Year}]
+	}
+	if _, twins := b.titles[plain(r.Title)]; t == nil && b.film && !twins && r.Year != 0 {
+		t = b.short[datedName{fewWords(r.Title), r.Year}]
 	}
 	if m := nameYear.FindStringSubmatchIndex(r.Title); t == nil && !b.film && m != nil && m[2] > 1 && m[3] == len(r.Title) {
 		if t = b.titles[plain(r.Title[:m[2]])]; t != nil && t.name != plain(r.Title[:m[2]]) { // "X-Men 97 2024"

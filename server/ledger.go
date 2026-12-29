@@ -28,6 +28,7 @@ const (
 	leftSearch   = "searching"
 	leftLook     = "looking inside a file"
 	leftSave     = "saving"
+	leftImport   = "saving a download of its own"
 	leftNumber   = "numbering an episode"
 	leftSetting  = "keeping a setting"
 	leftAnswer   = "answering a question"

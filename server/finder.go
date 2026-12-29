@@ -884,6 +884,12 @@ func (s *Server) judge(ctx context.Context, e *Engine, t *target, list []*found)
 		}
 		return p, p.ShowInfo, about
 	}
+	// A title that was only just added isn't in the copy yet, and without it no name about it can be read.
+	if b := s.engine(t.Engine); b != nil && len(list) > 0 {
+		if err := s.copyOne(ctx, b, max(t.Movie, t.Series), false); err != nil && ctx.Err() == nil {
+			log.Printf("%s isn't in the copy of %s's list yet: %v", t.title, b.Name, err)
+		}
+	}
 	slots := make(chan struct{}, 6)
 	var wg sync.WaitGroup
 	for _, f := range list {
