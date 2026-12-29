@@ -118,7 +118,7 @@ It asks Jellyfin which version it is, or looks at your own one with `OURS_REPO` 
 
 It can still be wrong. In a trial with 53 serious fixes whose titles say little, it told about 46 and put 7 with the ones it can't judge. A problem that leaves nothing in the log can only be "you use this" or "could affect you".
 
-**Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same.
+**Still left to Radarr and Sonarr.** `ledger.json` in the config folder counts by day what Plundarr did itself and what it left to them, with the reason. For changes, unclear names and files it isn't certain of, they decide, and Plundarr counts whether it would have come to the same. What they download and save by themselves is counted as left to them too.
 
 For movies this needs a TMDB API key of your own, which is free for personal use. Enter it on the website under Settings, Servers, Movie details, or set `PLUNDARR_TMDB_KEY`. The key stays on the server and is never shown again. With a key, Plundarr also asks TMDB about your movies once a day and compares its details with Radarr's.
 

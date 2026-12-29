@@ -36,6 +36,10 @@ type pastEvent struct {
 	Series   int       `json:"seriesId"`
 	Episode  int       `json:"episodeId"`
 	Download string    `json:"downloadId"`
+	Title    string    `json:"sourceTitle"`
+	Data     struct {
+		Source string `json:"releaseSource"`
+	} `json:"data"`
 }
 
 type pastLists struct {
@@ -177,6 +181,9 @@ func (s *Server) copyPast(ctx context.Context, e *Engine) error {
 		if err != nil {
 			return err
 		}
+		if old != nil {
+			s.countTheirs(e, old, n)
+		}
 		return s.past.set(e.ID, n)
 	}
 	n := &pastLists{whole: old.whole, events: old.events, blocked: old.blocked}
@@ -219,10 +226,47 @@ func (s *Server) copyPast(ctx context.Context, e *Engine) error {
 			return err
 		}
 	}
+	if h := s.library.of(e.ID); h != nil {
+		if l := h.stillThere(n.events); len(l) < len(n.events) {
+			n.events, changed = l, true
+		}
+	}
 	if !changed && same {
 		return nil
 	}
+	s.countTheirs(e, old, n)
 	return s.past.set(e.ID, n)
+}
+
+// stillThere leaves out what happened to titles that are gone. Radarr and Sonarr drop the history of a title with it.
+func (h *shelf) stillThere(events map[int]*pastEvent) map[int]*pastEvent {
+	out := map[int]*pastEvent{}
+	for id, x := range events {
+		if title := max(x.Movie, x.Series); title == 0 || h.Titles[title] != nil || !x.At.Before(h.At) {
+			out[id] = x
+		}
+	}
+	return out
+}
+
+// countTheirs writes down what Radarr or Sonarr downloaded and saved since the last time. Plundarr's own files don't show up
+// in their history, as they only find those on the disk.
+func (s *Server) countTheirs(e *Engine, old, now *pastLists) {
+	for id, x := range now.events {
+		if old.events[id] != nil {
+			continue
+		}
+		switch x.Kind {
+		case "grabbed":
+			why := e.Name + " started it"
+			if x.Data.Source != "" {
+				why += " (" + x.Data.Source + ")"
+			}
+			s.ledger.left(e.ID, leftDownload, x.Title, why)
+		case "downloadFolderImported":
+			s.ledger.left(e.ID, leftImport, x.Title, e.Name+" saved it")
+		}
+	}
 }
 
 // unblocked takes releases off the copied list of blocked ones.
