@@ -132,7 +132,7 @@ internal fun Modifier.playerSwipes(
                 change.consume()
                 update()
             }
-            if (kind == 1 && length > 0 && seekTarget != startPos) c.seekTo(seekTarget)
+            if (kind == 1 && length > 0 && seekTarget != startPos) c.seekNear(seekTarget)
             feedback(null)
         }
     }

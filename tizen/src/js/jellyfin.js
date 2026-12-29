@@ -328,7 +328,8 @@ export class Jellyfin {
         index: s.Index,
         label: s.DisplayTitle || s.Language || 'Track ' + s.Index,
         name: trackName(s), tag: subtitleTag(s),
-        url: s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
+        // Text only: every track with an address here is fetched as the film starts, and picture ones are some 30 MB each.
+        url: s.IsTextSubtitleStream !== false && s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
         burnedIn: s.DeliveryMethod === 'Encode',
         picture: s.IsTextSubtitleStream === false,
         sup: isBluray(s) && s.DeliveryMethod !== 'Encode' ? withKey(base + '/Videos/' + itemId + '/' + src.Id + '/Subtitles/' + s.Index + '/0/Stream.sup', this.cfg.token) : null,

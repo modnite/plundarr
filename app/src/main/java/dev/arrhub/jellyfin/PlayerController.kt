@@ -34,6 +34,7 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.appcompat.app.AppCompatActivity
 import android.util.Log
@@ -656,6 +657,18 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         val target = beforeNext(ms.coerceAtLeast(0))
         if (sync.inGroup) scope.launch { runCatching { syncPlay?.requestSeek(target * TICKS_PER_MS) } }
         else activePlayer?.seekTo(target)
+    }
+
+    /**
+     * For dragging along the bar. A film has a full picture only every few seconds, and showing any other spot means decoding
+     * everything since the last one. Nobody aims a long skip to the second, so it starts at that picture: at once, and never too far.
+     */
+    fun seekNear(ms: Long) {
+        val p = activePlayer as? ExoPlayer
+        if (p == null || sync.inGroup || kotlin.math.abs(ms - p.currentPosition) < 60_000) return seekTo(ms)
+        p.setSeekParameters(SeekParameters.PREVIOUS_SYNC)
+        seekTo(ms)
+        p.setSeekParameters(SeekParameters.EXACT)
     }
 
     /** Skipping past the end of an episode stops where the countdown to the next one begins, so it can still be cancelled. */
