@@ -28,6 +28,7 @@ const (
 
 var (
 	errNoArticle = errors.New("a part of this release is missing on the Usenet server")
+	errNewsGone  = errors.New("too much of this release is missing on the Usenet server")
 	errNewsAway  = errors.New("can't reach the Usenet server")
 )
 

@@ -65,6 +65,7 @@ type arrWorld struct {
 	quick  bool          // Radarr saves it too, at the same moment
 	seen   string        // what Jellyfin plays
 	qb     string        // what qBittorrent says about its torrents
+	queue  string        // what Radarr says about its queue
 	many   *manyTorrents // or a qBittorrent that knows more than one
 }
 
@@ -115,6 +116,8 @@ func newArrWorld(t *testing.T) (*arrWorld, *Server) {
 		case p == "downloadclient":
 			u, _ := url.Parse("http://" + r.Host)
 			fmt.Fprintf(w, `[{"implementation":"Sabnzbd","enable":true,"removeCompletedDownloads":true,"priority":1,"fields":[{"name":"host","value":"127.0.0.1"},{"name":"port","value":%s},{"name":"movieCategory","value":"movies"}]},{"implementation":"QBittorrent","enable":true,"removeCompletedDownloads":true,"priority":1,"fields":[{"name":"movieCategory","value":"movies"},{"name":"initialState","value":0}]}]`, u.Port())
+		case p == "queue" && a.queue != "":
+			fmt.Fprintf(w, `{"records":[%s]}`, a.queue)
 		case p == "queue", p == "blocklist":
 			io.WriteString(w, `{"records":[]}`)
 		case p == "movie/4":
