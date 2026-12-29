@@ -151,7 +151,7 @@ class PictureTrack(private val b: ByteArray) {
         private const val END = 0x80
 
         /** The first time, Jellyfin may read the whole film to pull the track out. */
-        private val client by lazy { ArrHttp.client.newBuilder().readTimeout(120, java.util.concurrent.TimeUnit.SECONDS).build() }
+        private val client by lazy { ArrHttp.client.newBuilder().readTimeout(600, java.util.concurrent.TimeUnit.SECONDS).build() }
 
         suspend fun load(url: String, authorization: String): PictureTrack = withContext(Dispatchers.IO) {
             client.newCall(Request.Builder().url(url).header("Authorization", authorization).build()).execute().use { resp ->

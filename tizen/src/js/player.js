@@ -210,7 +210,7 @@ export function playJellyfin(item, resume) {
       if (s && s.sup && !sup && supWanted !== s.sup) {
         const p = info;
         supWanted = s.sup;
-        request('GET', s.sup, { timeout: 120000, binary: true }).then((r) => {
+        request('GET', s.sup, { timeout: 600000, binary: true }).then((r) => {
           if (r.status !== 200) throw new Error();
           if (info === p) sups[s.index] = readSup(r.bytes);
         }).catch(() => { if (info === p) toast("Couldn't load those subtitles."); });
