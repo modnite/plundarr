@@ -43,6 +43,10 @@ func setup(t *testing.T) (*httptest.Server, *Store, *[]*http.Request) {
 				"Policy": map[string]any{"IsAdministrator": in.Username == "boss"}}})
 		case "/Users/Me":
 			name := "boss"
+			if strings.Contains(r.Header.Get("Authorization"), "jf-nobody") {
+				w.WriteHeader(401)
+				return
+			}
 			if a := r.Header.Get("Authorization"); strings.Contains(a, "jf-guest") {
 				name = "guest"
 			}
@@ -165,6 +169,7 @@ func TestRadarrsOwnKeyOnItsAddress(t *testing.T) {
 		}
 	}
 	r := httptest.NewRequest("GET", "/", nil)
+	r.RemoteAddr = "192.168.1.5:1"
 	r.Header.Set("X-Api-Key", realKey)
 	for id, want := range map[string]bool{"radarr": true, "sonarr": true, "prowlarr": false, "jellyfin": false} {
 		if itsOwnKey(&Engine{ID: id, Key: realKey}, r) != want {

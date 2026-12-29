@@ -457,7 +457,7 @@ func (s *Server) hasKey(r *http.Request) bool {
 	key := keyFrom(r)
 	_, ok := s.store.DeviceFor(key)
 	for _, id := range []string{"radarr", "sonarr"} {
-		if e := s.engine(id); !ok && e != nil && e.Addr() != "" {
+		if e := s.engine(id); !ok && !outside(r) && e != nil && e.Addr() != "" {
 			own := e.APIKey()
 			ok = own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(key)) == 1
 		}

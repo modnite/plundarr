@@ -31,7 +31,13 @@ func authority() (cert []byte, fingerprint string) {
 
 // tvAddress is where a Chromecast finds Plundarr. It can't be told to trust a private authority, and often can't
 // look up a home name either, so it needs a plain address.
-func tvAddress() string { return strings.TrimRight(env("PLUNDARR_CAST_URL", ""), "/") }
+// The public address is better, as nobody can listen in on it.
+func tvAddress() string {
+	if a := publicAddress(); a != "" {
+		return a
+	}
+	return strings.TrimRight(env("PLUNDARR_CAST_URL", ""), "/")
+}
 
 func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 	cert, _ := authority()
@@ -46,7 +52,7 @@ func (s *Server) certificate(w http.ResponseWriter, r *http.Request) {
 // trust is the part of a device's setup file that lets it use this address. Nil when it isn't needed.
 func trust(r *http.Request, host string) map[string]any {
 	cert, _ := authority()
-	if cert == nil || !isHTTPS(r) {
+	if cert == nil || !isHTTPS(r) || publicAddress() != "" {
 		return nil
 	}
 	out := map[string]any{"ca:" + host: string(cert)}

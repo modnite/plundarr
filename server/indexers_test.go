@@ -253,7 +253,9 @@ func TestFeeds(t *testing.T) {
 
 	get := func(p string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		s.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
+		r := httptest.NewRequest("GET", p, nil)
+		r.RemoteAddr = "192.168.1.5:1"
+		s.ServeHTTP(w, r)
 		return w
 	}
 	if w := get("/plundarr/v1/indexers/11/api?t=caps"); w.Code != 401 {

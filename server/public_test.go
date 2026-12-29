@@ -1,0 +1,216 @@
+package main
+
+import (
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+// from asks as if from another address.
+func from(front *httptest.Server, ip, method, target, body string, h map[string]string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, "https://plundarr.example.com"+target, strings.NewReader(body))
+	r.RemoteAddr = ip + ":5000"
+	for k, v := range h {
+		r.Header.Set(k, v)
+	}
+	w := httptest.NewRecorder()
+	front.Config.Handler.ServeHTTP(w, r)
+	return w
+}
+
+const abroad = "203.0.113.7"
+
+func TestOnlyTheProxyMaySayWhoAsks(t *testing.T) {
+	proxies := readProxies("192.168.240.1, 10.1.0.0/16 nonsense")
+	for _, x := range []struct{ remote, said, want string }{
+		{"203.0.113.7:1", "192.168.1.5", "203.0.113.7"},                // a stranger who says to be at home
+		{"192.168.1.9:1", "203.0.113.7", "192.168.1.9"},                // someone at home who isn't the proxy
+		{"192.168.240.1:1", "203.0.113.7", "203.0.113.7"},              // through the proxy
+		{"192.168.240.1:1", "192.168.1.5, 203.0.113.7", "203.0.113.7"}, // through the proxy, with something made up in front
+		{"192.168.240.1:1", "203.0.113.7, 10.1.2.3", "203.0.113.7"},    // through two proxies
+		{"192.168.240.1:1", "", "192.168.240.1"},
+		{"[::ffff:192.168.240.1]:1", "203.0.113.7", "203.0.113.7"},
+	} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = x.remote
+		if x.said != "" {
+			r.Header.Set("X-Forwarded-For", x.said)
+		}
+		if got := callerFrom(r, proxies).String(); got != x.want {
+			t.Errorf("%+v gave %s", x, got)
+		}
+	}
+	for ip, want := range map[string]bool{abroad: true, "2001:db8::1": true, "100.64.0.1": true, "192.168.1.5": false, "10.192.1.4": false, "127.0.0.1": false, "::1": false} {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.RemoteAddr = "[" + ip + "]:1"
+		if outside(r) != want {
+			t.Error(ip, !want)
+		}
+	}
+	r := httptest.NewRequest("GET", "/", nil)
+	if r.RemoteAddr = "odd"; !outside(r) {
+		t.Error("an address that can't be read must count as outside")
+	}
+}
+
+func TestWhatAnswersFromOutside(t *testing.T) {
+	front, store, _ := setup(t)
+	_, key, _ := store.AddDevice("phone", "boss")
+	device, own := map[string]string{"X-Api-Key": key}, map[string]string{"X-Api-Key": realKey}
+	token := map[string]string{"Authorization": `MediaBrowser Client="Plundarr", Token="jf-token"`}
+	bad := map[string]string{"Authorization": `MediaBrowser Token="jf-nobody"`}
+	for _, x := range []struct {
+		method, path string
+		h            map[string]string
+		want         int
+	}{
+		{"GET", "/", nil, 200},
+		{"GET", "/healthz", nil, 200},
+		{"GET", "/plundarr/v1/engines", nil, 403},
+		{"GET", "/plundarr/v1/backups/x.zip", nil, 403},
+		{"POST", "/plundarr/v1/setup/claim", nil, 403},
+		{"POST", "/plundarr/v1/devices/code", nil, 403},
+		{"GET", "/plundarr/v1/indexers/3/api?apikey=" + key, nil, 403},
+		{"GET", "/plundarr/v1/address", device, 200},
+		{"GET", "/plundarr/v1/address", own, 401},
+		{"GET", "/radarr/api/v3/movie", device, 200},
+		{"GET", "/radarr/api/v3/movie", own, 401},
+		{"GET", "/radarr/api/v3/movie", nil, 401},
+		{"POST", "/radarr/api/v3/movie", device, 200},
+		{"POST", "/radarr/api/v3/notification", device, 403},
+		{"POST", "/Radarr/api/v3/notification", device, 403},
+		{"PUT", "/radarr/api/v3/config/mediamanagement", device, 403},
+		{"POST", "/radarr/API/V3/DownloadClient/test", device, 403},
+		{"GET", "/radarr/api/v3/downloadclient", device, 200},
+		{"GET", "/jellyfin/System/Info/Public", nil, 200},
+		{"GET", "/jellyfin/Items/abc/Images/Primary", nil, 200},
+		{"GET", "/jellyfin/web/index.html", nil, 200},
+		{"GET", "/jellyfin/web/../Items", nil, 401},
+		{"POST", "/jellyfin/Items/abc/Images/Primary", nil, 401},
+		{"GET", "/jellyfin/Videos/abc/stream?static=true", nil, 401}, // Jellyfin itself lets anyone have this one
+		{"GET", "/jellyfin/emby/Videos/abc/stream", nil, 401},
+		{"GET", "/jellyfin/Videos/abc/stream?ApiKey=jf-token", nil, 200},
+		{"GET", "/jellyfin/Videos/abc/stream?api_key=jf-nobody", nil, 401},
+		{"GET", "/jellyfin/Items", token, 200},
+		{"GET", "/jellyfin/Items", bad, 401},
+		{"OPTIONS", "/jellyfin/Items", nil, 200},
+		{"POST", "/jellyfin/Packages/Installed/x", token, 403},
+		{"POST", "/jellyfin/emby/packages/installed/x", token, 403},
+		{"GET", "/jellyfin/System/Logs", token, 403},
+		{"GET", "/jellyfin/Items/a%2F..%2F..%2FSystem%2FInfo/Images/Primary", nil, 400},
+	} {
+		if w := from(front, abroad, x.method, x.path, "{}", x.h); w.Code != x.want {
+			t.Errorf("%s %s: %d, wanted %d (%s)", x.method, x.path, w.Code, x.want, strings.TrimSpace(w.Body.String()))
+		}
+	}
+	if w := from(front, abroad, "GET", "/jellyfin/Users/Public", "", nil); strings.TrimSpace(w.Body.String()) != "[]" {
+		t.Error("strangers can see who has an account:", w.Body.String())
+	}
+	// At home everything is as it was.
+	for p, h := range map[string]map[string]string{"/jellyfin/Videos/abc/stream": nil, "/radarr/api/v3/movie": own, "/jellyfin/System/Logs": nil} {
+		if w := from(front, "192.168.1.5", "GET", p, "", h); w.Code != 200 {
+			t.Error(p, "at home:", w.Code)
+		}
+	}
+}
+
+func TestGuessingFromOutside(t *testing.T) {
+	front, _, seen := setup(t)
+	apps := func(ip, user, pass string) int {
+		return from(front, ip, "POST", "/jellyfin/Users/AuthenticateByName", fmt.Sprintf(`{"Username":%q,"Pw":%q}`, user, pass), nil).Code
+	}
+	page := func(ip, user, pass string) int {
+		return from(front, ip, "POST", "/plundarr/v1/login", fmt.Sprintf(`{"username":%q,"password":%q}`, user, pass), nil).Code
+	}
+	for i := range 30 { // a right password doesn't count, however often
+		if c := apps("203.0.113.1", "guest", "right"); c != 200 {
+			t.Fatal(i, c)
+		}
+	}
+	for range limitTries {
+		if c := apps(abroad, "boss", "no"); c != 401 {
+			t.Fatal(c)
+		}
+	}
+	asked := len(*seen)
+	if c := apps(abroad, "Boss", "right"); c != http.StatusTooManyRequests || len(*seen) != asked {
+		t.Fatal("still guessing:", c)
+	}
+	if c := page(abroad, "boss", "right"); c != http.StatusTooManyRequests {
+		t.Fatal("the page counts apart from the apps:", c)
+	}
+	// An account of one's own doesn't give more tries at somebody else's.
+	if c := page(abroad, "guest", "right"); c != 200 {
+		t.Fatal(c)
+	}
+	if c := page(abroad, "boss", "no"); c != http.StatusTooManyRequests {
+		t.Fatal("the count was cleared:", c)
+	}
+	// The owner still gets in, from elsewhere and at home.
+	if c := page("203.0.113.99", "boss", "right"); c != 200 {
+		t.Fatal("locked out elsewhere:", c)
+	}
+	for i := range 80 { // from many addresses
+		page(fmt.Sprintf("198.51.100.%d", i), "boss", "no")
+	}
+	if c := page("198.51.100.200", "boss", "no"); c != http.StatusTooManyRequests {
+		t.Fatal("many addresses can guess on and on:", c)
+	}
+	if c := page("192.168.1.5", "boss", "right"); c != 200 {
+		t.Fatal("strangers locked the owner out at home:", c)
+	}
+	if w := from(front, abroad, "POST", "/jellyfin/Users/AuthenticateByName", `username=boss`, nil); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+}
+
+func TestDevicesGetThePublicAddress(t *testing.T) {
+	t.Setenv("PLUNDARR_PUBLIC_URL", "https://plundarr.example.com:6881/")
+	front, _, _ := setup(t)
+	res, _ := do(t, "POST", front.URL+"/plundarr/v1/login", `{"username":"boss","password":"right"}`, nil)
+	boss := map[string]string{"Cookie": strings.Split(res.Header.Get("Set-Cookie"), ";")[0]}
+	if _, body := do(t, "POST", front.URL+"/plundarr/v1/devices/code", `{"name":"TV"}`, boss); !strings.Contains(body, `"address":"https://plundarr.example.com:6881"`) || strings.Contains(body, "certificate") {
+		t.Fatal(body)
+	}
+	if _, body := do(t, "POST", front.URL+"/plundarr/v1/devices", `{"name":"TV"}`, boss); !strings.Contains(body, `"host":"plundarr.example.com","port":6881`) || !strings.Contains(body, `"useHttps":true`) || strings.Contains(body, "server_trust") {
+		t.Fatal(body)
+	}
+	for bad := range map[string]bool{"http://plundarr.example.com": true, "https://x.example.com/plundarr": true, "plundarr.example.com": true} {
+		t.Setenv("PLUNDARR_PUBLIC_URL", bad)
+		if publicAddress() != "" {
+			t.Error(bad)
+		}
+	}
+}
+
+func TestAppsMoveByThemselves(t *testing.T) {
+	t.Setenv("PLUNDARR_PUBLIC_URL", "https://plundarr.example.com")
+	front, store, _ := setup(t)
+	https := map[string]string{"X-Forwarded-Proto": "https"}
+	good := `{"name":"TV","keys":{"radarr":"` + realKey + `","sonarr":"other"}}`
+	if w := from(front, abroad, "POST", "/plundarr/v1/adopt", good, https); w.Code != 403 || len(store.Devices()) != 0 {
+		t.Fatal("Radarr's key opened something from outside:", w.Code)
+	}
+	r := httptest.NewRequest("POST", "http://192.168.1.2:7575/plundarr/v1/adopt", strings.NewReader(good))
+	r.RemoteAddr = "192.168.1.5:1"
+	w := httptest.NewRecorder()
+	if front.Config.Handler.ServeHTTP(w, r); w.Code != 403 {
+		t.Fatal("a new key went over plain http:", w.Code)
+	}
+	if w := from(front, "192.168.1.5", "POST", "/plundarr/v1/adopt", `{"keys":{"radarr":"","sonarr":"x"}}`, https); w.Code != 401 {
+		t.Fatal(w.Code)
+	}
+	w = from(front, "192.168.1.5", "POST", "/plundarr/v1/adopt", good, https)
+	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, `"service":"RADARR"`) || strings.Contains(b, "SONARR") || !strings.Contains(b, `"urlBase":"/jellyfin"`) || strings.Contains(b, realKey) {
+		t.Fatal(w.Code, b)
+	}
+	a := netip.MustParseAddr(abroad)
+	homeIP.Store(&a)
+	defer homeIP.Store(nil)
+	if w := from(front, abroad, "POST", "/plundarr/v1/adopt", good, https); w.Code != 200 {
+		t.Fatal("someone at home who came by the public address:", w.Code)
+	}
+}

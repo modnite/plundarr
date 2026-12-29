@@ -9,6 +9,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.DisposableEffect
 import dev.arrhub.tv.PendingSearch
@@ -55,6 +57,11 @@ class MainActivity : ComponentActivity() {
             }
         }
         untrim = SemanticsTrim.install(this)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        lifecycleScope.launch { dev.arrhub.auth.SafeAddress.check() }
     }
 
     private var untrim: () -> Unit = {}

@@ -7,6 +7,7 @@ import { h, clear, label, toast, fadeLong } from './ui.js';
 import { apply } from './look.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
+import { safeAddress } from './safe.js';
 import { shell, here, syncBar, stopPicking } from './shell.js';
 import { renderLibrary } from './library.js';
 import { renderSearch } from './search.js';
@@ -32,6 +33,8 @@ function start() {
   if (!store.servers.length) showWelcome();
   else openMain();
   updateNotice();
+  setTimeout(safeAddress, 8000);
+  setInterval(safeAddress, 3600000);
 }
 
 // A brief "Plundarr updated to X" the first time the app opens after an update was installed.
