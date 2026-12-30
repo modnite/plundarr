@@ -1,6 +1,7 @@
 @font-face{font-family:"Albert Sans";src:url(/fonts/albert-sans-wght.woff2) format("woff2");font-weight:100 900;font-display:swap}
 html{background:var(--bg);overflow-y:scroll;scrollbar-color:var(--off) transparent}
 body{margin:0;background:var(--bg);color:var(--fg);font-family:"Albert Sans",system-ui,sans-serif;font-size:16px;line-height:1.25;min-width:960px}
+body:has(#app>[data-key=gate]){min-width:0}
 #app{position:relative;zoom:var(--z)}
 button,input,textarea{font-family:inherit;color:inherit;line-height:inherit}
 input::placeholder,textarea::placeholder{color:var(--ph);opacity:1}
