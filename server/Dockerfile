@@ -21,7 +21,10 @@ COPY --from=score /score-ffmpeg /usr/local/bin/score-ffmpeg
 COPY --from=build /plundarr-server /plundarr-server
 EXPOSE 7576
 USER 0
+# Jellyfin itself doesn't run here.
+HEALTHCHECK NONE
 ENTRYPOINT ["/plundarr-server", "compressor"]
+CMD []
 
 FROM scratch
 # To check who is at the other end of a secure connection, such as a Usenet server.
