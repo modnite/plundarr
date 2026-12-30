@@ -550,7 +550,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
      * already sent for the old spot has to arrive before the first byte of the new one.
      */
     private val filmClient by lazy {
-        ArrHttp.client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectionPool(okhttp3.ConnectionPool()).build()
+        ArrHttp.client.newBuilder().protocols(listOf(okhttp3.Protocol.HTTP_1_1)).connectionPool(okhttp3.ConnectionPool()).addInterceptor(dev.arrhub.api.StraightRoute()).build()
     }
 
     private fun createExo(c: JellyfinClient): ExoPlayer {
