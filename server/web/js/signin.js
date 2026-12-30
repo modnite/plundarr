@@ -2,11 +2,11 @@
 import { hangUp } from './sync.js';
 import { draw, esc } from './ui.js';
 import { own } from './api.js';
-import { big, inp, prose, t } from './kit.js';
+import { phone, upright, turned, big, inp, prose, t } from './kit.js';
 import { S } from './data.js';
 
 /** The first pages: words on the left over a quiet picture. */
-export const hero = (sub, body) => `<div class="hero0"><div>${t('Plundarr', 56, 400, 'var(--fg)', 'display: block; letter-spacing: -1.5px; line-height: 1.2')}<p style="margin: 6px 0 24px; font-size: 16.5px; line-height: 1.45; color: var(--lt)">${esc(sub)}</p>${body}</div></div>`;
+export const hero = (sub, body) => (phone() ? `<div class="herop"><span class="pic" aria-hidden="true"></span><div class="w">${t('Plundarr', upright() ? 44 : 40, 400, 'var(--fg)', 'display: block; letter-spacing: -1px; line-height: 1.2')}<p style="margin: 4px 0 0; font-size: 16px; line-height: 1.4; color: var(--lt)">${esc(sub)}</p></div><div class="f">${body}</div></div>` : `<div class="hero0"><div>${t('Plundarr', 56, 400, 'var(--fg)', 'display: block; letter-spacing: -1.5px; line-height: 1.2')}<p style="margin: 6px 0 24px; font-size: 16.5px; line-height: 1.45; color: var(--lt)">${esc(sub)}</p>${body}</div></div>`);
 export const wrong = (s) => (s ? `<p role="alert" style="margin: 14px 0 0; font-size: 16px; line-height: 1.45; font-weight: 500; color: var(--bad)">${esc(s)}</p>` : '');
 const st = { on: false, user: '', pass: '', err: '', quick: null, setup: null };
 let wizard = null;
@@ -48,7 +48,7 @@ async function quick() {
 export function gate() {
   if (wizard) return wizard.view();
   if (!st.on) return null;
-  const full = (g, s, o) => big(g, s, { ...o, x: 'width: 100%; margin-top: 12px' });
+  const full = (g, s, o) => big(g, s, { ...o, x: phone() && turned() && !st.quick ? 'flex: 1 1 auto; min-width: max-content' : 'width: 100%; margin-top: 12px' }), side = phone() && turned();
   if (st.quick) return hero('In a Jellyfin or Plundarr app where you are signed in, open Quick Connect and type this code.', `<div style="padding: 4px 0 14px; font-size: 52px; font-weight: 500; letter-spacing: 0.12em">${esc(st.quick.code)}</div>${prose('Waiting for the code', 16, 'var(--mut)')}${full('keyb', 'Use a password', { f: () => { st.quick = null; } })}`);
-  return hero('Sign in with your Jellyfin name and password.', `${inp('Username', st.user, (v) => { st.user = v; }, { auto: 'username', enter: send })}<div style="height: 14px"></div>${inp('Password', st.pass, (v) => { st.pass = v; }, { pw: 1, auto: 'current-password', enter: send })}${wrong(st.err)}<div style="height: 8px"></div>${full('people', 'Sign in', { on: 1, f: send })}${full('phone', 'Use Quick Connect', { f: quick })}`);
+  return hero('Sign in with your Jellyfin name and password.', `${inp('Username', st.user, (v) => { st.user = v; }, { auto: 'username', enter: send })}<div style="height: 14px"></div>${inp('Password', st.pass, (v) => { st.pass = v; }, { pw: 1, auto: 'current-password', enter: send })}${wrong(st.err)}<div style="height: ${side ? 14 : 8}px"></div>${side ? '<div style="display: flex; gap: 10px">' : ''}${full(phone() ? 'check' : 'people', 'Sign in', { on: 1, f: send })}${full(phone() ? 'people' : 'phone', side ? 'Quick Connect' : 'Use Quick Connect', { f: quick })}${side ? '</div>' : ''}`);
 }

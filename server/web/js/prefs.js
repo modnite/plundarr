@@ -28,7 +28,18 @@ export function palette(theme, chosen) {
 /** How much larger everything is with the text size that was chosen. */
 export const ZOOM = { normal: 1, large: 1.12, extra: 1.25 };
 export const zoom = () => ZOOM[pref.textSize] || 1;
-const fit = () => document.documentElement.classList.toggle('narrow', innerWidth / zoom() < 1160);
+/** How a phone is held: 'up', 'turn' (also any other window too small for the ordinary pages), or '' on a computer. */
+let held = null;
+export const phone = () => held, upright = () => held === 'up', turned = () => held === 'turn';
+/** Upright with little room: a small phone, or a larger text size. */
+export const narrow = () => held === 'up' && innerWidth / zoom() < 330;
+const touch = matchMedia('(pointer: coarse)');
+const fit = () => {
+  const w = innerWidth / zoom(), h = innerHeight / zoom(), c = document.documentElement.classList, was = held;
+  held = w < 480 || (w < 640 && h > w) ? 'up' : w < 960 || (h < 500 && touch.matches) ? 'turn' : '';
+  c.toggle('narrow', w < 1160); c.toggle('nar', narrow()); c.toggle('ph', !!held); c.toggle('up', held === 'up'); c.toggle('turn', held === 'turn');
+  if (was != null && was !== held) draw();
+};
 export function paint() {
   const accent = /^#[0-9a-f]{6}$/i.test(pref.accent) ? pref.accent : '#FFFFFF';
   const v = palette(isLight() ? 'light' : pref.theme === 'amoled' ? 'amoled' : 'dark', accent), st = document.documentElement.style;
