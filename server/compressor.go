@@ -431,14 +431,15 @@ func (v *contents) leave(also bool) string {
 // ---- making the copy
 
 func chip() []string {
-	return []string{"-init_hw_device", "vaapi=va:" + env("PLUNDARR_CHIP", "/dev/dri/renderD128"), "-init_hw_device", "qsv=qs@va", "-hwaccel", "qsv", "-hwaccel_output_format", "qsv"}
+	return []string{"-init_hw_device", "vaapi=va:" + env("PLUNDARR_CHIP", "/dev/dri/renderD128"), "-init_hw_device", "qsv=qs@va", "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"}
 }
 
 // encoder are the settings for the track nth of the video tracks. A full picture at least every 4 seconds keeps skipping quick.
+// vpp_qsv, or the usual time base, would move pictures of an uneven film to even times.
 func encoder(nth, quality int, t *track) []string {
 	n := ":v:" + strconv.Itoa(nth)
 	every := max(24, int(math.Round(fraction(t.Average)*4)))
-	a := []string{"-filter" + n, "vpp_qsv=format=p010", "-c" + n, "hevc_qsv", "-profile" + n, "main10", "-preset" + n, "medium", "-global_quality" + n, strconv.Itoa(quality),
+	a := []string{"-filter" + n, "scale_vaapi=format=p010,hwmap=derive_device=qsv,format=qsv", "-enc_time_base" + n, "demux", "-c" + n, "hevc_qsv", "-profile" + n, "main10", "-preset" + n, "medium", "-global_quality" + n, strconv.Itoa(quality),
 		"-extbrc" + n, "1", "-look_ahead_depth" + n, "40", "-b_strategy" + n, "1", "-bf" + n, "7", "-g" + n, strconv.Itoa(every)}
 	for name, v := range map[string]string{"-color_primaries": t.Primaries, "-color_trc": t.Transfer, "-colorspace": t.Space, "-color_range": t.Range} {
 		if v != "" && v != "unknown" && v != "reserved" {
