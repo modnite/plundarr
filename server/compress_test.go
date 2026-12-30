@@ -448,6 +448,20 @@ func TestCompressorChecks(t *testing.T) {
 	if sameContents(was, read("hevc", "bt709", "")) == nil || sameContents(was, read("hevc", "bt2020", "Surround")) == nil || sameContents(was, read("h264", "bt709", "Surround")) == nil {
 		t.Error("a difference isn't noticed")
 	}
+	// mp4 keeps the chapters in a track as well, and makes that anew.
+	names := track{Index: 2, Kind: "data", Codec: "bin_data", Tag: "text"}
+	small := read("hevc", "bt709", "Surround")
+	small.Streams = append(small.Streams, names)
+	if err := sameContents(was, small); err != nil {
+		t.Error(err)
+	}
+	if strings.Contains(strings.Join(wholeArgs(was, "a", "b", 22), " "), "-map -0:") {
+		t.Error("it leaves out a track")
+	}
+	was.Streams = append(was.Streams, names)
+	if !strings.Contains(strings.Join(wholeArgs(was, "a", "b", 22), " "), "-map -0:2 ") {
+		t.Error("the chapters come twice")
+	}
 	if s, l := sumUp([]float64{100, 90, 80, 90}); s != 90 || l != 80 {
 		t.Error(s, l)
 	}

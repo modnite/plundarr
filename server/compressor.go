@@ -35,6 +35,7 @@ import (
 const (
 	leash      = 10 * time.Second
 	pieceLong  = 8.0  // seconds of film in one piece that is compared
+	runUp      = 12.0 // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
 	trialAt    = 4    // pieces that are tried before the whole film
 	checkAt    = 6    // pieces that are compared afterwards
 	goodScore  = 95.0 // VMAF, from 0 to 100. From about 95 people don't see a difference
@@ -43,7 +44,7 @@ const (
 	worthwhile = 0.75 // the picture has to become at least this much smaller
 )
 
-var qualities = []int{18, 20, startAt, 24} // the ones that are tried
+var qualities = []int{16, 18, 20, startAt, 24} // the ones that are tried
 
 type squeezeJob struct {
 	File string `json:"file"`
@@ -292,6 +293,7 @@ func (c *compressor) work(ctx context.Context, j squeezeJob) {
 type track struct {
 	Index       int
 	Codec       string            `json:"codec_name"`
+	Tag         string            `json:"codec_tag_string"`
 	Kind        string            `json:"codec_type"`
 	Profile     string            `json:"profile"`
 	Pixels      string            `json:"pix_fmt"`
@@ -312,6 +314,9 @@ type track struct {
 		Kind string `json:"side_data_type"`
 	} `json:"side_data_list"`
 }
+
+// chapters says whether it is the track in which mp4 keeps the names of the chapters. A new one is made for the copy.
+func (x *track) chapters() bool { return x.Kind == "data" && x.Tag == "text" }
 
 type contents struct {
 	Streams  []track
@@ -433,6 +438,9 @@ func wholeArgs(v *contents, file, out string, quality int) []string {
 	nth, t := v.picture()
 	a := append([]string{"-hide_banner", "-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-stats_period", "1"}, chip()...)
 	a = append(a, "-copyts", "-i", file, "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", "-max_muxing_queue_size", "4096")
+	if last := &v.Streams[len(v.Streams)-1]; last.chapters() {
+		a = append(a, "-map", "-0:"+strconv.Itoa(last.Index)) // or the copy has it twice
+	}
 	a = append(a, encoder(nth, quality, t)...)
 	n := ":v:" + strconv.Itoa(nth)
 	a = append(a, "-fps_mode"+n, "passthrough")
@@ -524,13 +532,15 @@ func (c *compressor) try(ctx context.Context, file string, v *contents) (quality
 	var pieces []string
 	for i, at := range atPlaces(trialAt, v.long()) {
 		p := filepath.Join(dir, strconv.Itoa(i)+".mkv")
-		if err := c.run(ctx, nil, c.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", fmt.Sprintf("%.3f", at), "-i", file, "-map", "0:v:"+strconv.Itoa(nth), "-map_chapters", "-1", "-c", "copy", "-t", fmt.Sprint(pieceLong), p); err != nil {
+		if err := c.run(ctx, nil, c.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", fmt.Sprintf("%.3f", max(0, at-runUp)), "-i", file, "-map", "0:v:"+strconv.Itoa(nth), "-map_chapters", "-1", "-c", "copy", "-t", fmt.Sprint(runUp+pieceLong), p); err != nil {
 			return 0, "", err
 		}
 		pieces = append(pieces, p)
 	}
 	type result struct{ score, low, share float64 }
 	seen := map[int]*result{}
+	rate := fraction(t.Average)
+	from := (math.Floor(runUp*rate) + 0.5) / rate
 	steps := 0
 	one := func(q int) (*result, error) {
 		if seen[q] != nil {
@@ -546,12 +556,12 @@ func (c *compressor) try(ctx context.Context, file string, v *contents) (quality
 				return nil, err
 			}
 			was, now = was+sizeOf(p), now+sizeOf(out)
-			l, err := c.score(ctx, p, out, 0, 0)
+			l, err := c.score(ctx, p, out, from, pieceLong)
 			if err != nil {
 				return nil, err
 			}
 			all = append(all, l...)
-			c.stage("trying", (float64(steps)+float64(i+1)/float64(len(pieces)))/3, 0)
+			c.stage("trying", (float64(steps)+float64(i+1)/float64(len(pieces)))/4, 0)
 		}
 		steps++
 		r := &result{share: float64(now) / float64(max(was, 1))}
@@ -718,6 +728,9 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 	if err != nil {
 		return err
 	}
+	if last := &was.Streams[len(was.Streams)-1]; last.chapters() {
+		delete(a, last.Index) // sameContents has compared them
+	}
 	_, t := was.picture()
 	if err := samePackets(a, b, t.Index); err != nil {
 		return err
@@ -749,6 +762,9 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 
 // sameContents compares what the two say they hold.
 func sameContents(was, now *contents) error {
+	if n := len(was.Streams); len(now.Streams) == n+1 && now.Streams[n].chapters() {
+		now.Streams = now.Streams[:n] // mp4 keeps its chapters twice
+	}
 	if len(was.Streams) != len(now.Streams) {
 		return fmt.Errorf("the copy has %d tracks instead of %d", len(now.Streams), len(was.Streams))
 	}
