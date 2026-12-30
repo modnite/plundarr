@@ -117,7 +117,11 @@ function seek(to, own) {
   if (P.casting && cast.on) { cast.player.currentTime = to; cast.ctl.seek(); return; }
   if (sync.group && own !== 'group') { askSeek(to).catch((e) => toast(e.message)); return; }
   P.seekTo = to; P.stuck = 0;
-  if (video.readyState > 0) { video.currentTime = to; } else P.startAt = to;
+  if (!video.readyState) P.startAt = to;
+  // A long jump by hand starts at the full picture nearest to the spot, where the browser has one to show at once. For the exact
+  // spot it first works through up to ten seconds of film. A short skip and one the app makes stay exact.
+  else if (!own && video.fastSeek && Math.abs(to - video.currentTime) > 60) video.fastSeek(to);
+  else video.currentTime = to;
   paint();
 }
 let gather = 0;
