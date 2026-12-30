@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -459,6 +460,14 @@ func TestCompressorChecks(t *testing.T) {
 		t.Error("it leaves out a track")
 	}
 	was.Streams = append(was.Streams, names)
+	// And a cover comes last in the copy.
+	cover := track{Index: 2, Kind: "video", Codec: "mjpeg", Disposition: map[string]int{"attached_pic": 1}}
+	old, anew := *was, *small
+	old.Streams = append(slices.Clone(old.Streams[:2]), cover, names)
+	anew.Streams = append(slices.Clone(anew.Streams), cover)
+	if err := sameContents(&old, &anew); err != nil {
+		t.Error(err)
+	}
 	if !strings.Contains(strings.Join(wholeArgs(was, "a", "b", 22), " "), "-map -0:2 ") {
 		t.Error("the chapters come twice")
 	}

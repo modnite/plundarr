@@ -35,11 +35,13 @@ import (
 const (
 	leash      = 10 * time.Second
 	pieceLong  = 8.0  // seconds of film in one piece that is compared
-	runUp      = 12.0 // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
-	trialAt    = 4    // pieces that are tried before the whole film
-	checkAt    = 6    // pieces that are compared afterwards
+	runUp      = 6.0 // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
+	trialAt    = 6    // pieces that are tried before the whole film
+	checkAt    = 8    // pieces that are compared afterwards
 	goodScore  = 95.0 // VMAF, from 0 to 100. From about 95 people don't see a difference
 	goodLow    = 88.0 // for the worst moments: 19 of 20 pictures have to be better
+	fairScore  = 93.0 // what a film with much grain or noise may come down to, because more isn't to be had
+	fairLow    = 86.0
 	startAt    = 22   // the encoder's quality, lower is better and bigger
 	worthwhile = 0.75 // the picture has to become at least this much smaller
 )
@@ -318,6 +320,21 @@ type track struct {
 // chapters says whether it is the track in which mp4 keeps the names of the chapters. A new one is made for the copy.
 func (x *track) chapters() bool { return x.Kind == "data" && x.Tag == "text" }
 
+// arranged are the tracks without the names of the chapters and with covers last, because a new mp4 puts those elsewhere.
+func (v *contents) arranged() (l []track) {
+	var covers []track
+	for _, x := range v.Streams {
+		switch {
+		case x.chapters():
+		case x.Disposition["attached_pic"] == 1:
+			covers = append(covers, x)
+		default:
+			l = append(l, x)
+		}
+	}
+	return append(l, covers...)
+}
+
 type contents struct {
 	Streams  []track
 	Chapters []struct {
@@ -438,8 +455,10 @@ func wholeArgs(v *contents, file, out string, quality int) []string {
 	nth, t := v.picture()
 	a := append([]string{"-hide_banner", "-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-stats_period", "1"}, chip()...)
 	a = append(a, "-copyts", "-i", file, "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", "-max_muxing_queue_size", "4096")
-	if last := &v.Streams[len(v.Streams)-1]; last.chapters() {
-		a = append(a, "-map", "-0:"+strconv.Itoa(last.Index)) // or the copy has it twice
+	for i := range v.Streams {
+		if x := &v.Streams[i]; x.chapters() {
+			a = append(a, "-map", "-0:"+strconv.Itoa(x.Index)) // or the copy has them twice
+		}
 	}
 	a = append(a, encoder(nth, quality, t)...)
 	n := ":v:" + strconv.Itoa(nth)
@@ -590,6 +609,14 @@ func (c *compressor) try(ctx context.Context, file string, v *contents) (quality
 	} else {
 		for !good(r) {
 			if r.share > worthwhile || i == 0 { // better would be even bigger
+				for _, q := range qualities {
+					if r := seen[q]; r != nil && r.share <= worthwhile {
+						if r.score >= fairScore && r.low >= fairLow {
+							return q, "", nil
+						}
+						break
+					}
+				}
 				return 0, "It wouldn't get much smaller without looking worse.", nil
 			}
 			i--
@@ -728,11 +755,8 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 	if err != nil {
 		return err
 	}
-	if last := &was.Streams[len(was.Streams)-1]; last.chapters() {
-		delete(a, last.Index) // sameContents has compared them
-	}
 	_, t := was.picture()
-	if err := samePackets(a, b, t.Index); err != nil {
+	if err := samePackets(was.arrange(a), now.arrange(b), slices.IndexFunc(was.arranged(), func(x track) bool { return x.Index == t.Index })); err != nil {
 		return err
 	}
 	var all []float64
@@ -748,7 +772,7 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 		c.stage("checking", 0.6+0.4*float64(i+1)/checkAt, 0)
 	}
 	r.Score, r.Low = sumUp(all)
-	if r.Score < goodScore-2 || r.Low < goodLow-6 {
+	if r.Score < fairScore-0.5 || r.Low < fairLow-4 {
 		r.Skip, r.Why = true, fmt.Sprintf("The smaller copy didn't look good enough: %.1f of 100.", r.Score)
 		return nil
 	}
@@ -762,11 +786,9 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 
 // sameContents compares what the two say they hold.
 func sameContents(was, now *contents) error {
-	if n := len(was.Streams); len(now.Streams) == n+1 && now.Streams[n].chapters() {
-		now.Streams = now.Streams[:n] // mp4 keeps its chapters twice
-	}
-	if len(was.Streams) != len(now.Streams) {
-		return fmt.Errorf("the copy has %d tracks instead of %d", len(now.Streams), len(was.Streams))
+	x, y := was.arranged(), now.arranged()
+	if len(x) != len(y) {
+		return fmt.Errorf("the copy has %d tracks instead of %d", len(y), len(x))
 	}
 	if len(was.Chapters) != len(now.Chapters) {
 		return fmt.Errorf("the copy has %d chapters instead of %d", len(now.Chapters), len(was.Chapters))
@@ -780,8 +802,8 @@ func sameContents(was, now *contents) error {
 		return fmt.Errorf("the copy's length differs by %.1f seconds", d)
 	}
 	_, film := was.picture()
-	for i := range was.Streams {
-		a, b := was.Streams[i], now.Streams[i]
+	for i := range x {
+		a, b := x[i], y[i]
 		codec := a.Codec
 		if a.Index == film.Index {
 			codec = "hevc"
@@ -792,6 +814,8 @@ func sameContents(was, now *contents) error {
 			return fmt.Errorf("track %d of the copy is %s instead of %s", i, b.Codec, codec)
 		case none(a.Tags["language"]) != none(b.Tags["language"]) || a.Tags["title"] != b.Tags["title"]:
 			return fmt.Errorf("track %d of the copy lost its name or language", i)
+		case a.Index != b.Index && (a.Kind == "audio" || a.Kind == "subtitle"):
+			return fmt.Errorf("track %d of the copy has another number", i) // saved subtitles go by it
 		case a.Channels != b.Channels || a.Width != b.Width || a.Height != b.Height:
 			return fmt.Errorf("track %d of the copy has another size", i)
 		case a.Disposition["default"] != b.Disposition["default"] || a.Disposition["forced"] != b.Disposition["forced"] || a.Disposition["hearing_impaired"] != b.Disposition["hearing_impaired"]:
@@ -809,6 +833,16 @@ func sameContents(was, now *contents) error {
 		}
 	}
 	return nil
+}
+
+func (v *contents) arrange(all map[int]*packets) map[int]*packets {
+	m := map[int]*packets{}
+	for i, x := range v.arranged() {
+		if p := all[x.Index]; p != nil {
+			m[i] = p
+		}
+	}
+	return m
 }
 
 // samePackets compares what is really in them: every picture at its own time, and all else untouched.
