@@ -22,6 +22,7 @@ type smallWorld struct {
 	root     string
 	film     string
 	watching bool
+	paused   time.Duration // for how long the film stands still
 	st       squeezeState
 	goes     []bool
 	jobs     []squeezeJob
@@ -58,6 +59,10 @@ func newSmallWorld(t *testing.T) (*smallWorld, *Server) {
 			x.jobs = append(x.jobs, j)
 			x.st = squeezeState{Busy: true, File: j.File, Stage: "trying"}
 		case "/Sessions":
+			if x.watching && x.paused > 0 {
+				fmt.Fprintf(w, `[{"NowPlayingItem":{"Id":"a"},"PlayState":{"IsPaused":true},"LastPausedDate":%q}]`, time.Now().Add(-x.paused).UTC().Format("2006-01-02T15:04:05.0000000Z"))
+				return
+			}
 			if x.watching {
 				io.WriteString(w, `[{"NowPlayingItem":{"Id":"a","Path":"/other"}}]`)
 				return
@@ -237,6 +242,16 @@ func TestStandsStillWhileSomeoneWatches(t *testing.T) {
 	if !s.smaller.seen.IsZero() {
 		t.Error("a poster counts as watching")
 	}
+	// A film that was paused a moment ago counts, one that has stood still for long doesn't.
+	x.watching, x.paused = true, time.Minute
+	if s.compressWaits(ctx) == "" {
+		t.Error("it doesn't wait for a paused film")
+	}
+	x.paused, s.smaller.seen = 2*compressStill, time.Time{}
+	if why := s.compressWaits(ctx); why != "" {
+		t.Error("it waits for a film nobody watches any more: ", why)
+	}
+	x.watching = false
 	// Unpacking a download too.
 	s.steps.Store("A", "unpacking")
 	if s.compressWaits(ctx) == "" {

@@ -36,6 +36,7 @@ const (
 	compressTick  = 2 * time.Second
 	compressCalm  = time.Minute     // after someone watched
 	compressHold  = 5 * time.Minute // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
+	compressStill = 10 * time.Minute // how long a paused film still counts as watching
 	compressAge   = 3 * time.Hour   // a new download is left alone at first: it may still be checked or replaced
 	compressAgain = 24 * time.Hour  // after something went wrong
 	compressTries = 2
@@ -409,10 +410,29 @@ func (s *Server) compressStep(ctx context.Context, set Compress) (again bool) {
 	return s.compressNext(ctx, set.Also)
 }
 
+// someonePlays says whether Jellyfin plays anything. A film that has stood still for a while doesn't count: people fall asleep.
+func (s *Server) someonePlays(ctx context.Context, x *Session) bool {
+	var l []struct {
+		NowPlayingItem *struct{}
+		LastPausedDate time.Time
+		PlayState      struct{ IsPaused bool }
+	}
+	if s.jelly(ctx, x, "GET", "/Sessions", nil, &l) != nil {
+		return true
+	}
+	for _, p := range l {
+		still := p.PlayState.IsPaused && !p.LastPausedDate.IsZero() && time.Since(p.LastPausedDate) > compressStill
+		if p.NowPlayingItem != nil && !still {
+			return true
+		}
+	}
+	return false
+}
+
 // compressWaits says why nothing may run now.
 func (s *Server) compressWaits(ctx context.Context) string {
 	c := s.smaller
-	if x := s.jellyKey(); x.Token != "" && s.anyoneWatching(ctx, x) {
+	if x := s.jellyKey(); x.Token != "" && s.someonePlays(ctx, x) {
 		c.mu.Lock()
 		c.seen = time.Now()
 		c.mu.Unlock()
