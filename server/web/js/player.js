@@ -9,16 +9,20 @@ import { shortcuts } from './shortcuts.js';
 import { RATES, language, speaks, memory, rememberTrack, delayKey, blocked, playbackInfo, subtitleTracks, report, searchSubtitles, downloadSubtitle, deleteSubtitle, cues, segments } from './stream.js';
 import { sync, openLine, letGo, groups, create, join, leave, setQueue, askPause, askPlay, askSeek, ready, buffering } from './sync.js';
 import { supFile, filmReady, supAt, drawSup } from './pgs.js';
+import { readAss, restyle, styledSubs } from './ass.js';
 import { cast, loadCast, pickDevice, castItem, stopCast } from './cast.js';
 
 const SPEEDS = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2], TAIL = 15;
-const video = document.createElement('video'), shade = document.createElement('div'), subs = document.createElement('div'), pics = document.createElement('canvas');
+const video = document.createElement('video'), shade = document.createElement('div'), subs = document.createElement('div'), pics = document.createElement('canvas'), dim = document.createElement('div'), told = document.createElement('div');
 video.playsInline = true; video.preload = 'auto'; video.disableRemotePlayback = true;
 video.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;background:#000;object-fit:contain;display:block';
 shade.style.cssText = 'position:absolute;inset:0;pointer-events:none';
 subs.style.cssText = 'position:absolute;left:0;right:0;pointer-events:none;text-align:center;font-weight:600;line-height:1.32;padding:0 4%';
 
 pics.style.cssText = 'position:absolute;display:none;pointer-events:none';
+dim.style.cssText = 'position:absolute;inset:0;background:#000;opacity:0;pointer-events:none';
+told.style.cssText = 'position:absolute;display:none;pointer-events:none;align-items:center;gap:14px;box-sizing:border-box;padding:12px 18px;border-radius:20px;background:rgba(20,20,23,.82);color:#FFF;font-size:17px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums';
+told.setAttribute('role', 'status');
 
 /** Everything about what is on now. A new object for each visit, so late answers from an old one are ignored. */
 let P = null, hls = null, Hls = null, speed = 1;
@@ -83,7 +87,7 @@ async function load(at, o = {}) {
   showSubs();
   report('start', p, item, at, false);
   if (p.find && !P.searched[item.id]) { P.searched[item.id] = true; findQuietly(p, item); }
-  if (!sync.group) video.play().catch(() => { P.up = true; draw(); });
+  if (!sync.group) video.play().catch(() => { if (P) { P.up = P.waits = true; draw(); } });
   draw();
 }
 let lib = null;
@@ -134,7 +138,7 @@ function setSpeed(i) {
 }
 function volume(v) { P.loud = Date.now(); pref.muted = false; pref.volume = Math.max(0, Math.min(1, Math.round(v * 100) / 100)); sound(); }
 function sound() { video.volume = pref.volume; video.muted = pref.muted; if (P && P.casting && cast.on) { cast.player.volumeLevel = pref.volume; cast.ctl.setVolumeLevel(); if (cast.player.isMuted !== pref.muted) cast.ctl.muteOrUnmute(); } wake(); }
-function full() { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().catch(() => {}); else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }
+function full() { if (document.fullscreenElement) document.exitFullscreen(); else if (document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => { if (navigator.maxTouchPoints > 0 && video.videoWidth > video.videoHeight) return screen.orientation.lock('landscape'); }).catch(() => {}); else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }
 function pip() { if (document.pictureInPictureElement) document.exitPictureInPicture(); else if (video.requestPictureInPicture) return video.requestPictureInPicture(); else toast('This browser has no picture in picture.'); }
 function nextEpisode(finished) {
   if (!P.next || !P.info || P.going) return;
@@ -154,38 +158,91 @@ const track = () => P.info && P.info.subtitles.find((s) => s.index === P.info.su
 const delayOf = (s) => memory.get(delayKey(P.item.id, s)) || 0;
 async function showSubs() {
   const s = track(), me = P, info = P.info;
-  P.lines = []; P.sup = null; subs.innerHTML = ''; P.shown = '';
+  P.lines = []; P.sup = null; P.ass = null; subs.innerHTML = ''; P.shown = '';
   if (!s || !s.url) return;
   if (s.picture) {
     // A minute at a time, once the film plays (see paintSubs).
     P.sup = P.raw[s.index] = P.raw[s.index] || supFile(async (Range) => { const r = await fetch(s.url, { credentials: 'same-origin', headers: { Range } }); return { status: r.status, bytes: await r.arrayBuffer(), range: r.headers.get('Content-Range') }; }, dur());
     return;
   }
-  if (P.raw[s.index]) { P.lines = P.raw[s.index]; return; }
-  try {
-    const r = await fetch(s.url, { credentials: 'same-origin' });
-    if (!r.ok) throw new Error();
-    const lines = cues(await r.text());
-    if (P !== me || P.info !== info) return;
-    P.raw[s.index] = lines;
-    if (track() === s) P.lines = lines;
-  } catch (e) { if (P === me && P.info === info) toast('Jellyfin couldn’t hand over these subtitles.'); }
+  const use = (x) => { if (Array.isArray(x)) P.lines = x; else if (x.styled) { P.ass = x; P.lines = []; } else P.lines = x.lines; };
+  if (P.raw[s.index]) { use(P.raw[s.index]); return; }
+  // The first time, they are picked out of the film. That takes seconds, or minutes when Jellyfin has to read all of it, which
+  // is longer than Cloudflare waits for an answer. It goes on reading, though: asking again gets them.
+  const wanted = () => P === me && P.info === info && track() === s, slow = setTimeout(() => { if (wanted() && !P.lines.length) toast('Getting the subtitles out of the film. They come on by themselves.'); }, 5000), read = (text) => (s.ass ? readAss(text) : cues(text)), near = linesNear(s, wanted, (text) => { const x = read(text); P.lines = x.lines || x; });
+  for (let i = 0; wanted(); i++) {
+    try {
+      const r = await fetch(s.url, { credentials: 'same-origin' });
+      if (!r.ok) throw new Error(r.status);
+      const lines = read(await r.text());
+      clearTimeout(slow); near();
+      if (P !== me || P.info !== info) return;
+      P.raw[s.index] = lines;
+      if (track() === s) use(lines);
+      return;
+    } catch (e) {
+      if (i >= 14 || /^(401|403|404)$/.test(e.message)) { clearTimeout(slow); near(); if (wanted()) toast('Jellyfin couldn’t hand over these subtitles.'); return; }
+      await new Promise((ok) => setTimeout(ok, Math.min(30000, 2000 * (i + 1))));
+    }
+  }
+  clearTimeout(slow); near();
 }
+/** Until all lines are here, the few minutes around where the film is: those come within a second. Returns what stops it. */
+function linesNear(s, wanted, use) {
+  const stop = new AbortController();
+  (async () => {
+    let from = 0, to = 0;
+    for (let ms = 600; ; ms = 1000) {
+      await new Promise((ok) => setTimeout(ok, ms));
+      if (stop.signal.aborted || !wanted()) return;
+      const t = P.aim != null ? P.aim : pos();
+      if (t >= from && t < to - 20) continue;
+      from = Math.max(0, t - 30); to = t + 240;
+      const r = await fetch(s.url.replace('/0/Stream.', `/${Math.round(from * 1e7)}/Stream.`) + `?EndPositionTicks=${Math.round(to * 1e7)}&CopyTimestamps=true`, { credentials: 'same-origin', signal: stop.signal }), text = r.ok ? await r.text() : '';
+      if (!stop.signal.aborted && wanted()) use(text);
+    }
+  })().catch(() => {});
+  return () => stop.abort();
+}
+/** Styled subtitles are drawn by libass, once the film plays: their fonts can be many megabytes. */
+let fancy = null;
+function closeFancy() { if (fancy) { fancy.close(); fancy = null; } }
+function paintStyled(s) {
+  const a = s && P.ass && !P.casting && !P.error ? P.ass : null, key = a ? [P.turn, s.index, pref.subSize, pref.subStyle === 'yellow'].join() : '';
+  if (!a) { closeFancy(); return; }
+  if (!fancy || fancy.of !== a || fancy.key !== key) {
+    if (!fancy && !filmReady(video)) return;
+    closeFancy();
+    P.shown = '';
+    const me = P;
+    fancy = styledSubs(video, restyle(a.text, [0.77, 1, 1.27, 1.6][pref.subSize], pref.subStyle === 'yellow'), P.info.fonts, () => { fancy = null; if (P === me && P.ass === a) { P.ass = null; P.raw[s.index] = a.lines; P.lines = a.lines; } });
+    fancy.of = a; fancy.key = key;
+  }
+  fancy.delay(delayOf(s));
+  fancy.lift(controls() ? Math.max(0, 192 * scale() - below()) : 0);
+}
+/** The black bar under the picture, in pixels: nearly all of the screen on a phone held upright. */
+const below = () => { const w = video.clientWidth, h = video.clientHeight; return video.videoWidth ? (h - Math.min(w / video.videoWidth, h / video.videoHeight) * video.videoHeight) / 2 : 0; };
 function paintSubs() {
   const s = track(), me = P, t = s ? video.currentTime - delayOf(s) : 0;
   const sup = s && P.sup && !P.casting && !P.error ? P.sup.at(t, filmReady(video), () => { if (P === me) toast('Jellyfin couldn’t hand over these subtitles.'); }) : null;
   drawSup(pics, video, sup, sup ? supAt(sup, t) : -1, controls() ? 192 * scale() : 0);
+  paintStyled(s);
   let html = '', top = false;
-  if (s && P.lines.length && !P.casting && !P.error) {
-    const at = video.currentTime - delayOf(s), now = P.lines.filter((c) => at >= c.from && at < c.to);
+  // The plain words, also until libass has the film's fonts.
+  const list = P.ass && !(fancy && fancy.ready) ? P.ass.lines : P.lines;
+  if (s && list.length && !P.casting && !P.error) {
+    const at = video.currentTime - delayOf(s), now = list.filter((c) => at >= c.from && at < c.to);
     top = now.length > 0 && now.every((c) => c.top); html = now.map((c) => c.html).join('<br>');
   }
-  const size = [0.034, 0.044, 0.056, 0.07][pref.subSize] * Math.min(innerHeight, innerWidth * 0.5625), up = controls(), sig = [html, top, size, pref.subStyle, up, P.panel, innerWidth].join('|');
+  const size = [0.034, 0.044, 0.056, 0.07][pref.subSize] * Math.max(320, Math.min(innerHeight, innerWidth * 0.5625)), up = controls(), bar = below(), sig = [html, top, size, pref.subStyle, up, P.panel, innerWidth, bar].join('|');
   if (sig === P.shown) return;
   P.shown = sig;
   const u = scale();
   subs.style.fontSize = size / zoom() + 'px'; subs.style.left = LEFT[P.panel] != null ? (LEFT[P.panel] + 340) * u + 'px' : '0'; subs.style.right = P.panel && LEFT[P.panel] == null ? 360 * u + 'px' : '0';
-  subs.style.top = top ? '6%' : 'auto'; subs.style.bottom = top ? 'auto' : up ? 192 * u + 'px' : '6%';
+  // Upright, the picture is a strip in the middle: the words stay with it.
+  const edge = Math.max(innerHeight * 0.06, bar > innerHeight * 0.15 ? bar + 8 : 0);
+  subs.style.top = top ? edge + 'px' : 'auto'; subs.style.bottom = top ? 'auto' : Math.max(edge, up ? 192 * u : 0) + 'px';
   subs.style.color = pref.subStyle === 'yellow' ? '#FFE14D' : '#FFF';
   subs.style.textShadow = pref.subStyle === 'boxed' ? 'none' : '0 0 3px #000, 0 0 3px #000, 0 2px 6px rgba(0,0,0,.9)';
   subs.innerHTML = html && pref.subStyle === 'boxed' ? `<span style="background:rgba(0,0,0,.75);padding:.1em .4em;border-radius:.2em;box-decoration-break:clone;-webkit-box-decoration-break:clone">${html}</span>` : html;
@@ -486,7 +543,7 @@ const SHADE = 'linear-gradient(#000A, #0000 26%, #0000 48%, #0008 70%, #000D)';
 function view() {
   if (!P) return '';
   const up = controls(), v = palette('amoled', /^#[0-9a-f]{6}$/i.test(pref.accent) ? pref.accent : '#FFFFFF'), vars = Object.keys(v).map((k) => `--${k}: ${v[k]}`).join('; ');
-  return `<div id="stage" data-keep="stage" style="position: fixed; inset: 0; background: #000"></div><div data-key="over" style="position: fixed; inset: 0; zoom: ${scale()}; ${vars}; color: var(--fg); pointer-events: none">
+  return `<div id="stage" data-keep="stage" style="position: fixed; inset: 0; background: #000; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none"></div><div data-key="over" style="position: fixed; inset: 0; zoom: ${scale()}; ${vars}; color: var(--fg); pointer-events: none">
 ${P.casting && cast.on && !P.error ? mid(ic('cast', 60, '', '', 1.2) + t('Playing on ' + cast.name, 28, 400, '', 'margin-top: 18px')) : ''}
 ${P.waiting && !P.error ? `<div role="status" aria-label="Loading" style="position: absolute; left: 50%; top: 45%; margin: -24px 0 0 -24px">${ic('refresh', 48, 'opacity: .85', 'spin')}</div>` : ''}
 ${sync.group && P.group === 'Waiting' && !P.waiting ? mid(t('Waiting for everyone to be ready', 20, 500, '', 'text-shadow: 0 0 6px #000')) : ''}
@@ -497,7 +554,7 @@ ${P.panel ? panelBox() : ''}</div>`;
 }
 function attach() {
   const s = el('stage');
-  if (s && video.parentNode !== s) { s.append(video, shade, pics, subs); }
+  if (s && video.parentNode !== s) { s.append(video, ...(fancy && fancy.node() ? [fancy.node()] : []), shade, pics, subs, dim, told); }
   if (!P) return;
   const next = P.prompt && P.prompt.next;
   shade.style.background = P.error ? `linear-gradient(#000000A6, #000000C4)${P.item ? `, url("${jfImage(P.item.id, P.item.type === 'Episode' ? 'Primary' : 'Backdrop', 720)}") center / cover` : ''}` : next ? 'linear-gradient(90deg, #0003, #0007 55%, #000C)' : controls() ? SHADE : 'none';
@@ -508,7 +565,7 @@ function attach() {
 const ev = {
   loadedmetadata: () => { if (!hls && P.startAt > 0 && Math.abs(video.currentTime - P.startAt) > 1) video.currentTime = P.startAt; },
   canplay: () => { P.waiting = false; if (sync.group && P.owe != null && P.owe !== false && !video.seeking) sayReady(); draw(); },
-  playing: () => { P.waiting = false; P.started = true; if (P.seekTo != null && !video.seeking) P.seekTo = null; if (sync.group && P.lagged) { P.lagged = false; ready(video.currentTime, true); } wake(); draw(); },
+  playing: () => { P.waiting = false; P.started = true; if (P.seekTo != null && !video.seeking) P.seekTo = null; if (sync.group && P.lagged) { P.lagged = false; ready(video.currentTime, true); } if (Date.now() - touched > 2500) wake(); draw(); },
   waiting: () => { P.waiting = true; draw(); if (sync.group && !video.paused) { const me = P; setTimeout(() => { if (P === me && P.waiting && sync.group && !P.lagged) { P.lagged = true; buffering(video.currentTime, true); } }, 1200); } },
   seeked: () => { P.seekTo = null; if (video.readyState > 2) { P.waiting = false; if (sync.group && P.owe) sayReady(); } P.shown = ''; paintSubs(); draw(); if (P.info) report('progress', P.info, P.item, pos(), video.paused); },
   timeupdate: () => { if (P.seekTo != null && !video.seeking && Math.abs(video.currentTime - P.seekTo) < 2) P.seekTo = null; },
@@ -534,18 +591,97 @@ function mediaState() { if (navigator.mediaSession) navigator.mediaSession.playb
 let grab = '';
 const down = (e) => {
   if (!P || e.button) return;
+  if (finger(e) && e.target.closest('#stage')) { press(e); return; }
   if (e.target.closest('#seek') && P.info) { grab = 'seek'; el('seek').setPointerCapture(e.pointerId); P.drag = spot(e) * dur(); peek(P.drag); paint(); } else if (e.target.closest('#vol')) { grab = 'vol'; el('vol').setPointerCapture(e.pointerId); setVol(e); }
 };
 const setVol = (e) => { const b = el('vol').getBoundingClientRect(); volume((e.clientX - b.left) / b.width); };
 const move = (e) => {
   if (!P) return;
+  if (finger(e) && !grab) { drag(e); return; }
   wake(e);
   if (grab === 'seek') { P.drag = spot(e) * dur(); peek(P.drag); paint(); } else if (grab === 'vol') setVol(e); else if (e.target.closest && e.target.closest('#seek')) peek(spot(e) * dur()); else if (el('peek')) el('peek').style.display = 'none';
 };
-const up = () => { if (!P) return; if (grab === 'seek' && P.drag != null) { const to = P.drag; P.drag = null; seek(to, false); el('peek').style.display = 'none'; } grab = ''; if (document.activeElement && document.activeElement.closest('[data-key^="card"],[data-key="panel"]') && !document.activeElement.matches('input')) document.activeElement.blur(); };
+const up = (e) => { if (!P) return; if (T && e.pointerId === T.id) { release(); return; } if (grab === 'seek' && P.drag != null) { const to = P.drag; P.drag = null; seek(to, false); el('peek').style.display = 'none'; } grab = ''; if (document.activeElement && document.activeElement.closest('[data-key^="card"],[data-key="panel"]') && !document.activeElement.matches('input')) document.activeElement.blur(); };
+// ---- fingers, as in the phone app: tap for the buttons, tap twice on a side to skip, hold for double speed, swipe along
+// to move through the film, up and down on the left for the brightness and on the right for the volume
+let T = null, touched = 0, single = 0, last = { at: 0 }, untold = 0;
+const finger = (e) => e.pointerType === 'touch' || e.pointerType === 'pen', SWIPE = 180;
+/** A page can't turn an iPhone's volume; there the right side does nothing. */
+const loudness = (() => { const v = document.createElement('video'); v.volume = 0.5; return v.volume === 0.5; })();
+/** The bubble with what a finger is doing. [part] fills its bar. */
+function tell(icon, words, part, side) {
+  told.innerHTML = `${ic(icon, 24)}<div style="display:flex;flex-direction:column;gap:8px"><span>${esc(words)}</span>${part == null ? '' : `<span style="display:block;width:150px;height:6px;border-radius:3px;background:#FFFFFF3A;overflow:hidden"><span style="display:block;height:6px;border-radius:3px;background:#FFF;width:${Math.round(part * 100)}%"></span></span>`}</div>`;
+  told.style.display = 'flex';
+  told.style.left = side === 'left' ? '22%' : side === 'right' ? '78%' : '50%';
+  told.style.top = side ? '50%' : 'max(40px, 12%)'; told.style.transform = side ? 'translate(-50%,-50%)' : 'translateX(-50%)';
+  clearTimeout(untold);
+}
+const hush = (ms) => { clearTimeout(untold); untold = setTimeout(() => { told.style.display = 'none'; }, ms); };
+function press(e) {
+  touched = Date.now();
+  if (T) { lost(); return; }
+  if (layers.length || !e.isPrimary) return;
+  const x = e.clientX, y = e.clientY;
+  // The edges belong to the phone's own back, home and notification swipes.
+  T = { id: e.pointerId, x, y, left: x < innerWidth / 2, kind: '', edge: x < 28 || x > innerWidth - 28 || y < 36 || y > innerHeight - 36 };
+  T.hold = setTimeout(() => {
+    if (!T || T.kind || !P || !P.info || P.panel || P.error || P.casting || sync.group || video.paused) return;
+    T.kind = 'hold'; video.playbackRate = 2; tell('fwd', '2× speed');
+  }, 500);
+}
+function drag(e) {
+  if (!T || e.pointerId !== T.id) return;
+  touched = Date.now();
+  const dx = e.clientX - T.x, dy = e.clientY - T.y;
+  if (!T.kind) {
+    if (Math.hypot(dx, dy) < 12) return;
+    clearTimeout(T.hold);
+    const along = Math.abs(dx) > Math.abs(dy);
+    T.kind = T.edge || P.panel || P.error || !P.info || (along ? !dur() : P.casting || (!T.left && !loudness)) ? 'none' : along ? 'seek' : T.left ? 'light' : 'loud';
+    T.from = T.kind === 'seek' ? pos() : T.kind === 'light' ? 1 - Number(dim.style.opacity || 0) : pref.muted ? 0 : pref.volume;
+  }
+  const d = dur(), level = Math.max(0, Math.min(1, T.from - dy / (innerHeight * 0.8))), pc = Math.round(level * 100) + '%';
+  if (T.kind === 'seek') { T.to = Math.max(0, Math.min(d - 1, T.from + dx / innerWidth * SWIPE)); tell(T.to < T.from ? 'restart' : 'fwd', `${tm(T.to)}, ${T.to < T.from ? 'back' : 'forward'} ${tm(Math.abs(T.to - T.from))}`, T.to / d); }
+  else if (T.kind === 'light') { const l = Math.max(0.1, level); dim.style.opacity = 1 - l; tell('sun', `Brightness ${Math.round(l * 100)}%`, l); }
+  else if (T.kind === 'loud') { pref.muted = false; pref.volume = Math.round(level * 100) / 100; video.volume = pref.volume; video.muted = false; tell(level ? 'speaker' : 'mute', 'Volume ' + pc, level); }
+}
+function release() {
+  const t = T, now = Date.now();
+  touched = now; clearTimeout(t.hold); T = null;
+  if (t.kind) {
+    if (t.kind === 'hold') { video.playbackRate = sync.group ? 1 : speed; hush(0); } else hush(600);
+    if (t.kind === 'seek') seek(t.to, false);
+    if (t.kind === 'loud') draw();
+    return;
+  }
+  clearTimeout(single);
+  // The browser wants a tap before a film may start with sound. Firefox puts a play sign on the picture for it.
+  if (P.waits && video.paused && !P.panel) { P.waits = false; toggle(); return; }
+  if (P.panel) { P.panel = ''; last = { at: 0 }; draw(); return; }
+  // Two taps on one side skip, and every further one adds to it.
+  if (P.info && !P.error && last.left === t.left && now - last.at < (last.sum ? 700 : 300)) {
+    const by = t.left ? -pref.skipBack : pref.skipForward, was = P.up;
+    last = { at: now, left: t.left, sum: (last.sum || 0) + Math.abs(by) };
+    skip(by);
+    if (!was) { P.up = false; draw(); }
+    tell(t.left ? 'restart' : 'fwd', `${t.left ? '−' : '+'}${last.sum} s`, null, t.left ? 'left' : 'right'); hush(900);
+    return;
+  }
+  last = { at: now, left: t.left };
+  single = setTimeout(() => { if (!P) return; if (P.up && !paused()) { clearTimeout(idle); P.up = false; draw(); } else wake(); }, 300);
+}
+/** The browser took the finger away, or a second one came down: nothing happens. */
+function lost(e) {
+  if (e && e.pointerId != null && grab) { P.drag = null; grab = ''; if (el('peek')) el('peek').style.display = 'none'; draw(); return; }
+  if (!T || (e && e.pointerId !== T.id)) return;
+  clearTimeout(T.hold);
+  if (T.kind === 'hold') video.playbackRate = sync.group ? 1 : speed;
+  T = null; hush(0);
+}
+const noMenu = (e) => { if (P && e.target.closest && e.target.closest('#stage') && Date.now() - touched < 3000) e.preventDefault(); };
 let tapped = 0;
-const click = (e) => { if (!P || !e.target.closest('#stage') || layers.length) return; if (P.panel) { P.panel = ''; draw(); return; } clearTimeout(tapped); tapped = setTimeout(() => { if (P) { toggle(); wake(); } }, 220); };
-const dbl = (e) => { if (P && e.target.closest('#stage')) { clearTimeout(tapped); full(); } };
+const click = (e) => { if (!P || !e.target.closest('#stage') || layers.length || Date.now() - touched < 1000) return; if (P.panel) { P.panel = ''; draw(); return; } clearTimeout(tapped); tapped = setTimeout(() => { if (P) { toggle(); wake(); } }, 220); };
+const dbl = (e) => { if (P && e.target.closest('#stage') && Date.now() - touched > 1000) { clearTimeout(tapped); full(); } };
 const gone = () => { if (P && P.info && !P.reported) report('stop', P.info, P.item, pos(), false, true); };
 const redraw = () => draw();
 const tabHidden = () => { if (P && document.hidden && P.info) report('progress', P.info, P.item, pos(), paused(), true); };
@@ -558,7 +694,7 @@ export const playerPage = {
     if (P && P.item && P.item.id === id && !start) return;
     if (P) { if (P.info) report('stop', P.info, P.item, pos(), false); unload(); } else {
       document.documentElement.style.overflow = 'hidden';
-      addEventListener('pointerdown', down); addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('click', click); addEventListener('dblclick', dbl); addEventListener('pagehide', gone); document.addEventListener('fullscreenchange', redraw); document.addEventListener('visibilitychange', tabHidden); addEventListener('resize', redraw);
+      addEventListener('pointerdown', down); addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', lost); addEventListener('contextmenu', noMenu); addEventListener('click', click); addEventListener('dblclick', dbl); addEventListener('pagehide', gone); document.addEventListener('fullscreenchange', redraw); document.addEventListener('visibilitychange', tabHidden); addEventListener('resize', redraw);
       timers = [setInterval(tick, 250), setInterval(() => { if (P && P.info && !paused()) report('progress', P.info, P.item, pos(), false); }, 10000)];
       wireSync(); openLine(); loadCast();
       video.volume = pref.volume; video.muted = pref.muted; speed = 1;
@@ -573,9 +709,10 @@ export const playerPage = {
   close() {
     if (P && P.info && !P.reported) report('stop', P.info, P.item, pos(), false);
     if (P && P.casting && cast.on) stopCast();
+    lost(); closeFancy(); dim.style.opacity = 0; told.style.display = 'none';
     P = null;
     timers.forEach(clearInterval); clearTimeout(idle); clearTimeout(gather); clearTimeout(due);
-    removeEventListener('pointerdown', down); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('click', click); removeEventListener('dblclick', dbl); removeEventListener('pagehide', gone); document.removeEventListener('fullscreenchange', redraw); document.removeEventListener('visibilitychange', tabHidden); removeEventListener('resize', redraw);
+    removeEventListener('pointerdown', down); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', lost); removeEventListener('contextmenu', noMenu); removeEventListener('click', click); removeEventListener('dblclick', dbl); removeEventListener('pagehide', gone); document.removeEventListener('fullscreenchange', redraw); document.removeEventListener('visibilitychange', tabHidden); removeEventListener('resize', redraw);
     document.documentElement.style.overflow = ''; document.documentElement.style.cursor = '';
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});

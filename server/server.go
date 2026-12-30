@@ -174,7 +174,11 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/setup/finish", s.admin(s.setupFinish))
 
 	for _, e := range engines {
-		s.mux.Handle("/"+e.ID+"/", s.guard(e, s.withOwn(e, s.withCatalog(e, proxyFor(e)))))
+		to := s.withOwn(e, s.withCatalog(e, proxyFor(e)))
+		if e.API == "" {
+			to = s.withLines(to)
+		}
+		s.mux.Handle("/"+e.ID+"/", s.guard(e, to))
 	}
 	return s, nil
 }

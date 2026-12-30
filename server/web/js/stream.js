@@ -129,9 +129,11 @@ function autoSubtitle(src, o) {
 }
 /** Blu-ray picture subtitles, which the page draws itself. */
 const bluray = (s) => /^(pgssub|hdmv_pgs_subtitle|pgs|sup)$/i.test(s.Codec || '');
+const styled = (s) => /^(ass|ssa)$/i.test(s.Codec || '');
 const subtitle = (id, src) => (s) => ({
   index: s.Index, name: subName(s), tag: subTag(s), label: label(s), picture: s.IsTextSubtitleStream === false, path: s.Path || null, external: !!s.IsExternal, language: s.Language || '', kind: kindOf(s),
-  url: s.IsTextSubtitleStream === false && !bluray(s) ? null : `/jellyfin/Videos/${id}/${src.Id}/Subtitles/${s.Index}/0/Stream.${bluray(s) ? 'sup' : 'vtt'}`,
+  url: s.IsTextSubtitleStream === false && !bluray(s) ? null : `/jellyfin/Videos/${id}/${src.Id}/Subtitles/${s.Index}/0/Stream.${bluray(s) ? 'sup' : styled(s) ? 'ass' : 'vtt'}`,
+  ass: styled(s),
 });
 
 /** Asks Jellyfin how to play [item] here: the file itself when the browser can, otherwise converted as it plays. */
@@ -187,6 +189,8 @@ export async function playbackInfo(item, o = {}) {
     url, method, hls: method === 'Transcode' && /\.m3u8/i.test(url), session: res.PlaySessionId, source: src.Id, container: src.Container, size: src.Size, height: (src.MediaStreams.find((s) => s.Type === 'Video') || {}).Height,
     audio: src.MediaStreams.filter((s) => s.Type === 'Audio').map((s) => ({ index: s.Index, name: audioName(s), tag: audioTag(s), language: s.Language || '' })),
     subtitles,
+    // The fonts that came with the file, for its styled subtitles.
+    fonts: (src.MediaAttachments || []).filter((a) => a.DeliveryUrl && (/font|truetype|opentype/i.test(a.MimeType || '') || /\.(ttf|otf|ttc|woff2?)$/i.test(a.FileName || '') || /^(ttf|otf)$/i.test(a.Codec || ''))).map((a) => '/jellyfin' + a.DeliveryUrl.replace(/([?&])api_?key=[^&]*&?/gi, '$1').replace(/[?&]$/, '')),
     audioIndex: src.DefaultAudioStreamIndex != null ? src.DefaultAudioStreamIndex : own, subIndex: src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1,
     find, findLanguage: find === 'forced' ? spoken && spoken.code : lang ? lang.code : pref.subtitleLanguage, file: String(src.Path || src.Name || '').split(/[\\/]/).pop(),
   };

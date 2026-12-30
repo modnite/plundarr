@@ -22,8 +22,8 @@ import (
 //go:embed web
 var embedded embed.FS
 
-// The page only runs its own files. Pictures may come from TMDB and TheTVDB, and the Cast button needs Google's script.
-const policy = "default-src 'self'; script-src 'self' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; " +
+// The page only runs its own files, one of them WebAssembly (libass, for styled subtitles). Pictures may come from TMDB and TheTVDB, and the Cast button needs Google's script.
+const policy = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://www.gstatic.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data: blob:; " +
 	"media-src 'self' blob:; worker-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 
 type webFile struct {
@@ -54,10 +54,12 @@ func loadWeb(files fs.FS) map[string]webFile {
 			f.kind = "font/woff2"
 		case ".png":
 			f.kind = "image/png"
+		case ".wasm":
+			f.kind = "application/wasm"
 		case ".webmanifest":
 			f.kind = "application/manifest+json"
 		}
-		if strings.HasPrefix(f.kind, "text/") {
+		if strings.HasPrefix(f.kind, "text/") || f.kind == "application/wasm" {
 			var b bytes.Buffer
 			z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
 			z.Write(raw)
