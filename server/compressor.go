@@ -35,7 +35,7 @@ import (
 const (
 	leash      = 10 * time.Second
 	pieceLong  = 8.0  // seconds of film in one piece that is compared
-	runUp      = 6.0 // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
+	runUp      = 6.0  // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
 	trialAt    = 6    // pieces that are tried before the whole film
 	checkAt    = 8    // pieces that are compared afterwards
 	goodScore  = 95.0 // VMAF, from 0 to 100. From about 95 people don't see a difference

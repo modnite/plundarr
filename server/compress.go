@@ -34,11 +34,11 @@ const (
 	smallTail     = ".small" + comingTail // of a copy that is being made
 	originals     = ".plundarr-original"  // folder; Jellyfin, Radarr and Sonarr pass over names with a dot
 	compressTick  = 2 * time.Second
-	compressCalm  = time.Minute     // after someone watched
-	compressHold  = 5 * time.Minute // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
+	compressCalm  = time.Minute      // after someone watched
+	compressHold  = 5 * time.Minute  // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
 	compressStill = 10 * time.Minute // how long a paused film still counts as watching
-	compressAge   = 3 * time.Hour   // a new download is left alone at first: it may still be checked or replaced
-	compressAgain = 24 * time.Hour  // after something went wrong
+	compressAge   = 3 * time.Hour    // a new download is left alone at first: it may still be checked or replaced
+	compressAgain = 24 * time.Hour   // after something went wrong
 	compressTries = 2
 	compressRoom  = 40 << 30 // free space it never goes under
 	compressLeast = 1200     // kbit/s; under this there is nothing to win
