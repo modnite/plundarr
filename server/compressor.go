@@ -436,6 +436,15 @@ func wholeArgs(v *contents, file, out string, quality int) []string {
 	a = append(a, encoder(nth, quality, t)...)
 	n := ":v:" + strconv.Itoa(nth)
 	a = append(a, "-fps_mode"+n, "passthrough")
+	// Once one track is told what it is, ffmpeg keeps that of the others. Otherwise it calls the first subtitles the usual ones.
+	is := []string{}
+	for k, on := range t.Disposition {
+		if on == 1 {
+			is = append(is, k)
+		}
+	}
+	slices.Sort(is)
+	a = append(a, "-disposition"+n, cmp.Or(strings.Join(is, "+"), "0"))
 	for _, k := range oldNotes {
 		for tag := range t.Tags {
 			if u := strings.ToUpper(tag); u == k || strings.HasPrefix(u, k+"-") {
@@ -446,7 +455,7 @@ func wholeArgs(v *contents, file, out string, quality int) []string {
 	if strings.Contains(v.Format.Name, "mp4") {
 		return append(a, "-tag"+n, "hvc1", "-movflags", "+faststart", "-f", "mp4", out)
 	}
-	return append(a, "-default_mode", "passthrough", "-f", "matroska", out) // or it calls the first subtitles the usual ones
+	return append(a, "-default_mode", "passthrough", "-f", "matroska", out)
 }
 
 // atPlaces spreads pieces over a film, away from the titles at both ends.
