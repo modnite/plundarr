@@ -32,6 +32,9 @@ type smallWorld struct {
 }
 
 func newSmallWorld(t *testing.T) (*smallWorld, *Server) {
+	was := roomAt
+	roomAt = func(string) int64 { return 1 << 40 }
+	t.Cleanup(func() { roomAt = was })
 	x := &smallWorld{root: t.TempDir()}
 	x.film = filepath.Join(x.root, "Heat (1995)", "Heat (1995).mkv")
 	os.MkdirAll(filepath.Dir(x.film), 0o755)

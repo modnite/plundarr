@@ -316,7 +316,8 @@ func links(i os.FileInfo) uint64 {
 	return 1
 }
 
-func roomAt(dir string) int64 {
+// roomAt is the free space on a disk. The tests say how much that is.
+var roomAt = func(dir string) int64 {
 	var f syscall.Statfs_t
 	if syscall.Statfs(dir, &f) != nil {
 		return 0
