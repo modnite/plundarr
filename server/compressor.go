@@ -446,7 +446,7 @@ func wholeArgs(v *contents, file, out string, quality int) []string {
 	if strings.Contains(v.Format.Name, "mp4") {
 		return append(a, "-tag"+n, "hvc1", "-movflags", "+faststart", "-f", "mp4", out)
 	}
-	return append(a, "-f", "matroska", out)
+	return append(a, "-default_mode", "passthrough", "-f", "matroska", out) // or it calls the first subtitles the usual ones
 }
 
 // atPlaces spreads pieces over a film, away from the titles at both ends.

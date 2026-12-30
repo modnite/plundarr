@@ -34,9 +34,10 @@ const (
 	smallTail     = ".small" + comingTail // of a copy that is being made
 	originals     = ".plundarr-original"  // folder; Jellyfin, Radarr and Sonarr pass over names with a dot
 	compressTick  = 2 * time.Second
-	compressCalm  = time.Minute    // after someone watched
-	compressAge   = 3 * time.Hour  // a new download is left alone at first: it may still be checked or replaced
-	compressAgain = 24 * time.Hour // after something went wrong
+	compressCalm  = time.Minute     // after someone watched
+	compressHold  = 5 * time.Minute // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
+	compressAge   = 3 * time.Hour   // a new download is left alone at first: it may still be checked or replaced
+	compressAgain = 24 * time.Hour  // after something went wrong
 	compressTries = 2
 	compressRoom  = 40 << 30 // free space it never goes under
 	compressLeast = 1200     // kbit/s; under this there is nothing to win
@@ -65,6 +66,8 @@ type madeSmall struct {
 	Score    float64   `json:"score,omitempty"`
 	Original string    `json:"original,omitempty"` // where it is kept
 	Until    time.Time `json:"until,omitzero"`
+	Engine   string    `json:"engine,omitempty"` // who knows the file, and as what
+	Title    int       `json:"title,omitempty"`
 }
 
 type compress struct {
@@ -425,6 +428,9 @@ func (s *Server) compressWaits(ctx context.Context) string {
 	if busy {
 		return "A download is being unpacked."
 	}
+	if i, err := os.Stat(filepath.Join(c.dir, "hold")); err == nil && time.Since(i.ModTime()) < compressHold {
+		return "Another job is reading the films."
+	}
 	return ""
 }
 
@@ -461,7 +467,7 @@ func (s *Server) compressed(ctx context.Context, x candidate, r *shrunk, set Com
 	c := s.smaller
 	c.mu.Lock()
 	old := c.files[x.File]
-	m := &madeSmall{Stamp: c.stamp, At: time.Now().UTC(), Name: x.name, Was: r.Was}
+	m := &madeSmall{Stamp: c.stamp, At: time.Now().UTC(), Name: x.name, Was: r.Was, Engine: x.engine.ID, Title: x.title}
 	c.mu.Unlock()
 	small := x.File + smallTail
 	defer os.Remove(small)
@@ -491,15 +497,39 @@ func (s *Server) compressed(ctx context.Context, x candidate, r *shrunk, set Com
 		return
 	}
 	log.Printf("%s is %.1f GB instead of %.1f GB (score %.1f of 100, %.0f minutes)", path.Base(x.File), float64(r.Now)/1e9, float64(r.Was)/1e9, r.Score, r.Seconds/60)
-	if err := s.toldJellyfin(ctx, s.jellyKey(), x.File, "Modified"); err != nil {
+	if err := s.readAgain(ctx, x.File); err != nil {
 		log.Print("Jellyfin doesn't know about a smaller file yet: ", err)
 	}
-	what := map[string]any{"name": "RescanMovie", "movieId": x.title}
-	if x.engine.ID == "sonarr" {
-		what = map[string]any{"name": "RescanSeries", "seriesId": x.title}
+	s.toldArr(ctx, m)
+}
+
+// readAgain has Jellyfin read what is in a file. It wouldn't by itself, as the file has the time it always had.
+func (s *Server) readAgain(ctx context.Context, file string) error {
+	x := s.jellyKey()
+	var got struct{ Items []struct{ Id, Path string } }
+	if err := s.jelly(ctx, x, "GET", "/Items?Recursive=true&Fields=Path&IncludeItemTypes=Movie,Episode&EnableImages=false&EnableUserData=false", nil, &got); err != nil {
+		return err
 	}
-	if err := s.arr(ctx, x.engine, "POST", "command", what, nil); err != nil {
-		log.Printf("%s doesn't know the new size of a file yet: %v", x.engine.Name, err)
+	for _, i := range got.Items {
+		if i.Path == file {
+			return s.jelly(ctx, x, "POST", "/Items/"+i.Id+"/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=None", nil, nil)
+		}
+	}
+	return errors.New("it isn't in Jellyfin's library")
+}
+
+// toldArr has Radarr or Sonarr look at the file again.
+func (s *Server) toldArr(ctx context.Context, m *madeSmall) {
+	e := s.engine(m.Engine)
+	if e == nil {
+		return
+	}
+	what := map[string]any{"name": "RescanMovie", "movieId": m.Title}
+	if e.ID == "sonarr" {
+		what = map[string]any{"name": "RescanSeries", "seriesId": m.Title}
+	}
+	if err := s.arr(ctx, e, "POST", "command", what, nil); err != nil {
+		log.Printf("%s doesn't know the new size of a file yet: %v", e.Name, err)
 	}
 }
 
@@ -525,9 +555,9 @@ func (s *Server) takePlace(file, small string, m *madeSmall, keep int) error {
 	if err != nil {
 		return err
 	}
-	// A moment later than the original, or Jellyfin takes it for the same file.
-	at := now.ModTime().Add(2 * time.Second)
-	if err := os.Chtimes(small, at, at); err != nil {
+	// The same time as the original. With another one Jellyfin throws away the subtitles, the chapter pictures and the previews for
+	// skipping that it made before, and those are still right.
+	if err := os.Chtimes(small, now.ModTime(), now.ModTime()); err != nil {
 		return err
 	}
 	if keep > 0 {
@@ -591,6 +621,10 @@ func (s *Server) putBack(ctx context.Context, file string) error {
 		c.mu.Unlock()
 		return errors.New("the original isn't there any more")
 	}
+	if i, err := os.Stat(file); err != nil || stampOf(i) != m.Stamp {
+		c.mu.Unlock()
+		return errors.New("that file was changed or moved since")
+	}
 	err := os.Rename(m.Original, file)
 	if err == nil {
 		os.Remove(path.Dir(m.Original))
@@ -604,7 +638,8 @@ func (s *Server) putBack(ctx context.Context, file string) error {
 	if err != nil {
 		return err
 	}
-	return s.toldJellyfin(ctx, s.jellyKey(), file, "Modified")
+	s.toldArr(ctx, m)
+	return s.readAgain(ctx, file)
 }
 
 // ---- what the page shows

@@ -63,7 +63,12 @@ func newSmallWorld(t *testing.T) (*smallWorld, *Server) {
 				return
 			}
 			io.WriteString(w, `[{}]`)
-		case "/Library/Media/Updated", "/api/v3/command":
+		case "/Items":
+			json.NewEncoder(w).Encode(map[string]any{"Items": []map[string]string{{"Id": "other", "Path": "/other"}, {"Id": "heat", "Path": x.film}}})
+		case "/Items/heat/Refresh":
+			x.told = append(x.told, r.URL.RawQuery)
+			w.WriteHeader(http.StatusNoContent)
+		case "/api/v3/command":
 			x.told = append(x.told, string(raw))
 			io.WriteString(w, `{}`)
 		default:
@@ -151,14 +156,14 @@ func TestSmallerFileTakesThePlace(t *testing.T) {
 	x.finish(shrunk{OK: true, Was: 17, Now: 5, Score: 96}, "small")
 	s.compressStep(ctx, set)
 	after, _ := os.Stat(x.film)
-	if content(t, x.film) != "small" || after.Mode() != before.Mode() || after.ModTime().Equal(before.ModTime()) {
+	if content(t, x.film) != "small" || after.Mode() != before.Mode() || !after.ModTime().Equal(before.ModTime()) {
 		t.Error("the smaller file isn't in its place", after.Mode())
 	}
 	kept := filepath.Join(filepath.Dir(x.film), originals, filepath.Base(x.film))
 	if content(t, kept) != "the original film" {
 		t.Error("the original isn't kept")
 	}
-	if len(x.told) != 2 || !strings.Contains(x.told[0], "Modified") || !strings.Contains(x.told[1], "RescanMovie") {
+	if len(x.told) != 2 || !strings.Contains(x.told[0], "metadataRefreshMode=FullRefresh") || !strings.Contains(x.told[1], "RescanMovie") {
 		t.Error(x.told)
 	}
 	if n := len(s.due()); n != 0 {
@@ -236,6 +241,20 @@ func TestStandsStillWhileSomeoneWatches(t *testing.T) {
 	s.steps.Store("A", "unpacking")
 	if s.compressWaits(ctx) == "" {
 		t.Error("it doesn't wait for a download")
+	}
+	s.steps.Delete("A")
+	// And another job on the server, until that is forgotten.
+	hold := filepath.Join(s.smaller.dir, "hold")
+	os.MkdirAll(s.smaller.dir, 0o700)
+	os.WriteFile(hold, nil, 0o600)
+	s.smaller.seen = time.Time{}
+	if s.compressWaits(ctx) == "" {
+		t.Error("it doesn't wait for another job")
+	}
+	old := time.Now().Add(-2 * compressHold)
+	os.Chtimes(hold, old, old)
+	if why := s.compressWaits(ctx); why != "" {
+		t.Error("it waits for a job that is long gone: ", why)
 	}
 }
 
