@@ -20,6 +20,8 @@ services:
       # PLUNDARR_PUBLIC_URL: https://plundarr.example.com
       # PLUNDARR_PROXIES: 172.18.0.1
       # PLUNDARR_FILMS_URL: https://films.example.com:44444
+      # Only with the compressor below.
+      # PLUNDARR_COMPRESSOR_URL: http://compressor:7576
     volumes:
       - ./config/plundarr:/config
       # Lets Plundarr make the movie and show folders during setup.
@@ -57,6 +59,23 @@ services:
     cap_add: [DAC_OVERRIDE]
     security_opt: ["no-new-privileges:true"]
     restart: unless-stopped
+
+  # Makes old films and episodes smaller on an Intel graphics chip, once that is turned on in Plundarr. See the README.
+  # compressor:
+  #   build: { context: ., target: compressor }
+  #   container_name: plundarr-compressor
+  #   devices: ["/dev/dri:/dev/dri"]
+  #   volumes:
+  #     - ${DATA}:/data
+  #     - ./config/plundarr/compressor:/key:ro
+  #   read_only: true
+  #   tmpfs: [/tmp]
+  #   cpus: 3
+  #   cpu_shares: 128
+  #   cap_drop: [ALL]
+  #   cap_add: [DAC_OVERRIDE]
+  #   security_opt: ["no-new-privileges:true"]
+  #   restart: unless-stopped
 
   # None of these need a port of their own. Add one, such as ports: ["7878:7878"], if another app should reach it directly.
   # PUID and PGID are the user who owns your media folder (run "id" to see yours).
