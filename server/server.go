@@ -58,6 +58,7 @@ type Server struct {
 	ledger  *ledger
 	stuck   *stuck
 	times   *times
+	smaller *compress
 	catalog *catalog
 	away    awayList
 	past    *past
@@ -89,7 +90,7 @@ type deviceCode struct {
 }
 
 func NewServer(store *Store, engines []*Engine) (*Server, error) {
-	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), catalog: newCatalog(filepath.Dir(store.path)), past: newPast(filepath.Dir(store.path)), seen: newSeen(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
+	s := &Server{mux: http.NewServeMux(), news: newUsenet(configDir()), finder: newFinder(), sources: newSources(), watcher: newWatcher(), stuck: newStuck(), library: newLibrary(filepath.Dir(store.path)), ledger: newLedger(filepath.Dir(store.path)), times: newTimes(filepath.Dir(store.path)), smaller: newCompress(filepath.Dir(store.path)), catalog: newCatalog(filepath.Dir(store.path)), past: newPast(filepath.Dir(store.path)), seen: newSeen(filepath.Dir(store.path)), changes: newChanges(filepath.Dir(store.path)), soons: newSoons(filepath.Dir(store.path)), books: books{list: map[string]*book{}}, store: store, engines: engines, quick: map[string]*quickConnect{}, codes: map[string]*deviceCode{},
 		client: &http.Client{Timeout: 15 * time.Second}, slow: &http.Client{Timeout: 10 * time.Minute},
 		pictures: &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	for _, e := range engines {
@@ -148,6 +149,9 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("GET /plundarr/v1/indexers/{id}/get", s.getLink)
 	h("GET /plundarr/v1/watching", s.admin(s.getWatching))
 	h("PUT /plundarr/v1/watching", s.admin(s.saveWatching))
+	h("GET /plundarr/v1/compress", s.admin(s.getCompress))
+	h("PUT /plundarr/v1/compress", s.admin(s.saveCompress))
+	h("POST /plundarr/v1/compress/back", s.admin(s.postPutBack))
 	h("GET /plundarr/v1/tmdb", s.admin(s.getTMDb))
 	h("PUT /plundarr/v1/tmdb", s.admin(s.saveTMDb))
 	h("GET /plundarr/v1/library", s.admin(s.getLibrary))
@@ -178,7 +182,7 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 		if e.API == "" {
 			to = s.withLines(to)
 		}
-		s.mux.Handle("/"+e.ID+"/", s.guard(e, to))
+		s.mux.Handle("/"+e.ID+"/", s.guard(e, s.withCompress(e, to)))
 	}
 	return s, nil
 }

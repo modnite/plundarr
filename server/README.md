@@ -138,6 +138,7 @@ For both:
 | `PLUNDARR_CONFIG` | `/config` | Plundarr's own settings and backups |
 | `PLUNDARR_DATA` | `/data` | Your media, used to make folders during setup |
 | `PLUNDARR_ENGINES` | `/engines` | The other servers' config folders |
+| `PLUNDARR_COMPRESSOR_URL` | none | Where the compressor is, such as `http://compressor:7576` |
 | `PLUNDARR_RADARR_URL`, `_SONARR_URL`, `_PROWLARR_URL`, `_JELLYFIN_URL` | | Addresses. Can also be set in Plundarr |
 | `PLUNDARR_RADARR_KEY` and so on | | API keys, when the config folders aren't shared |
 | `PLUNDARR_QBITTORRENT_URL` | | Turns on playing torrents before they finish, for example `http://192.0.2.10:8080` |
@@ -168,6 +169,19 @@ Put a web server that has a real certificate, such as Caddy, in front of Plundar
 - Setup, servers, backups, logs and adding a device work only at home. Your own public address doesn't count as home, because providers often share one between customers. Let the name lead straight to the server in your own network.
 - When the provider keeps port 443 closed, a service such as Cloudflare can pass visitors on to a port that is open. Films shouldn't go through it, so give them an address of their own in `PLUNDARR_FILMS_URL`, straight to your house. Whoever plays something is sent on to it, without seeing it. Only films and sound answer there, with a sign-in.
 - Linked phones and TVs are told the address when they are at home, try it, and use it from then on, so what they send is encrypted both at home and outside.
+
+## Making old files smaller
+
+Films and episodes in H.264 take two to five times the space they need. Plundarr can turn them into HEVC on the server's graphics chip, for what is in the library and for every new download. It is off until you turn it on, and needs a second container, `compressor` (see `compose.example.yml`), with Jellyfin's ffmpeg and an Intel graphics chip that encodes HEVC in 10 bits (7th generation or newer).
+
+- **It tries first.** Four pieces of the file are made smaller at several qualities and compared with the original by VMAF, a score for how alike two pictures look to people. The smallest one that scores 95 of 100 is used. A file that wouldn't become at least a quarter smaller that way, such as a grainy film, is left as it is.
+- **It checks afterwards.** Every picture has to be there at its own time; sound, subtitles, chapters, names and languages have to be the same as before; and six pieces of the finished file are scored again. Only then does it take the original's place.
+- **It gives way.** The work stands still within two seconds after someone starts to watch, at once when a film is opened through Plundarr, and while a download is being unpacked. If Plundarr itself stops, so does the compressor.
+- **Everything still knows the file.** It keeps its name and place, so Jellyfin keeps what was watched, and Radarr and Sonarr don't download it again.
+- **Originals are kept for 7 days** (0 to 90), in a folder `.plundarr-original` next to the file, and can be put back until then. After that they are gone.
+- **Left alone:** AV1, HDR and Dolby Vision, interlaced video, files under 1200 kbit/s, new downloads in their first 3 hours, and files that are still shared as a torrent, because the library and the torrent are one and the same on the disk. HEVC over 3500 kbit/s can be included.
+
+`GET /plundarr/v1/compress` says how it is going. `PUT` with `{"on": true, "keep": 7, "also": false}` changes the settings; `also` is for the HEVC files. `POST /plundarr/v1/compress/back` with `{"file": "..."}` puts an original back.
 
 ## Downloads that get stuck
 

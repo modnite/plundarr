@@ -69,6 +69,8 @@ type data struct {
 	Sent           map[string]Sent `json:"sent,omitempty"`           // what Plundarr sent, by SABnzbd's id
 	Events         []Event         `json:"events,omitempty"`         // oldest first
 
+	Compress *Compress `json:"compress,omitempty"` // making old files smaller
+
 	UnpackSet bool `json:"unpackSet,omitempty"` // SABnzbd was told once to unpack while it downloads
 
 	Refused map[string][]time.Time `json:"refused,omitempty"` // when stuck downloads of a title were refused

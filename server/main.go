@@ -35,6 +35,10 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "compressor" {
+		runCompressor()
+		return
+	}
 	store, err := OpenStore(filepath.Join(configDir(), "plundarr.json"))
 	if err != nil {
 		log.Fatalf("error: can't open the settings file: %v", err)
@@ -54,6 +58,7 @@ func main() {
 	go srv.shareLoop(ctx)
 	go srv.watchLoop(ctx)
 	go srv.timesLoop(ctx)
+	go srv.compressLoop(ctx)
 	go srv.catalogLoop(ctx)
 	go srv.refusalsLoop(ctx)
 	go srv.aboutLoop(ctx)
