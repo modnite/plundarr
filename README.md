@@ -120,7 +120,9 @@ Plundarr is an independent project and isn't affiliated with or endorsed by the 
 
 The Android app uses the [Albert Sans](https://github.com/usted/Albert-Sans) typeface by The Albert Sans Project Authors, under the [SIL Open Font License 1.1](licenses/Albert-Sans-OFL.txt).
 
-The website draws styled subtitles with [JavascriptSubtitlesOctopus](https://github.com/libass/JavascriptSubtitlesOctopus) in [Jellyfin's build](https://github.com/jellyfin/JavascriptSubtitlesOctopus), under the [MIT license](server/web/js/vendor/libass/LICENSE), with [libass and the libraries it uses](server/web/js/vendor/libass/COPYRIGHT).
-
 It decodes Dolby and DTS sound with [Jellyfin's build of FFmpeg for Media3](https://github.com/jellyfin/jellyfin-androidx-media), under the [GNU General Public License 3](licenses/GPL-3.0.txt), so the finished APK as a whole falls under that license too.
+
+It draws styled subtitles with [ass-kt](https://github.com/peerless2012/libass-android), under the [MIT license](https://github.com/peerless2012/libass-android/blob/master/LICENSE), which contains [libass and the libraries it uses](server/web/js/vendor/libass/COPYRIGHT).
+
+The website and the Samsung app draw styled subtitles with [JavascriptSubtitlesOctopus](https://github.com/libass/JavascriptSubtitlesOctopus) in [Jellyfin's build](https://github.com/jellyfin/JavascriptSubtitlesOctopus), under the [MIT license](server/web/js/vendor/libass/LICENSE), with [libass and the libraries it uses](server/web/js/vendor/libass/COPYRIGHT).
 

@@ -587,7 +587,8 @@ def inside(items):
     for i in sorted(items, key=lambda i: i.get('DateCreated') or '', reverse=True):
         for m in i.get('MediaSources') or []:
             path = m.get('Path') or ''
-            if '.small.plundarr' in path or '/.plundarr-original/' in path:  # the compression's own files
+            # The compression's own files, and films that are still arriving.
+            if '.small.plundarr' in path or '/.plundarr-original/' in path or path.startswith('http'):
                 continue
             subs = [t for t in m.get('MediaStreams') or [] if t.get('Type') == 'Subtitle' and (t.get('Language') or 'eng').lower() in ENG]
             blu = [t for t in subs if (t.get('Codec') or '').lower() in ('pgssub', 'hdmv_pgs_subtitle') and not t.get('IsExternal')]
@@ -629,6 +630,9 @@ def alone():
             pass
 
 
+GAP = 3  # after each film, this many times as long is left to the compression
+
+
 def ready(state, most=600):
     """Has Jellyfin take those out, one film at a time and only while nobody is watching."""
     todo = inside(jelly('Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=MediaSources,DateCreated&collapseBoxSetItems=false')['Items'])
@@ -644,6 +648,7 @@ def ready(state, most=600):
             done[key] = 3
             save(state)
             continue
+        began = time.time()
         try:
             with alone():
                 jelly(f'Videos/{item}/{source}/Subtitles/{track}/0/Stream.{kind}', raw=True, timeout=600)
@@ -652,6 +657,7 @@ def ready(state, most=600):
             done[key] = done.get(key, 0) + 1
             log('subtitles of', item, 'not taken out:', repr(e)[:200])
         save(state)
+        time.sleep(min(GAP * (time.time() - began), 900))  # the compression gets most of the time
 
 def tidy():
     if os.path.isdir(HOLD):

@@ -330,6 +330,7 @@ export class Jellyfin {
         name: trackName(s), tag: subtitleTag(s),
         // Text only: every track with an address here is fetched as the film starts, and picture ones are some 30 MB each.
         url: s.IsTextSubtitleStream !== false && s.DeliveryMethod === 'External' && s.DeliveryUrl ? withKey(base + s.DeliveryUrl, this.cfg.token) : null,
+        ass: s.DeliveryMethod === 'External' && /^(ass|ssa)$/i.test(s.Codec || '') ? withKey(base + '/Videos/' + itemId + '/' + src.Id + '/Subtitles/' + s.Index + '/0/Stream.ass', this.cfg.token) : null,
         burnedIn: s.DeliveryMethod === 'Encode',
         picture: s.IsTextSubtitleStream === false,
         sup: isBluray(s) && s.DeliveryMethod !== 'Encode' ? withKey(base + '/Videos/' + itemId + '/' + src.Id + '/Subtitles/' + s.Index + '/0/Stream.sup', this.cfg.token) : null,
@@ -338,6 +339,8 @@ export class Jellyfin {
         language: s.Language || '',
         kind: subtitleKind(s),
       })),
+      // The letters the styled subtitles were made with.
+      fonts: (src.MediaAttachments || []).filter((a) => a.DeliveryUrl && (/font|opentype|truetype/i.test(a.MimeType || '') || /\.(ttf|otf|ttc|woff2?)$/i.test(a.FileName || ''))).map((a) => withKey(base + a.DeliveryUrl, this.cfg.token)),
       audioIndex: src.DefaultAudioStreamIndex,
       subtitleIndex: src.DefaultSubtitleStreamIndex != null ? src.DefaultSubtitleStreamIndex : -1,
       // Nothing on: look online (matched files only). 'full' in the subtitle language, 'forced' in the spoken one.

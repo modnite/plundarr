@@ -10,6 +10,7 @@ import { page } from './details.js';
 import { request } from './http.js';
 import { language, languageMatches } from './languages.js';
 import { supFile, filmReady, supAt, drawSup } from './pgs.js';
+import { isFancy, restyle, styledSubs } from './ass.js';
 
 function screenSaver(on) {
   try {
@@ -187,7 +188,7 @@ export function playJellyfin(item, resume) {
     // A text subtitle goes to the video as a local blob: a <track> from another server needs CORS on the
     // video element, which not every TV model handles.
     // The file as it came, per track index, so a new delay can be applied without fetching it again.
-    let rawSubs = {};
+    let rawSubs = {}, rawAss = {};
     const trackDelay = (s) => subMemory.get(delayKey(cur.id, s)) || 0;
     const putTrack = (s, text) => {
       Array.prototype.forEach.call(video.querySelectorAll('track'), (t) => { if (t._index === s.index) t.remove(); });
@@ -215,11 +216,36 @@ export function playJellyfin(item, resume) {
       }
       drawSup(pics, video, sup, sup ? supAt(sup, t) : -1, controlsUp() ? 420 : 0);
     };
-    const picTimer = setInterval(paintPics, 100);
+    // Anime subtitles with signs and moving text: drawn by libass over the video, in place of the plain lines once it is ready.
+    let fancy = null, fancyFor = '', noFancy = false;
+    const dropFancy = () => { if (fancy) fancy.close(); fancy = null; fancyFor = ''; };
+    const dressFancy = () => {
+      const p = info, s = p && p.subtitles.filter((x) => x.index === p.subtitleIndex)[0], j = store.jellyfin || {};
+      if (!s || !s.ass || noFancy) { dropFancy(); return; }
+      const by = (j.subtitleSize || 48) / 48, yellow = j.subtitleStyle === 'yellow', key = [s.ass, by, yellow].join();
+      if (key === fancyFor) return;
+      dropFancy();
+      fancyFor = key;
+      const mine = () => fancyFor === key && info === p && !stopped, text = rawAss[s.ass];
+      const draw = (raw) => {
+        rawAss[s.ass] = raw;
+        if (mine() && isFancy(raw)) fancy = styledSubs(video, restyle(raw, by, yellow), p.fonts, applySubs, () => { noFancy = true; dropFancy(); applySubs(); });
+      };
+      if (text != null) draw(text);
+      else request('GET', s.ass, { timeout: 60000 }).then((r) => { if (r.status === 200) draw(r.text); }, () => null);
+    };
+    const paintFancy = () => {
+      if (!fancy) return;
+      const s = info.subtitles.filter((x) => x.index === info.subtitleIndex)[0];
+      fancy.at((info.method === 'Transcode' ? offset : 0) / 1e7 - (s ? trackDelay(s) : 0) / 1000);
+      fancy.lift(controlsUp() ? 420 : 0);
+    };
+    const picTimer = setInterval(() => { paintPics(); paintFancy(); }, 100);
     const attachAll = (p) => {
       sups = {};
       Array.prototype.slice.call(video.querySelectorAll('track')).forEach((t) => t.remove());
-      rawSubs = {};
+      rawSubs = {}; rawAss = {};
+      dropFancy();
       p.subtitles.forEach((s) => { if (s.url) attachSub(s, p); });
     };
 
@@ -300,8 +326,9 @@ export function playJellyfin(item, resume) {
 
     const applySubs = () => {
       paintButtons();
+      dressFancy();
       Array.prototype.forEach.call(video.querySelectorAll('track'), (t) => {
-        if (t.track) t.track.mode = info && t._index === info.subtitleIndex ? 'showing' : 'disabled';
+        if (t.track) t.track.mode = info && t._index === info.subtitleIndex && !(fancy && fancy.ready) ? 'showing' : 'disabled';
       });
       liftSubs();
     };
@@ -352,6 +379,7 @@ export function playJellyfin(item, resume) {
       clearInterval(progressTimer);
       clearInterval(promptTimer);
       clearInterval(picTimer);
+      dropFancy();
       // The list is reloaded once Jellyfin has the new position, so "Continue watching" is right straight away.
       const saved = info ? jf.report('stop', info, cur.id, typeof at === 'number' ? at : pos(), false) : null;
       try { video.pause(); video.removeAttribute('src'); video.load(); } catch (e) { /* gone */ }
@@ -446,7 +474,7 @@ export function playJellyfin(item, resume) {
         // Held down, the steps grow, so a file that is far off gets there quickly. OK goes back to nothing.
         body.appendChild(prow('Timing', () => nudge(null), { value: delayLabel(trackDelay(s)), step: (d) => { const t = Date.now(); p.held = t - (p.lastAt || 0) < 300 ? (p.held || 0) + 1 : 0; p.lastAt = t; nudge(d * (p.held > 8 ? 1000 : 100)); }, autofocus: true }));
         body.appendChild(prose('Later if the words come before the voices.'));
-        const put = (key, v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { [key]: v })); dressSubs(); p.draw(); };
+        const put = (key, v) => { store.setJellyfin(Object.assign({}, store.jellyfin, { [key]: v })); dressSubs(); applySubs(); p.draw(); };
         body.appendChild(seg(SUB_SIZES, SUB_SIZES.filter((x) => x[0] === store.jellyfin.subtitleSize).length ? store.jellyfin.subtitleSize : 48, (v) => put('subtitleSize', v), 'plain'));
         body.appendChild(seg(SUB_STYLES, store.jellyfin.subtitleStyle || 'white', (v) => put('subtitleStyle', v), 'plain'));
       });

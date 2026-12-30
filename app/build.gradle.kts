@@ -13,8 +13,10 @@ android {
         applicationId = "dev.arrhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 64
-        versionName = "2.0.8"
+        versionCode = 65
+        versionName = "2.0.9"
+        // Phones, TVs and emulators; no device runs the 32-bit PC libraries.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
 
     // Release key: set plundarr.storeFile/storePassword/keyAlias/keyPassword in ~/.gradle/gradle.properties
@@ -48,7 +50,7 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions { jvmTarget = "17" }
+    kotlinOptions { jvmTarget = "17"; freeCompilerArgs += "-Xskip-metadata-version-check" }
     buildFeatures { compose = true }
 }
 
@@ -89,6 +91,8 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer-hls:$media3")
     implementation("androidx.media3:media3-ui:$media3")
     implementation("androidx.media3:media3-datasource-okhttp:$media3")
+    // Styled subtitles, drawn by libass (MIT and ISC, see README). Without its newer Kotlin library, which this compiler can't read.
+    implementation("io.github.peerless2012:ass-kt:0.5.1") { isTransitive = false }
     // Dolby and DTS sound on phones without a decoder for it. Built by Jellyfin, under the GPL 3 (see README).
     implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
     // Chromecast for the Jellyfin player (cast button needs AppCompat + MediaRouter)
