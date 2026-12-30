@@ -289,6 +289,17 @@ fun PlayerScreen(
             lift = if (!inPip && controlsUp) (if (isTv) 190.dp else 152.dp) else 0.dp, Modifier.fillMaxSize(),
         )
 
+        // Styled subtitles, over the video itself too.
+        val wide = ((shape?.width ?: 0) * (shape?.pixelWidthHeightRatio ?: 1f)).toInt(); val tall = shape?.height ?: 0
+        StyledSubtitles(
+            c.styled.takeUnless { moving || c.casting }, wide, tall, lift = if (!inPip && controlsUp) (if (isTv) 190.dp else 152.dp) else 0.dp,
+            Modifier.fillMaxSize(),
+        )
+        LaunchedEffect(screen, wide, tall) {
+            val fit = if (wide > 0 && tall > 0) minOf(screen.width.toFloat() / wide, screen.height.toFloat() / tall, StyledTrack.TALLEST.toFloat() / tall) else 0f
+            c.videoOnScreen = (wide * fit).toInt() to (tall * fit).toInt()
+        }
+
         // Plundarr's own subtitle layer (delay, size and style live here).
         AndroidView(
             modifier = Modifier.fillMaxSize()

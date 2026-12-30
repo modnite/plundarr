@@ -106,6 +106,10 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
     var cues by mutableStateOf<List<Cue>>(emptyList()); private set
     /** The Blu-ray picture subtitle on screen now. */
     var picture by mutableStateOf<SubtitlePicture?>(null); private set
+    /** What a styled subtitle track shows now. */
+    var styled by mutableStateOf<StyledPicture?>(null); private set
+    /** How large the video is on screen, for [styled]. */
+    var videoOnScreen = 0 to 0
     /** Jellyfin index of the chosen subtitle; -1 = off. */
     var subtitleIndex by mutableIntStateOf(-1); private set
     var subtitleDelayMs by mutableLongStateOf(0L)
@@ -1041,6 +1045,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
 
     private suspend fun loadSubtitleTrack() {
         subtitleTrack = null; pictureTrack = null; pictureStream = null; pictureJob?.cancel(); cues = emptyList(); picture = null
+        dropStyled()
         val p = playback ?: return
         val c = client ?: return
         val stream = p.subtitleStreams.firstOrNull { it.index == subtitleIndex } ?: return
@@ -1052,6 +1057,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             if (stream.isBluray) pictureTrack = runCatching { PictureTrack.loadFile(file) }
                 .onFailure { Log.w(TAG, "saved subtitle ${stream.index} unreadable: ${it.message}"); toast = "Couldn't read those subtitles." }
                 .getOrNull()
+            else if (stream.mayBeStyled && !noStyled && useStyled { StyledTrack.loadFile(file) }) return
             else subtitleTrack = runCatching { SubtitleTrack.loadFile(file) }
                 .onFailure { Log.w(TAG, "saved subtitle ${stream.index} unreadable: ${it.message}"); toast = "Couldn't read those subtitles." }
                 .getOrNull()
@@ -1064,6 +1070,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         var wait = 2_000L
         for (attempt in 1..4) {
             try {
+                if (stream.mayBeStyled && !noStyled && useStyled { StyledTrack.load(c.subtitleUrl(p, stream.index, styled = true), p.fonts, c.authorization) }) { subtitleFailures = 0; return }
                 subtitleTrack = SubtitleTrack.load(url, c.authorization)
                 subtitleFailures = 0
                 return
@@ -1079,6 +1086,44 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
         toast = "Couldn't load those subtitles. Plundarr will keep trying."
     }
 
+    private var styledTrack: StyledTrack? = null
+    private var styledJob: Job? = null
+
+    private fun dropStyled() {
+        styledJob?.cancel(); styledJob = null; styled = null
+        // Closing waits for the frame being drawn.
+        styledTrack?.let { old -> reportScope.launch { old.close() } }
+        styledTrack = null
+    }
+
+    /** Draws the track [get] finds, if it needs libass. Without it (or when it fails) the plain lines are shown. */
+    private suspend fun useStyled(get: suspend () -> StyledTrack?): Boolean {
+        val track = try { get() } catch (e: CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "styled subtitles not loaded: ${e.message}"); null } ?: return false
+        styledTrack = track
+        styledJob = scope.launch {
+            while (isActive) {
+                val started = System.nanoTime()
+                val (w, h) = videoOnScreen
+                val at = (exo?.currentPosition ?: 0L) - subtitleDelayMs
+                val now = try {
+                    if (casting || exo == null) null else withContext(Dispatchers.Default) { track.at(at, w, h, subtitleScale, subtitleStyle == SubStyle.YELLOW) }
+                } catch (e: CancellationException) { throw e } catch (e: Throwable) {
+                    Log.w(TAG, "styled subtitles can't be drawn: $e")
+                    noStyled = true; styled = null
+                    subtitleJob = scope.launch { loadSubtitleTrack() }
+                    return@launch
+                }
+                if (now !== styled) styled = now
+                // A busy sign never takes more than half of the time.
+                val took = (System.nanoTime() - started) / 1_000_000
+                delay(maxOf(took, 41L - took))
+            }
+        }
+        return true
+    }
+    /** libass doesn't work on this device. */
+    private var noStyled = false
+
     /** Failed loads of the chosen track in a row; the loop below tries again now and then. */
     private var subtitleFailures = 0
     private var lastSubtitleTry = 0L
@@ -1088,7 +1133,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
      * Called when the player comes back to the front, and every so often by the subtitle loop.
      */
     fun ensureSubtitles(force: Boolean = false) {
-        if (casting || subtitleTrack != null || pictureTrack != null || pictureStream != null || subtitleJob?.isActive == true) return
+        if (casting || styledTrack != null || subtitleTrack != null || pictureTrack != null || pictureStream != null || subtitleJob?.isActive == true) return
         val stream = currentStream()?.takeIf { it.drawn } ?: return
         if (!force && (subtitleFailures >= 6 || System.currentTimeMillis() - lastSubtitleTry < 30_000L)) return
         if (force) subtitleFailures = 0
@@ -1148,7 +1193,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
                     if (pictureStream === streamed) picture = now
                 }
                 // Self-repair about every 5 s: a chosen text track must have its cues loaded.
-                if (++ticks % 100 == 0 && track == null && pictures == null && streamed == null && player != null && !casting) ensureSubtitles()
+                if (++ticks % 100 == 0 && track == null && styledTrack == null && pictures == null && streamed == null && player != null && !casting) ensureSubtitles()
                 delay(50)
             }
         }
@@ -1483,7 +1528,7 @@ class PlayerController(private val activity: AppCompatActivity) : SyncPlayListen
             // The TV fetches the video from Jellyfin itself, even when this phone has it downloaded.
             local = false
             casting = true; playerVersion++
-            cues = emptyList(); picture = null
+            cues = emptyList(); picture = null; styled = null
             scope.launch { safely { load(target, at, audio = playback?.audioIndex, subtitle = subtitleIndex) } }
         }
 

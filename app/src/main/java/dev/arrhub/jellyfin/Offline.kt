@@ -488,7 +488,20 @@ object Offline {
                 val f = File(d, "sub-${s.index}.${if (s.isText) "vtt" else "sup"}")
                 runCatching { fetch(client.subtitleUrl(p, s.index), client.authorization, f) }
                     .onFailure { Log.w(TAG, "subtitle ${s.index} not saved: ${it.message}") }
-                    .getOrNull()?.let { OfflineStream.of(s, f.path) }
+                    .getOrNull()?.let {
+                        // Signs and moving text only live in the styled file; the plain one stays for a phone that can't draw it.
+                        if (s.mayBeStyled) runCatching {
+                            val a = File(d, "sub-${s.index}.ass")
+                            fetch(client.subtitleUrl(p, s.index, styled = true), client.authorization, a)
+                            if (!StyledTrack.isFancy(a.readText())) a.delete()
+                        }.onFailure { Log.w(TAG, "styled subtitle ${s.index} not saved: ${it.message}") }
+                        OfflineStream.of(s, f.path)
+                    }
+            }.also { _ ->
+                if (d.listFiles()?.any { it.name.endsWith(".ass") } == true) p.fonts.forEachIndexed { i, font ->
+                    runCatching { fetch(font.url, client.authorization, File(d, "${StyledTrack.FONT}$i-" + font.name.replace(Regex("[^A-Za-z0-9._-]"), "_"))) }
+                        .onFailure { Log.w(TAG, "font ${font.name} not saved: ${it.message}") }
+                }
             }
         }
         withContext(Dispatchers.IO) {

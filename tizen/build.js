@@ -24,4 +24,8 @@ for (const f of ['config.xml', 'icon.png', 'start.webp', 'tmdb.svg']) fs.copyFil
 const fonts = path.join(out, 'fonts');
 fs.mkdirSync(fonts);
 for (const f of fs.readdirSync(path.join(__dirname, 'assets', 'fonts'))) fs.copyFileSync(path.join(__dirname, 'assets', 'fonts', f), path.join(fonts, f));
+// libass, which draws styled subtitles: the website's copy.
+const libass = path.join(__dirname, '..', 'server', 'web', 'js', 'vendor', 'libass');
+fs.mkdirSync(path.join(out, 'libass'));
+for (const f of fs.readdirSync(libass)) fs.copyFileSync(path.join(libass, f), path.join(out, 'libass', f));
 console.log('built', out);

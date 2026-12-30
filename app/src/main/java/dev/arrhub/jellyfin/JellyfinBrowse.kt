@@ -142,6 +142,8 @@ data class JfMediaStream(
     val isBluray: Boolean get() = !isText && codec?.lowercase() in setOf("pgssub", "hdmv_pgs_subtitle", "pgs", "sup")
     /** Plundarr draws it over the video. The rest (DVD, DVB) is burned in by Jellyfin, which has to convert the video for it. */
     val drawn: Boolean get() = isText || isBluray
+    /** Subtitles that may have signs, moving text and letters of their own (see [StyledTrack]). */
+    val mayBeStyled: Boolean get() = isText && codec?.lowercase() in setOf("ass", "ssa")
 }
 
 data class JfPlayback(
@@ -166,6 +168,8 @@ data class JfPlayback(
     val sizeBytes: Long? = null,
     /** Frames per second of the video, when Jellyfin knows it. */
     val frameRate: Float? = null,
+    /** Fonts inside the file, for its styled subtitles. */
+    val fonts: List<JfFont> = emptyList(),
 )
 
 /**
@@ -256,6 +260,12 @@ suspend fun JellyfinClient.playbackInfo(
         sizeBytes = source.long("Size"),
         frameRate = streams.firstOrNull { it.str("Type") == "Video" }
             ?.let { it.double("RealFrameRate") ?: it.double("AverageFrameRate") }?.toFloat(),
+        fonts = (source["MediaAttachments"] as? JsonArray)?.objects().orEmpty().mapNotNull { a ->
+            val name = a.str("FileName").orEmpty(); val at = a.str("DeliveryUrl") ?: return@mapNotNull null
+            val font = Regex("font|truetype|opentype", RegexOption.IGNORE_CASE).containsMatchIn(a.str("MimeType").orEmpty()) ||
+                Regex("""\.(ttf|otf|ttc)$""", RegexOption.IGNORE_CASE).containsMatchIn(name) || a.str("Codec")?.lowercase() in setOf("ttf", "otf")
+            if (font) JfFont(name.ifBlank { "font-${a.int("Index")}" }, config.baseUrl + at) else null
+        },
     )
 }
 
@@ -390,8 +400,8 @@ private fun reasonsFrom(url: String): List<String> =
         ?.let { java.net.URLDecoder.decode(it, "UTF-8") }?.split(',')?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
 
 /** Jellyfin converts any text subtitle (external or inside the file) to WebVTT at this URL. */
-fun JellyfinClient.subtitleUrl(p: JfPlayback, index: Int, withToken: Boolean = false): String {
-    val kind = if (p.subtitleStreams.any { it.index == index && it.isBluray }) "sup" else "vtt"
+fun JellyfinClient.subtitleUrl(p: JfPlayback, index: Int, withToken: Boolean = false, styled: Boolean = false): String {
+    val kind = if (styled) "ass" else if (p.subtitleStreams.any { it.index == index && it.isBluray }) "sup" else "vtt"
     val u = url("Videos/${p.itemId}/${p.mediaSourceId}/Subtitles/$index/0/Stream.$kind").toString()
     // A cast device fetches it itself and can't send headers.
     return if (withToken && !config.token.isNullOrBlank()) u + (if ('?' in u) "&" else "?") + "api_key=" + config.token else u
