@@ -3,10 +3,10 @@
 1. A foreign show gets the quality profile that fits: English only when an English version exists, its own language when none does.
 2. A film or episode without English sound must have English subtitles that follow the speech. If they are missing, it looks for them;
    if none fit, a new download is refused and another one is looked for. Files that were there before are only reported.
-3. Where the only English subtitles are Blu-ray pictures, Jellyfin takes them out of the file ahead of time. The apps draw them over the video,
-   and the first viewer would otherwise wait for them while Jellyfin reads the whole film.
+3. English subtitles inside a file that are Blu-ray pictures, or that Plundarr can't pick out itself, are taken out by Jellyfin ahead of time.
+   The first viewer would otherwise wait for them while Jellyfin reads the whole film.
 """
-import base64, json, os, re, shutil, sqlite3, sys, time, traceback, urllib.error, urllib.parse, urllib.request
+import base64, contextlib, json, os, re, shutil, sqlite3, sys, threading, time, traceback, urllib.error, urllib.parse, urllib.request
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 
@@ -514,30 +514,139 @@ def wanting(state):
         save(state)
 
 
-def pictures(items):
-    """The titles whose only English subtitles are Blu-ray pictures inside the file, newest first: (key, id, file id, track)."""
+def indexed(path):
+    """Whether the index of an mkv says where its text subtitles are, for every one of those tracks."""
+    if not path.lower().endswith('.mkv'):
+        return False
+    try:
+        with open(path, 'rb') as f:
+            return reads_index(f)
+    except Exception:
+        return False
+
+
+def reads_index(f):
+    def head(at):
+        f.seek(at)
+        b = f.read(12)
+        a = 9 - b[0].bit_length()
+        n = 9 - b[a].bit_length()
+        size = int.from_bytes(b[a:a + n], 'big') & ((1 << 7 * n) - 1)
+        return int.from_bytes(b[:a], 'big'), size if size != (1 << 7 * n) - 1 else -1, at + a + n
+
+    def parts(b):
+        at = 0
+        while at < len(b):
+            a = 9 - b[at].bit_length()
+            n = 9 - b[at + a].bit_length()
+            size, to = int.from_bytes(b[at + a:at + a + n], 'big') & ((1 << 7 * n) - 1), at + a + n
+            yield int.from_bytes(b[at:at + a], 'big'), b[to:to + size]
+            at = to + size
+
+    def body(at, what):
+        id, size, to = head(at)
+        if id != what or not 0 <= size < 128 << 20:
+            raise ValueError('not there')
+        f.seek(to)
+        return f.read(size)
+
+    num = lambda b: int.from_bytes(b, 'big')
+    _, size, to = head(0)
+    _, _, start = head(to + size)
+    at, where = start, {}
+    while True:
+        id, size, to = head(at)
+        if id == 0x1F43B675 or size < 0:
+            break
+        where[id] = at
+        if id == 0x114D9B74:
+            for _, b in parts(body(at, id)):
+                d = dict(parts(b)) if _ == 0x4DBB else {}
+                if 0x53AB in d and 0x53AC in d:
+                    where.setdefault(num(d[0x53AB]), start + num(d[0x53AC]))
+        at = to + size
+    text = set()
+    for id, b in parts(body(where[0x1654AE6B], 0x1654AE6B)):
+        d = dict(parts(b)) if id == 0xAE else {}
+        if num(d.get(0x83, b'')) == 0x11 and d.get(0x86, b'').startswith(b'S_TEXT'):
+            text.add(num(d[0xD7]))
+    for id, b in parts(body(where[0x1C53BB6B], 0x1C53BB6B)):
+        for k, x in parts(b) if id == 0xBB else ():
+            if k == 0xB7:
+                d = dict(parts(x))
+                if 0xF0 in d:
+                    text.discard(num(d.get(0xF7, b'')))
+    return not text
+
+
+def inside(items):
+    """The titles with English subtitles inside the file, newest first: (key, id, file id, track, kind, path). Reading one track
+    out makes Jellyfin read the whole file and keep all of its text tracks, so one is enough; Blu-ray pictures only where
+    there is no text."""
     out = []
     for i in sorted(items, key=lambda i: i.get('DateCreated') or '', reverse=True):
         for m in i.get('MediaSources') or []:
+            path = m.get('Path') or ''
+            if '.small.plundarr' in path or '/.plundarr-original/' in path:  # the compression's own files
+                continue
             subs = [t for t in m.get('MediaStreams') or [] if t.get('Type') == 'Subtitle' and (t.get('Language') or 'eng').lower() in ENG]
             blu = [t for t in subs if (t.get('Codec') or '').lower() in ('pgssub', 'hdmv_pgs_subtitle') and not t.get('IsExternal')]
-            if blu and not any(t.get('IsTextSubtitleStream') for t in subs):
-                out.append((f"{m['Id']} {m.get('Size')}", i['Id'], m['Id'], blu[0]['Index']))
+            text = [t for t in subs if t.get('IsTextSubtitleStream')]
+            own = [t for t in text if not t.get('IsExternal')]
+            if own:
+                kind = 'ass' if (own[0].get('Codec') or '').lower() in ('ass', 'ssa') else 'vtt'
+                out.append((f"{m['Id']} {m.get('Size')} text", i['Id'], m['Id'], own[0]['Index'], kind, path))
+            elif blu and not text:
+                out.append((f"{m['Id']} {m.get('Size')}", i['Id'], m['Id'], blu[0]['Index'], 'sup', path))
     return out
+
+HOLD_OFF = '/plundarr/compressor/hold'  # while this is fresh, the compression waits: both read the same disk
+
+
+@contextlib.contextmanager
+def alone():
+    done = threading.Event()
+
+    def keep():
+        while True:
+            try:
+                os.makedirs(os.path.dirname(HOLD_OFF), exist_ok=True)
+                open(HOLD_OFF, 'w').close()
+            except OSError as e:
+                log('the compression is not told to wait:', e)
+            if done.wait(30):
+                return
+    t = threading.Thread(target=keep, daemon=True)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join()
+        try:
+            os.remove(HOLD_OFF)
+        except OSError:
+            pass
+
 
 def ready(state, most=600):
     """Has Jellyfin take those out, one film at a time and only while nobody is watching."""
-    todo = pictures(jelly('Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=MediaSources,DateCreated&collapseBoxSetItems=false')['Items'])
+    todo = inside(jelly('Items?Recursive=true&IncludeItemTypes=Movie,Episode&Fields=MediaSources,DateCreated&collapseBoxSetItems=false')['Items'])
     done, end = state.setdefault('pictures', {}), time.time() + most
     for key in set(done) - {t[0] for t in todo}:
         del done[key]
-    for key, item, source, track in todo:
+    for key, item, source, track, kind, path in todo:
         if done.get(key, 0) >= 3:  # 3: taken out, or tried three times
             continue
         if time.time() > end or any(x.get('NowPlayingItem') for x in jelly('Sessions')):
             return
+        if kind != 'sup' and indexed(path):  # Plundarr picks these out itself in seconds
+            done[key] = 3
+            save(state)
+            continue
         try:
-            jelly(f'Videos/{item}/{source}/Subtitles/{track}/0/Stream.sup', raw=True, timeout=600)
+            with alone():
+                jelly(f'Videos/{item}/{source}/Subtitles/{track}/0/Stream.{kind}', raw=True, timeout=600)
             done[key] = 3
         except Exception as e:
             done[key] = done.get(key, 0) + 1

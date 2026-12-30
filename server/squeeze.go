@@ -10,7 +10,7 @@ import (
 )
 
 // The lists the apps ask for are over a megabyte as plain text, and a phone on ordinary Wi-Fi waits for that every time
-// it opens. Compressed they are a fifth. Only whole JSON answers: pictures and films are compressed already.
+// it opens. Compressed they are a fifth. Only whole answers with lists or subtitles: pictures and films are compressed already.
 
 var gzips = sync.Pool{New: func() any { z, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed); return z }}
 
@@ -26,6 +26,10 @@ func squeeze(next http.Handler) http.Handler {
 	})
 }
 
+func worthPacking(kind string) bool {
+	return strings.HasPrefix(kind, "application/json") || strings.HasPrefix(kind, "text/vtt") || strings.HasPrefix(kind, "text/x-ssa")
+}
+
 type squeezed struct {
 	http.ResponseWriter
 	z       *gzip.Writer
@@ -37,7 +41,7 @@ func (s *squeezed) WriteHeader(code int) {
 		s.decided = true
 		h := s.Header()
 		n, _ := strconv.Atoi(h.Get("Content-Length"))
-		if code == http.StatusOK && n > 1400 && h.Get("Content-Encoding") == "" && strings.HasPrefix(h.Get("Content-Type"), "application/json") {
+		if code == http.StatusOK && n > 1400 && h.Get("Content-Encoding") == "" && worthPacking(h.Get("Content-Type")) {
 			h.Del("Content-Length")
 			h.Del("Accept-Ranges")
 			h.Set("Content-Encoding", "gzip")

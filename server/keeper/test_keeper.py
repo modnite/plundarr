@@ -82,20 +82,36 @@ K.shows(s)
 K.shows(s)
 assert s['shows']['9']['profile'] == 7 and s['shows']['9']['next'] == 0 and len(seen) == 1, 'asked again an hour later, not at once'
 
-# subtitles that are pictures are taken out ahead of time, but not while someone watches
+# subtitles inside a file are taken out ahead of time, but not while someone watches
 P = lambda i, *subs: dict(Id=i, DateCreated=i, MediaSources=[dict(Id='m' + i, Size=1, MediaStreams=[dict(Type='Subtitle', Index=n, Language=l, Codec=c, IsTextSubtitleStream=c != 'PGSSUB') for n, (l, c) in enumerate(subs)])])
 films, on, got = [P('1', ('fre', 'PGSSUB'), ('eng', 'PGSSUB')), P('2', ('eng', 'subrip'), ('eng', 'PGSSUB')), P('3', ('eng', 'PGSSUB')), P('4', ('fre', 'PGSSUB'))], [dict(NowPlayingItem={})], []
 def jelly(path, method='GET', raw=False, timeout=90):
     if path.startswith('Items'): return dict(Items=films)
     if path == 'Sessions': return on
     got.append(path); return b''
-K.jelly, K.save = jelly, lambda s: None
+K.jelly, K.save, K.HOLD_OFF = jelly, lambda s: None, os.path.join(tempfile.mkdtemp(), 'compressor', 'hold')
 on[0]['NowPlayingItem'] = {'Name': 'x'}
 K.ready(s)
 assert not got
 on.clear()
 K.ready(s); K.ready(s)
-assert got == ['Videos/3/m3/Subtitles/0/0/Stream.sup', 'Videos/1/m1/Subtitles/1/0/Stream.sup'], got
+assert got == ['Videos/3/m3/Subtitles/0/0/Stream.sup', 'Videos/2/m2/Subtitles/0/0/Stream.vtt', 'Videos/1/m1/Subtitles/1/0/Stream.sup'], got
 films.pop(0); K.ready(s)
-assert list(s['pictures']) == ['m3 1']
+assert list(s['pictures']) == ['m3 1', 'm2 1 text'], s['pictures']
+assert K.inside([dict(P('5', ('eng', 'subrip')), MediaSources=[dict(P('5', ('eng', 'subrip'))['MediaSources'][0], Path='/data/x.small.plundarr.mkv')])]) == []
+
+# an mkv whose index names every track of text is left to Plundarr
+def box(id, *parts):
+    b = b''.join(parts)
+    return id.to_bytes((id.bit_length() + 7) // 8, 'big') + (1 << 56 | len(b)).to_bytes(8, 'big') + b
+n = lambda v: v.to_bytes(8, 'big')
+def film(*cues):
+    track = lambda i, kind, codec: box(0xAE, box(0xD7, n(i)), box(0x83, n(kind)), box(0x86, codec))
+    front = box(0x1654AE6B, track(1, 1, b'V'), track(2, 17, b'S_TEXT/UTF8'), track(3, 17, b'S_TEXT/ASS'), track(4, 17, b'S_HDMV/PGS'))
+    seek = lambda at: box(0x114D9B74, box(0x4DBB, box(0x53AB, bytes.fromhex('1C53BB6B')), box(0x53AC, n(at))))
+    group = box(0x1F43B675, b'x' * 50)
+    return box(0x1A45DFA3, n(1)) + box(0x18538067, seek(len(seek(0)) + len(front) + len(group)), front, group, box(0x1C53BB6B, *(box(0xBB, box(0xB3, n(5)), box(0xB7, box(0xF7, n(c)), box(0xF1, n(9)), box(0xF0, n(1)))) for c in cues)))
+import io
+assert K.reads_index(io.BytesIO(film(1, 2, 3))) and not K.reads_index(io.BytesIO(film(1, 2)))
+assert not K.indexed('/nowhere/film.mkv') and not K.indexed('/nowhere/film.mp4')
 print('all good')
