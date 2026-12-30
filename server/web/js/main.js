@@ -2,7 +2,7 @@
 import { draw, setView, layers, esc } from './ui.js';
 import { onSignedOut, own, forget } from './api.js';
 import { S, start, refresh, linked } from './data.js';
-import { route, startRouter, where, escape } from './shell.js';
+import { route, startRouter, where, escape, dock } from './shell.js';
 import { moviesPage, showsPage, collectionPage, libraryKeys } from './library.js';
 import { movieView, showView, releasesPage } from './details.js';
 import { searchPage } from './search.js';
@@ -25,8 +25,8 @@ function view() {
   const w = where();
   if (!w.page) return '';
   let body;
-  try { body = w.page.view(w.args); } catch (e) { console.error(e); body = `<div style="padding: 120px 48px; font-size: 16px">This page couldn’t be shown: ${esc(e.message)}</div>`; }
-  return `<div data-key="${w.name === 'play' ? 'play' : 'page'}">${body}</div>` + layers.map((l, i) => l.view(i)).join('');
+  try { body = w.page.view(w.args); } catch (e) { console.error(e); body = `<div class="pg" style="font-size: 16px">This page couldn’t be shown: ${esc(e.message)}</div>`; }
+  return `<div data-key="${w.name === 'play' ? 'play' : 'page'}">${body}</div>${dock(body)}` + layers.map((l, i) => l.view(i)).join('');
 }
 
 /** Loads everything for the person who just signed in and opens the page in the address. */

@@ -1,17 +1,20 @@
 // Doing one thing to several titles or episodes: the Select button, the bar with what can be done, and the work itself.
 import { plural, toast, close, bytes, draw } from './ui.js';
-import { flex, sw, bb, primary, h1, panel, line, menu, rows, dialog, cancel, pick, cols, gap, ask } from './kit.js';
+import { flex, sw, bb, primary, h1, panel, line, menu, tile, phone, upright, turned, SG, rows, dialog, cancel, pick, cols, gap, ask } from './kit.js';
 import { S, can, arrOf, serverOf, serverName, jfFor, loadLibrary, loadMatches, loadQueue } from './data.js';
 import { need, stale, radarr, sonarr, jf } from './api.js';
 
 /** The button that starts selecting. It always says so in words. */
 export const selectButton = (f, o = {}) => bb('check', 'Select', { f, ...o });
 
+/** The same on a phone: All and Done at the top, what can be done in a sheet at the bottom. */
+const phoneBar = (n, acts, o) => `<header data-key="picking" class="pick"><div style="flex: 1; min-width: 0">${h1(n ? n + ' chosen' : phone() && !n ? 'Choose' : '', 24).replace('font-weight: 400', 'font-weight: 500')}</div>${bb('', o.allName || 'All', { f: o.all, p: 12 })}${n ? bb('', 'None', { f: o.none, p: 12 }) : ''}${bb('', 'Done', { on: !o.right, f: o.done })}</header>`
+  + (acts.length || o.right ? `<div data-key="acts" class="picks" style="${SG}">${acts.length ? `<div style="display: grid; grid-template-columns: repeat(${turned() ? acts.length : acts.length < 3 ? acts.length : acts.length === 4 ? (acts.some((x) => x[1].length > 11) ? 2 : 4) : 3}, minmax(0, 1fr))">${acts.map(([g, s, f, x = {}]) => tile(g, s, { f, dis: !n || x.dis, h: 64 })).join('')}</div>` : o.right}</div>` : '');
 /** The line at the top while selecting, and at the bottom of the window what can be done. acts: [icon, label, what it does, {dis}] */
-export const bulkBar = (n, acts, o) => `<header data-key="picking" style="${flex} gap: 10px; min-height: 42px; padding: 22px 48px; position: sticky; top: 0; z-index: 5; background: var(--bg)"><div style="flex: 1; min-width: 0">${h1(n ? n + ' chosen' : o.hint || 'Choose some titles', 25).replace('font-weight: 400', 'font-weight: 500')}</div>${o.right || ''}${bb('', o.allName || 'All', { f: o.all })}${bb('', 'None', { f: o.none, dis: !n })}${bb('check', 'Done', { on: !o.right, f: o.done })}</header>`
-  + (acts.filter(Boolean).length ? `<div data-key="acts" style="position: fixed; left: 0; right: 0; bottom: 20px; z-index: 6; display: flex; justify-content: center; pointer-events: none">${panel(acts.filter(Boolean).map(([g, s, f, x = {}]) => [g, s, { f, dis: !n || x.dis }]), 'pointer-events: auto; width: 820px; background: var(--bar); backdrop-filter: blur(26px) saturate(1.5)', { pad: 7 })}</div>` : '');
+export const bulkBar = (n, acts, o) => (phone() ? phoneBar(n, acts.filter(Boolean), o) : `<header data-key="picking" style="${flex} gap: 10px; min-height: 42px; padding: 22px 48px; position: sticky; top: 0; z-index: 5; background: var(--bg)"><div style="flex: 1; min-width: 0">${h1(n ? n + ' chosen' : o.hint || 'Choose some titles', 25).replace('font-weight: 400', 'font-weight: 500')}</div>${o.right || ''}${bb('', o.allName || 'All', { f: o.all })}${bb('', 'None', { f: o.none, dis: !n })}${bb('check', 'Done', { on: !o.right, f: o.done })}</header>`
+  + (acts.filter(Boolean).length ? `<div data-key="acts" style="position: fixed; left: 0; right: 0; bottom: 20px; z-index: 6; display: flex; justify-content: center; pointer-events: none">${panel(acts.filter(Boolean).map(([g, s, f, x = {}]) => [g, s, { f, dis: !n || x.dis }]), 'pointer-events: auto; width: 820px; background: var(--bar); backdrop-filter: blur(26px) saturate(1.5)', { pad: 7 })}</div>` : ''));
 /** Room at the end of a page for that panel. */
-export const bulkRoom = gap(110);
+export const bulkRoom = () => gap(phone() ? (upright() ? 210 : 100) : 110);
 
 const kinds = (items) => ['movie', 'show'].map((k) => [k, items.filter((x) => x.kind === k)]).filter((x) => x[1].length);
 const names = (items) => { const [[k, l], other] = kinds(items); return other ? plural(items.length, 'title') : items.length === 1 ? l[0].title : plural(l.length, k); };

@@ -99,7 +99,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('input', (e) => call('i', e));
 document.addEventListener('change', (e) => call('g', e));
 document.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.nodeName === 'INPUT' && call('k', e)) e.preventDefault(); });
-document.addEventListener('contextmenu', (e) => { if (call('m', e)) e.preventDefault(); });
+document.addEventListener('contextmenu', (e) => { if (!document.documentElement.classList.contains('ph') && call('m', e)) e.preventDefault(); });
 // Pictures that don't load leave the coloured placeholder.
 document.addEventListener('error', (e) => { if (e.target.nodeName === 'IMG') { e.target.bad = e.target.getAttribute('src'); e.target.style.display = 'none'; } }, true);
 document.addEventListener('load', (e) => { if (e.target.nodeName === 'IMG') { e.target.bad = ''; e.target.style.display = ''; } }, true);
@@ -123,7 +123,7 @@ export function open(layer) {
   layers.push(layer);
   drawn(() => {
     const el = document.querySelector(`[data-layer="${layers.indexOf(layer)}"]`);
-    const first = el && (el.querySelector('[data-first]') || (layer.dialog ? el.querySelector('input:not([type=checkbox]),textarea') : null) || el);
+    const first = el && ((!document.documentElement.classList.contains('ph') && el.querySelector('[data-first]')) || (layer.dialog && !document.documentElement.classList.contains('ph') ? el.querySelector('input:not([type=checkbox]),textarea') : null) || el);
     if (first) first.focus({ preventScroll: true });
   });
   return layer;

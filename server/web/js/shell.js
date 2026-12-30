@@ -1,6 +1,6 @@
 // The line at the top of every page, and where you are in the app.
 import { draw, esc, on, closeAll, layers, close, flush } from './ui.js';
-import { flex, B, grow, findBox } from './kit.js';
+import { flex, B, ic, grow, findBox, phone, upright } from './kit.js';
 import { S } from './data.js';
 
 export const find = { q: '' };
@@ -12,13 +12,24 @@ export const waitingNow = () => S.queue.filter((x) => x.phase !== 'imported').le
 const PART = { movies: 'movies', movie: 'movies', collection: 'movies', shows: 'shows', show: 'shows', activity: 'activity', settings: 'settings', files: 'settings' };
 /** Movies, Shows, Activity and Settings, and the box to search or add. */
 export function topbar() {
+  if (phone()) return '';
   const n = waitingNow(), at = now.name === 'releases' ? (now.args[0] === 'movie' ? 'movies' : 'shows') : PART[now.name];
   const word = (k, s, x = '') => B(esc(s) + x, `display: inline-flex; align-items: center; gap: 6px; height: 44px; font-size: 18px; font-weight: ${at === k ? 600 : 500}; color: ${at === k ? 'var(--fg)' : 'var(--nav)'}; white-space: nowrap; flex-shrink: 0`, { h: '#/' + k, a: at === k ? ' aria-current="page"' : '' });
   const search = findBox(find.q, (q) => { setFind(q); if (q && !location.hash.startsWith('#/search')) location.hash = '#/search'; }, 'Search or add', { id: 'find', first: false, x: 'width: 300px', enter: () => { typed(find.q, true); if (find.q && !location.hash.startsWith('#/search')) location.hash = '#/search'; } });
   return `<header data-key="nav" style="${flex} gap: 34px; height: 44px; padding: 22px 48px 0"><nav aria-label="Plundarr" style="${flex} gap: 34px">${word('movies', 'Movies')}${word('shows', 'Shows')}${word('activity', 'Activity', n ? ` <b style="color: var(--pink); font-weight: 600">${n > 99 ? '99+' : n}</b>` : '')}${word('settings', 'Settings')}</nav>${grow}${search}</header>`;
 }
 /** A page under that line. */
-export const page = (body, x = '') => topbar() + `<main data-key="body" style="padding: 26px 48px 48px; ${x}">${body}</main>`;
+export const page = (body, x = '') => topbar() + `<main data-key="body" class="pg${x === 'alone' ? ' alone' : ''}" style="${x === 'alone' ? '' : x}">${body}</main>`;
+/** The same five on a phone: along the bottom, or down the left side when it is turned. Pages with their own Back button go without it upright. */
+const ALONE = ['movie', 'releases', 'collection'];
+export function dock(html = '') {
+  if (!phone() || now.name === 'play' || (upright() && (ALONE.includes(now.name) || (now.name === 'activity' && now.args[0] === 'remote' && now.args[1]))) || (upright() && html.startsWith('<header data-key="picking"'))) return '';
+  const n = waitingNow(), at = now.name === 'search' ? 'search' : now.name === 'releases' ? (now.args[0] === 'movie' ? 'movies' : 'shows') : PART[now.name] || 'movies';
+  const item = (k, g, s) => B(`<span style="position: relative; display: flex">${ic(g, 23, '', '', at === k ? 2 : 1.6)}${k === 'activity' && n ? `<b class="dot">${n > 99 ? '99+' : n}</b>` : ''}</span><span>${s}</span>`, `color: ${at === k ? 'var(--fg)' : 'var(--mut)'}; font-weight: ${at === k ? 600 : 500}`, { h: '#/' + k, a: at === k ? ' aria-current="page"' : '', l: k === 'activity' && n ? `${s}, ${n} downloading` : '' });
+  return `<nav data-key="dock" class="dock" aria-label="Plundarr">${item('movies', 'film', 'Movies')}${item('shows', 'tv', 'Shows')}${item('activity', 'activity', 'Activity')}${item('search', 'search', 'Search')}${item('settings', 'sliders', 'Settings')}</nav>`;
+}
+/** The box to search and add, on a page of its own on a phone. */
+export const searchBox = () => findBox(find.q, (q) => setFind(q), 'Search or add', { id: 'find', first: false, s: 52, enter: () => { typed(find.q, true); document.activeElement.blur(); } });
 
 // ---- addresses: #/name/arg/arg
 const routes = {};
