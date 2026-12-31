@@ -1,11 +1,15 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 // from asks as if from another address.
@@ -205,6 +209,101 @@ func TestAppsMoveByThemselves(t *testing.T) {
 	w = from(front, "192.168.1.5", "POST", "/plundarr/v1/adopt", good, https)
 	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, `"service":"RADARR"`) || strings.Contains(b, "SONARR") || !strings.Contains(b, `"urlBase":"/jellyfin"`) || strings.Contains(b, realKey) {
 		t.Fatal(w.Code, b)
+	}
+}
+
+// A device at home that comes in through the public address shows a code it got at home.
+func TestSwapCode(t *testing.T) {
+	front, store, _ := setup(t)
+	s := front.Config.Handler.(*Server)
+	s.engines = append(s.engines, &Engine{ID: "sonarr", Name: "Sonarr", API: "v3", URL: "http://127.0.0.1:1", Key: "sonarrs-key"})
+	https := map[string]string{"X-Forwarded-Proto": "https"}
+	own := map[string]string{"X-Forwarded-Proto": "https", "X-Api-Key": realKey}
+	ask := func(ip string, h map[string]string) string {
+		t.Helper()
+		var x struct{ Code string }
+		w := from(front, ip, "GET", "/plundarr/v1/address", "", h)
+		json.Unmarshal(w.Body.Bytes(), &x)
+		if w.Code == 200 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Error("the answer may be kept")
+		}
+		return x.Code
+	}
+	if ask("192.168.1.5", own) != "" {
+		t.Error("a code without a public address")
+	}
+	t.Setenv("PLUNDARR_PUBLIC_URL", "https://plundarr.example.com")
+	_, key, _ := store.AddDevice("phone", "boss")
+	if ask("192.168.1.5", map[string]string{"X-Api-Key": key}) != "" {
+		t.Error("a device with a key of its own gets a code")
+	}
+	faked := map[string]string{"X-Api-Key": realKey, "X-Forwarded-For": "192.168.1.5", "X-Real-Ip": "192.168.1.5", "Forwarded": "for=192.168.1.5"}
+	if w := from(front, abroad, "GET", "/plundarr/v1/address", "", faked); w.Code != 401 || strings.Contains(w.Body.String(), "code") {
+		t.Error("someone outside gets a code", w.Code)
+	}
+	had := len(store.Devices())
+	body := func(code, keys string) string { return `{"name":"TV","keys":{` + keys + `},"code":"` + code + `"}` }
+	radarr := `"radarr":"` + realKey + `"`
+	swap := func(what, code, keys string, h map[string]string, want int) {
+		t.Helper()
+		if w := from(front, abroad, "POST", "/plundarr/v1/adopt", body(code, keys), h); w.Code != want {
+			t.Errorf("%s: %d, not %d", what, w.Code, want)
+		}
+	}
+	swap("keys alone", "", radarr, https, 403)
+	for range 2 * limitTries {
+		swap("a made-up code", newKey(), radarr, https, 403)
+	}
+	good := ask("192.168.1.5", own)
+	if len(good) < 40 {
+		t.Fatal("no code at home")
+	}
+	if w := from(front, abroad, "POST", "/plundarr/v1/pair", `{"code":"`+good+`"}`, https); w.Code != 410 {
+		t.Error("the code links a device without keys", w.Code)
+	}
+	r := httptest.NewRequest("POST", "http://plundarr.example.com/plundarr/v1/adopt", strings.NewReader(body(good, radarr)))
+	r.RemoteAddr = abroad + ":5000"
+	w := httptest.NewRecorder()
+	if front.Config.Handler.ServeHTTP(w, r); w.Code != 403 {
+		t.Error("the code works over plain http", w.Code)
+	}
+	if len(store.Devices()) != had {
+		t.Fatal("something was given out")
+	}
+	swap("keys and code", good, radarr, https, 200)
+	swap("a used code", good, radarr, https, 403)
+	old := ask("192.168.1.5", own)
+	s.mu.Lock()
+	for k, c := range s.swaps {
+		c.until = time.Now().Add(-time.Second)
+		s.swaps[k] = c
+	}
+	s.mu.Unlock()
+	swap("an old code", old, radarr, https, 403)
+	code := ask("192.168.1.5", own)
+	swap("a wrong key", code, `"radarr":"x"`, https, 401)
+	swap("a code that came with a wrong key", code, radarr, https, 403)
+	swap("a code for Radarr with only Sonarr's key", ask("192.168.1.5", own), `"sonarr":"sonarrs-key"`, https, 401)
+	if n := len(store.Devices()); n != had+1 {
+		t.Error(n-had, "devices added")
+	}
+	code, won := ask("192.168.1.5", own), atomic.Int32{}
+	var wait sync.WaitGroup
+	for range 20 {
+		wait.Go(func() {
+			if s.useSwap(code) != "" {
+				won.Add(1)
+			}
+		})
+	}
+	if wait.Wait(); won.Load() != 1 {
+		t.Error("one code worked", won.Load(), "times")
+	}
+	for range swapMost + 5 {
+		s.addSwap("radarr")
+	}
+	if len(s.swaps) > swapMost {
+		t.Error(len(s.swaps), "codes")
 	}
 }
 

@@ -41,6 +41,7 @@ type Server struct {
 	asked   map[string]time.Time // when Jellyfin last confirmed a browser's account
 	quick   map[string]*quickConnect
 	codes   map[string]*deviceCode
+	swaps   map[string]swap // see addSwap
 	backing bool
 	backErr string
 	qbit    *qbit

@@ -10,6 +10,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -49,19 +50,23 @@ object SafeAddress {
             return
         }
         val direct = links.values.filter { !it.throughPlundarr(root) && it.apiKey.isNotBlank() }
-        val moved = links.values.filter { it.throughPlundarr(root) }.map { it.at(to) } + if (direct.isEmpty()) emptyList() else own(to, direct)
+        val moved = links.values.filter { it.throughPlundarr(root) }.map { it.at(to) } + if (direct.isEmpty()) emptyList() else own(to, direct, said?.get("code"))
         // Every one has to answer there first, with its key.
         if (moved.isEmpty() || moved.any { c -> runCatching { ArrHttp.get(c, "system/status") }.isFailure }) return
         moved.forEach { AppGraph.credentialStore.save(it) }
         if (jellyfin != null) moveJellyfin(jellyfin, to)
     }
 
-    /** A key of this device's own for the servers it is linked straight to. It shows their keys, over https only. */
-    private suspend fun own(to: HttpUrl, direct: List<ServerConfig>): List<ServerConfig> {
-        val body = JsonObject(mapOf(
+    /**
+     * A key of this device's own for the servers it is linked straight to. It shows their keys, over https only, and the code
+     * it was just given at home, as it may come in through the internet.
+     */
+    private suspend fun own(to: HttpUrl, direct: List<ServerConfig>, code: JsonElement?): List<ServerConfig> {
+        val body = JsonObject(listOfNotNull(
             "name" to JsonPrimitive(Build.MODEL.orEmpty().take(60)),
             "keys" to JsonObject(direct.associate { it.service.name.lowercase() to JsonPrimitive(it.apiKey) }),
-        ))
+            code?.let { "code" to it },
+        ).toMap())
         val got = runCatching { ArrHttp.postUrl(direct.first(), to.newBuilder().encodedPath("/plundarr/v1/adopt").build(), body) }.getOrNull() as? JsonObject
         val servers = (got?.get("file") as? JsonObject)?.get("servers") as? JsonArray ?: return emptyList()
         return servers.filterIsInstance<JsonObject>().mapNotNull { s ->

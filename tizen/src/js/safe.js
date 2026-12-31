@@ -31,7 +31,7 @@ async function move() {
     if (direct.length) {
       const keys = {};
       direct.forEach((s) => { keys[s.service.toLowerCase()] = s.apiKey; });
-      const got = await json('POST', to + '/plundarr/v1/adopt', { json: { name: 'Samsung TV', keys }, timeout: 10000 }).catch(() => null);
+      const got = await json('POST', to + '/plundarr/v1/adopt', { json: { name: 'Samsung TV', keys, code: said.code }, timeout: 10000 }).catch(() => null);
       const own = (got && got.file && got.file.servers) || [];
       moved = moved.concat(own.filter((s) => direct.some((d) => d.service === s.service)));
     }
