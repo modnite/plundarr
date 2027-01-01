@@ -11,6 +11,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
@@ -37,6 +38,8 @@ type Session struct {
 	Agent    string    `json:"agent"`
 	Expires  time.Time `json:"expires"`
 	LastSeen time.Time `json:"lastSeen"`
+	Visitor  string    `json:"visitor,omitempty"` // the browser, also after signing in again
+	App      bool      `json:"app,omitempty"`     // a phone or TV, which brings its key along
 
 	Token string `json:"-"` // only while handling a request
 	Setup bool   `json:"-"` // the browser doing the first-time setup
@@ -52,7 +55,9 @@ type data struct {
 	Devices     []Device               `json:"devices"`
 	Sessions    []Session              `json:"sessions"`
 	Engines     map[string]*EngineConf `json:"engines,omitempty"`
-	Roles       map[string]string      `json:"roles,omitempty"` // Jellyfin user id to role, for people who aren't administrators
+	Roles       map[string]string      `json:"roles,omitempty"`   // Jellyfin user id to role, for people who aren't administrators
+	DayMost     int                    `json:"dayMost,omitempty"` // titles a day for a guest
+	Days        map[string]*dayCount   `json:"days,omitempty"`    // what guests got today
 	SetupDone   bool                   `json:"setupDone,omitempty"`
 	JellyfinKey string                 `json:"jellyfinKey,omitempty"` // for backups that run by themselves
 	TMDbKey     string                 `json:"tmdbKey,omitempty"`     // what TMDB gave whoever runs this server
@@ -229,6 +234,9 @@ func (s *Store) DeviceFor(key string) (Device, bool) {
 // AddSession saves a signed-in browser and returns its cookie.
 func (s *Store) AddSession(x *Session) (string, error) {
 	key := newKey() + newKey()
+	if x.App {
+		key = newKey() // the apps take it for a key of Radarr's
+	}
 	now := time.Now().UTC()
 	x.ID, x.Hash, x.Sealed, x.Expires, x.LastSeen = newKey()[:12], hashKey(key), seal(key, x.Token), now.Add(sessionLife), now
 	return key, s.Change(func(d *data) {
@@ -260,6 +268,9 @@ func (s *Store) SessionFor(key string) *Session {
 		if x.Hash == h && x.Expires.After(time.Now()) && x.Sealed != "" {
 			if time.Since(x.LastSeen) > time.Minute {
 				x.LastSeen = time.Now().UTC()
+				if x.App { // an app stays signed in until someone signs out
+					x.Expires = x.LastSeen.Add(sessionLife)
+				}
 				s.touched()
 			}
 			out := *x
@@ -288,8 +299,19 @@ func (s *Store) Role(x *Session) string {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.d.Roles[x.UserID] == RoleAdd {
-		return RoleAdd
+	if s.d.role(x) == RoleWatch {
+		return RoleWatch
 	}
-	return RoleWatch
+	return RoleAdd
+}
+
+// role is what was chosen for an account that isn't an administrator. When nobody chose, an account called "guest" is one for guests.
+func (d *data) role(x *Session) string {
+	switch r := d.Roles[x.UserID]; {
+	case r == RoleAdd || r == RoleWatch || r == RoleGuest:
+		return r
+	case strings.EqualFold(x.User, "guest"):
+		return RoleGuest
+	}
+	return RoleAdd
 }

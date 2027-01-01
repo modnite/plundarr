@@ -295,17 +295,19 @@ export const indexers = {
 };
 
 // ======== people and devices
-const ROLES = [['admin', 'Can change settings'], ['add', 'Can watch and add titles'], ['watch', 'Can watch only']];
-const roleOf = (u, roles) => (u.Policy.IsAdministrator ? 'admin' : roles[u.Id] || 'add');
+const ROLES = [['admin', 'Can change settings'], ['add', 'Can watch and add titles'], ['guest', 'Can watch and add a few titles a day'], ['watch', 'Can watch only']];
+const roleOf = (u, roles) => (u.Policy.IsAdministrator ? 'admin' : roles[u.Id] || (/^guest$/i.test(u.Name) ? 'guest' : 'add'));
 const taken = (name, but) => (use('jellyfin', 'Users').data || []).some((x) => x.Id !== but && x.Name.toLowerCase() === name.toLowerCase());
 function person(u, roles, libs) {
   const d = u ? { name: u.Name, role: roleOf(u, roles), all: u.Policy.EnableAllFolders, libs: [...(u.Policy.EnabledFolders || [])], off: u.Policy.IsDisabled, pw: '' } : { name: '', role: 'add', all: true, libs: [], off: false, pw: '' };
   const me = u && u.Id === S.me.userId;
+  d.most = Number(roles.most) || 3;
   let made = null; // added already, when only what comes after it went wrong
   dialog(() => ({
     title: u ? u.Name : 'Add person', w: 500,
     body: cols(1, inp('Name', d.name, (v) => { d.name = v; }) + inp(u ? 'New password' : 'Password', d.pw, (v) => { d.pw = v; }, { pw: true, ph: u ? 'Leave empty to keep the present one' : '', help: u ? '' : 'They sign in with this here, on phones and TVs, and in Jellyfin.' }))
       + `<div style="margin: 14px 0 6px; font-size: 15px; font-weight: 500; color: var(--lt)">What they can do</div>` + (me ? para('You can’t change your own.', '', 'var(--mut)') : `<div role="radiogroup" aria-label="What they can do">${[...ROLES].reverse().map(([k, n]) => mrow(null, n, '', { on: d.role === k, h2: 48, f: () => { d.role = k; }, a: ` role="radio" aria-checked="${d.role === k}"` })).join('')}</div>`) + gap(6)
+      + (d.role === 'guest' && !me ? line(null, 'Titles a day', 'For each device', step(String(d.most), d.most > 1 ? () => { d.most--; } : null, () => { d.most++; }, { l: 'Titles a day', w: 34 }), { min: 46 }) : '')
       + (d.role === 'admin' ? '' : line(null, 'All libraries', '', sw(d.all, 'All libraries', (v) => { d.all = v; if (!v && !d.libs.length) d.libs = libs.map((x) => x.ItemId); }), { min: 46 }) + (d.all ? '' : libs.map((x) => line(null, x.Name, '', sw(d.libs.includes(x.ItemId), x.Name, (v) => { d.libs = v ? [...d.libs, x.ItemId] : d.libs.filter((i) => i !== x.ItemId); }), { min: 46, x: 'padding-left: 14px' })).join('')))
       + (u && !me ? line(null, 'Can sign in', '', sw(!d.off, 'Can sign in', (v) => { d.off = !v; }), { min: 46 }) : ''),
     foot: primary(u ? 'check' : 'plus', u ? 'Save' : 'Add', { f: async () => {
@@ -317,7 +319,7 @@ function person(u, roles, libs) {
       if (old && name !== old.Name) { await jf.post('Users', { ...old, Name: name }, { userId: old.Id }); old.Name = name; }
       if (old && d.pw) await jf.post('Users/Password', { NewPw: d.pw }, { userId: old.Id });
       if (!me) await jf.post(`Users/${x.Id}/Policy`, { ...x.Policy, IsAdministrator: d.role === 'admin', EnableAllFolders: d.role === 'admin' || d.all, EnabledFolders: d.all ? [] : d.libs, IsDisabled: d.off });
-      if (!me) await own.put('roles/' + x.Id, { role: d.role === 'admin' ? '' : d.role, signOut: d.off });
+      if (!me) await own.put('roles/' + x.Id, { role: d.role === 'admin' ? '' : d.role, signOut: d.off, most: d.role === 'guest' ? d.most : 0 });
       await stale('jellyfin/Users', 'plundarr/roles', 'plundarr/sessions');
       close(); toast(u ? 'Saved' : `Added ${d.name.trim()}`);
     } }) + (u && !me ? outl('trash', 'Remove', { f: async () => { if (!await ask(`Remove ${u.Name}?`, 'Their watched marks and resume points are deleted too. This can’t be undone.', ['trash', 'Remove'], { keep: 'Keep them' })) return; await jf.del('Users/' + u.Id); await own.put('roles/' + u.Id, { role: '', signOut: true }); await stale('jellyfin/Users', 'plundarr/roles', 'plundarr/sessions'); close(); } }) : '') + cancel(),

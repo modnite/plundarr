@@ -47,10 +47,12 @@ func setup(t *testing.T) (*httptest.Server, *Store, *[]*http.Request) {
 				w.WriteHeader(401)
 				return
 			}
-			if a := r.Header.Get("Authorization"); strings.Contains(a, "jf-guest") {
-				name = "guest"
+			for _, n := range []string{"guest", "anna"} {
+				if strings.Contains(r.Header.Get("Authorization"), "jf-"+n) {
+					name = n
+				}
 			}
-			json.NewEncoder(w).Encode(map[string]any{"Name": name, "Policy": map[string]any{"IsAdministrator": name == "boss"}})
+			json.NewEncoder(w).Encode(map[string]any{"Id": "id-" + name, "Name": name, "Policy": map[string]any{"IsAdministrator": name == "boss"}})
 		case "/System/Info/Public":
 			io.WriteString(w, `{"Version":"12","StartupWizardCompleted":`+wizard+`}`)
 		case "/redirect":
@@ -229,7 +231,7 @@ func TestRoles(t *testing.T) {
 	front, _, _ := setup(t)
 	boss, _, _ := signIn(t, front, "boss", "right")
 	guest, _, body := signIn(t, front, "guest", "right")
-	if !strings.Contains(body, `"role":"watch"`) {
+	if !strings.Contains(body, `"role":"add"`) || !strings.Contains(body, `"day":{"left":3,"most":3}`) {
 		t.Fatal(body)
 	}
 	try := func(who map[string]string, method, p, body string, want int) {
@@ -238,6 +240,7 @@ func TestRoles(t *testing.T) {
 			t.Errorf("%s %s: %d, want %d", method, p, res.StatusCode, want)
 		}
 	}
+	try(boss, "PUT", "/plundarr/v1/roles/id-guest", `{"role":"watch"}`, 200)
 	try(guest, "GET", "/radarr/api/v3/movie", "", 200)
 	try(guest, "GET", "/radarr/api/v3/config/ui", "", 403)
 	try(guest, "GET", "/radarr/api/v3/notification", "", 403)

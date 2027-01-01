@@ -264,12 +264,12 @@ export async function addDialog(it, then) {
     if (film) { made = await radarr.post('movie', { ...body, minimumAvailability: 'released', addOptions: { searchForMovie: now } }); } else {
       made = await sonarr.post('series', { ...body, seasonFolder: true, addOptions: { monitor: watch, searchForMissingEpisodes: now, searchForCutoffUnmetEpisodes: false } });
     }
-    let more = 0;
-    if (rest && others) for (const o of others) { try { const f = o.titleSlug ? o : await radarr.get('movie/lookup/tmdb', { tmdbId: o.tmdbId }); await radarr.post('movie', { ...f, ...opts.get(), minimumAvailability: 'released', addOptions: { searchForMovie: now } }); more++; } catch (e) { /* told below */ } }
+    let more = 0, why = '';
+    if (rest && others) for (const o of others) { try { const f = o.titleSlug ? o : await radarr.get('movie/lookup/tmdb', { tmdbId: o.tmdbId }); await radarr.post('movie', { ...f, ...opts.get(), minimumAvailability: 'released', addOptions: { searchForMovie: now } }); more++; } catch (e) { if (e.code === 429) { why = ' ' + e.message; break; } } }
     try { const k = JSON.parse(localStorage.getItem('plundarr.add') || '{}'); k[it.kind] = { profile, root, now, ...(film ? {} : { watch }) }; localStorage.setItem('plundarr.add', JSON.stringify(k)); } catch (e) { /* private window */ }
     patch(it.kind, made); loadLibrary(it.kind); stale('radarr/collection');
     close();
-    toast(`Added ${it.title}` + (more ? ` and ${more} more` : '') + (now ? ', and started searching' : ''), ['Open', () => { location.hash = `#/${it.kind}/${made.id}`; }]);
+    toast(`Added ${it.title}` + (more ? ` and ${more} more` : '') + (now ? ', and started searching' : '') + (why && '.' + why), ['Open', () => { location.hash = `#/${it.kind}/${made.id}`; }]);
     if (now) setTimeout(loadQueue, 8000);
     if (then) then(made);
   };

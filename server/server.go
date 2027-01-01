@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
@@ -140,7 +141,8 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 
 	h("GET /plundarr/v1/releases", s.keyOr(s.getReleases, RoleAdmin))
 	h("POST /plundarr/v1/releases", s.keyOr(s.postRelease, RoleAdmin))
-	h("POST /plundarr/v1/get", s.keyOr(s.postGet, RoleAdmin, RoleAdd))
+	h("POST /plundarr/v1/get", s.keyOr(s.getRationed, RoleAdmin, RoleAdd))
+	h("POST /plundarr/v1/link", s.link)
 	h("GET /plundarr/v1/history", s.keyOr(s.getEvents, RoleAdmin))
 	h("GET /plundarr/v1/downloads", s.admin(s.getDownloads))
 	h("PUT /plundarr/v1/downloads", s.admin(s.saveDownloads))
@@ -249,7 +251,9 @@ func (s *Server) guard(e *Engine, next http.Handler) http.Handler {
 			next.ServeHTTP(w, r)
 			return
 		}
-		if _, ok := s.store.DeviceFor(keyFrom(r)); !ok && !itsOwnKey(e, r) {
+		_, known := s.store.DeviceFor(keyFrom(r))
+		keyless := !known && !itsOwnKey(e, r)
+		if keyless {
 			if x == nil {
 				fail(w, http.StatusUnauthorized, "Sign in to Plundarr, or use a device key.")
 				return
@@ -261,6 +265,10 @@ func (s *Server) guard(e *Engine, next http.Handler) http.Handler {
 		}
 		if e.APIKey() == "" {
 			fail(w, http.StatusBadGateway, e.Name+"'s API key isn't available to Plundarr.")
+			return
+		}
+		if x != nil && (e.ID == "radarr" || e.ID == "sonarr") && keyless {
+			s.rationed(w, r, x, s.arrTitles(e, p), next)
 			return
 		}
 		next.ServeHTTP(w, r)
@@ -300,11 +308,18 @@ func sameSite(r *http.Request) bool {
 
 // session finds the signed-in browser, but never for another site's page.
 func (s *Server) session(r *http.Request) *Session {
+	// An app's key comes with the request itself, so no other site's page can use it.
+	if x := s.store.SessionFor(keyFrom(r)); x != nil && x.App {
+		if s.confirm(r.Context(), x, 5*time.Minute) {
+			return x
+		}
+		return nil
+	}
 	if !sameSite(r) {
 		return nil
 	}
 	if c, err := r.Cookie(cookieName); err == nil {
-		if x := s.store.SessionFor(c.Value); x != nil && s.confirm(r.Context(), x, 5*time.Minute) {
+		if x := s.store.SessionFor(c.Value); x != nil && !x.App && s.confirm(r.Context(), x, 5*time.Minute) {
 			return x
 		}
 	}
@@ -502,12 +517,17 @@ func (x *Session) fill(u jellyfinUser) error {
 }
 
 func (s *Server) keep(w http.ResponseWriter, r *http.Request, x *Session) error {
+	visit, mark := visitor(r, "")
+	x.Visitor = visit
 	key, err := s.store.AddSession(x)
 	if err != nil {
 		return errors.New("the sign-in couldn't be saved")
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookieName, Value: key, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode,
 		Secure: isHTTPS(r), MaxAge: int(sessionLife.Seconds())})
+	if mark != nil {
+		http.SetCookie(w, mark)
+	}
 	return nil
 }
 
@@ -516,8 +536,12 @@ func (s *Server) who(x *Session) map[string]any {
 	for _, e := range s.engines {
 		linked[e.ID] = e.Addr() != ""
 	}
-	return map[string]any{"user": x.User, "userId": x.UserID, "role": s.store.Role(x), "setup": x.Setup, "version": version, "linked": linked,
+	out := map[string]any{"user": x.User, "userId": x.UserID, "role": s.store.Role(x), "setup": x.Setup, "version": version, "linked": linked,
 		"session": x.ID, "agent": x.Agent, "deviceId": x.DeviceID}
+	if most := s.store.Most(x); most > 0 {
+		out["day"] = map[string]int{"most": most, "left": s.store.left(x, most)}
+	}
+	return out
 }
 
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
@@ -681,6 +705,11 @@ func (s *Server) me(w http.ResponseWriter, r *http.Request, x *Session) {
 	if !x.Setup && !s.confirm(r.Context(), x, 5*time.Second) {
 		fail(w, http.StatusUnauthorized, "Sign in again.")
 		return
+	}
+	if x.Visitor == "" && !x.App && !x.Setup { // signed in before there were marks
+		if _, mark := visitor(r, x.DeviceID); mark != nil {
+			http.SetCookie(w, mark)
+		}
 	}
 	reply(w, 200, s.who(x))
 }
@@ -916,6 +945,7 @@ func (s *Server) roles(w http.ResponseWriter, r *http.Request, _ *Session) {
 		for k, v := range d.Roles {
 			out[k] = v
 		}
+		out["most"] = strconv.Itoa(cmp.Or(d.DayMost, dayMost))
 	})
 	reply(w, 200, out)
 }
@@ -924,11 +954,12 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request, _ *Session) {
 	var in struct {
 		Role    string
 		SignOut bool // the account was removed or may not sign in any more
+		Most    int  // titles a day for guests
 	}
 	if !readJSON(w, r, &in) {
 		return
 	}
-	if in.Role != RoleAdd && in.Role != RoleWatch && in.Role != "" {
+	if in.Role != RoleAdd && in.Role != RoleWatch && in.Role != RoleGuest && in.Role != "" || in.Most < 0 || in.Most > 1000 {
 		fail(w, http.StatusBadRequest, "There is no such role.")
 		return
 	}
@@ -940,6 +971,9 @@ func (s *Server) setRole(w http.ResponseWriter, r *http.Request, _ *Session) {
 			delete(d.Roles, r.PathValue("id"))
 		} else {
 			d.Roles[r.PathValue("id")] = in.Role
+		}
+		if in.Role == RoleGuest && in.Most > 0 {
+			d.DayMost = in.Most
 		}
 		if in.SignOut {
 			d.Sessions = slices.DeleteFunc(d.Sessions, func(x Session) bool { return x.UserID == r.PathValue("id") })
@@ -1018,6 +1052,11 @@ func (s *Server) giveDevice(w http.ResponseWriter, r *http.Request, name, user s
 		fail(w, http.StatusInternalServerError, "Couldn't save the device.")
 		return
 	}
+	reply(w, 200, map[string]any{"id": d.ID, "name": d.Name, "key": key, "file": s.setupFile(r, key, engines)})
+}
+
+// setupFile is what the apps read their servers from.
+func (s *Server) setupFile(r *http.Request, key string, engines []*Engine) map[string]any {
 	https, at := isHTTPS(r), r.Host
 	if a := publicAddress(); a != "" {
 		https, at = true, strings.TrimPrefix(a, "https://")
@@ -1049,7 +1088,7 @@ func (s *Server) giveDevice(w http.ResponseWriter, r *http.Request, name, user s
 	if t := trust(r, host); t != nil {
 		file["settings"] = t
 	}
-	reply(w, 200, map[string]any{"id": d.ID, "name": d.Name, "key": key, "file": file})
+	return file
 }
 
 const codeLife = 10 * time.Minute
