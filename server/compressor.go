@@ -35,15 +35,18 @@ import (
 const (
 	leash      = 10 * time.Second
 	pieceLong  = 8.0  // seconds of film in one piece that is compared
-	trialAt    = 4    // pieces that are tried before the whole film
-	checkAt    = 6    // pieces that are compared afterwards
+	runUp      = 6.0  // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
+	trialAt    = 6    // pieces that are tried before the whole film
+	checkAt    = 8    // pieces that are compared afterwards
 	goodScore  = 95.0 // VMAF, from 0 to 100. From about 95 people don't see a difference
 	goodLow    = 88.0 // for the worst moments: 19 of 20 pictures have to be better
+	fairScore  = 93.0 // what a film with much grain or noise may come down to, because more isn't to be had
+	fairLow    = 86.0
 	startAt    = 22   // the encoder's quality, lower is better and bigger
 	worthwhile = 0.75 // the picture has to become at least this much smaller
 )
 
-var qualities = []int{18, 20, startAt, 24} // the ones that are tried
+var qualities = []int{16, 18, 20, startAt, 24} // the ones that are tried
 
 type squeezeJob struct {
 	File string `json:"file"`
@@ -292,6 +295,7 @@ func (c *compressor) work(ctx context.Context, j squeezeJob) {
 type track struct {
 	Index       int
 	Codec       string            `json:"codec_name"`
+	Tag         string            `json:"codec_tag_string"`
 	Kind        string            `json:"codec_type"`
 	Profile     string            `json:"profile"`
 	Pixels      string            `json:"pix_fmt"`
@@ -311,6 +315,24 @@ type track struct {
 	Side        []struct {
 		Kind string `json:"side_data_type"`
 	} `json:"side_data_list"`
+}
+
+// chapters says whether it is the track in which mp4 keeps the names of the chapters. A new one is made for the copy.
+func (x *track) chapters() bool { return x.Kind == "data" && x.Tag == "text" }
+
+// arranged are the tracks without the names of the chapters and with covers last, because a new mp4 puts those elsewhere.
+func (v *contents) arranged() (l []track) {
+	var covers []track
+	for _, x := range v.Streams {
+		switch {
+		case x.chapters():
+		case x.Disposition["attached_pic"] == 1:
+			covers = append(covers, x)
+		default:
+			l = append(l, x)
+		}
+	}
+	return append(l, covers...)
 }
 
 type contents struct {
@@ -409,14 +431,15 @@ func (v *contents) leave(also bool) string {
 // ---- making the copy
 
 func chip() []string {
-	return []string{"-init_hw_device", "vaapi=va:" + env("PLUNDARR_CHIP", "/dev/dri/renderD128"), "-init_hw_device", "qsv=qs@va", "-hwaccel", "qsv", "-hwaccel_output_format", "qsv"}
+	return []string{"-init_hw_device", "vaapi=va:" + env("PLUNDARR_CHIP", "/dev/dri/renderD128"), "-init_hw_device", "qsv=qs@va", "-hwaccel", "vaapi", "-hwaccel_output_format", "vaapi"}
 }
 
 // encoder are the settings for the track nth of the video tracks. A full picture at least every 4 seconds keeps skipping quick.
+// vpp_qsv, or the usual time base, would move pictures of an uneven film to even times.
 func encoder(nth, quality int, t *track) []string {
 	n := ":v:" + strconv.Itoa(nth)
 	every := max(24, int(math.Round(fraction(t.Average)*4)))
-	a := []string{"-filter" + n, "vpp_qsv=format=p010", "-c" + n, "hevc_qsv", "-profile" + n, "main10", "-preset" + n, "medium", "-global_quality" + n, strconv.Itoa(quality),
+	a := []string{"-filter" + n, "scale_vaapi=format=p010,hwmap=derive_device=qsv,format=qsv", "-enc_time_base" + n, "demux", "-c" + n, "hevc_qsv", "-profile" + n, "main10", "-preset" + n, "medium", "-global_quality" + n, strconv.Itoa(quality),
 		"-extbrc" + n, "1", "-look_ahead_depth" + n, "40", "-b_strategy" + n, "1", "-bf" + n, "7", "-g" + n, strconv.Itoa(every)}
 	for name, v := range map[string]string{"-color_primaries": t.Primaries, "-color_trc": t.Transfer, "-colorspace": t.Space, "-color_range": t.Range} {
 		if v != "" && v != "unknown" && v != "reserved" {
@@ -433,6 +456,11 @@ func wholeArgs(v *contents, file, out string, quality int) []string {
 	nth, t := v.picture()
 	a := append([]string{"-hide_banner", "-nostdin", "-v", "error", "-y", "-progress", "pipe:1", "-stats_period", "1"}, chip()...)
 	a = append(a, "-copyts", "-i", file, "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy", "-max_muxing_queue_size", "4096")
+	for i := range v.Streams {
+		if x := &v.Streams[i]; x.chapters() {
+			a = append(a, "-map", "-0:"+strconv.Itoa(x.Index)) // or the copy has them twice
+		}
+	}
 	a = append(a, encoder(nth, quality, t)...)
 	n := ":v:" + strconv.Itoa(nth)
 	a = append(a, "-fps_mode"+n, "passthrough")
@@ -524,13 +552,15 @@ func (c *compressor) try(ctx context.Context, file string, v *contents) (quality
 	var pieces []string
 	for i, at := range atPlaces(trialAt, v.long()) {
 		p := filepath.Join(dir, strconv.Itoa(i)+".mkv")
-		if err := c.run(ctx, nil, c.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", fmt.Sprintf("%.3f", at), "-i", file, "-map", "0:v:"+strconv.Itoa(nth), "-map_chapters", "-1", "-c", "copy", "-t", fmt.Sprint(pieceLong), p); err != nil {
+		if err := c.run(ctx, nil, c.ffmpeg, "-nostdin", "-v", "error", "-y", "-ss", fmt.Sprintf("%.3f", max(0, at-runUp)), "-i", file, "-map", "0:v:"+strconv.Itoa(nth), "-map_chapters", "-1", "-c", "copy", "-t", fmt.Sprint(runUp+pieceLong), p); err != nil {
 			return 0, "", err
 		}
 		pieces = append(pieces, p)
 	}
 	type result struct{ score, low, share float64 }
 	seen := map[int]*result{}
+	rate := fraction(t.Average)
+	from := (math.Floor(runUp*rate) + 0.5) / rate
 	steps := 0
 	one := func(q int) (*result, error) {
 		if seen[q] != nil {
@@ -546,12 +576,12 @@ func (c *compressor) try(ctx context.Context, file string, v *contents) (quality
 				return nil, err
 			}
 			was, now = was+sizeOf(p), now+sizeOf(out)
-			l, err := c.score(ctx, p, out, 0, 0)
+			l, err := c.score(ctx, p, out, from, pieceLong)
 			if err != nil {
 				return nil, err
 			}
 			all = append(all, l...)
-			c.stage("trying", (float64(steps)+float64(i+1)/float64(len(pieces)))/3, 0)
+			c.stage("trying", (float64(steps)+float64(i+1)/float64(len(pieces)))/4, 0)
 		}
 		steps++
 		r := &result{share: float64(now) / float64(max(was, 1))}
@@ -580,6 +610,14 @@ func (c *compressor) try(ctx context.Context, file string, v *contents) (quality
 	} else {
 		for !good(r) {
 			if r.share > worthwhile || i == 0 { // better would be even bigger
+				for _, q := range qualities {
+					if r := seen[q]; r != nil && r.share <= worthwhile {
+						if r.score >= fairScore && r.low >= fairLow {
+							return q, "", nil
+						}
+						break
+					}
+				}
 				return 0, "It wouldn't get much smaller without looking worse.", nil
 			}
 			i--
@@ -719,7 +757,7 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 		return err
 	}
 	_, t := was.picture()
-	if err := samePackets(a, b, t.Index); err != nil {
+	if err := samePackets(was.arrange(a), now.arrange(b), slices.IndexFunc(was.arranged(), func(x track) bool { return x.Index == t.Index })); err != nil {
 		return err
 	}
 	var all []float64
@@ -735,7 +773,7 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 		c.stage("checking", 0.6+0.4*float64(i+1)/checkAt, 0)
 	}
 	r.Score, r.Low = sumUp(all)
-	if r.Score < goodScore-2 || r.Low < goodLow-6 {
+	if r.Score < fairScore-0.5 || r.Low < fairLow-4 {
 		r.Skip, r.Why = true, fmt.Sprintf("The smaller copy didn't look good enough: %.1f of 100.", r.Score)
 		return nil
 	}
@@ -749,8 +787,9 @@ func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *
 
 // sameContents compares what the two say they hold.
 func sameContents(was, now *contents) error {
-	if len(was.Streams) != len(now.Streams) {
-		return fmt.Errorf("the copy has %d tracks instead of %d", len(now.Streams), len(was.Streams))
+	x, y := was.arranged(), now.arranged()
+	if len(x) != len(y) {
+		return fmt.Errorf("the copy has %d tracks instead of %d", len(y), len(x))
 	}
 	if len(was.Chapters) != len(now.Chapters) {
 		return fmt.Errorf("the copy has %d chapters instead of %d", len(now.Chapters), len(was.Chapters))
@@ -764,8 +803,8 @@ func sameContents(was, now *contents) error {
 		return fmt.Errorf("the copy's length differs by %.1f seconds", d)
 	}
 	_, film := was.picture()
-	for i := range was.Streams {
-		a, b := was.Streams[i], now.Streams[i]
+	for i := range x {
+		a, b := x[i], y[i]
 		codec := a.Codec
 		if a.Index == film.Index {
 			codec = "hevc"
@@ -776,6 +815,8 @@ func sameContents(was, now *contents) error {
 			return fmt.Errorf("track %d of the copy is %s instead of %s", i, b.Codec, codec)
 		case none(a.Tags["language"]) != none(b.Tags["language"]) || a.Tags["title"] != b.Tags["title"]:
 			return fmt.Errorf("track %d of the copy lost its name or language", i)
+		case a.Index != b.Index && (a.Kind == "audio" || a.Kind == "subtitle"):
+			return fmt.Errorf("track %d of the copy has another number", i) // saved subtitles go by it
 		case a.Channels != b.Channels || a.Width != b.Width || a.Height != b.Height:
 			return fmt.Errorf("track %d of the copy has another size", i)
 		case a.Disposition["default"] != b.Disposition["default"] || a.Disposition["forced"] != b.Disposition["forced"] || a.Disposition["hearing_impaired"] != b.Disposition["hearing_impaired"]:
@@ -793,6 +834,16 @@ func sameContents(was, now *contents) error {
 		}
 	}
 	return nil
+}
+
+func (v *contents) arrange(all map[int]*packets) map[int]*packets {
+	m := map[int]*packets{}
+	for i, x := range v.arranged() {
+		if p := all[x.Index]; p != nil {
+			m[i] = p
+		}
+	}
+	return m
 }
 
 // samePackets compares what is really in them: every picture at its own time, and all else untouched.

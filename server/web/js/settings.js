@@ -13,12 +13,13 @@ import { quality } from './set-quality.js';
 import { rules, lists } from './set-rules.js';
 import { playback, notify, look } from './set-watch.js';
 import { backup, system } from './set-system.js';
+import { compress } from './set-compress.js';
 
 const arr = () => linked('radarr') || linked('sonarr');
 // [name, address, page, shown when, for everybody]
 const NAV = [
   ['Connections', [['Servers', 'servers', servers], ['Downloaders', 'downloaders', downloaders, arr], ['Indexers', 'indexers', indexers, () => linked('prowlarr')], ['People and devices', 'people', devices]]],
-  ['Library', [['Folders and naming', 'folders', folders, arr], ['Quality', 'quality', quality, arr], ['Release rules', 'rules', rules, arr], ['Import lists', 'lists', lists, arr]]],
+  ['Library', [['Folders and naming', 'folders', folders, arr], ['Quality', 'quality', quality, arr], ['Release rules', 'rules', rules, arr], ['Import lists', 'lists', lists, arr], ['Smaller files', 'smaller', compress, arr]]],
   ['Watching', [['Playback', 'playback', playback, null, 1], ['Notifications', 'notifications', notify, null, 1], ['Appearance', 'appearance', look, null, 1]]],
   ['Plundarr', [['Copy and back up', 'backup', backup], ['System', 'system', system], ['Log out', 'logout', null, null, 1]]],
 ];

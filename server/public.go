@@ -123,7 +123,7 @@ func homeSetting(method, p string) bool {
 			return true
 		case "indexers":
 			return more != "" || !read // the feeds are for Radarr and Sonarr
-		case "downloads", "watching", "tmdb", "roles":
+		case "downloads", "watching", "tmdb", "roles", "compress":
 			return !read
 		case "devices":
 			return method == http.MethodPost // removing one is fine
