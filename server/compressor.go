@@ -568,9 +568,12 @@ func (c *squeezing) squeeze(ctx context.Context, j squeezeJob) (*shrunk, error) 
 	}
 	c.stage("compressing", 0, 0)
 	begun, idle := time.Now(), c.stood()
+	_, t := v.picture()
+	rate := fraction(t.Average)
 	err = c.run(ctx, func(l string) {
-		if k, x, _ := strings.Cut(l, "="); k == "out_time_us" && digits(x) > 0 {
-			at := digits(x) / 1e6
+		// By the pictures that are done: the time ffmpeg tells stands still while it waits for a rare subtitle.
+		if k, x, _ := strings.Cut(l, "="); k == "frame" && digits(x) > 0 {
+			at := digits(x) / rate
 			c.stage("compressing", at/v.long(), at/max(1, (time.Since(begun)-(c.stood()-idle)).Seconds()))
 		}
 	}, c.ffmpeg, wholeArgs(v, j.File, j.Out, quality)...)

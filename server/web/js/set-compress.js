@@ -8,7 +8,7 @@ const KEEP = [[0, 'Don’t keep them'], [3, '3 days'], [7, '7 days'], [14, '14 d
 const STAGE = { trying: 'Trial', compressing: 'Compressing', checking: 'Checking' };
 const words = (sec) => { const h = sec / 3600; return h < 1 ? 'under 1 hour' : h < 48 ? `${Math.round(h)} hours` : `${Math.round(h / 24)} days`; };
 const files = (n) => `${n.toLocaleString()} ${n === 1 ? 'file' : 'files'}`;
-const SPEED = 4.5; // times as fast as playing, for the guess of how long it takes
+const SPEED = 5.5; // times as fast as playing, all files together, for the guess of how long it takes
 
 async function save(what) { await own.put('compress', what); await stale('plundarr/compress'); }
 async function turnOn(v, keep) {
