@@ -132,6 +132,8 @@ ends = {300: (None, {}), None: (None, {})}
 assert K.stops('x', 0) == ''
 ends = {300: (1320, {0: 1230}), None: (1320, {0: 1230})}
 assert K.stops('x', 0) == '', 'silent credits'
+ends = {300: (2555, {0: 2423}), None: (2555, {0: 2423})}
+assert K.stops('x', 0) == '', 'a dub that leaves out the credits'
 K.look = lambda p: ([{'n': 0, 'lang': 'eng', 'title': ''}], [], [])
 ends = {300: (10144, {}), None: (10144, {0: 5738})}
 r = REAL_CHECK('x', 'en', must=True)

@@ -369,7 +369,7 @@ def stops(path, n):
         seen, heard_to = last_times(path, back)
         if back is None and not seen:
             return ''
-        if seen and seen - heard_to.get(n, 0) <= max(120, seen * .04):
+        if seen and seen - heard_to.get(n, 0) <= max(180, seen * .04):
             return ''
     clock = lambda x: f'{int(x // 3600)}:{int(x % 3600 // 60):02}:{int(x % 60):02}'
     return f'the sound stops at {clock(heard_to.get(n, 0))} of {clock(seen)}'
