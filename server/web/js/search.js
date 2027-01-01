@@ -50,8 +50,8 @@ function phoneView() {
   const l = mix.sort((a, b) => first(a) - first(b)), r = listed(l), busy = all.some((k) => !st[k]), errs = all.filter((k) => st.err[k]).map((k) => `<p role="alert" style="margin: 10px 0; font-size: 15px; line-height: 1.4; color: var(--bad)">${esc(`${serverName(k)} couldn’t search. ${st.err[k].message}`)}</p>`).join('');
   if (sel) return bulkBar(sel.size, [], { right: primary('plus', sel.size ? `Add ${sel.size} ${sel.size === 1 ? 'title' : 'titles'}` : 'Add', { dis: !sel.size, f: () => addMany([...sel.values()], again) }), done: () => { sel = null; }, all: () => l.forEach((x) => { if (!x.id) sel.set(x.key, x); }), none: () => sel.clear() }) + `<main class="pg0"><div class="twos">${r.add}</div><div style="height: 120px"></div></main>`;
   const top = upright() ? `${h1('Search', 30)}<div style="height: 14px"></div>` : '', box1 = `<div data-key="sbox">${searchBox()}</div>`;
-  if (!st.q) return page(top + box1 + empty('Find a movie or show', 'A TMDB, IMDb or TVDB number works too.', '', 'search'));
-  if (!busy && !errs && !l.length) return page(top + box1 + empty('No movie or show by that name', 'Check the spelling, or try fewer words.', bb('refresh', 'Search again', { f: again }), 'search'));
+  if (!st.q) return page(top + box1 + empty('What do you want to watch?', '', '', 'whattowatch'));
+  if (!busy && !errs && !l.length) return page(top + box1 + empty('No movie or show by that name', '', bb('refresh', 'Search again', { f: again }), 'notfound'));
   const own = r.own ? `<section>${lab('In your library', '', 'min-height: 42px', 16)}${r.own}</section>` : '', add = r.add || busy ? `<section>${lab('Not in your library', r.add && can('add') ? selectButton(() => { sel = new Map(); }) : '', 'min-height: 42px', 16)}${r.add}${busy ? loading('Searching') : ''}</section>` : '';
   return page(`${top}${box1}${errs}<div style="margin-top: 10px; ${turned() && own && add ? 'display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px' : ''}">${own}${add}</div>`);
 }
@@ -67,7 +67,7 @@ export const searchPage = {
     if (phone()) return phoneView();
     const two2 = (r = '') => `<div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 50px">${side('movie', r)}${side('show', '')}</div>`, some = [...(st.movie || []), ...(st.show || [])];
     if (sel) return bulkBar(sel.size, [], { right: bb('plus', sel.size ? `Add ${sel.size} ${sel.size === 1 ? 'title' : 'titles'}` : 'Add', { on: 1, dis: !sel.size, f: () => addMany([...sel.values()], again) }), done: () => { sel = null; }, all: () => ['movie', 'show'].forEach((k) => (st[k] || []).slice(0, 40).forEach((x) => { if (!x.id) sel.set(x.key, x); })), none: () => sel.clear(), hint: 'Choose titles to add' }) + `<main style="padding: 0 48px 48px">${two2()}</main>`;
-    if (!st.q) return page(`<div style="padding-top: 52px">${empty('Find a movie or show', 'Type a name at the top. A TMDB, IMDb or TVDB number works too.', '', 'search')}</div>`);
+    if (!st.q) return page(`<div style="padding-top: 52px">${empty('What do you want to watch?', '', '', 'whattowatch')}</div>`);
     if (st.movie && st.show && !st.err.movie && !st.err.show && !titlesOf('movie').length && !titlesOf('show').length) return page(`<div style="padding-top: 52px">${empty('No movie or show by that name', 'Check the spelling, or try fewer words.', bb('refresh', 'Search again', { f: () => { st.q = ''; run(); } }), 'search')}</div>`);
     return page(two2(can('add') && some.some((x) => !x.id) ? selectButton(() => { sel = new Map(); }) : ''));
   },

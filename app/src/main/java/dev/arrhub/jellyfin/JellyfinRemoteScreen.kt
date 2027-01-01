@@ -121,9 +121,10 @@ fun JellyfinRemoteScreen(config: JellyfinConfig, onBack: () -> Unit) {
             val gone = selectedId != null && list != null
             ScreenHeader("TV remote", if (gone) ({ selectedId = null }) else onBack, if (gone) "Devices" else "Activity")
             when {
-                list == null && loadError != null -> MessagePage("Can’t reach Jellyfin", loadError!!, glyph = Glyph.Servers) { MainButton("Try again", { refreshTick++ }, icon = Glyph.Restart) }
+                list == null && loadError != null -> MessagePage("Can’t reach Jellyfin", loadError!!, parrot = dev.arrhub.R.drawable.parrot_offline) { MainButton("Try again", { refreshTick++ }, icon = Glyph.Restart) }
                 list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 gone -> MessagePage("That device isn’t connected any more", "Open Plundarr or Jellyfin on it, then choose it again.", glyph = Glyph.Tv) { MainButton("See the devices", { selectedId = null }) }
+                list.isEmpty() && loadError == null -> MessagePage("Nothing is playing", parrot = dev.arrhub.R.drawable.parrot_remote)
                 else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 24.dp)) {
                     loadError?.let { Prose(it, Modifier.padding(bottom = 8.dp), 15.sp, cs.error) }
                     list.forEach { s ->

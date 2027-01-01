@@ -1,7 +1,7 @@
 // Plundarr for Samsung TVs: a menu across the top, the libraries, full-screen title pages and a built-in Jellyfin player.
 import './compat.js';
 import { store } from './store.js';
-import { data, onData, loadAll } from './data.js';
+import { data, onData, offData, loadAll } from './data.js';
 import { KEY, move, focus, preferred, topScope, registerTvKeys } from './nav.js';
 import { h, clear, label, toast, fadeLong } from './ui.js';
 import { apply } from './look.js';
@@ -24,6 +24,21 @@ const SECTIONS = [
 ];
 
 const root = document.getElementById('app');
+
+/** Takes the opening screen away: with the library there, after four seconds, or at once when a key is pressed. */
+function opened() {
+  const boot = document.getElementById('boot');
+  if (!boot) return;
+  const off = () => { clearTimeout(limit); offData(look); window.removeEventListener('keydown', off, true); boot.remove(); };
+  const look = () => {
+    const waits = shell.up && (shell.section === 'movies' ? !data.movies && !data.movieError : shell.section === 'shows' && !data.shows && !data.showError);
+    if (!waits) raf(() => raf(off));
+  };
+  const limit = setTimeout(off, 4000);
+  window.addEventListener('keydown', off, true);
+  onData(look);
+  look();
+}
 let clockTimer = 0;
 
 function start() {
@@ -33,6 +48,7 @@ function start() {
   store.onChange(() => { if (!store.servers.length) showWelcome(); });
   if (!store.servers.length) showWelcome();
   else openMain();
+  opened();
   updateNotice();
   setTimeout(() => safeAddress(), 8000);
   checkOwn().then((changed) => { if (changed) { if (shell.up) loadAll(); else openMain(); } });

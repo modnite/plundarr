@@ -90,8 +90,8 @@ fun <T> LoadContent(loader: Loader<T>, content: @Composable (T) -> Unit) {
 @Composable
 fun ErrorBox(message: String, unreachable: Boolean = false, retry: () -> Unit) = MessagePage(
     if (unreachable) "Can't reach the server" else "That didn't work",
-    if (unreachable) "Check your connection, or the address under Settings, Servers." else message,
-    Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), if (unreachable) Glyph.Servers else Glyph.Warning,
+    if (unreachable) "" else message,
+    Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), Glyph.Warning, parrot = if (unreachable) dev.arrhub.R.drawable.parrot_offline else null,
 ) { MainButton("Try again", retry, icon = Glyph.Restart) }
 
 /**

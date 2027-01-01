@@ -257,14 +257,14 @@ fun QueueScreen(clients: List<ArrClient>, /** The TV's page around it. */ place:
                         "Can't reach your servers",
                         // A server that answers but says no, a wrong key for one, says why itself.
                         clients.mapNotNull { servers[it.service]?.error }.distinct().filterNot { Regex("connect|resolve|timeout|timed out|unreachable|reset", RegexOption.IGNORE_CASE).containsMatchIn(it) }
-                            .joinToString("\n").ifEmpty { "Check your connection, or the addresses under Settings, Servers." },
-                        Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), Glyph.Servers,
+                            .joinToString("\n"),
+                        Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), parrot = dev.arrhub.R.drawable.parrot_offline,
                     ) { MainButton("Try again", { pollNow++ }, icon = Glyph.Restart) }
                     list == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                     else -> {
                         val shown = visible
                         if (shown.isEmpty()) {
-                            if (tv) MessagePage("All done", "Nothing is downloading right now.", Modifier.fillMaxSize().padding(bottom = 60.dp), Glyph.Check, scroll = false) {
+                            if (tv) MessagePage("Nothing downloading", modifier = Modifier.fillMaxSize().padding(bottom = 60.dp), scroll = false, parrot = dev.arrhub.R.drawable.parrot_idle) {
                                 MainButton("Refresh", ::refreshNow, Modifier.width(170.dp).then(if (place != null) Modifier.focusRequester(place.focus) else Modifier), icon = Glyph.Refresh)
                                 SideButton("Calendar", { place?.calendar = true }, Modifier.width(150.dp))
                             }
@@ -272,9 +272,9 @@ fun QueueScreen(clients: List<ArrClient>, /** The TV's page around it. */ place:
                             else LazyColumn(Modifier.fillMaxSize()) {
                                 item {
                                     MessagePage(
-                                        if (list.isEmpty()) "All done" else "None right now",
-                                        if (list.isEmpty() || filter == QueueFilter.ACTIVE) "Nothing is downloading right now." else "Nothing needs your attention.",
-                                        Modifier.fillParentMaxHeight().padding(bottom = LocalNavSpace.current), Glyph.Check, scroll = false,
+                                        if (list.isEmpty() || filter == QueueFilter.ACTIVE) "Nothing downloading" else "Nothing needs your attention",
+                                        modifier = Modifier.fillParentMaxHeight().padding(bottom = LocalNavSpace.current), glyph = Glyph.Check, scroll = false,
+                                        parrot = if (list.isEmpty() || filter == QueueFilter.ACTIVE) dev.arrhub.R.drawable.parrot_idle else null,
                                     ) { SideButton("Refresh", ::refreshNow, Modifier.widthIn(max = 180.dp), icon = Glyph.Refresh) }
                                 }
                             }

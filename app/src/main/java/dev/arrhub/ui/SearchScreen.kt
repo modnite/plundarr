@@ -130,10 +130,10 @@ fun SearchScreen(clients: List<ArrClient>, library: (ArrClient) -> List<MediaIte
             val low = Modifier.weight(1f).padding(bottom = LocalNavSpace.current)
             val say: (@Composable () -> Unit)? = voice.start?.let { go -> { MainButton("Say a name", go, Modifier.widthIn(max = 220.dp), icon = Glyph.Mic) } }
             when {
-                submitted.isBlank() -> MessagePage("What do you want to watch?", "Type the name of a movie or a show" + (if (say != null) ", or say it." else "."), low, Glyph.Search, buttons = say)
+                submitted.isBlank() -> MessagePage("What do you want to watch?", modifier = low, parrot = dev.arrhub.R.drawable.parrot_whattowatch, buttons = say)
                 found.all { it.state is Load.Loading } -> Box(low.fillMaxWidth(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
                 found.all { (it.state as? Load.Ok)?.value?.isEmpty() == true } ->
-                    MessagePage("No movie or show by that name", if (say != null) "Check the spelling, or say the name instead." else "Check the spelling and try again.", low, Glyph.Search, buttons = say)
+                    MessagePage("No movie or show by that name", modifier = low, parrot = dev.arrhub.R.drawable.parrot_notfound, buttons = say)
                 else -> LazyColumn(
                     Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp + LocalNavSpace.current),
                     verticalArrangement = Arrangement.spacedBy(12.dp),

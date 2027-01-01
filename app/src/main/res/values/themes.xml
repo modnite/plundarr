@@ -1,0 +1,6 @@
+<resources>
+    <!-- What is on screen while the app opens: the parrot and the name, until the first page is drawn. -->
+    <style name="Plundarr" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/opening</item>
+    </style>
+</resources>

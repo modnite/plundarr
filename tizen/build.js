@@ -21,6 +21,9 @@ esbuild.buildSync({
 });
 for (const f of ['index.html', 'style.css']) fs.copyFileSync(path.join(__dirname, 'src', f), path.join(out, f));
 for (const f of ['config.xml', 'icon.png', 'start.webp', 'tmdb.svg']) fs.copyFileSync(path.join(__dirname, 'assets', f), path.join(out, f));
+const birds = path.join(out, 'parrot');
+fs.mkdirSync(birds);
+for (const f of fs.readdirSync(path.join(__dirname, 'assets', 'parrot'))) fs.copyFileSync(path.join(__dirname, 'assets', 'parrot', f), path.join(birds, f));
 const fonts = path.join(out, 'fonts');
 fs.mkdirSync(fonts);
 for (const f of fs.readdirSync(path.join(__dirname, 'assets', 'fonts'))) fs.copyFileSync(path.join(__dirname, 'assets', 'fonts', f), path.join(fonts, f));

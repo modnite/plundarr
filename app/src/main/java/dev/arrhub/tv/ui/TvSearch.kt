@@ -136,7 +136,7 @@ fun TvSearch(
             MainButton(if (submitted.isBlank()) "Type a name" else "Type again", { typing.start() }, if (voice.start == null) Modifier.focusRequester(entry) else Modifier, icon = Glyph.Search)
         }
         if (submitted.isBlank()) {
-            MessagePage("What do you want to watch?", if (voice.start != null) "Say the name of a movie or a show, or type it." else "Type the name of a movie or a show.", Modifier.padding(top = 46.dp), buttons = ways)
+            MessagePage("What do you want to watch?", parrot = dev.arrhub.R.drawable.parrot_whattowatch, buttons = ways)
             return@Column
         }
         val found = clients.map { (service, client) ->
@@ -196,7 +196,7 @@ fun TvSearch(
         }
         when {
             all.isEmpty() && !answered -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { androidx.compose.material3.CircularProgressIndicator() }
-            all.isEmpty() -> if (found.any { it.second is Load.Ok }) MessagePage("No movie or show by that name", if (voice.start != null) "Check the spelling, or say the name instead." else "Check the spelling and try again.", Modifier.padding(top = 46.dp), buttons = ways)
+            all.isEmpty() -> if (found.any { it.second is Load.Ok }) MessagePage("No movie or show by that name", parrot = dev.arrhub.R.drawable.parrot_notfound, buttons = ways)
             else -> Row(Modifier.fillMaxSize().padding(top = 14.dp)) {
                 if (mine.isNotEmpty()) Column(Modifier.width(485.dp)) {
                     Box(Modifier.height(48.dp).padding(start = TvDims.edge), contentAlignment = Alignment.CenterStart) { TvLabel("In your library") }

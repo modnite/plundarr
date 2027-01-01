@@ -24,6 +24,11 @@
 html, body { width: 1920px; height: 1080px; overflow: hidden; background: rgb(var(--bgc)); }
 body { color: var(--ink); font-family: 'Albert Sans', sans-serif; font-size: 1.65rem; font-weight: 400; line-height: 1.25; -webkit-font-smoothing: antialiased; }
 #app { width: 1920px; height: 1080px; }
+/* The opening screen, until the first page is there. */
+#boot { position: absolute; z-index: 99; left: 0; top: 0; width: 1920px; height: 1080px; background: rgb(var(--bgc)); color: var(--ink); }
+#boot svg { position: absolute; left: 50%; transform: translateX(-50%); }
+#boot .bird { top: 320px; height: 440px; }
+#boot .word { bottom: 96px; height: 60px; }
 h1, h2, h3 { font-weight: 400; white-space: nowrap; }
 .f { outline: none; cursor: default; }
 .icon { flex: none; display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
@@ -220,6 +225,12 @@ h1, h2, h3 { font-weight: 400; white-space: nowrap; }
 .picked .tick { background: #fff; color: #0a0a0a; }
 
 .blank { display: flex; flex-direction: column; align-items: center; padding-top: 196px; text-align: center; }
+.blank .bird { display: block; height: 392px; }
+.blank.withbird { padding-top: 112px; }
+.view-search .blank.withbird { padding-top: 40px; }
+.perr .blank.withbird { padding-top: 168px; }
+[data-row] .blank.withbird { padding-top: 40px; }
+.view-activity .blank.withbird { padding-top: 212px; }
 .blank h2 { margin-top: 36px; font-size: 3rem; }
 .blank p { margin-top: 12px; font-size: 1.8rem; color: var(--light); }
 .blank .buttons { margin-top: 52px; }

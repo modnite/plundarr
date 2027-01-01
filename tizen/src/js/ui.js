@@ -292,8 +292,12 @@ export function toggle(text, on, onChange) {
 }
 
 /** A page with nothing on it but why, and what to do about it. */
+// The parrot's poses, each with how wide it is for its height.
+const POSES = { empty: 1.238, idle: 1.297, notfound: 1.391, offline: 1.3, watched: 1.337, complete: 1.204, full: 1.181, wontplay: 1.215, nothingdue: 1.529, whattowatch: 1.181, remote: 1.114, update: 1.572 };
+const parrot = (pose) => h('img', { class: 'bird', src: 'parrot/' + pose + '.svg', style: 'width:' + Math.round(392 * POSES[pose]) + 'px' });
+/** [glyph]: the parrot in that pose, or an icon. */
 export function emptyPage(glyph, title, text, buttons) {
-  return h('div', { class: 'blank' }, glyph ? icon(glyph, 120, 1.2) : null, h('h2', { text: title }), text ? h('p', { text }) : null, buttons && buttons.length ? h('div', { class: 'buttons' }, buttons) : null);
+  return h('div', { class: 'blank' + (POSES[glyph] ? ' withbird' : '') }, POSES[glyph] ? parrot(glyph) : glyph ? icon(glyph, 120, 1.2) : null, h('h2', { text: title }), text ? h('p', { text }) : null, buttons && buttons.length ? h('div', { class: 'buttons' }, buttons) : null);
 }
 
 export function runtimeText(min) {

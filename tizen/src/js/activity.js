@@ -216,7 +216,7 @@ function renderQueue(v, onCount) {
     const empty = !good.length && !bad.length;
     if (!shown && !empty) { shown = true; setTimeout(() => { const a = document.activeElement; if (a && a.classList.contains('tab') && a.classList.contains('on')) focus(preferred(scroller)); }, 0); }
     clear(none);
-    if (empty) none.appendChild(emptyPage('down', 'Nothing is downloading', 'What you add or search for shows up here while it comes in.'));
+    if (empty) none.appendChild(emptyPage('idle', 'Nothing downloading'));
     [rows, cards].forEach((m) => Object.keys(m).forEach((k) => { if (m[k].fresh && scroller.offsetParent) { m[k].fresh = false; fit(m[k].title || m[k].h2, 0.62); const b = m[k].el.querySelector('.bigin .buttons'); if (b) fitRow(b); } }));
     onCount(good.length);
     if (mine && document.activeElement !== had) { const f = scroller.querySelectorAll('.f'); if (scroller.contains(had)) focus(had); else focus(f[Math.min(at, f.length - 1)] || preferred(v)); }
@@ -270,7 +270,7 @@ function renderCalendar(v, range) {
       drawn = sig;
       const at = Array.prototype.indexOf.call(list.children, document.activeElement);
       clear(list); clear(none);
-      if (!all.length) none.appendChild(emptyPage('act', bad.length ? "Can't show the calendar" : 'Nothing in these two weeks', bad.length ? bad.join('. ') : 'Shows and movies you follow appear here when they come out.'));
+      if (!all.length) none.appendChild(bad.length ? emptyPage('offline', "Can't show the calendar", bad.join('. ')) : emptyPage('nothingdue', 'Nothing due'));
       const today = new Date().toDateString();
       all.forEach((e) => {
         // Release dates have no time and come as midnight UTC, so they are read in UTC.

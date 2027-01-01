@@ -155,7 +155,7 @@ export function renderLibrary(service) {
     const grid = (list, title, head) => {
       const n = look.columns;
       for (let i = 0; i < list.length; i += n) rows.appendChild(shelf('all' + i, i ? null : heading(title, true, head), i || view !== 'low' || picks.on ? null : h('div', { class: 'line note', text: (list.length === 1 ? '1 cinema recording.' : list.length + ' cinema recordings.') + ' Upgrade looks for a proper copy.' }), line('cards', list.slice(i, i + n).map((it) => tile(it, open, picks.on ? picks : null)))));
-      if (!list.length) rows.appendChild(shelf('none', heading(title, true, head), h('div', { class: 'line note', text: view === 'collections' ? 'Radarr lists a collection once a movie from it is in your library.' : 'None right now.' })));
+      if (!list.length) rows.appendChild(shelf('none', heading(title, true, head), !narrowed() && view === 'missing' ? emptyPage('complete', 'Nothing is missing') : view === 'unwatched' ? emptyPage('watched', "You've watched everything") : h('div', { class: 'line note', text: view === 'collections' ? 'Radarr lists a collection once a movie from it is in your library.' : 'None right now.' })));
     };
 
     const heroRow = (it) => {
@@ -205,10 +205,10 @@ export function renderLibrary(service) {
       if (!list) { rows.appendChild(spinner()); picture(); return; }
       if (err && !list.length) {
         const status = /\b[45]\d\d\b/.test(err), again = button('Try again', () => { data[movies ? 'movies' : 'shows'] = null; last = ''; draw(); reloadLibrary(service); }, { icon: 'restart', w: 360 });
-        say(emptyPage('srv', status ? (movies ? 'Radarr' : 'Sonarr') + " didn't open the library" : "Can't reach your " + what, status ? err : 'Check that the TV is online, or the address in Settings, Servers.', [again, button('Servers', () => shell.show('settings', true), { icon: 'set', w: 320 })]));
+        say(emptyPage(status ? 'srv' : 'offline', status ? (movies ? 'Radarr' : 'Sonarr') + " didn't open the library" : "Can't reach your " + what, status ? err : '', [again, button('Servers', () => shell.show('settings', true), { icon: 'set', w: 320 })]));
         return;
       }
-      if (!list.length) { say(emptyPage(movies ? 'film' : 'tv', 'Nothing here yet', 'Search for a ' + (movies ? 'movie' : 'show') + ' you like and press Add.', [button('Search', () => shell.show('search', true), { icon: 'search' })])); return; }
+      if (!list.length) { say(emptyPage('empty', 'Nothing here yet', '', [button('Search', () => shell.show('search', true), { icon: 'search' })])); return; }
       if (!allowed(list).some((x) => x[0] === view)) view = 'all';
       fill(list);
       if (data.matchesError && !data.matches) rows.firstChild.insertBefore(h('div', { class: 'line note', text: data.matchesError }), rows.firstChild.firstChild.nextSibling);

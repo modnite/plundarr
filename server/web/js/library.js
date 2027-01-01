@@ -180,22 +180,21 @@ async function upgradeAll(list) {
 // ---- the page
 const wall = (g, s, sub, r) => page(`<div style="padding-top: 52px">${empty(s, sub, r, g)}</div>`);
 export function unreachable(kind) {
-  const n = serverName(kind), fine = !S.err[kind === 'movie' ? 'sonarr' : 'radarr'];
-  return wall('servers', `Can’t reach your ${kind}s`, `${n} isn’t answering.${fine ? ' Everything else still works.' : ''}`, bb('refresh', 'Try again', { on: 1, f: () => loadLibrary(kind) }) + (can('admin') ? bb('servers', 'Servers', { h: '#/settings/servers' }) : ''));
+  return wall('offline', `Can’t reach your ${kind}s`, '', bb('refresh', 'Try again', { on: 1, f: () => loadLibrary(kind) }) + (can('admin') ? bb('servers', 'Servers', { h: '#/settings/servers' }) : ''));
 }
 const selectBar = (picked, l) => bulkBar(picked.length, titleActs(picked, stop, { remove: removeDialog, upgrade: upgradeAll }), { done: stop, all: () => l.forEach((x) => st.sel.add(x.key)), none: () => st.sel.clear(), hint: 'Choose some titles' });
 function library(kind) {
   const all = kind === 'movie' ? S.movies : S.shows, s = serverOf(kind), film = kind === 'movie';
   if (!linked(s)) return wall('servers', serverName(kind) + ' isn’t linked', film ? 'Radarr looks after movies. Link it to see them here.' : 'Sonarr looks after shows. Link it to see them here.', can('admin') ? bb('servers', 'Servers', { on: 1, h: '#/settings/servers' }) : '');
   if (!all || (S.err[s] && !all.length)) return S.err[s] ? unreachable(kind) : page(loading());
-  if (!all.length) return wall(film ? 'film' : 'tv', 'Nothing here yet', phone() ? 'Open Search, type a name, then press Add.' : 'Type a name in the box at the top, then press Add.', can('admin') ? bb('folder', 'Files I already have', { h: '#/files' }) : '');
+  if (!all.length) return wall('empty', 'Nothing here yet', '', can('admin') ? bb('folder', 'Files I already have', { h: '#/files' }) : '');
   const v = viewOf(kind);
   if (v === 'collections' && film && !st.on) return collections();
   if (v === 'home' && !st.on) return home(kind, all);
   const l = v === 'home' || v === 'collections' ? newest(all) : visible(kind), list = pref.layout === 'list' && v !== 'home';
   const lowB = v === 'low' && can('admin') && l.length ? bb('upgrade', st.upgrading ? 'Upgrading ' + st.upgrading : 'Upgrade all', { dis: !!st.upgrading, f: () => { upgradeAll(l); } }) : '';
   const deps = [kind, S.ver, list, pref.posterSize, pref[kind + 'Sort'], v, pref.unwatched, st.on, [...st.sel], S.me.role];
-  const body = !l.length ? empty(narrowed(kind) ? 'None left to watch here' : v === 'missing' ? 'Nothing is missing' : v === 'unwatched' ? 'You’ve watched everything' : v === 'low' ? 'No cam or telesync copies' : 'Nothing here', '', bb('', film ? 'All movies' : 'All shows', { f: () => setView(kind)('all') }))
+  const body = !l.length ? empty(narrowed(kind) ? 'None left to watch here' : v === 'missing' ? 'Nothing is missing' : v === 'unwatched' ? 'You’ve watched everything' : v === 'low' ? 'No cam or telesync copies' : 'Nothing here', '', bb('', film ? 'All movies' : 'All shows', { f: () => setView(kind)('all') }), narrowed(kind) ? '' : { missing: 'complete', unwatched: 'watched' }[v] || '')
     : block('titles', deps, () => (list ? listW(kind, l) : gridW(l.map((x) => cell(x)).join(''))));
   if (st.on) return selectBar(all.filter((x) => st.sel.has(x.key)), l) + `<main class="pg0">${body}${bulkRoom()}</main>`;
   if (phone()) return page(hd(film ? 'Movies' : 'Shows', tools(kind)) + elsewhere() + (lowB ? `<div style="margin-bottom: 14px">${lowB}</div>` : '') + body);

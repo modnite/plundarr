@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@android:color/black" />
+    <item android:width="@dimen/opening_w" android:height="@dimen/opening_h" android:drawable="@drawable/parrot" android:gravity="center" />
+    <item android:width="@dimen/opening_word_w" android:height="@dimen/opening_word_h" android:bottom="@dimen/opening_word_up" android:drawable="@drawable/parrot_word" android:gravity="bottom|center_horizontal" />
+</layer-list>

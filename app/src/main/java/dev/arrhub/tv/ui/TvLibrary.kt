@@ -153,14 +153,14 @@ fun TvLibrary(
         SideEffect { place.hero = null }
         MessagePage(
             if (failed.unreachable) "Can't reach your $what" else "${service.displayName} didn't open the library",
-            if (failed.unreachable) "Check that the TV is online, or the address in Settings, Servers." else failed.message,
-            Modifier.padding(top = 72.dp), glyph = Glyph.Servers,
+            if (failed.unreachable) "" else failed.message,
+            Modifier.padding(top = 72.dp), glyph = Glyph.Servers, parrot = if (failed.unreachable) dev.arrhub.R.drawable.parrot_offline else null,
         ) { MainButton("Try again", loader.reload, Modifier.width(180.dp), icon = Glyph.Restart); dev.arrhub.ui.SideButton("Servers", onServers, Modifier.width(160.dp), icon = Glyph.Settings) }
         return
     }
     LoadContent(loader) { all ->
         if (all.isEmpty()) {
-            MessagePage("Nothing here yet", "Search for a ${if (movies) "movie" else "show"} you like and press Add.", Modifier.padding(top = 72.dp), glyph = if (movies) Glyph.Film else Glyph.Tv) { MainButton("Search", onSearch, icon = Glyph.Search) }
+            MessagePage("Nothing here yet", modifier = Modifier.padding(top = 72.dp), parrot = dev.arrhub.R.drawable.parrot_empty) { MainButton("Search", onSearch, icon = Glyph.Search) }
             return@LoadContent
         }
         val ctx = LocalContext.current
@@ -292,7 +292,8 @@ fun TvLibrary(
                                     )
                                 } }
                             }
-                            Kind.NONE -> SlimText(if (show == LibShow.COLLECTIONS) "Radarr lists a collection once a movie from it is in your library." else "None right now.", 18.sp, FontWeight.Normal, MaterialTheme.colorScheme.soft, Modifier.padding(start = TvDims.edge, top = 20.dp))
+                            Kind.NONE -> if (show.nonePose(narrowed) != null) MessagePage(show.noneTitle(narrowed), scroll = false, parrot = show.nonePose(narrowed))
+                            else SlimText(if (show == LibShow.COLLECTIONS) "Radarr lists a collection once a movie from it is in your library." else "None right now.", 18.sp, FontWeight.Normal, MaterialTheme.colorScheme.soft, Modifier.padding(start = TvDims.edge, top = 20.dp))
                         }
                     }
                 }

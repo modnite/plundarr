@@ -37,23 +37,24 @@ internal fun bleed(by: Dp = 20.dp): Modifier = Modifier.layout { m, c ->
 /**
  * Buttons side by side across the page. Equal widths when every label fits, otherwise each as wide as its label needs,
  * and when even that is too much the last ones move to the next line. A label never wraps or gets cut.
+ * A single button is at most [alone] wide, in the middle.
  */
 @Composable
-internal fun ButtonRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, content: @Composable () -> Unit) =
+internal fun ButtonRow(modifier: Modifier = Modifier, gap: Dp = 8.dp, alone: Dp = Dp.Infinity, content: @Composable () -> Unit) =
     Layout(content, modifier) { items, c ->
         val g = gap.roundToPx()
         val need = items.map { it.maxIntrinsicWidth(Constraints.Infinity) }
         val room = if (c.hasBoundedWidth) c.maxWidth else need.sum() + g * (items.size - 1)
         val lines = splitRow(need, room, g)
         val placed = lines.map { line ->
-            val widths = shareRow(line.map { need[it] }, room, g)
+            val widths = if (items.size == 1 && alone != Dp.Infinity) listOf(maxOf(need[0], alone.roundToPx()).coerceAtMost(room)) else shareRow(line.map { need[it] }, room, g)
             line.mapIndexed { i, at -> items[at].measure(Constraints.fixedWidth(widths[i])) }
         }
         val heights = placed.map { l -> l.maxOf { it.height } }
         layout(room, heights.sum() + g * (lines.size - 1).coerceAtLeast(0)) {
             var y = 0
             placed.forEachIndexed { n, l ->
-                var x = 0
+                var x = if (items.size == 1) (room - l[0].width) / 2 else 0
                 l.forEach { p -> p.placeRelative(x, y + (heights[n] - p.height) / 2); x += p.width + g }
                 y += heights[n] + g
             }

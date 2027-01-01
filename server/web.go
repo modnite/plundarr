@@ -54,12 +54,14 @@ func loadWeb(files fs.FS) map[string]webFile {
 			f.kind = "font/woff2"
 		case ".png":
 			f.kind = "image/png"
+		case ".svg":
+			f.kind = "image/svg+xml"
 		case ".wasm":
 			f.kind = "application/wasm"
 		case ".webmanifest":
 			f.kind = "application/manifest+json"
 		}
-		if strings.HasPrefix(f.kind, "text/") || f.kind == "application/wasm" {
+		if strings.HasPrefix(f.kind, "text/") || f.kind == "image/svg+xml" || f.kind == "application/wasm" {
 			var b bytes.Buffer
 			z, _ := gzip.NewWriterLevel(&b, gzip.BestCompression)
 			z.Write(raw)

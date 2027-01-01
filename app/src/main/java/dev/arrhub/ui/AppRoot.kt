@@ -84,6 +84,7 @@ fun AppRoot(store: CredentialStore) {
     }
 
     val current = configs
+    androidx.compose.runtime.SideEffect { if (current != null) dev.arrhub.Opening.done = true }
     val homeState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     // Same accent tint as the TV app (tvTinted): backgrounds about 9%, panels about 13%, so the accent colours
     // the whole screen. Flat colours only, no extra drawing work. Light themes are left as they are.
@@ -95,7 +96,7 @@ fun AppRoot(store: CredentialStore) {
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = tinted.background, contentColor = tinted.onBackground) {
     androidx.compose.runtime.CompositionLocalProvider(LocalDetailsHost provides details) {
     when {
-        current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        current == null -> Unit // the opening screen is still up, see MainActivity.keepOpening
         current.isEmpty() -> SetupScreen(store = store, onDone = { overlay = Overlay.NONE })
         overlay == Overlay.JELLYFIN_REMOTE && jellyfin?.isReady == true -> {
             BackHandler { overlay = Overlay.NONE }

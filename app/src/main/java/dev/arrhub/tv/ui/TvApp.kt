@@ -80,6 +80,7 @@ private enum class TvSection(val label: String) {
 fun TvApp(store: CredentialStore) {
     val configs by store.configs.collectAsState(initial = null)
     val current = configs
+    androidx.compose.runtime.SideEffect { if (current != null) dev.arrhub.Opening.done = true }
     // The TV leans harder on the chosen accent than the phone: backgrounds and panels take a visible tint of it.
     val base = MaterialTheme.colorScheme
     val tinted = remember(base) { tvTinted(base) }
@@ -91,7 +92,7 @@ fun TvApp(store: CredentialStore) {
     // A Surface sets the default text colour (onBackground); without it Compose text falls back to black.
     androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
     when {
-        current == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+        current == null -> Unit // the opening screen is still up, see MainActivity.keepOpening
         current.isEmpty() -> SetupScreen(store = store, onDone = {})
         else -> TvHome(store, current)
     }

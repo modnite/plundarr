@@ -20,6 +20,9 @@ import dev.arrhub.ui.ArrTheme
 import dev.arrhub.ui.LocalIsDark
 import dev.arrhub.ui.ThemePrefs
 
+/** Whether a first page has been drawn; until then the opening screen stays. */
+object Opening { @Volatile var done = false }
+
 class MainActivity : ComponentActivity() {
     override fun attachBaseContext(newBase: android.content.Context) {
         super.attachBaseContext(newBase)
@@ -58,6 +61,20 @@ class MainActivity : ComponentActivity() {
             }
         }
         untrim = SemanticsTrim.install(this)
+        keepOpening()
+    }
+
+    /** The parrot stays up until the first page is there, so that no empty one comes in between. Two seconds at most. */
+    private fun keepOpening() {
+        val until = android.os.SystemClock.uptimeMillis() + 2000
+        val page = window.decorView
+        page.viewTreeObserver.addOnPreDrawListener(object : android.view.ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                val done = Opening.done || android.os.SystemClock.uptimeMillis() > until
+                if (done) page.viewTreeObserver.removeOnPreDrawListener(this) else page.postInvalidateDelayed(8)
+                return done
+            }
+        })
     }
 
     override fun onStart() {
