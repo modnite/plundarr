@@ -9,10 +9,10 @@ import { playJellyfin } from './player.js';
 export const onItsWay = { percent: {}, episodes: {} };
 const roots = {};   // by server address: { at, root }, asked again after five minutes
 
-/** Plundarr's address: where Radarr or Sonarr is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. */
-export function rootOf(client) {
+/** Plundarr's address: where Radarr or Sonarr is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. `again` asks once more after a "no". */
+export function rootOf(client, again) {
   const base = baseUrl(client.config), known = roots[base];
-  if (known && (known.root || Date.now() - known.at < 300000)) return Promise.resolve(known.root);
+  if (known && (known.root || !again && Date.now() - known.at < 300000)) return Promise.resolve(known.root);
   const through = /^(.*)\/(radarr|sonarr)$/.exec(base), c = client.config;
   const keep = (r) => { roots[base] = { at: Date.now(), root: r }; return r; };
   if (through) return Promise.resolve(through[1]);

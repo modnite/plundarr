@@ -363,21 +363,81 @@ func (c *codeWriter) Unwrap() http.ResponseWriter { return c.ResponseWriter }
 
 // address tells linked phones and TVs where Plundarr is reachable from everywhere, so they can move there by themselves.
 func (s *Server) address(w http.ResponseWriter, r *http.Request) {
-	reply(w, 200, map[string]string{"address": publicAddress()})
+	out := map[string]string{"address": publicAddress()}
+	if e := s.arrOf(r); e != nil && out["address"] != "" {
+		if code := s.addSwap(e.ID); code != "" {
+			out["code"] = code
+		}
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	reply(w, 200, out)
+}
+
+// A swap is a code that shows an app was at home a moment ago. A device at home can still reach the public address from
+// outside, when it asks another name server than the one in the house. It works once, and only next to the key it was given for.
+type swap struct {
+	engine string
+	until  time.Time
+}
+
+const swapLife, swapMost = 5 * time.Minute, 200
+
+func (s *Server) addSwap(engine string) string {
+	code := newKey() + newKey()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for k, c := range s.swaps {
+		if time.Now().After(c.until) {
+			delete(s.swaps, k)
+		}
+	}
+	if len(s.swaps) >= swapMost {
+		return ""
+	}
+	if s.swaps == nil {
+		s.swaps = map[string]swap{}
+	}
+	s.swaps[hashKey(code)] = swap{engine, time.Now().Add(swapLife)}
+	return code
+}
+
+// useSwap takes a code out of the list, whatever comes of it, and says whose key has to come with it.
+func (s *Server) useSwap(code string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	k := hashKey(code)
+	c, ok := s.swaps[k]
+	delete(s.swaps, k)
+	if !ok || time.Now().After(c.until) {
+		return ""
+	}
+	return c.engine
 }
 
 // adopt gives an app that is linked straight to Radarr, Sonarr or Prowlarr a key of its own, so it can go through Plundarr's
-// encrypted address from then on. It has to be at home and show their real keys, with which it could do everything already.
+// encrypted address from then on. It has to be at home, or have a code it was given there just before, and show their real
+// keys, with which it could do everything already.
 func (s *Server) adopt(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Name string
 		Keys map[string]string
+		Code string
 	}
-	if outside(r) || !isHTTPS(r) || publicAddress() == "" {
+	if !isHTTPS(r) || publicAddress() == "" {
 		denied(w, http.StatusForbidden, homeOnly)
 		return
 	}
-	if !readJSON(w, r, &in) {
+	must := "" // whose key has to be there
+	if outside(r) {
+		// Whatever is wrong gets the same answer, before the keys are looked at.
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&in) == nil && in.Code != "" {
+			must = s.useSwap(in.Code)
+		}
+		if must == "" {
+			denied(w, http.StatusForbidden, homeOnly)
+			return
+		}
+	} else if !readJSON(w, r, &in) {
 		return
 	}
 	who := try{"adopt " + caller(r).String(), limitTries}
@@ -392,7 +452,7 @@ func (s *Server) adopt(w http.ResponseWriter, r *http.Request) {
 			own = append(own, e)
 		}
 	}
-	if !slices.ContainsFunc(own, func(e *Engine) bool { return e.API != "" }) {
+	if !slices.ContainsFunc(own, func(e *Engine) bool { return e.API != "" && (must == "" || e.ID == must) }) {
 		s.limit.failed(who)
 		fail(w, http.StatusUnauthorized, "Those keys aren't from here.")
 		return

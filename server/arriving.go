@@ -457,15 +457,21 @@ func (s *Server) known(h http.HandlerFunc) http.HandlerFunc {
 
 // hasKey says whether a request comes with a device's key, or with the key of Radarr or Sonarr.
 func (s *Server) hasKey(r *http.Request) bool {
+	_, ok := s.store.DeviceFor(keyFrom(r))
+	return ok || s.arrOf(r) != nil
+}
+
+// arrOf is Radarr or Sonarr when a request from home comes with its key.
+func (s *Server) arrOf(r *http.Request) *Engine {
 	key := keyFrom(r)
-	_, ok := s.store.DeviceFor(key)
 	for _, id := range []string{"radarr", "sonarr"} {
-		if e := s.engine(id); !ok && !outside(r) && e != nil && e.Addr() != "" {
-			own := e.APIKey()
-			ok = own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(key)) == 1
+		if e := s.engine(id); !outside(r) && e != nil && e.Addr() != "" {
+			if own := e.APIKey(); own != "" && subtle.ConstantTimeCompare([]byte(own), []byte(key)) == 1 {
+				return e
+			}
 		}
 	}
-	return ok
+	return nil
 }
 
 // keyOr lets in who has a key, or signed in with one of these roles. An empty role is everyone who signed in.
