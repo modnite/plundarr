@@ -33,8 +33,8 @@ function start() {
   if (!store.servers.length) showWelcome();
   else openMain();
   updateNotice();
-  setTimeout(safeAddress, 8000);
-  setInterval(safeAddress, 3600000);
+  setTimeout(() => safeAddress(), 8000);
+  setInterval(() => safeAddress(), 3600000);
 }
 
 // A brief "Plundarr updated to X" the first time the app opens after an update was installed.

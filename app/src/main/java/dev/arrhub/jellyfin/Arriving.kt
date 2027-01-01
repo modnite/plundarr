@@ -63,11 +63,11 @@ private data class ArrivingList(val items: List<Arriving> = emptyList())
 internal object PlundarrServer {
     private val known = ConcurrentHashMap<String, Pair<Long, String?>>()
 
-    /** Its address: where the server is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. */
-    suspend fun root(c: ServerConfig): String? {
+    /** Its address: where the server is linked through it, else port 7575 on the same machine, or plundarr.wg beside radarr.wg. [again] asks once more after a "no". */
+    suspend fun root(c: ServerConfig, again: Boolean = false): String? {
         val base = c.baseUrl
         for (end in listOf("/radarr", "/sonarr")) if (base.endsWith(end)) return base.removeSuffix(end)
-        known[base]?.let { (at, root) -> if (root != null || System.currentTimeMillis() - at < 300_000) return root }
+        known[base]?.let { (at, root) -> if (root != null || (!again && System.currentTimeMillis() - at < 300_000)) return root }
         val beside = c.host.substringAfter('.', "").takeIf { it.isNotEmpty() && ':' !in c.host && c.host.any(Char::isLetter) }?.let { c.copy(host = "plundarr.$it", urlBase = "").baseUrl }
         val root = listOfNotNull(c.copy(port = 7575, urlBase = "").baseUrl.takeIf { !c.useHttps }, beside).firstOrNull { isPlundarr(it) }
         known[base] = System.currentTimeMillis() to root
