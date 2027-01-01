@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,6 +51,8 @@ type Compress struct {
 	On   bool `json:"on"`
 	Keep int  `json:"keep"` // days an original is kept
 	Also bool `json:"also"` // big HEVC files too
+	// Skip are titles to leave alone, as "radarr/12" or "sonarr/34".
+	Skip []string `json:"skip,omitempty"`
 }
 
 const compressKeep = 7
@@ -279,10 +282,10 @@ func (h *shelf) oldFiles(e *Engine, also bool) (l []candidate) {
 // due are the files that still have to be made smaller.
 func (s *Server) due() []candidate {
 	var l []candidate
-	also := s.compressSettings().Also
+	set := s.compressSettings()
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e, h := s.engine(id), s.library.of(id); e != nil && h != nil {
-			l = append(l, h.oldFiles(e, also)...)
+			l = append(l, h.oldFiles(e, set.Also)...)
 		}
 	}
 	slices.SortFunc(l, func(a, b candidate) int {
@@ -293,6 +296,9 @@ func (s *Server) due() []candidate {
 	defer c.mu.Unlock()
 	c.shared, c.relist = 0, false
 	return slices.DeleteFunc(l, func(x candidate) bool {
+		if slices.Contains(set.Skip, x.engine.ID+"/"+strconv.Itoa(x.title)) {
+			return true
+		}
 		i, err := os.Lstat(x.File)
 		if err != nil || !i.Mode().IsRegular() {
 			return true
@@ -710,6 +716,7 @@ func (s *Server) saveCompress(w http.ResponseWriter, r *http.Request, _ *Session
 	in := struct {
 		On, Also *bool
 		Keep     *int
+		Skip     *[]string
 	}{}
 	if !readJSON(w, r, &in) {
 		return
@@ -727,6 +734,9 @@ func (s *Server) saveCompress(w http.ResponseWriter, r *http.Request, _ *Session
 	}
 	if in.Keep != nil {
 		set.Keep = *in.Keep
+	}
+	if in.Skip != nil {
+		set.Skip = *in.Skip
 	}
 	if err := s.store.Change(func(d *data) { d.Compress = &set }); err != nil {
 		failErr(w, err)

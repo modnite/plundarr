@@ -25,7 +25,7 @@ function now(d) {
   if (!d.there) return para('Compressor not running', '', 'var(--bad)');
   if (d.now) {
     const s = d.now.paused ? d.waiting || 'Waiting' : `${STAGE[d.now.stage] || ''}, ${Math.round(d.now.done * 100)}%${d.now.speed ? `, ${d.now.speed.toFixed(1)}×` : ''}`;
-    return line(null, d.now.name, s, `<span style="width: 180px">${bar(d.now.done * 100)}</span>`);
+    return line(null, d.now.name, s, `<span style="width: min(180px, 30vw)">${bar(d.now.done * 100)}</span>`);
   }
   return line(null, !d.on ? 'Off' : d.waiting ? 'Waiting' : d.left ? 'Starting' : 'All done', d.on ? d.waiting : '');
 }

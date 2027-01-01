@@ -311,6 +311,25 @@ func TestCompressLeavesAlone(t *testing.T) {
 	}
 }
 
+func TestCompressSkips(t *testing.T) {
+	_, s := newSmallWorld(t)
+	l := s.due()
+	if len(l) == 0 {
+		t.Fatal("nothing to do")
+	}
+	id := fmt.Sprintf("%s/%d", l[0].engine.ID, l[0].title)
+	w := httptest.NewRecorder()
+	s.saveCompress(w, httptest.NewRequest("PUT", "/plundarr/v1/compress", strings.NewReader(`{"skip":["`+id+`"]}`)), nil)
+	for _, c := range s.due() {
+		if c.engine.ID == l[0].engine.ID && c.title == l[0].title {
+			t.Error("a skipped title is still due", w.Code, w.Body)
+		}
+	}
+	if set := s.compressSettings(); !set.On || set.Keep != compressKeep || len(set.Skip) != 1 {
+		t.Error("the rest of the settings changed", set)
+	}
+}
+
 func TestCompressTurnedOff(t *testing.T) {
 	x, s := newSmallWorld(t)
 	ctx := context.Background()
