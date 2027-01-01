@@ -43,7 +43,7 @@ object SafeAddress {
         try {
             for (pause in listOf(0L, 15_000, 60_000, 180_000, 600_000)) {
                 delay(pause)
-                if (!open()) return
+                if (pause > 0 && !open()) return // the first time it is only just opening
                 asking = !withContext(Dispatchers.IO) { runCatching { move() }.getOrElse { it is ArrApiException } }
                 if (!asking) return
             }
