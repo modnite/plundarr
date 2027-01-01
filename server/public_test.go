@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -163,6 +164,46 @@ func TestSettingsWorkFromOutside(t *testing.T) {
 		if w := from(front, abroad, "POST", p, "{}", nil); w.Code != 401 {
 			t.Errorf("%s without a sign-in: %d", p, w.Code)
 		}
+	}
+}
+
+// A phone that is removed can't change anything any more, wherever it is.
+func TestRemovedDeviceIsRefusedAtOnce(t *testing.T) {
+	front, store, _ := setup(t)
+	d, key, _ := store.AddDevice("phone", "boss")
+	h := map[string]string{"X-Api-Key": key}
+	try := func() int { return from(front, abroad, "POST", "/radarr/api/v3/notification", "{}", h).Code }
+	if c := try(); c != 200 {
+		t.Fatal("before:", c)
+	}
+	if ok, err := store.RemoveDevice(d.ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if c := try(); c != 401 {
+		t.Error("after:", c)
+	}
+}
+
+// Nobody on the internet can claim a server that isn't set up yet, also when they come in through a proxy.
+func TestFirstSetupStaysAtHome(t *testing.T) {
+	wizard = "false"
+	old := trustedProxies
+	trustedProxies = func() []netip.Prefix { return readProxies("192.168.240.1") }
+	defer func() { wizard, trustedProxies = "true", old }()
+	front, _, _ := setup(t)
+	claim := func(ip, said string) int {
+		return from(front, ip, "POST", "/plundarr/v1/setup/claim", "", map[string]string{"X-Forwarded-For": said}).Code
+	}
+	for _, said := range []string{abroad, "192.168.1.5, " + abroad} {
+		if c := claim("192.168.240.1", said); c != 403 {
+			t.Errorf("%s through the proxy: %d", said, c)
+		}
+	}
+	if c := claim(abroad, "192.168.1.5"); c != 403 {
+		t.Error("with a made-up address:", c)
+	}
+	if c := claim("192.168.240.1", "192.168.1.5"); c != 200 {
+		t.Error("from home through the proxy:", c)
 	}
 }
 
