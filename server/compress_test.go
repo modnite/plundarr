@@ -315,7 +315,8 @@ func TestSeveralAtOnce(t *testing.T) {
 		t.Fatal(len(x.jobs), "files at once")
 	}
 	// Plundarr is started again: the work isn't lost.
-	s.smaller.jobs, s.smaller.left = nil, s.due()
+	s.smaller.jobs = nil
+	s.smaller.left = s.due()
 	if s.compressStep(ctx, set); len(x.dropped) != 0 || len(x.jobs) != compressFiles || len(s.smaller.jobs) != compressFiles {
 		t.Error("work is thrown away", x.dropped, len(x.jobs))
 	}
@@ -323,7 +324,9 @@ func TestSeveralAtOnce(t *testing.T) {
 	if !s.compressStep(ctx, set) || content(t, x.film) != "small" || len(x.dropped) != 1 || len(x.st) != compressFiles-1 {
 		t.Error("one that is done isn't taken in", x.dropped)
 	}
-	s.smaller.left = s.due()
+	if s.smaller.left = s.due(); len(s.smaller.left) != 6-compressFiles {
+		t.Error("files that are being worked on are due again", len(s.smaller.left))
+	}
 	if s.compressStep(ctx, set); len(x.jobs) != compressFiles+1 {
 		t.Error("the next one doesn't start", len(x.jobs))
 	}
@@ -458,6 +461,18 @@ func TestCompressorStandsStill(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("it can't be stopped while it stands still")
+	}
+}
+
+func TestNextQuality(t *testing.T) {
+	for _, x := range []struct {
+		q          int
+		score, low float64
+		next       int
+	}{{22, 93.3, 90, 19}, {22, 95.1, 90, 22}, {20, 94.9, 91, 19}, {22, 97, 93, 24}, {22, 97, 88.1, 22}, {22, 96, 86, 19}} {
+		if n := nextQuality(x.q, x.score, x.low); n != x.next {
+			t.Errorf("%v: %d", x, n)
+		}
 	}
 }
 

@@ -49,7 +49,11 @@ const (
 	worthwhile = 0.75 // the picture has to become at least this much smaller
 )
 
-var qualities = []int{16, 18, 20, startAt, 24} // the ones that are tried
+const (
+	finest   = 16 // the qualities that are tried
+	coarsest = 25
+	perStep  = 0.75 // about what the score loses from one quality to the next
+)
 
 type squeezeJob struct {
 	File string `json:"file"`
@@ -94,7 +98,8 @@ type compressor struct {
 	scorer []string // an ffmpeg that has libvmaf
 	jobs   []*squeezing
 	heard  time.Time
-	files  int // that may go on
+	files  int            // that may go on
+	liked  map[string]int // the quality that was right for the last file of a folder: episodes are much alike
 }
 
 // squeezing is the work on one file.
@@ -630,7 +635,7 @@ func (c *squeezing) try(ctx context.Context, file string, v *contents) (quality 
 				return nil, err
 			}
 			all = append(all, l...)
-			c.stage("trying", (float64(steps)+float64(i+1)/float64(len(pieces)))/4, 0)
+			c.stage("trying", (float64(steps)+float64(i+1)/float64(len(pieces)))/3, 0)
 		}
 		steps++
 		r := &result{share: float64(now) / float64(max(was, 1))}
@@ -639,46 +644,63 @@ func (c *squeezing) try(ctx context.Context, file string, v *contents) (quality 
 		log.Printf("%s at quality %d: %.0f%% of the size, score %.1f, worst moments %.1f", path.Base(file), q, 100*r.share, r.score, r.low)
 		return r, nil
 	}
-	good := func(r *result) bool { return r.score >= goodScore && r.low >= goodLow }
-	i := slices.Index(qualities, startAt)
-	r, err := one(qualities[i])
-	if err != nil {
-		return 0, "", err
-	}
-	if good(r) {
-		for i+1 < len(qualities) {
-			next, err := one(qualities[i+1])
-			if err != nil {
-				return 0, "", err
-			}
-			if !good(next) {
+	folder := path.Dir(file)
+	c.mu.Lock()
+	q := cmp.Or(c.liked[folder], startAt)
+	c.mu.Unlock()
+	const much = "It wouldn't get much smaller without looking worse."
+	best, fair := 0, 0
+	for best == 0 || seen[best+1] == nil {
+		r, err := one(q)
+		if err != nil {
+			return 0, "", err
+		}
+		next := nextQuality(q, r.score, r.low)
+		if r.score >= goodScore && r.low >= goodLow {
+			best = max(best, q)
+			if next = min(next, coarsest); next <= q || seen[next] != nil {
 				break
 			}
-			i, r = i+1, next
-		}
-	} else {
-		for !good(r) {
-			if r.share > worthwhile || i == 0 { // better would be even bigger
-				for _, q := range qualities {
-					if r := seen[q]; r != nil && r.share <= worthwhile {
-						if r.score >= fairScore && r.low >= fairLow {
-							return q, "", nil
-						}
-						break
-					}
-				}
-				return 0, "It wouldn't get much smaller without looking worse.", nil
+		} else {
+			if r.share <= worthwhile && r.score >= fairScore && r.low >= fairLow {
+				fair = q // the next ones are better still
 			}
-			i--
-			if r, err = one(qualities[i]); err != nil {
-				return 0, "", err
+			if best > 0 {
+				break // the one before was right
+			}
+			if r.share > worthwhile || q == finest { // better would be even bigger
+				break
+			}
+			if next = max(next, finest); seen[next] != nil {
+				next = q - 1
 			}
 		}
+		q = next
 	}
-	if r.share > worthwhile {
-		return 0, "It wouldn't get much smaller without looking worse.", nil
+	switch {
+	case best > 0 && seen[best].share <= worthwhile:
+		q = best
+	case fair > 0:
+		q = fair
+	default:
+		return 0, much, nil
 	}
-	return qualities[i], "", nil
+	c.mu.Lock()
+	if c.liked == nil {
+		c.liked = map[string]int{}
+	}
+	c.liked[folder] = q
+	c.mu.Unlock()
+	return q, "", nil
+}
+
+// nextQuality guesses from one try which quality is just good enough. It is q itself when that is the one.
+func nextQuality(q int, score, low float64) int {
+	spare := min(score-goodScore, low-goodLow) / perStep
+	if spare < 0 {
+		return q + int(math.Floor(spare))
+	}
+	return q + int(spare*0.8) // rather a little too good than another try
 }
 
 func sizeOf(file string) int64 {
