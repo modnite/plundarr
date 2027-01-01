@@ -134,12 +134,12 @@ fun SetupScreen(
         return
     }
 
-    TvSetup(vm, state, onDone, serverError) { copyFromPhone = true }
+    TvSetup(vm, state, onDone, serverError, { showJellyfin = true }) { copyFromPhone = true }
 }
 
 /** The first screen on a TV: copy everything from a phone, or type it. */
 @Composable
-private fun TvSetup(vm: SetupViewModel, state: SetupUiState, onDone: () -> Unit, serverError: String?, onCopy: () -> Unit) {
+private fun TvSetup(vm: SetupViewModel, state: SetupUiState, onDone: () -> Unit, serverError: String?, onSignIn: () -> Unit, onCopy: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var byHand by rememberSaveable { mutableStateOf(false) }
     // What was copied is saved at once; the page only stays when something is missing or a server doesn't answer.
@@ -157,10 +157,11 @@ private fun TvSetup(vm: SetupViewModel, state: SetupUiState, onDone: () -> Unit,
             contentScale = androidx.compose.ui.layout.ContentScale.Crop, alignment = androidx.compose.ui.BiasAlignment(0.2f, -0.6f),
         )
         Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to cs.background.copy(alpha = 0.87f), 0.55f to cs.background.copy(alpha = 0.4f), 1f to cs.background.copy(alpha = 0f))))
-        Column(Modifier.padding(start = 64.dp, top = 122.dp)) {
+        Column(Modifier.padding(start = 64.dp, top = 84.dp)) {
             dev.arrhub.ui.SlimText("Plundarr", 58.sp, androidx.compose.ui.text.font.FontWeight.Normal)
             dev.arrhub.ui.Prose("Your movies and shows from Radarr, Sonarr and Jellyfin, on this TV.", Modifier.width(430.dp).padding(top = 8.dp, bottom = 26.dp), 19.sp, cs.onSurface)
             dev.arrhub.ui.SideButton("Copy from my phone", onCopy, Modifier.width(300.dp).focusRequester(start), icon = dev.arrhub.ui.Glyph.Devices, height = 60.dp)
+            dev.arrhub.ui.SideButton("Sign in to Plundarr", onSignIn, Modifier.padding(top = 12.dp).width(300.dp), icon = dev.arrhub.ui.Glyph.People, height = 60.dp)
             dev.arrhub.ui.SideButton("Enter it by hand", { byHand = true }, Modifier.padding(top = 12.dp).width(300.dp), icon = dev.arrhub.ui.Glyph.Settings, height = 60.dp)
             dev.arrhub.ui.Prose(serverError ?: "Copying is quickest. It needs Plundarr on an Android phone on the same Wi-Fi.", Modifier.padding(top = 20.dp).width(420.dp), 15.5.sp, if (serverError != null) cs.error else cs.subText)
         }
@@ -403,6 +404,7 @@ private fun PhoneSetup(
                 icon = dev.arrhub.ui.Glyph.Check, enabled = !state.saving, height = 56.dp,
             )
             if (state.offerSaveAnyway) dev.arrhub.ui.SideButton("Save anyway", { vm.save(onDone, true) }, Modifier.fillMaxWidth().padding(top = 10.dp), enabled = !state.saving)
+            dev.arrhub.ui.SideButton("Sign in to Plundarr", onJellyfin, Modifier.fillMaxWidth().padding(top = 10.dp), icon = dev.arrhub.ui.Glyph.People)
             dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(top = 10.dp), gap = 10.dp) {
                 Tight("Copy from a device", onCopy, dev.arrhub.ui.Glyph.Devices)
                 Tight(if (serverBusy) "Connecting…" else "Plundarr Server", onServer, dev.arrhub.ui.Glyph.Servers, !serverBusy)

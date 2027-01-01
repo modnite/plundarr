@@ -73,6 +73,7 @@ fun AddOptionsDialog(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                LibraryRefresh.request(client.service) // some of several may be in
                 if (here[0]) { error = e.message; busy = false } else say(e.message ?: "That couldn't be added.")
             }
         }

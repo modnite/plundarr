@@ -157,7 +157,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     else -> JellyfinClient.signIn(base, username.trim(), password).withPlaybackPrefsFrom(existing)
                 }
                 val config = try {
-                    attempt(base)
+                    attempt(dev.arrhub.auth.OwnKey.at(base))
                 } catch (e: JellyfinException) {
                     // Domains behind Cloudflare (and many reverse proxies) only answer on 443/80, so a custom
                     // port like 8096 just times out. Try HTTPS on 443 once before giving up.
@@ -168,7 +168,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                     val plain80 = base.port == 80 && !base.useHttps
                     if (!(unreachable || plain80) || !isDomain || base.port == 443 || (base.port == 80 && !plain80)) throw e
                     android.util.Log.w(LOG_TAG, "port ${base.port} unreachable on a domain; retrying HTTPS on 443")
-                    val retried = runCatching { attempt(base.copy(useHttps = true, port = 443)) }.getOrNull()
+                    val retried = runCatching { attempt(dev.arrhub.auth.OwnKey.at(base.copy(useHttps = true, port = 443))) }.getOrNull()
                         ?: throw JellyfinException(
                             (e.message ?: "Couldn't connect.") + " If this address goes through Cloudflare or a reverse proxy, " +
                                 "only ports 443 and 80 work: turn on HTTPS and use port 443, or use the server's LAN IP.",
@@ -180,6 +180,8 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 // Switching away from a user sign-in: end the old session on the server.
                 existing?.takeIf { it.isReady && it.token != config.token }?.let { JellyfinClient(it).signOut() }
                 store.save(config)
+                urlBase = config.urlBase
+                dev.arrhub.auth.OwnKey.signedIn(config)
                 password = ""
                 signedNow++
                 onDone()
@@ -202,16 +204,16 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         qcJob?.cancel()
         qcJob = scope.launch {
             try {
-                val base = JellyfinConfig(
+                val base = dev.arrhub.auth.OwnKey.at(JellyfinConfig(
                     host = host.trim(), port = portNum ?: return@launch, useHttps = https, urlBase = urlBase.trim(),
                     deviceId = existing?.deviceId ?: JellyfinConfig.newDeviceId(),
-                )
+                ))
                 val (code, secret) = JellyfinClient.quickConnectStart(base)
                 qcCode = code
                 val config = JellyfinClient.quickConnectFinish(base, secret)
                     ?: throw JellyfinException("The code expired. Try Quick Connect again.")
                 existing?.takeIf { it.isReady && it.token != config.token }?.let { runCatching { JellyfinClient(it).signOut() } }
-                store.save(config.withPlaybackPrefsFrom(existing))
+                config.withPlaybackPrefsFrom(existing).let { store.save(it); urlBase = it.urlBase; dev.arrhub.auth.OwnKey.signedIn(it) }
                 qcCode = null
                 signedNow++
                 onDone()
@@ -352,7 +354,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
         if (confirmRemove) dev.arrhub.ui.Ask(
             "Sign out of Jellyfin?", "Movies and shows stay in the list. Playing them here needs a new sign-in.", "Sign out",
             danger = true, icon = dev.arrhub.ui.Glyph.LogOut, no = "Stay signed in", onDismiss = { confirmRemove = false },
-        ) { scope.launch { existing?.let { JellyfinClient(it).signOut() }; store.clear(); editingLink = false; onDone() } }
+        ) { scope.launch { existing?.let { JellyfinClient(it).signOut() }; store.clear(); editingLink = false; onDone(); dev.arrhub.auth.OwnKey.forget() } }
         return
     }
     val code = qcCode
@@ -458,6 +460,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
             Offline.removeAll(context)
             store.clear()
             onDone()
+            dev.arrhub.auth.OwnKey.forget()
         }
     }
 }

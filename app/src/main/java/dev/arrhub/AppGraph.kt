@@ -24,6 +24,7 @@ object AppGraph {
         }
         dev.arrhub.api.ServerTrust.load(context)
         dev.arrhub.api.ServerNames.init(context)
+        dev.arrhub.auth.OwnKey.init(context)
         dev.arrhub.api.LastSeen.init(context)
         // Posters come from the same servers, so they use the same client. Only the first call counts.
         coil3.SingletonImageLoader.setSafe { ctx ->

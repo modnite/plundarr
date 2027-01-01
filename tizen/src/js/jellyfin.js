@@ -7,7 +7,7 @@ import { LANGUAGES, language, languageMatches } from './languages.js';
 // Filled in from package.json by build.js.
 export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : 'dev';
 
-function authHeader(token) {
+export function authHeader(token) {
   let h = 'MediaBrowser Client="Plundarr", Device="Samsung TV", DeviceId="' + deviceId() + '", Version="' + APP_VERSION + '"';
   if (token) h += ', Token="' + token + '"';
   return h;

@@ -216,7 +216,7 @@ class JellyfinClient(val config: JellyfinConfig) {
          * Jellyfin's standard client header. Token is left out when signing in. The DeviceId is always this
          * install's own ([JellyfinDevice]), never one from a config, backup or another device.
          */
-        private fun authHeader(token: String?): String {
+        internal fun authHeader(token: String?): String {
             val deviceId = JellyfinDevice.id
             fun clean(s: String) = s.replace("\"", "").replace(",", " ")
             val device = clean(listOfNotNull(Build.MANUFACTURER, Build.MODEL).joinToString(" ").ifBlank { "Android" })

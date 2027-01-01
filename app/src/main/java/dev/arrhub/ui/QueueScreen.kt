@@ -321,14 +321,15 @@ fun QueueScreen(clients: List<ArrClient>, /** The TV's page around it. */ place:
             val imports = chosen.filter { it.entry.canManualImport }
             val delayed = chosen.filter { it.entry.phase == QueuePhase.DELAYED }
             fun n(l: List<QueueRow>) = if (l.size == chosen.size) "" else " (${l.size})"
+            val limited = dev.arrhub.auth.OwnKey.limited
             val actions = listOfNotNull(
-                if (imports.isNotEmpty()) BulkAction(Glyph.Import, (if (tv) "Import by hand" else "Import") + n(imports)) { importing = imports; picks.stop() } else null,
-                BulkAction(Glyph.Block, if (tv) "Block and search" else "Block") { confirmBlocklistSearch = chosen },
-                if (delayed.isNotEmpty()) BulkAction(Glyph.Download, "Grab now" + n(delayed)) {
+                if (imports.isNotEmpty() && !limited) BulkAction(Glyph.Import, (if (tv) "Import by hand" else "Import") + n(imports)) { importing = imports; picks.stop() } else null,
+                if (limited) null else BulkAction(Glyph.Block, if (tv) "Block and search" else "Block") { confirmBlocklistSearch = chosen },
+                if (delayed.isNotEmpty() && !limited) BulkAction(Glyph.Download, "Grab now" + n(delayed)) {
                     picks.stop()
                     bulk(delayed, "Grabbed", stillThere = { it?.phase == QueuePhase.DELAYED }) { it.client.grabPending(it.entry.id) }
                 } else null,
-                BulkAction(Glyph.Trash, "Remove", danger = true) { removing = chosen },
+                if (limited) null else BulkAction(Glyph.Trash, "Remove", danger = true) { removing = chosen },
             )
             androidx.compose.runtime.SideEffect {
                 picks.there = visible.map { it.key }
@@ -562,7 +563,8 @@ private fun TvHandCard(e: QueueEntry, first: Modifier, onOpen: () -> Unit, onImp
                         SlimText(plainReason(e).let { if (e.canManualImport && it.startsWith("Plundarr isn't sure")) "Downloaded, but $it" else it }, 16.sp, FontWeight.Normal, fit = true)
                     }
                 }
-                Row(Modifier.padding(top = 8.dp).fitWidth(0.6f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (dev.arrhub.auth.OwnKey.limited) dev.arrhub.tv.ui.TvButton("Details", onOpen, first, height = 52.dp)
+                else Row(Modifier.padding(top = 8.dp).fitWidth(0.6f), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (e.canManualImport) dev.arrhub.tv.ui.TvButton("Import by hand", onImport, first.widthIn(min = 174.dp), icon = Glyph.Import, height = 52.dp, pad = 10.dp)
                     dev.arrhub.tv.ui.TvButton("Block and search", onBlock, (if (e.canManualImport) Modifier else first).widthIn(min = 180.dp), icon = Glyph.Block, height = 52.dp, pad = 9.dp)
                     dev.arrhub.tv.ui.TvButton("Remove", onRemove, Modifier.widthIn(min = 86.dp), height = 52.dp, pad = 10.dp)
@@ -663,7 +665,7 @@ private fun QueueCard(
                 Column(Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, top = 78.dp, bottom = 16.dp)) {
                     SlimText(e.rowTitle, 24.sp, FontWeight.Medium, Color.White, fit = true)
                     SlimText(plainReason(e), 15.sp, FontWeight.Normal, Color(0xFFE8E8EC), Modifier.padding(top = 3.dp, bottom = 14.dp).fitWidth(0.72f, orWrap = true), maxLines = 3)
-                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
+                    if (!dev.arrhub.auth.OwnKey.limited) androidx.compose.runtime.CompositionLocalProvider(androidx.compose.material3.LocalContentColor provides Color.White) {
                         if (e.canManualImport) MainButton("Import by hand", onManualImport, Modifier.fillMaxWidth().padding(bottom = 8.dp), icon = Glyph.Import, height = 52.dp)
                         ButtonRow(Modifier.fillMaxWidth(), gap = 8.dp) {
                             if (e.canManualImport) SideButton("Block and search", onBlocklistSearch, icon = Glyph.Block, height = 52.dp)
@@ -705,6 +707,7 @@ private fun QueueSheet(
     val code = Regex("S(\\d+)E(\\d+)").find(e.detail)?.let { it.groupValues[1].toInt() to it.groupValues[2].toInt() }
     val coming = arriving.all.firstOrNull { a -> a.ready && (movie || a.episode?.let { it.season to it.episode } == code) }
     val tv = dev.arrhub.tv.LocalIsTv.current
+    val limited = dev.arrhub.auth.OwnKey.limited
     val state = when { e.phase == QueuePhase.DELAYED -> "Waiting"; e.phase.needsAttention -> "Needs attention"; e.phase == QueuePhase.QUEUED -> "Waiting to start"; else -> e.phase.label }
     AppSheet(onDismiss, e.rowTitle, sub = (if (movie) "Movie" else "Show") + " · " + state, picture = e.posterUrl) { sheet ->
         when {
@@ -735,7 +738,12 @@ private fun QueueSheet(
         Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val id = e.mediaId
             val begin = Modifier.focusRequester(sheet.start)
-            if (e.phase == QueuePhase.DELAYED && dev.arrhub.tv.LocalIsTv.current) {
+            if (limited) ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
+                if (coming != null) MainButton("Play now", { sheet.close { arriving.play(coming) } }, begin, icon = Glyph.Play)
+                if (id != null) SideButton("Open", { sheet.close { onOpen(id) } }, if (coming != null) Modifier else begin, icon = if (movie) Glyph.Film else Glyph.Tv)
+                if (id == null) SideButton("Close", { sheet.close {} }, if (coming != null) Modifier else begin)
+            }
+            else if (e.phase == QueuePhase.DELAYED && dev.arrhub.tv.LocalIsTv.current) {
                 ButtonRow(Modifier.fillMaxWidth(), gap = 10.dp) {
                     MainButton("Grab now", { sheet.close(onGrab) }, begin, icon = Glyph.Download)
                     if (id != null) SideButton("Open", { sheet.close { onOpen(id) } }, icon = if (movie) Glyph.Film else Glyph.Tv)

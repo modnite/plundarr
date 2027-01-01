@@ -57,11 +57,12 @@ function addPanel(client, o) {
 async function addLooked(client, movies, opts) {
   let bad = 0;
   for (let i = 0; i < movies.length; i++) {
-    try { await client.add(await client.lookupTmdb(movies[i]), opts); } catch (e) { bad++; }
+    try { await client.add(await client.lookupTmdb(movies[i]), opts); } catch (e) { bad++; if (e.status === 429) full = e.message; }
   }
   return bad;
 }
-const countText = (n, bad) => 'Added ' + (n - bad) + (bad ? '. ' + bad + " couldn't be added." : '');
+let full = '';   // the day's titles are used up: what Plundarr said
+const countText = (n, bad) => { const why = full || bad + " couldn't be added."; full = ''; return 'Added ' + (n - bad) + (bad ? '. ' + why : ''); };
 const followUp = (service) => { reloadLibrary(service).then(() => reloadMatches()); };
 
 /** Add one title, for a movie in a collection also the rest of it. */
@@ -99,7 +100,7 @@ export function addMany(client, items, then) {
     title: 'Add ' + plural(items.length, client.service === 'RADARR' ? 'movie' : 'show'), note: names(items),
     go: async (opts) => {
       let bad = 0;
-      for (let i = 0; i < items.length; i++) { try { await client.add(items[i], opts); } catch (e) { bad++; } }
+      for (let i = 0; i < items.length; i++) { try { await client.add(items[i], opts); } catch (e) { bad++; if (e.status === 429) full = e.message; } }
       followUp(client.service);
       then();
       return countText(items.length, bad);

@@ -1,6 +1,7 @@
 // Movies and Shows. Movies open on the one you are in the middle of, with its picture; then what came in last, and every
 // title in a grid. Shows open on what you are watching, as wide pictures. The row the remote moves onto settles at the
 // top of the list.
+import { limited } from './own.js';
 import { onItsWay as downloads, comingWords, STEPS } from './arriving.js';
 import { data, onData, offData, reloadLibrary, reloadMatches, jfFor } from './data.js';
 import { focus, preferred } from './nav.js';
@@ -138,7 +139,7 @@ export function renderLibrary(service) {
       if (big && picks.on && !rows.firstChild) return null;   // the count takes its place
       const key = (b, k) => { b.dataset.k = k; return b; };
       return line('headrow' + (big ? ' gridhead' : ''), h('h3', { text }), head && !picks.on ? [
-        view === 'low' ? upgradeAllButton(all().filter(lowQuality)) : null,
+        view === 'low' && !limited() ? upgradeAllButton(all().filter(lowQuality)) : null,
         key(button(viewName(view === 'low' ? 'low' : view, service).replace(' and telesync', ''), choose, { after: 'dn', small: true }), 'view'),
         view !== 'collections' ? selectButton(() => { picks.on = true; redraw(); const p = rows.querySelector('.poster.f'); if (p) focus(p); }) : null,
         big && view !== 'low' ? key(button('Refresh', () => { toast('Asking ' + (movies ? 'Radarr' : 'Sonarr') + ' again'); reloadLibrary(service); reloadMatches(); }, { icon: 'restart', small: true }), 'again') : null,
@@ -310,7 +311,7 @@ function openCollection(id) {
       clear(facts);
       [h('h1', { text: name }), h('div', { class: 'meta', text: howMany(c, have) }), h('div', { class: 'buttons' },
         missing.length ? key(button(missing.length === 1 ? 'Add the missing one' : 'Add the ' + missing.length + ' missing', () => addCollection(c, name, missing), { icon: 'down' }), 'add') : null,
-        c ? key(button(c.monitored ? 'Following' : 'Follow', () => followCollection(c, name), { icon: c.monitored ? 'markf' : 'mark' }), 'follow') : null,
+        c && !limited() ? key(button(c.monitored ? 'Following' : 'Follow', () => followCollection(c, name), { icon: c.monitored ? 'markf' : 'mark' }), 'follow') : null,
         have.length > 1 ? key(button('Select', () => { picks.on = true; draw(); const p = rows.querySelector('.poster.f'); if (p) focus(p); }, { icon: 'check' }), 'select') : null)].forEach((x) => facts.appendChild(x));
       fit(facts.firstChild, 0.5);
       clear(rows); scroller._gscrollTop = null; scroller.scrollTop = 0;

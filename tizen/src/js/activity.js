@@ -1,4 +1,5 @@
 // Activity: the downloads (what needs a hand as large pictures, the rest beside them) and the calendar.
+import { limited } from './own.js';
 import { arriving, playArriving, STEPS } from './arriving.js';
 import { data, reloadLibrary, reloadMatches } from './data.js';
 import { focus, preferred, glide } from './nav.js';
@@ -165,7 +166,7 @@ function renderQueue(v, onCount) {
       const act = (i, o) => button(['Import by hand', 'Block and search', '', 'Remove'][i], () => { const a = queueActs([c.e], () => load(true))[i]; if (a) a[2](); }, o);
       c.about = h('div', { class: 'about f', tabindex: '-1' }, c.h2, c.p);
       c.about.addEventListener('click', () => queuePanel(c.e, () => load(true)));
-      c.el = h('div', { class: 'big' }, h('div', { class: 'bigin' }, c.about, h('div', { class: 'buttons' }, e.canImport ? act(0, { icon: 'down', w: 348, autofocus: true }) : null, act(1, { icon: 'block', w: 340 }), act(3))));
+      c.el = h('div', { class: 'big' }, h('div', { class: 'bigin' }, c.about, limited() ? h('div', { class: 'buttons' }, button('Details', () => queuePanel(c.e, () => load(true)), { icon: 'act', autofocus: true })) : h('div', { class: 'buttons' }, e.canImport ? act(0, { icon: 'down', w: 348, autofocus: true }) : null, act(1, { icon: 'block', w: 340 }), act(3))));
       cards[e.key] = c;
     }
     c.e = e;

@@ -25,6 +25,8 @@ export function request(method, url, opts) {
 }
 
 /** JSON call that throws HttpError with a readable message on failure. */
+const own = (text) => { try { return JSON.parse(text).error || ''; } catch (e) { return ''; } };
+
 export async function json(method, url, opts) {
   opts = opts || {};
   const headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
@@ -37,6 +39,8 @@ export async function json(method, url, opts) {
   if (res.status < 200 || res.status >= 300) {
     let msg;
     if (res.status === 403 && / already watching as /.test(res.text || '') && res.text.length < 200) msg = res.text;
+    // Plundarr Server says in words what an account can't do.
+    else if ((res.status === 403 || res.status === 429) && own(res.text)) msg = own(res.text);
     else if (res.status === 401) msg = 'The key or sign-in was rejected (401).';
     else if (res.status === 404) msg = 'Not found (404). Check the address, port and URL base.';
     else msg = 'Server answered ' + res.status + '.';

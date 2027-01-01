@@ -266,13 +266,14 @@ fun titleActions(client: ArrClient, items: List<MediaItem>, matches: JellyfinMat
     val low = client is RadarrClient && items.isNotEmpty() && items.all { it.lowQuality != null }
     val quality: () -> Unit = { opening.attempt(say) { choices = client.qualityProfiles() to client.rootFolders(); ask = BulkAsk.QUALITY } }
     val watched: (() -> Unit)? = if (seen.isNotEmpty()) ({ ask = BulkAsk.WATCHED }) else null
+    val limited = dev.arrhub.auth.OwnKey.limited
     val actions = listOfNotNull(
         BulkAction(Glyph.Search, "Search") { if (items.size > 1) ask = BulkAsk.SEARCH else search() },
-        if (client is RadarrClient) BulkAction(Glyph.Upgrade, "Upgrade", low) { upgrade(client as RadarrClient) } else null,
-        BulkAction(Glyph.BookmarkFilled, "Monitor") { ask = BulkAsk.MONITOR },
-        BulkAction(Glyph.Film, "Quality", run = quality),
+        if (client is RadarrClient && !limited) BulkAction(Glyph.Upgrade, "Upgrade", low) { upgrade(client as RadarrClient) } else null,
+        if (limited) null else BulkAction(Glyph.BookmarkFilled, "Monitor") { ask = BulkAsk.MONITOR },
+        if (limited) null else BulkAction(Glyph.Film, "Quality", run = quality),
         if (matches != null) BulkAction(Glyph.Eye, "Watched", watched != null) { watched?.invoke() } else null,
-        BulkAction(Glyph.Trash, "Remove", danger = true) { ask = BulkAsk.REMOVE },
+        if (limited) null else BulkAction(Glyph.Trash, "Remove", danger = true) { ask = BulkAsk.REMOVE },
     )
     val close = { ask = null }
     when (ask) {
@@ -360,12 +361,13 @@ fun EpisodeBulk(client: ArrClient, rows: List<EpisodeRow>, picks: Picks, matches
         scope.attempt(say) { op(); say(text); reload() }
         picks.stop()
     }
+    val limited = dev.arrhub.auth.OwnKey.limited
     val actions = listOfNotNull(
         BulkAction(Glyph.Search, "Search", ids.isNotEmpty()) { go("Searching for $word") { client.searchEpisodes(ids) } },
         if (matches != null && offline) BulkAction(Glyph.Download, "Download", seen.isNotEmpty()) { ask = BulkAsk.DOWNLOAD } else null,
         if (matches != null) BulkAction(Glyph.Eye, "Watched", seen.isNotEmpty()) { ask = BulkAsk.WATCHED } else null,
-        BulkAction(Glyph.BookmarkFilled, "Monitor", ids.isNotEmpty()) { ask = BulkAsk.MONITOR },
-        BulkAction(Glyph.Trash, "Delete files", files.isNotEmpty(), danger = true) { ask = BulkAsk.REMOVE },
+        if (limited) null else BulkAction(Glyph.BookmarkFilled, "Monitor", ids.isNotEmpty()) { ask = BulkAsk.MONITOR },
+        if (limited) null else BulkAction(Glyph.Trash, "Delete files", files.isNotEmpty(), danger = true) { ask = BulkAsk.REMOVE },
     )
     SideEffect { if (picks.on) { picks.there = rows.map { it.pickKey }; picks.actions = actions } }
     val close = { ask = null }

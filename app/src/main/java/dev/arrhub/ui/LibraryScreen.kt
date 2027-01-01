@@ -263,7 +263,7 @@ fun LibraryScreen(
                                 }
                                 show == LibShow.HOME && !selecting -> homeItems(resume, recent, matches, ::jfFor, downloading, movies, wide, ::play) { if (!settling()) open = it }
                                 else -> {
-                                    if (show == LibShow.LOW && radarr != null && lowItems.isNotEmpty() && !selecting) full("note") {
+                                    if (show == LibShow.LOW && !dev.arrhub.auth.OwnKey.limited && radarr != null && lowItems.isNotEmpty() && !selecting) full("note") {
                                         Column {
                                             Prose((if (lowItems.size == 1) "1 cinema recording." else "${lowItems.size} cinema recordings.") + " Upgrade looks for a proper copy.", Modifier.padding(bottom = 12.dp), 16.sp)
                                             MainButton(Upgrades.all?.let { "Upgrading $it" } ?: "Upgrade all", { Upgrades.startAll(radarr, lowItems, say) }, Modifier.fillMaxWidth(), icon = Glyph.Upgrade, enabled = Upgrades.all == null)
@@ -511,7 +511,7 @@ private fun CollectionPage(
                 SlimText(if (c != null) "${c.have} of ${c.movies.size} in your library" else "${have.size} in your library", 16.sp, FontWeight.Normal, cs.soft, fit = true)
                 Spacer(Modifier.height(14.dp))
                 if (missing.isNotEmpty()) MainButton(if (missing.size == 1) "Add the missing one" else "Add the ${missing.size} missing", { adding = missing }, Modifier.fillMaxWidth(), icon = Glyph.Download)
-                if (c != null) SlimSwitchRow("Follow collection", followed, { on ->
+                if (c != null && !dev.arrhub.auth.OwnKey.limited) SlimSwitchRow("Follow collection", followed, { on ->
                     if (on) following = true
                     else {
                         busy = true

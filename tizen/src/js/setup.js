@@ -11,6 +11,7 @@ import { page } from './details.js';
 import { look, MODES, SIZES, POSTERS, ACCENTS, ownColour, inkOn } from './look.js';
 import { LANGUAGES, language } from './languages.js';
 import { prowlarrPage } from './prowlarr.js';
+import { findJellyfin, signedIn, forgetOwn } from './own.js';
 
 /** What each server is for, in the order they are shown. */
 const KINDS = [['RADARR', 'Movies', 'film'], ['SONARR', 'Shows', 'tv'], ['JELLYFIN', 'Watching', 'play'], ['PROWLARR', 'Indexers', 'srv']];
@@ -24,6 +25,7 @@ export function welcome(onDone) {
       h('h1', { text: 'Plundarr' }),
       h('p', { text: 'Your movies and shows from Radarr, Sonarr and Jellyfin, on this TV.' }),
       button('Copy from my phone', () => copyFromPhone(onDone), { icon: 'copy', autofocus: true }),
+      button('Sign in to Plundarr', () => jellyfinSetup(() => { if (store.servers.length) onDone(); }), { icon: 'people' }),
       button('Enter it by hand', () => byHand(onDone), { icon: 'set' }),
       h('p', { class: 'hint', text: 'Copying is quickest. It needs Plundarr on an Android phone on the same Wi-Fi.' })));
 }
@@ -85,14 +87,14 @@ function serverFields(svc, cur) {
     read() {
       const address = hostOnly(host.value), typed = /:(\d+)(\/|$)/.exec(host.value.replace(/^https?:\/\//, ''));
       if (!address) return null;
-      return { service: svc, host: address, port: Number(typed ? typed[1] : port.value) || (film ? 8096 : SERVICES[svc].port), useHttps: https.value || /^https:/.test(host.value), apiKey: key ? key.value.trim() : '', urlBase: host.value.trim().replace(/^https?:\/\//, '').replace(/^[^/]*\/?/, '').replace(/\/+$/, '') };
+      return { service: svc, typed: !!typed, host: address, port: Number(typed ? typed[1] : port.value) || (film ? 8096 : SERVICES[svc].port), useHttps: https.value || /^https:/.test(host.value), apiKey: key ? key.value.trim() : '', urlBase: host.value.trim().replace(/^https?:\/\//, '').replace(/^[^/]*\/?/, '').replace(/\/+$/, '') };
     },
   };
 }
 
 const jfAddress = (c) => ({ host: c.host, port: c.port, useHttps: c.useHttps, urlBase: c.urlBase });
 /** Resolves to { version }, or fails with words that can be shown. */
-const tryServer = (s) => (s.service === 'JELLYFIN' ? publicInfo(jfAddress(s)).then((i) => ({ version: i && i.Version })) : new ArrClient(normServer(s)).call('GET', 'system/status').then((r) => ({ version: r && r.version })));
+const tryServer = (s) => (s.service === 'JELLYFIN' ? findJellyfin(jfAddress(s), s.typed).then((found) => { Object.assign(s, jfAddress(found)); return found; }) : new ArrClient(normServer(s)).call('GET', 'system/status').then((r) => ({ version: r && r.version })));
 const shortVersion = (v) => String(v || '').split('.').slice(0, 2).join('.');
 
 /** All servers on one page: what they are for at the left, the boxes of the one the remote is on at the right. */
@@ -172,7 +174,10 @@ function jellyfinSignIn(onDone, to) {
     let turn = 0;   // a code that is still being waited for stops counting once another way is chosen
     el.appendChild(box);
     el._onClose = () => { turn++; };
-    const done = (signed) => { store.setJellyfin(signed); close(); toast('Signed in to Jellyfin' + (signed.userName ? ' as ' + signed.userName : '')); onDone(); };
+    const done = (signed) => {
+      store.setJellyfin(signed);
+      return signedIn(signed).then(() => 'Signed in' + (signed.userName ? ' as ' + signed.userName : ''), (e) => e.message).then((text) => { close(); toast(text); onDone(); });
+    };
     const start = () => { turn++; clear(box).appendChild(h('h1', { text: 'Sign in to Jellyfin' })); return turn; };
     const row = function () { const r = h('div', { class: 'buttons' }, Array.prototype.slice.call(arguments)); box.appendChild(r); return r; };
     const elsewhere = () => button('Change the address', () => { close(); editServer(onDone, 'JELLYFIN'); }, { icon: 'srv' });
@@ -282,7 +287,8 @@ export function settingsPage(view, onChanged) {
       new Jellyfin(j).signOut();
       p.close();
       store.setJellyfin(Object.assign({}, j, { token: '', userId: null, userName: null }));
-      changed();
+      forgetOwn();
+      if (store.servers.length) changed();
     } }));
   });
 
@@ -355,6 +361,7 @@ export function settingsPage(view, onChanged) {
     if (store.jellyfin && store.jellyfin.token) new Jellyfin(store.jellyfin).signOut();
     Object.keys(seen).forEach((k) => delete seen[k]);
     store.logout();
+    forgetOwn();
   } });
   const leaving = () => { inner.appendChild(prose('This TV forgets every server, key and sign-in. Nothing changes on the servers.')); inner.appendChild(h('div', { class: 'buttons' }, button('Log out', askOut, { icon: 'out' }))); };
 
