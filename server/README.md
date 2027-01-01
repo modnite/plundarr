@@ -166,7 +166,7 @@ Put a web server that has a real certificate, such as Caddy, in front of Plundar
 
 - Everyone outside has to sign in, and Jellyfin is reached through Plundarr, under `/jellyfin`. Its list of users and its admin pages stay closed there.
 - After ten wrong tries an address has to wait. Radarr's and Sonarr's own API keys aren't accepted from outside, only those Plundarr gave to a device.
-- Setup, servers, backups, logs and adding a device work only at home. Your own public address doesn't count as home, because providers often share one between customers. Let the name lead straight to the server in your own network.
+- Everything works from outside as it does at home, settings and adding people included, for whoever's account may do it. Give administrators a long password. Only the first setup of a new server has to be done at home.
 - When the provider keeps port 443 closed, a service such as Cloudflare can pass visitors on to a port that is open. Films shouldn't go through it, so give them an address of their own in `PLUNDARR_FILMS_URL`, straight to your house. Whoever plays something is sent on to it, without seeing it. Only films and sound answer there, with a sign-in.
 - Linked phones and TVs are told the address when they are at home, try it, and use it from then on, so what they send is encrypted both at home and outside.
 
