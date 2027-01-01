@@ -116,7 +116,7 @@ func NewServer(store *Store, engines []*Engine) (*Server, error) {
 	h("POST /plundarr/v1/adopt", s.adopt)
 	h("POST /plundarr/v1/logout", s.signed(s.logout))
 	h("GET /plundarr/v1/me", s.signed(s.me))
-	h("GET /plundarr/v1/address", s.known(s.address))
+	h("GET /plundarr/v1/address", s.orArr(s.address))
 	h("GET /plundarr/v1/stream-token", s.signed(s.streamToken))
 
 	h("GET /plundarr/v1/status", s.admin(s.status))

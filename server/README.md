@@ -60,7 +60,7 @@ Apps made for Radarr, Sonarr, Prowlarr or Jellyfin can use Plundarr's address wi
 | `/jellyfin/` | Jellyfin, unchanged. Jellyfin checks its own sign-ins. |
 | `/plundarr/v1/` | Plundarr's own API. |
 
-The servers' own web pages, backups, log files and host settings can't be reached through Plundarr, because they can reveal the real keys. A device key still gives full control of the library, so treat it like a password. Radarr's and Sonarr's own keys work too, each only on that server's address here and only in the `X-Api-Key` header, with the same limits.
+The servers' own web pages, backups, log files and host settings can't be reached through Plundarr, because they can reveal the real keys. A device key still gives full control of the library, so treat it like a password. Radarr's and Sonarr's own keys work too, each only on that server's address here and only in the `X-Api-Key` header, with the same limits. An app at home that is still linked straight to them can also use those keys to find Plundarr's encrypted address and get a key of its own there.
 
 ## Playing a download before it finishes
 

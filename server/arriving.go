@@ -449,16 +449,31 @@ func (s *Server) growing(ctx context.Context, q *qbit, hash string, file int) (*
 	return g, nil
 }
 
-// known lets signed-in browsers and devices with a key in, and apps that are linked straight to Radarr or Sonarr: whoever
-// has their key can already do everything there.
+// known lets signed-in browsers and devices with a key in.
 func (s *Server) known(h http.HandlerFunc) http.HandlerFunc {
 	return s.keyOr(h, "")
 }
 
-// hasKey says whether a request comes with a device's key, or with the key of Radarr or Sonarr.
+// hasKey says whether a request comes with a device's key.
 func (s *Server) hasKey(r *http.Request) bool {
+	_, ok := s.store.DeviceFor(keyFrom(r))
+	return ok
+}
+
+// orArr also lets in apps at home that are linked straight to Radarr or Sonarr, with the key of one of those. That is
+// only for finding the encrypted address, where adopt gives them a key of their own.
+func (s *Server) orArr(h http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.hasArrKey(r) {
+			h(w, r)
+			return
+		}
+		s.known(h)(w, r)
+	}
+}
+
+func (s *Server) hasArrKey(r *http.Request) (ok bool) {
 	key := keyFrom(r)
-	_, ok := s.store.DeviceFor(key)
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e := s.engine(id); !ok && !outside(r) && e != nil && e.Addr() != "" {
 			own := e.APIKey()
