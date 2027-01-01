@@ -40,10 +40,12 @@ const (
 	runUp      = 6.0  // seconds before it: the encoder starts too well, so the first pictures say little about a whole film
 	trialAt    = 6    // pieces that are tried before the whole film
 	checkAt    = 8    // pieces that are compared afterwards
-	goodScore  = 95.0 // VMAF, from 0 to 100. From about 95 people don't see a difference
+	goodScore  = 94.0 // VMAF, from 0 to 100: what a trial has to reach. People don't see a difference from there on
 	goodLow    = 88.0 // for the worst moments: 19 of 20 pictures have to be better
-	fairScore  = 93.0 // what a film with much grain or noise may come down to, because more isn't to be had
+	fairScore  = 93.4 // what a film with much grain or noise may come down to, because more isn't to be had
 	fairLow    = 86.0
+	wholeScore = 92.5 // what the whole film has to reach: it comes out up to 1 lower than its trial
+	wholeLow   = 82.0
 	mostAtOnce = 8
 	startAt    = 22   // the encoder's quality, lower is better and bigger
 	worthwhile = 0.75 // the picture has to become at least this much smaller
@@ -727,9 +729,10 @@ func (c *squeezing) score(ctx context.Context, was, now string, at, long float64
 	}
 	// Containers round the time of a picture differently, so they are paired by number.
 	same := "format=yuv420p10le,settb=AVTB,setpts=N"
+	// Every 5th picture, not every 4th: the encoder gives every 8th picture more, so that would always meet the same kind.
 	a := append(append([]string{"-nostdin", "-v", "error"}, cut...), "-i", now)
 	a = append(append(a, cut...), "-i", was, "-filter_complex",
-		"[0:v:0]"+same+"[a];[1:v:0]"+same+"[b];[a][b]libvmaf=n_threads=2:n_subsample=4:log_fmt=json:log_path="+f.Name(), "-f", "null", "-")
+		"[0:v:0]"+same+"[a];[1:v:0]"+same+"[b];[a][b]libvmaf=n_threads=2:n_subsample=5:log_fmt=json:log_path="+f.Name(), "-f", "null", "-")
 	if err := c.run(ctx, nil, c.scorer[0], append(slices.Clone(c.scorer[1:]), a...)...); err != nil {
 		return nil, err
 	}
@@ -844,7 +847,7 @@ func (c *squeezing) check(ctx context.Context, j squeezeJob, was *contents, r *s
 		c.stage("checking", 0.6+0.4*float64(i+1)/checkAt, 0)
 	}
 	r.Score, r.Low = sumUp(all)
-	if r.Score < fairScore-0.5 || r.Low < fairLow-4 {
+	if r.Score < wholeScore || r.Low < wholeLow {
 		r.Skip, r.Why = true, fmt.Sprintf("The smaller copy didn't look good enough: %.1f of 100.", r.Score)
 		return nil
 	}
