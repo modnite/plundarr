@@ -8,6 +8,7 @@ import { apply } from './look.js';
 import { welcome, settingsPage } from './setup.js';
 import { APP_VERSION } from './jellyfin.js';
 import { safeAddress } from './safe.js';
+import { checkOwn } from './own.js';
 import { shell, here, syncBar, stopPicking } from './shell.js';
 import { renderLibrary } from './library.js';
 import { renderSearch } from './search.js';
@@ -34,6 +35,7 @@ function start() {
   else openMain();
   updateNotice();
   setTimeout(() => safeAddress(), 8000);
+  checkOwn().then((changed) => { if (changed) { if (shell.up) loadAll(); else openMain(); } });
   setInterval(() => safeAddress(), 3600000);
 }
 

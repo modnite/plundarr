@@ -75,7 +75,7 @@ internal object PlundarrServer {
     }
 
     /** Asked without the key, so that only goes to something that is Plundarr. */
-    private suspend fun isPlundarr(root: String): Boolean = withContext(Dispatchers.IO) {
+    suspend fun isPlundarr(root: String): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             ArrHttp.client.newCall(Request.Builder().url("$root/plundarr/v1/state").build()).execute().use {
                 val s = ArrJson.parseToJsonElement(it.body?.string().orEmpty()) as JsonObject

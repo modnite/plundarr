@@ -132,6 +132,7 @@ fun TvDetails(
     var added by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
     var sheet by remember(item.id) { mutableStateOf<TvSheet?>(null) }
+    val limited = dev.arrhub.auth.OwnKey.limited
     val monitoring = dev.arrhub.ui.rememberMonitoring(client, item, "Monitoring on.", "Monitoring off.")
     val monitored = monitoring.on
     var searching by remember(item.id) { mutableStateOf(false) }
@@ -226,10 +227,10 @@ fun TvDetails(
             signIn -> TvButton(if (jellyfinSignedIn) "Jellyfin settings" else "Sign in to Jellyfin", onSetupJellyfin, main, height = height)
             else -> {
                 TvButton(if (searching) "Searching" else "Search", search, main, icon = Glyph.Search, primary = true, height = height)
-                if (manage != null) TvButton("Choose a release", { sheet = TvSheet.RELEASES }, icon = Glyph.ListView, height = height)
+                if (manage != null && !limited) TvButton("Choose a release", { sheet = TvSheet.RELEASES }, icon = Glyph.ListView, height = height)
             }
         }
-        if (low != null) TvButton(if (upgrading) "Looking for a better copy" else "Look for a better copy", upgrade, icon = Glyph.Upgrade, height = height, enabled = !upgrading)
+        if (low != null && !limited) TvButton(if (upgrading) "Looking for a better copy" else "Look for a better copy", upgrade, icon = Glyph.Upgrade, height = height, enabled = !upgrading)
         if (playable != null && playable.canResume) TvButton("Start over", { playJellyfin(ctx, playable, resume = false) }, icon = Glyph.Restart, height = height)
         if (playable != null) manage?.watched?.let { TvButton("Watched", it, icon = Glyph.Eye, height = height) }
         if (manage == null && people.isNotEmpty()) TvButton("Actors", { sheet = TvSheet.CAST }, icon = Glyph.People, height = height)
@@ -238,15 +239,15 @@ fun TvDetails(
     val searchIsMain = playable == null && coming == null && !(isShow && jf != null && nextUp.state is Load.Loading) && !(matches == null && !(radarr != null && item.missing))
     /** Looking after the title itself. Settings has a switch that hides these. */
     val care = if (manage == null || !dev.arrhub.ui.rememberManageShown()) emptyList() else listOfNotNull(
-        PanelItem(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, onClick = setMonitored),
+        if (limited) null else PanelItem(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, onClick = setMonitored),
         if (!searchIsMain) PanelItem(if (searching) "Searching" else "Search", Glyph.Search, onClick = search) else null,
-        if (radarr != null && !item.missing && low == null) PanelItem(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, onClick = upgrade) else null,
-        if (!searchIsMain) PanelItem("Releases", Glyph.ListView) { sheet = TvSheet.RELEASES } else null,
-        PanelItem("Quality", Glyph.Film, onClick = manage.quality),
+        if (radarr != null && !limited && !item.missing && low == null) PanelItem(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, onClick = upgrade) else null,
+        if (!searchIsMain && !limited) PanelItem("Releases", Glyph.ListView) { sheet = TvSheet.RELEASES } else null,
+        if (limited) null else PanelItem("Quality", Glyph.Film, onClick = manage.quality),
         if (playable == null) manage.watched?.let { PanelItem("Watched", Glyph.Eye, onClick = it) } else null,
-        if (dev.arrhub.ui.fileCount(item, service) > 0) PanelItem("Files", Glyph.Folder) { sheet = TvSheet.FILES } else null,
+        if (!limited && dev.arrhub.ui.fileCount(item, service) > 0) PanelItem("Files", Glyph.Folder) { sheet = TvSheet.FILES } else null,
         if (people.isNotEmpty() || isShow) PanelItem(if (people.isNotEmpty()) "Actors" else "About", Glyph.People) { sheet = TvSheet.CAST } else null,
-        PanelItem("Remove", Glyph.Trash, onClick = manage.remove),
+        if (limited) null else PanelItem("Remove", Glyph.Trash, onClick = manage.remove),
     )
     val buttonRow = Modifier.onFocusChanged { buttonsFocused = it.hasFocus }.onPreviewKeyEvent { if (it.type == KeyEventType.KeyDown) untouched[0] = false; false }
     // A show's episodes have a page of their own; its top shows on the show's page, and moving down onto it opens it.

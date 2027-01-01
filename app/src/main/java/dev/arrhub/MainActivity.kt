@@ -63,6 +63,7 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         lifecycleScope.launch { dev.arrhub.auth.SafeAddress.check { lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED) } }
+        lifecycleScope.launch { dev.arrhub.auth.OwnKey.check() }
     }
 
     private var untrim: () -> Unit = {}

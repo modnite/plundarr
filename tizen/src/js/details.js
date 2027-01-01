@@ -1,4 +1,5 @@
 // Full-screen title page: facts, Play or Resume through Jellyfin, everything you can do with the title, and a show's episodes.
+import { limited } from './own.js';
 import { data, jfFor, onData, offData, reloadLibrary, reloadMatches } from './data.js';
 import { KEY, focus, preferred, topScope } from './nav.js';
 import { h, clear, icon, button, sheet, label, panel, prow, prose, bar, askPanel, fit, fitRow, toast, clock, runtimeText, minutesText, leftText } from './ui.js';
@@ -107,6 +108,7 @@ export function openDetails(item, opts) {
       const releases = () => { if (isShow()) chooseEpisode(client, item, S.show, S.season); else releasesPanel(client, { movieId: item.id }, item.title); };
       const one = isShow() ? S.next : jf, signedIn = store.jellyfin && store.jellyfin.token;
       let plain = false;
+      const less = limited();
       if (!item.inLibrary && client) { if (added) main('Added', () => {}, 'check'); else main('Add to ' + (movie ? 'Radarr' : 'Sonarr'), () => addTitle(client, item, (now) => { added = true; if (opts.onAdded) opts.onAdded(); if (now && now.inLibrary) { S.item = item = now; el.className = 'page scope ' + (isShow() ? 'series' : 'film'); start(); } draw(); }), 'down'); }
       else if (a) {
         const ready = a.state === 'ready' && !starting;
@@ -117,22 +119,22 @@ export function openDetails(item, opts) {
         main(isShow() ? (one.canResume ? 'Resume' : 'Play') + (one.episode != null ? ' episode ' + one.episode : '') : one.canResume ? 'Resume from ' + clock(one.positionTicks) : one.played ? 'Play again' : 'Play', () => playJellyfin(one, one.canResume), 'play');
       } else if (looking) main('Loading', () => {}, 'play');
       else if (!data.jf && client && !(movie && item.missing)) main(signedIn ? 'Jellyfin settings' : 'Sign in to Jellyfin', () => (signedIn ? goTo('settings') : jellyfinSetup(() => reloadMatches())), 'srv');
-      else if (client) { plain = true; main(searching ? 'Searching' : 'Search', search, 'search'); main('Choose a release', releases, 'list', false); }
-      if (low) main(upgradesRunning[item.key] ? 'Looking for a better copy' : 'Look for a better copy', upgrade, 'up', false);
+      else if (client) { plain = true; main(searching ? 'Searching' : 'Search', search, 'search'); if (!less) main('Choose a release', releases, 'list', false); }
+      if (low && !less) main(upgradesRunning[item.key] ? 'Looking for a better copy' : 'Look for a better copy', upgrade, 'up', false);
       if (one && one.canResume) main('Start over', () => playJellyfin(one, false), 'restart', false);
       if (one && acts.Watched) main('Watched', acts.Watched, 'eye', false);
       if (!item.inLibrary && cast.length) main('Actors', castPanel, 'people', false);
       const files = isShow() ? ((item.raw.statistics || {}).episodeFileCount || 0) > 0 : !item.missing;
       const care = !item.inLibrary || !client || !look.all.manage ? [] : [
-        [item.monitored ? 'markf' : 'mark', item.monitored ? 'Monitored' : 'Monitor', setMonitored],
+        !less && [item.monitored ? 'markf' : 'mark', item.monitored ? 'Monitored' : 'Monitor', setMonitored],
         !plain && ['search', searching ? 'Searching' : 'Search', search],
-        movie && !item.missing && !low && ['up', upgradesRunning[item.key] ? 'Searching' : 'Upgrade', upgrade],
-        !plain && ['list', 'Releases', releases],
-        ['film', 'Quality', acts.Quality],
+        movie && !less && !item.missing && !low && ['up', upgradesRunning[item.key] ? 'Searching' : 'Upgrade', upgrade],
+        !plain && !less && ['list', 'Releases', releases],
+        !less && ['film', 'Quality', acts.Quality],
         !one && acts.Watched && ['eye', 'Watched', acts.Watched],
-        files && ['folder', 'Files', () => filesPanel(client, item, () => { reloadLibrary(item.service); if (isShow()) loadShow(); }, S.season)],
+        files && !less && ['folder', 'Files', () => filesPanel(client, item, () => { reloadLibrary(item.service); if (isShow()) loadShow(); }, S.season)],
         (cast.length || isShow()) && ['people', cast.length ? 'Actors' : 'About', castPanel],
-        ['bin', 'Remove', acts.Remove],
+        !less && ['bin', 'Remove', acts.Remove],
       ].filter(Boolean);
       return { row: h('div', { class: 'buttons' }, watch), care };
     };
@@ -289,7 +291,7 @@ function episodesPage(S) {
       box.appendChild(prose(a ? arrivingWords(a) + (a.state === 'ready' ? '' : '. ' + whyNot(a)) : l.missing || !e.sonarr.hasFile ? (e.sonarr.air > Date.now() ? 'Comes out ' + l.text : l.text) : "On disk. Jellyfin doesn't have it yet."));
       if (a && a.state === 'ready') box.appendChild(prow('Play now', () => { p.close(); S.play(a); }, { icon: 'play' }));
       box.appendChild(prow('Search', () => { p.close(); toast('Searching for ' + e.title); findNow(S.client, { episodeId: id }, e.title).then(toast, (x) => toast(x.message)); }, { icon: 'search' }));
-      box.appendChild(prow('Choose a release', () => { p.close(); releasesPanel(S.client, { episodeId: id }, S.item.title + ', ' + seasonName(e.sonarr.season) + ', ' + nameOf(e)); }, { icon: 'list' }));
+      if (!limited()) box.appendChild(prow('Choose a release', () => { p.close(); releasesPanel(S.client, { episodeId: id }, S.item.title + ', ' + seasonName(e.sonarr.season) + ', ' + nameOf(e)); }, { icon: 'list' }));
     });
 
     /** What can be done with the picked episodes. */
@@ -300,8 +302,8 @@ function episodesPage(S) {
       return [
         ['search', 'Search', () => S.client.searchEpisodes(ids).then(() => done('Searching for ' + n), fail), !ids.length],
         data.jf && ['eye', 'Watched', () => askWatched(n, (v) => markWatched(seen.map((e) => e.jf.id), v).then((bad) => { done('Marked ' + plural(seen.length - bad, 'episode') + ' as ' + (v ? 'watched' : 'not watched')); reloadMatches(); })), !seen.length],
-        ['markf', 'Monitor', () => askMonitor(n, 'episodes', (v) => S.client.monitorEpisodes(ids, v).then(() => done((v ? 'Monitoring ' : 'Stopped monitoring ') + n), fail)), !ids.length],
-        ['bin', 'Delete files', () => askPanel('Delete ' + plural(files.length, 'file') + '?', { text: 'This is permanent. The episodes stay in Sonarr as missing.', yes: 'Delete', icon: 'bin', no: files.length === 1 ? 'Keep it' : 'Keep them', safe: true, go: () => S.client.deleteEpisodeFiles(files).then(() => done(plural(files.length, 'file') + ' deleted', true), fail) }), !files.length],
+        !limited() && ['markf', 'Monitor', () => askMonitor(n, 'episodes', (v) => S.client.monitorEpisodes(ids, v).then(() => done((v ? 'Monitoring ' : 'Stopped monitoring ') + n), fail)), !ids.length],
+        !limited() && ['bin', 'Delete files', () => askPanel('Delete ' + plural(files.length, 'file') + '?', { text: 'This is permanent. The episodes stay in Sonarr as missing.', yes: 'Delete', icon: 'bin', no: files.length === 1 ? 'Keep it' : 'Keep them', safe: true, go: () => S.client.deleteEpisodeFiles(files).then(() => done(plural(files.length, 'file') + ' deleted', true), fail) }), !files.length],
       ];
     };
     const stop = () => { if (!picks.on) return; const inBar = selbar.contains(document.activeElement); picks.stop(); mark(); if (inBar || !el.contains(document.activeElement)) focus(top.querySelector('.btn')); };

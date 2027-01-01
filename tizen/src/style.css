@@ -415,7 +415,7 @@ h1, h2, h3 { font-weight: 400; white-space: nowrap; }
 .start { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; }
 .start .back { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; background: 60% 20% / cover; }
 .start .back::after { content: ''; position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(90deg, rgba(0,0,0,.87), rgba(0,0,0,.4) 55%, rgba(0,0,0,0)); }
-.hello { position: absolute; left: 128px; top: 260px; }
+.hello { position: absolute; left: 128px; top: 200px; }
 .hello h1 { font-size: 5.8rem; letter-spacing: -3px; }
 .hello p { width: 900px; margin: 16px 0 52px; font-size: 1.9rem; line-height: 1.5; }
 .hello .btn { display: flex; width: 640px; height: 120px; margin-bottom: 24px; font-size: 1.85rem; }

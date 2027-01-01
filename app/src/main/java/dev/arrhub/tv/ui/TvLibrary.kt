@@ -317,7 +317,7 @@ private fun Heading(shelf: Shelf, place: LibraryPlace, movies: Boolean, picking:
     ) {
         SlimText(shelf.title.orEmpty(), if (shelf.big && shelf.head) 22.sp else 17.sp, FontWeight.Medium, modifier = Modifier.weight(1f), fit = true)
         if (!shelf.head || picking) return@Row
-        if (place.show == LibShow.LOW && radarr != null && low.isNotEmpty()) UpgradeAllButton(radarr, low)
+        if (place.show == LibShow.LOW && !dev.arrhub.auth.OwnKey.limited && radarr != null && low.isNotEmpty()) UpgradeAllButton(radarr, low)
         TvViewButton(place, movies, jellyfin, low.isNotEmpty())
         if (place.show != LibShow.COLLECTIONS || groups) TvSelectButton(place.picks)
         if (shelf.big && place.show != LibShow.LOW) TvButton("Refresh", { reload(); place.askAgain++ }, icon = Glyph.Restart)

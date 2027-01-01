@@ -201,9 +201,13 @@ fun AddManyDialogs(
             onDismiss = onNext,
             picture = items.singleOrNull()?.posterUrl,
             onConfirm = { opts ->
-                val failed = dev.arrhub.api.eachCounting(items) { client.add(it, opts); onAdded(client, it) }
-                if (failed == items.size) error("${client.service.displayName} didn't add anything.")
-                if (failed == 0) "Added $what" else "Added ${items.size - failed}. $failed couldn't be added."
+                var full: String? = null // the day's titles are used up
+                val failed = dev.arrhub.api.eachCounting(items) {
+                    try { client.add(it, opts) } catch (e: dev.arrhub.api.ArrApiException) { if (e.code == 429) full = e.message; throw e }
+                    onAdded(client, it)
+                }
+                if (failed == items.size) error(full ?: "${client.service.displayName} didn't add anything.")
+                if (failed == 0) "Added $what" else "Added ${items.size - failed}. " + (full ?: "$failed couldn't be added.")
             },
             onDone = { message -> onNext(); onDone(client); say(message) },
         )

@@ -34,6 +34,7 @@ fun LogoutDialog(store: CredentialStore, onDismiss: () -> Unit, onLoggedOut: () 
             dev.arrhub.jellyfin.Offline.removeAll(context)
             AppGraph.jellyfinStore.clear()
             store.clearAll()
+            OwnKey.forget()
             onLoggedOut()
         }
     }

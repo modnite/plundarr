@@ -186,6 +186,7 @@ fun DetailsPage(r: DetailsRequest) {
     val isShow = service == ArrService.SONARR && item.inLibrary
     val monitoring = dev.arrhub.ui.rememberMonitoring(client, item, "Monitoring is on. It downloads when a release is found.", "Monitoring is off. It won't be downloaded or upgraded.")
     val monitored = monitoring.on
+    val limited = dev.arrhub.auth.OwnKey.limited
     var note by remember(item.id) { mutableStateOf<String?>(null) }
     var searching by remember(item.id) { mutableStateOf(false) }
     val upgrading = Upgrades.running(item)
@@ -303,13 +304,13 @@ fun DetailsPage(r: DetailsRequest) {
                         }
                         playable == null -> if (isShow || item.missing) {
                             MainButton(if (searching) "Searching" else "Search", search, wide, icon = Glyph.Search, enabled = !searching, height = big)
-                            if (manage != null) side += PanelItem("Choose a release", Glyph.ListView) { sheet = DetailsSheet.RELEASES }
+                            if (manage != null && !limited) side += PanelItem("Choose a release", Glyph.ListView) { sheet = DetailsSheet.RELEASES }
                         }
                         isShow -> MainButton((if (resume) "Resume" else "Play") + (playable.episode?.let { " episode $it" } ?: ""), { start(playable, true) }, wide, icon = Glyph.Play, height = big)
                         else -> MainButton(if (resume) "Resume" else if (playable.played) "Play again" else "Play", { start(playable, resume) }, wide, icon = Glyph.Play, height = big)
                     }
                     if (act == null && item.inLibrary && item.id != null) {
-                        if (low != null) side += PanelItem(if (upgrading) "Looking for a better copy" else "Look for a better copy", Glyph.Upgrade, !upgrading, upgrade)
+                        if (low != null && !limited) side += PanelItem(if (upgrading) "Looking for a better copy" else "Look for a better copy", Glyph.Upgrade, !upgrading, upgrade)
                         if (playable != null && resume) side += PanelItem("Start over", Glyph.Restart) { start(playable, false) }
                         if (watched != null && playable != null) side += PanelItem("Watched", Glyph.Eye, onClick = watched)
                         if (!isShow && playable != null && offline) {
@@ -318,7 +319,7 @@ fun DetailsPage(r: DetailsRequest) {
                         }
                         if (!isShow && playable != null) side += PanelItem("Another device", Glyph.Tv) { sheet = DetailsSheet.PLAYERS }
                     }
-                    if (low != null && act == null && side.isNotEmpty()) side.removeAt(0).let { SideButton(it.label, it.onClick, wide, it.icon, it.enabled) }
+                    if (low != null && !limited && act == null && side.isNotEmpty()) side.removeAt(0).let { SideButton(it.label, it.onClick, wide, it.icon, it.enabled) }
                     side.chunked(2).forEach { line -> ButtonRow(wide, gap = 10.dp) { line.forEach { SideButton(it.label, it.onClick, icon = it.icon, enabled = it.enabled) } } }
                 }
                 note?.let { Prose(it, Modifier.padding(top = 12.dp), 15.5.sp) }
@@ -327,15 +328,15 @@ fun DetailsPage(r: DetailsRequest) {
 
                 val main = playable != null || coming != null
                 if (act == null && item.inLibrary && item.id != null) Manage(listOfNotNull(
-                    PanelItem(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, onClick = setMonitored),
+                    if (limited) null else PanelItem(if (monitored) "Monitored" else "Monitor", if (monitored) Glyph.BookmarkFilled else Glyph.Bookmark, onClick = setMonitored),
                     if (main || !(isShow || item.missing)) PanelItem(if (searching) "Searching" else "Search", Glyph.Search, !searching, search) else null,
-                    if (radarr != null && !item.missing && low == null) PanelItem(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, !upgrading, upgrade) else null,
-                    if (manage != null && (main || !(isShow || item.missing))) PanelItem("Releases", Glyph.ListView) { sheet = DetailsSheet.RELEASES } else null,
-                    if (manage != null) PanelItem("Quality", Glyph.Film, onClick = manage.quality) else null,
+                    if (radarr != null && !limited && !item.missing && low == null) PanelItem(if (upgrading) "Searching" else "Upgrade", Glyph.Upgrade, !upgrading, upgrade) else null,
+                    if (manage != null && !limited && (main || !(isShow || item.missing))) PanelItem("Releases", Glyph.ListView) { sheet = DetailsSheet.RELEASES } else null,
+                    if (manage != null && !limited) PanelItem("Quality", Glyph.Film, onClick = manage.quality) else null,
                     if (watched != null && playable == null) PanelItem("Watched", Glyph.Eye, onClick = watched) else null,
-                    r.onFiles?.takeIf { fileCount(item, service) > 0 }?.let { PanelItem("Files", Glyph.Folder, onClick = { it(season) }) },
+                    r.onFiles?.takeIf { !limited && fileCount(item, service) > 0 }?.let { PanelItem("Files", Glyph.Folder, onClick = { it(season) }) },
                     if (people.isNotEmpty()) PanelItem("Actors", Glyph.People) { sheet = DetailsSheet.CAST } else null,
-                    r.onDelete?.let { PanelItem("Remove", Glyph.Trash, onClick = it) },
+                    r.onDelete?.takeIf { !limited }?.let { PanelItem("Remove", Glyph.Trash, onClick = it) },
                 ))
                 else if (people.isNotEmpty()) SideButton("Actors", { sheet = DetailsSheet.CAST }, wide.padding(top = 10.dp), icon = Glyph.People)
 

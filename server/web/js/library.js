@@ -215,7 +215,7 @@ function collections() {
 }
 let adding = ''; // what the button says while a collection is being completed
 async function addMissing(c, rest) {
-  let n = 0;
+  let n = 0, why = '';
   if (adding) return;
   for (const [i, m] of rest.entries()) {
     adding = `Adding ${i + 1} of ${rest.length}`; draw();
@@ -223,11 +223,11 @@ async function addMissing(c, rest) {
       const full = await radarr.get('movie/lookup/tmdb', { tmdbId: m.raw.tmdbId });
       await radarr.post('movie', { ...full, qualityProfileId: c.qualityProfileId, rootFolderPath: c.rootFolderPath, monitored: true, minimumAvailability: c.minimumAvailability || 'released', addOptions: { searchForMovie: c.searchOnAdd !== false } });
       n++;
-    } catch (e) { /* counted below */ }
+    } catch (e) { if (e.code === 429) { why = ' ' + e.message; break; } }
   }
   adding = '';
   await loadLibrary('movie'); await stale('radarr/collection');
-  toast(n === rest.length ? 'Added ' + plural(n, 'movie') : `Added ${n} of ${rest.length}`);
+  toast(n === rest.length ? 'Added ' + plural(n, 'movie') : `Added ${n} of ${rest.length}.${why}`);
 }
 const follow = (c) => sw(c.monitored, 'Follow collection', async (v) => { await radarr.put('collection/' + c.id, { ...c, monitored: v }); await stale('radarr/collection'); });
 const collectionPhone = (c, name, mine, rest, backTo, body, h) => topbarOn(scene(colArt(c, 900), upright() ? '330px' : '100%', phoneVeil(), '60% 10%'),

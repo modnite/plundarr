@@ -66,10 +66,10 @@ internal fun CollectionBulk(client: RadarrClient, shown: List<Int>, info: Map<In
     SideEffect {
         if (picks.on) {
             picks.there = shown.map(::collectionKey)
-            picks.actions = listOf(
+            picks.actions = listOfNotNull(
                 BulkAction(Glyph.Download, "Add missing", missing > 0 && !busy) { adding = true },
-                BulkAction(Glyph.BookmarkFilled, "Follow", chosen.any { !it.monitored } && !busy) { following = true },
-                BulkAction(Glyph.Close, "Stop following", chosen.any { it.monitored } && !busy) { stop() },
+                if (dev.arrhub.auth.OwnKey.limited) null else BulkAction(Glyph.BookmarkFilled, "Follow", chosen.any { !it.monitored } && !busy) { following = true },
+                if (dev.arrhub.auth.OwnKey.limited) null else BulkAction(Glyph.Close, "Stop following", chosen.any { it.monitored } && !busy) { stop() },
             )
         }
     }

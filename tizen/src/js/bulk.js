@@ -1,4 +1,5 @@
 // Doing one thing to several titles, downloads or episodes. Everything is a labelled button; nothing hides behind a long press.
+import { limited } from './own.js';
 import { data, jfFor, reloadLibrary, reloadMatches } from './data.js';
 import { h, icon, button, sheet, panel, prow, prose, heading, askPanel, toast } from './ui.js';
 import { focus } from './nav.js';
@@ -122,21 +123,22 @@ export function titleActs(items, service, done) {
     toast('Looking for better copies. This can take a few minutes.'); done();
     client.upgradeAll(items).then(toast, fail);
   };
-  const seen = items.filter((it) => jfFor(it)), movies = service === 'RADARR';
+  const seen = items.filter((it) => jfFor(it)), movies = service === 'RADARR', less = limited();
   return [
     ['search', 'Search', search],
-    movies && ['up', 'Upgrade', upgrade, !items.length || !items.every((it) => lowQuality(it))],
-    ['markf', 'Monitor', () => askMonitor(word(items), movies ? 'movies' : 'shows', (v) => edit({ monitored: v }, (v ? 'Monitoring ' : 'Stopped monitoring ') + word(items)))],
-    ['film', 'Quality', () => qualityPanel(client, items, edit, fail)],
+    movies && !less && ['up', 'Upgrade', upgrade, !items.length || !items.every((it) => lowQuality(it))],
+    !less && ['markf', 'Monitor', () => askMonitor(word(items), movies ? 'movies' : 'shows', (v) => edit({ monitored: v }, (v ? 'Monitoring ' : 'Stopped monitoring ') + word(items)))],
+    !less && ['film', 'Quality', () => qualityPanel(client, items, edit, fail)],
     data.jf && ['eye', 'Watched', () => askWatched(word(items), (v) => markWatched(seen.map((it) => jfFor(it).id), v).then((failed) => {
       toast('Marked ' + word(seen) + ' as ' + (v ? 'watched' : 'not watched') + (failed ? '. ' + failed + " couldn't be changed." : '')); done(); return reloadMatches();
     })), !seen.length],
-    ['bin', 'Remove', () => removePanel(client, items, done)],
+    !less && ['bin', 'Remove', () => removePanel(client, items, done)],
   ];
 }
 
 /** What can be done with downloads of the queue. [done] runs once one of them has started. */
 export function queueActs(list, done) {
+  if (limited()) return [null, null, null, null];
   const by = (l, f) => Promise.all(Object.keys(data.clients).map((k) => { const part = l.filter((e) => e.service === k); return part.length ? f(data.clients[k], part) : null; }));
   const n = (l) => (l.length === 1 ? l[0].title : plural(l.length, 'download')), fail = (e) => toast(e.message), many = list.length > 1;
   const imp = list.filter((e) => e.canImport), wait = list.filter((e) => e.phase === 'delayed'), some = (l) => (many ? ' (' + l.length + ')' : '');

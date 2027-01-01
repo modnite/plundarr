@@ -102,6 +102,9 @@ suspend fun RadarrClient.addMissing(collection: MovieCollection, options: AddOpt
             added++
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
+        } catch (e: ArrApiException) {
+            if (e.code == 429) throw ArrApiException(429, (if (added > 0) "Added $added. " else "") + e.message, e.body) // the day's titles are used up
+            failed += m.title
         } catch (e: Exception) {
             failed += m.title
         }
@@ -129,7 +132,7 @@ suspend fun RadarrClient.addWithCollection(item: MediaItem, options: AddOptions)
     val col = collectionByTmdb(colTmdb)
         ?: return "Added ${item.title}. Couldn't find its collection on the server yet, try again from Collections."
     if (col.movies.size <= 1) return "Added ${item.title}. Radarr hasn't loaded the rest of ${col.title} yet, try again from Collections in a minute."
-    val (n, failed) = addMissing(col, options)
+    val (n, failed) = try { addMissing(col, options) } catch (e: ArrApiException) { return "Added ${item.title}. ${e.message}" }
     return buildString {
         append("Added ${item.title}")
         if (n > 0) append(" + $n more from ${col.title}")

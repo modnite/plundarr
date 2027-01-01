@@ -19,10 +19,11 @@ export function rootOf(client, again) {
   const name = /^[^.:]+\.(.*[a-z].*)$/i.exec(c.host), tries = [];
   if (!c.useHttps) tries.push(baseUrl({ host: c.host, port: 7575, useHttps: false }));
   if (name) tries.push(baseUrl({ host: 'plundarr.' + name[1], port: c.port, useHttps: c.useHttps }));
-  // Asked without the key, so that only goes to something that is Plundarr.
-  const is = (root) => request('GET', root + '/plundarr/v1/state', { timeout: 5000 }).then((r) => { const s = JSON.parse(r.text); return !!s.version && 'needsSetup' in s; }).catch(() => false);
-  return tries.reduce((p, root) => p.then((found) => found || is(root).then((yes) => (yes ? root : null))), Promise.resolve(null)).then(keep);
+  return tries.reduce((p, root) => p.then((found) => found || isPlundarr(root).then((yes) => (yes ? root : null))), Promise.resolve(null)).then(keep);
 }
+
+/** Asked without the key, so that only goes to something that is Plundarr. */
+export const isPlundarr = (root) => request('GET', root + '/plundarr/v1/state', { timeout: 5000 }).then((r) => { const s = JSON.parse(r.text); return !!s.version && 'needsSetup' in s; }).catch(() => false);
 
 /** What is on its way for a title in the library. */
 export async function arriving(client, item) {

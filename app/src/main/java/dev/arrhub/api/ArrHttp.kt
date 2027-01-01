@@ -66,6 +66,18 @@ object ArrHttp {
     suspend fun delete(config: ServerConfig, path: String, query: Map<String, String> = emptyMap()): JsonElement =
         call(config, Request.Builder().url(url(config, path, query)).delete())
 
+    private fun own(text: String): String? =
+        runCatching { ((ArrJson.parseToJsonElement(text) as kotlinx.serialization.json.JsonObject)["error"] as kotlinx.serialization.json.JsonPrimitive).content }.getOrNull()?.takeIf { it.isNotBlank() }
+
+    /** A question to Plundarr Server with a Jellyfin sign-in in place of a key. */
+    suspend fun ask(url: HttpUrl, authorization: String): JsonElement = withContext(Dispatchers.IO) {
+        client.newCall(Request.Builder().url(url).header("Authorization", authorization).post("{}".toRequestBody(JSON_TYPE)).build()).execute().use { resp ->
+            val text = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) throw ArrApiException(resp.code, own(text) ?: "Server answered ${resp.code}", text)
+            ArrJson.parseToJsonElement(text)
+        }
+    }
+
     private suspend fun call(config: ServerConfig, builder: Request.Builder, http: OkHttpClient = client): JsonElement =
         withContext(Dispatchers.IO) {
             val request = builder
@@ -78,7 +90,8 @@ object ArrHttp {
                     val msg = when (resp.code) {
                         401 -> "The API key was rejected (401). Check it in Settings."
                         404 -> "Not found (404). Check the address, port and URL base."
-                        else -> "Server answered ${resp.code}: ${text.take(300)}"
+                        // Plundarr Server says in words what an account can't do.
+                        else -> own(text)?.takeIf { resp.code == 403 || resp.code == 429 } ?: "Server answered ${resp.code}: ${text.take(300)}"
                     }
                     throw ArrApiException(resp.code, msg, text)
                 }

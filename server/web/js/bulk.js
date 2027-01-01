@@ -88,7 +88,7 @@ export async function addMany(items, then) {
   const want = l.map(([k], i) => { const was = last[k] || {}, [p, r] = lists[i]; return { profile: p.some((x) => x.id === was.profile) ? was.profile : (p.find((x) => /HD-1080p/.test(x.name)) || p[0]).id, root: r.some((x) => x.path === was.root) ? was.root : r[0].path }; });
   let now = !l.some(([k]) => last[k] && last[k].now === false), at = 0;
   const add = async () => {
-    let n = 0; const bad = [];
+    let n = 0, full = ''; const bad = [];
     for (const [i, [k, part]] of l.entries()) for (const it of part) {
       at++; draw();
       const body = { qualityProfileId: want[i].profile, rootFolderPath: want[i].root, monitored: true };
@@ -96,12 +96,12 @@ export async function addMany(items, then) {
         if (k === 'movie') { const full = await radarr.get('movie/lookup/tmdb', { tmdbId: it.raw.tmdbId }).catch(() => null); await radarr.post('movie', { ...(full || it.raw), ...body, minimumAvailability: 'released', addOptions: { searchForMovie: now } }); }
         else await sonarr.post('series', { ...it.raw, ...body, seasonFolder: true, addOptions: { monitor: 'all', searchForMissingEpisodes: now, searchForCutoffUnmetEpisodes: false } });
         n++;
-      } catch (e) { bad.push(it.title); }
+      } catch (e) { bad.push(it.title); if (e.code === 429) full = e.message; }
     }
     try { l.forEach(([k], i) => { last[k] = { ...last[k], ...want[i], now }; }); localStorage.setItem('plundarr.add', JSON.stringify(last)); } catch (e) { /* private window */ }
     await Promise.all(l.map(([k]) => loadLibrary(k))); stale('radarr/collection');
     close();
-    toast((n ? 'Added ' + plural(n, 'title') + (now ? ', and started searching' : '') + '. ' : '') + (bad.length ? 'Couldn’t add ' + bad.join(', ') + '.' : ''));
+    toast((n ? 'Added ' + plural(n, 'title') + (now ? ', and started searching' : '') + '. ' : '') + (full || (bad.length ? 'Couldn’t add ' + bad.join(', ') + '.' : '')));
     if (now) setTimeout(loadQueue, 8000);
     then();
   };

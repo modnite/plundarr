@@ -71,7 +71,7 @@ fun TvCollection(
                 SlimText(if (c != null) "${c.have} of ${c.movies.size} in your library" else "${have.size} in your library", 17.sp, FontWeight.Normal, MaterialTheme.colorScheme.soft, Modifier.padding(top = 4.dp, bottom = 16.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     if (missing.isNotEmpty()) TvButton(if (missing.size == 1) "Add the missing one" else "Add the ${missing.size} missing", { adding = missing }, Modifier.focusRequester(first), icon = Glyph.Download, height = 54.dp)
-                    if (c != null) TvButton(if (followed) "Following" else "Follow", {
+                    if (c != null && !dev.arrhub.auth.OwnKey.limited) TvButton(if (followed) "Following" else "Follow", {
                         if (!followed) following = true
                         else {
                             busy = true
