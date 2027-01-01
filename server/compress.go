@@ -369,6 +369,9 @@ func (s *Server) due() []candidate {
 		if slices.Contains(set.Skip, x.engine.ID+"/"+strconv.Itoa(x.title)) {
 			return true
 		}
+		if slices.ContainsFunc(c.jobs, func(j *fileAtWork) bool { return j.File == x.File }) {
+			return true
+		}
 		i, err := os.Lstat(x.File)
 		if err != nil || !i.Mode().IsRegular() {
 			return true
