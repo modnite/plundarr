@@ -39,7 +39,6 @@ type Server struct {
 	mu      sync.Mutex
 	setup   claim
 	asked   map[string]time.Time // when Jellyfin last confirmed a browser's account
-	full    map[string]string    // signed-in browsers that have to wait for a place, by session
 	quick   map[string]*quickConnect
 	codes   map[string]*deviceCode
 	swaps   map[string]swap // see addSwap
@@ -217,38 +216,6 @@ func failErr(w http.ResponseWriter, err error) {
 	fail(w, http.StatusBadGateway, strings.ToUpper(msg[:1])+msg[1:])
 }
 
-func failSignIn(w http.ResponseWriter, err error) {
-	if full := (*fullError)(nil); errors.As(err, &full) {
-		denied(w, http.StatusForbidden, full.msg)
-		return
-	}
-	failErr(w, err)
-}
-
-// unsigned answers a browser that has no sign-in, or one that has to wait because its account is online on enough devices.
-func (s *Server) unsigned(w http.ResponseWriter, r *http.Request, msg string) {
-	if full := s.waiting(r); full != "" {
-		denied(w, http.StatusForbidden, full)
-		return
-	}
-	fail(w, http.StatusUnauthorized, msg)
-}
-
-// waiting is what Jellyfin said when a browser that is signed in has to wait for a place, or empty.
-func (s *Server) waiting(r *http.Request) string {
-	c, err := r.Cookie(cookieName)
-	if err != nil || !sameSite(r) {
-		return ""
-	}
-	x := s.store.SessionFor(c.Value)
-	if x == nil {
-		return ""
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.full[x.ID]
-}
-
 func ok(w http.ResponseWriter) { reply(w, 200, map[string]bool{"ok": true}) }
 
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
@@ -284,7 +251,7 @@ func (s *Server) guard(e *Engine, next http.Handler) http.Handler {
 		}
 		if _, ok := s.store.DeviceFor(keyFrom(r)); !ok && !itsOwnKey(e, r) {
 			if x == nil {
-				s.unsigned(w, r, "Sign in to Plundarr, or use a device key.")
+				fail(w, http.StatusUnauthorized, "Sign in to Plundarr, or use a device key.")
 				return
 			}
 			if !roleAllows(s.store.Role(x), e, r, p) {
@@ -319,11 +286,6 @@ func (s *Server) guardJellyfin(w http.ResponseWriter, r *http.Request, p string,
 	}
 	if x != nil && x.Token != "" && !ownJellyfinKey(r) {
 		r.Header.Set("Authorization", jellyfinAuth(x))
-	} else if x == nil && !ownJellyfinKey(r) {
-		if full := s.waiting(r); full != "" {
-			denied(w, http.StatusForbidden, full)
-			return
-		}
 	}
 	next.ServeHTTP(w, r)
 }
@@ -363,7 +325,7 @@ func (s *Server) signed(h handler) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		x := s.session(r)
 		if x == nil {
-			s.unsigned(w, r, "Sign in first.")
+			fail(w, http.StatusUnauthorized, "Sign in first.")
 			return
 		}
 		h(w, r, x)
@@ -424,14 +386,6 @@ type statusError struct {
 
 func (e *statusError) Error() string { return e.msg }
 
-// fullError is Jellyfin's answer when an account is online on as many devices as it may be. Its text is meant for people.
-type fullError struct{ msg string }
-
-func (e *fullError) Error() string { return e.msg }
-
-// limitHeader marks that answer.
-const limitHeader = "X-Online-Limit"
-
 func codeOf(err error) int {
 	var e *statusError
 	if errors.As(err, &e) {
@@ -465,9 +419,6 @@ func (s *Server) call(ctx context.Context, name, method, u string, head map[stri
 	}
 	defer res.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(res.Body, 64<<20))
-	if res.Header.Get(limitHeader) != "" {
-		return &fullError{strings.TrimSpace(string(raw))}
-	}
 	if res.StatusCode >= 300 {
 		return &statusError{res.StatusCode, name + ": " + problem(raw, res.StatusCode)}
 	}
@@ -597,7 +548,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		err = s.keep(w, r, x)
 	}
 	if err != nil {
-		failSignIn(w, err)
+		failErr(w, err)
 		return
 	}
 	if outside(r) {
@@ -667,7 +618,7 @@ func (s *Server) quickCheck(w http.ResponseWriter, r *http.Request) {
 		err = s.keep(w, r, &x)
 	}
 	if err != nil {
-		failSignIn(w, err)
+		failErr(w, err)
 		return
 	}
 	s.mu.Lock()
@@ -684,7 +635,7 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, x *Session) {
 }
 
 // confirm asks Jellyfin about an account again once the last answer is older than [age], so a removed or changed account is noticed.
-// It is only false when Jellyfin says the sign-in is no longer good, or has to wait.
+// It is only false when Jellyfin says the sign-in is no longer good.
 func (s *Server) confirm(ctx context.Context, x *Session, age time.Duration) bool {
 	s.mu.Lock()
 	if s.asked == nil {
@@ -703,20 +654,6 @@ func (s *Server) confirm(ctx context.Context, x *Session, age time.Duration) boo
 	ctx, stop := context.WithTimeout(ctx, 6*time.Second)
 	defer stop()
 	err := s.jelly(ctx, x, "GET", "/Users/Me", nil, &u)
-	full := (*fullError)(nil)
-	wait := errors.As(err, &full)
-	s.mu.Lock()
-	if delete(s.full, x.ID); wait {
-		if s.full == nil {
-			s.full = map[string]string{}
-		}
-		s.full[x.ID] = full.msg
-		delete(s.asked, x.ID) // it gets in as soon as there is a place
-	}
-	s.mu.Unlock()
-	if wait {
-		return false
-	}
 	if codeOf(err) == 401 || err == nil && u.Policy.IsDisabled {
 		s.store.RemoveSession(x.ID)
 		return false

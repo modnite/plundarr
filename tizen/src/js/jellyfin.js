@@ -57,7 +57,7 @@ export async function quickConnectFinish(cfg, secret, timeoutMs, isCancelled) {
         const res = await call(cfg, 'POST', 'Users/AuthenticateWithQuickConnect', null, { Secret: secret }, null);
         return withSession(cfg, res);
       }
-    } catch (e) { if (e && e.status === 403) throw e; /* otherwise keep waiting */ }
+    } catch (e) { /* keep waiting */ }
     await sleep(2000);
   }
   return null;

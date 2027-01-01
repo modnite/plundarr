@@ -238,7 +238,7 @@ class JellyfinClient(val config: JellyfinConfig) {
                         throw JellyfinException(
                             when (resp.code) {
                                 401 -> "Jellyfin rejected the sign-in. Check the API key, or sign in again."
-                                403 -> text.trim().takeIf { it.length < 200 && " is already online on " in it } ?: "This Jellyfin user isn't allowed to do that."
+                                403 -> text.trim().takeIf { it.length < 200 && " already watching as " in it } ?: "This Jellyfin user isn't allowed to do that."
                                 404 -> "Not found (404). Check the address, port and URL base, or the player has gone away."
                                 else -> "Jellyfin answered ${resp.code}."
                             },

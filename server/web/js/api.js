@@ -13,7 +13,7 @@ function problem(body, code, path) {
     const m = body.message || body.errorMessage || body.title;
     if (m) return m;
   }
-  if (code === 403 && typeof body === 'string' && / is already online on /.test(body)) return body;
+  if (code === 403 && typeof body === 'string' && / already watching as /.test(body)) return body;
   return code === 401 ? 'Sign in again.' : code === 403 ? 'Your account isn’t allowed to do that.' : `${name} answered with an error (${code}).`;
 }
 let lost = () => {};

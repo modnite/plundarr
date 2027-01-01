@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -51,7 +52,7 @@ import java.net.URI
  * Optional Jellyfin sign-in for the player remote. Reached from the first-run setup screen and from Settings.
  * Calls [onDone] after saving or removing; [onBack] leaves without changes.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> Unit, onPlayback: (() -> Unit)? = null, inline: Boolean = false) {
     val scope = rememberCoroutineScope()
@@ -128,8 +129,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
     val reuseToken = mode == JellyfinAuth.USER && password.isEmpty() && !signedOut && existing?.let {
         it.isReady && it.auth == JellyfinAuth.USER && it.userName == username.trim()
     } == true
-    val canSave = !busy && host.isNotBlank() && portNum != null && secretOk &&
-        (mode == JellyfinAuth.API_KEY || password.isNotEmpty() || reuseToken)
+    val canSave = !busy && host.isNotBlank() && portNum != null && secretOk // an account may have no password
 
     fun save() {
         busy = true; error = null
@@ -341,7 +341,7 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 error?.let { dev.arrhub.ui.Prose(it, Modifier.padding(top = 4.dp), 16.sp, cs.error) }
                 dev.arrhub.ui.ButtonRow(Modifier.fillMaxWidth().padding(top = 20.dp), gap = 12.dp) {
                     dev.arrhub.ui.MainButton(if (busy) "Connecting…" else if (key) "Test and save" else "Sign in", {
-                        if (canSave) save() else if (!busy) error = if (key) "Type the API key first." else "Type the name and password first."
+                        if (canSave) save() else if (!busy) error = if (key) "Type the API key first." else "Type the name first."
                     }, icon = dev.arrhub.ui.Glyph.Check)
                     dev.arrhub.ui.SideButton("Use a code", coded, icon = dev.arrhub.ui.Glyph.Servers)
                     if (key) dev.arrhub.ui.SideButton("Use a password", named)
@@ -440,7 +440,12 @@ fun JellyfinSetupScreen(store: JellyfinStore, onDone: () -> Unit, onBack: () -> 
                 LaunchedEffect(signedOut, loaded) { if (signedOut && loaded) runCatching { passwordFocus.requestFocus() } }
             }
             dev.arrhub.ui.Field("URL base", urlBase, { urlBase = it.trim() }, placeholder = "Empty", type = KeyboardType.Uri, last = true, help = "Leave empty unless you set one in Jellyfin.")
-            error?.let { dev.arrhub.ui.Prose(it, size = 15.sp, color = MaterialTheme.colorScheme.error) }
+            error?.let {
+                val shown = remember { androidx.compose.foundation.relocation.BringIntoViewRequester() }
+                // The button covers the end of the page, where the message is.
+                LaunchedEffect(it) { androidx.compose.runtime.withFrameNanos { }; shown.bringIntoView() }
+                dev.arrhub.ui.Prose(it, Modifier.bringIntoViewRequester(shown), 15.sp, MaterialTheme.colorScheme.error)
+            }
         }
     }
 

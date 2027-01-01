@@ -15,16 +15,6 @@ import (
 
 const realKey = "real-upstream-key"
 
-var full bool // whether the fake Jellyfin has as many guests online as it may
-
-const fullText = "guest is already online on 4 devices, the most at once. Try again in a few minutes."
-
-func tooMany(w http.ResponseWriter) {
-	w.Header().Set(limitHeader, "1")
-	w.WriteHeader(403)
-	io.WriteString(w, fullText)
-}
-
 var wizard = "true" // whether the fake Jellyfin has been set up
 
 func setup(t *testing.T) (*httptest.Server, *Store, *[]*http.Request) {
@@ -49,17 +39,9 @@ func setup(t *testing.T) (*httptest.Server, *Store, *[]*http.Request) {
 				w.WriteHeader(401)
 				return
 			}
-			if full && in.Username == "guest" {
-				tooMany(w)
-				return
-			}
 			json.NewEncoder(w).Encode(map[string]any{"AccessToken": map[bool]string{true: "jf-token", false: "jf-" + in.Username}[in.Username == "boss"], "User": map[string]any{"Id": "id-" + in.Username, "Name": in.Username,
 				"Policy": map[string]any{"IsAdministrator": in.Username == "boss"}}})
 		case "/Users/Me":
-			if full && strings.Contains(r.Header.Get("Authorization"), "jf-guest") {
-				tooMany(w)
-				return
-			}
 			name := "boss"
 			if strings.Contains(r.Header.Get("Authorization"), "jf-nobody") {
 				w.WriteHeader(401)
