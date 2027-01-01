@@ -26,11 +26,13 @@ import (
 )
 
 // The compressor is this same program in a container that has ffmpeg and the graphics chip ("plundarr-server compressor"). It makes a
-// smaller copy of one film or episode next to the original and compares the two. It never touches the original: compress.go decides what
+// smaller copy of a film or episode next to the original and compares the two. It never touches the original: compress.go decides what
 // is made smaller, and puts the copy in the original's place.
 //
-// It only works for as long as Plundarr keeps saying that it may. Without word from Plundarr it stands still, so it can't be in the way
-// of someone who is watching when Plundarr is away.
+// Several files are worked on at once: the graphics chip would stand idle while one is tried or compared, which the processor does.
+//
+// Plundarr keeps saying how many of them may go on. Without word from Plundarr they all stand still, so they can't be in the way of
+// someone who is watching when Plundarr is away.
 
 const (
 	leash      = 10 * time.Second
@@ -42,6 +44,7 @@ const (
 	goodLow    = 88.0 // for the worst moments: 19 of 20 pictures have to be better
 	fairScore  = 93.0 // what a film with much grain or noise may come down to, because more isn't to be had
 	fairLow    = 86.0
+	mostAtOnce = 8
 	startAt    = 22   // the encoder's quality, lower is better and bigger
 	worthwhile = 0.75 // the picture has to become at least this much smaller
 )
@@ -68,13 +71,19 @@ type shrunk struct {
 }
 
 type squeezeState struct {
-	Busy   bool    `json:"busy"`
-	File   string  `json:"file,omitempty"`
+	File   string  `json:"file"`
+	Stamp  string  `json:"stamp"`           // of the original when the work began
 	Stage  string  `json:"stage,omitempty"` // trying, compressing, checking
 	Done   float64 `json:"done"`            // of the stage, from 0 to 1
 	Speed  float64 `json:"speed,omitempty"` // times as fast as playing it
 	Paused bool    `json:"paused"`
-	Result *shrunk `json:"result,omitempty"` // of the job that ended last
+	Result *shrunk `json:"result,omitempty"` // once it has ended
+}
+
+// squeezeTick is what Plundarr says every few seconds. The answer is a list of squeezeState.
+type squeezeTick struct {
+	Files int      `json:"files"` // how many may go on, the oldest first
+	Drop  []string `json:"drop"`  // that aren't needed any more, ended or not
 }
 
 type compressor struct {
@@ -83,13 +92,20 @@ type compressor struct {
 	ffmpeg string
 	probe  string
 	scorer []string // an ffmpeg that has libvmaf
-	st     squeezeState
-	stop   context.CancelFunc
-	cmd    *exec.Cmd
+	jobs   []*squeezing
 	heard  time.Time
-	may    bool
-	idle   time.Duration // spent standing still in this job
-	since  time.Time
+	files  int // that may go on
+}
+
+// squeezing is the work on one file.
+type squeezing struct {
+	*compressor
+	st    squeezeState
+	stop  context.CancelFunc
+	cmd   *exec.Cmd
+	may   bool
+	idle  time.Duration // spent standing still
+	since time.Time
 }
 
 func runCompressor() {
@@ -103,7 +119,7 @@ func runCompressor() {
 	go func() {
 		for range time.Tick(time.Second) {
 			c.mu.Lock()
-			c.hold()
+			c.holdAll()
 			c.mu.Unlock()
 		}
 	}()
@@ -123,16 +139,26 @@ func (c *compressor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	switch r.Method + " " + r.URL.Path {
 	case "POST /tick":
-		var in struct{ Go bool }
+		var in squeezeTick
 		if !readJSON(w, r, &in) {
 			return
 		}
 		c.mu.Lock()
-		c.heard, c.may = time.Now(), in.Go
-		c.hold()
-		st := c.st
+		c.heard, c.files = time.Now(), in.Files
+		c.jobs = slices.DeleteFunc(c.jobs, func(j *squeezing) bool {
+			if !slices.Contains(in.Drop, j.st.File) {
+				return false
+			}
+			j.stop()
+			return true
+		})
+		c.holdAll()
+		l := []squeezeState{}
+		for _, j := range c.jobs {
+			l = append(l, j.st)
+		}
 		c.mu.Unlock()
-		reply(w, 200, st)
+		reply(w, 200, l)
 	case "POST /job":
 		var in squeezeJob
 		if !readJSON(w, r, &in) {
@@ -142,38 +168,53 @@ func (c *compressor) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			fail(w, http.StatusBadRequest, "That isn't a file it can make smaller.")
 			return
 		}
+		i, err := os.Stat(in.File)
+		if err != nil {
+			fail(w, http.StatusNotFound, "That file isn't there.")
+			return
+		}
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		if c.st.Busy {
+		if len(c.jobs) >= mostAtOnce || slices.ContainsFunc(c.jobs, func(j *squeezing) bool { return j.st.File == in.File }) {
 			fail(w, http.StatusConflict, "It is still busy.")
 			return
 		}
 		ctx, stop := context.WithCancel(context.Background())
-		c.stop, c.st, c.idle, c.since = stop, squeezeState{Busy: true, File: in.File, Stage: "trying"}, 0, time.Time{}
-		go c.work(ctx, in)
-		ok(w)
-	case "DELETE /job":
-		c.mu.Lock()
-		if c.stop != nil {
-			c.stop()
-		}
-		c.mu.Unlock()
+		j := &squeezing{compressor: c, stop: stop, st: squeezeState{File: in.File, Stamp: stampOf(i), Stage: "trying"}}
+		c.jobs = append(c.jobs, j)
+		c.holdAll()
+		go j.work(ctx, in)
 		ok(w)
 	default:
 		http.NotFound(w, r)
 	}
 }
 
-// hold stops or continues the program that runs, as Plundarr said last. The caller has the lock.
-func (c *compressor) hold() {
-	still := !c.may || time.Since(c.heard) > leash
+// holdAll lets as many files go on as Plundarr said last, the oldest first. The caller has the lock.
+func (c *compressor) holdAll() {
+	n := c.files
+	if time.Since(c.heard) > leash {
+		n = 0
+	}
+	for _, j := range c.jobs {
+		j.may = n > 0
+		if j.st.Result == nil {
+			n--
+		}
+		j.hold()
+	}
+}
+
+// hold stops or continues the program that runs. The caller has the lock.
+func (c *squeezing) hold() {
+	still := !c.may && c.st.Result == nil
 	if still && c.since.IsZero() {
 		c.since = time.Now()
 	} else if !still && !c.since.IsZero() {
 		c.idle += time.Since(c.since)
 		c.since = time.Time{}
 	}
-	c.st.Paused = still && c.st.Busy
+	c.st.Paused = still
 	if c.cmd == nil || c.cmd.Process == nil {
 		return
 	}
@@ -185,10 +226,10 @@ func (c *compressor) hold() {
 }
 
 // allowed waits until it may go on.
-func (c *compressor) allowed(ctx context.Context) error {
+func (c *squeezing) allowed(ctx context.Context) error {
 	for {
 		c.mu.Lock()
-		yes := c.may && time.Since(c.heard) <= leash
+		yes := c.may
 		c.mu.Unlock()
 		if yes || ctx.Err() != nil {
 			return ctx.Err()
@@ -201,7 +242,7 @@ func (c *compressor) allowed(ctx context.Context) error {
 }
 
 // run runs a program that stands still when it has to, and hands over what it prints line by line.
-func (c *compressor) run(ctx context.Context, each func(string), name string, args ...string) error {
+func (c *squeezing) run(ctx context.Context, each func(string), name string, args ...string) error {
 	if err := c.allowed(ctx); err != nil {
 		return err
 	}
@@ -216,6 +257,7 @@ func (c *compressor) run(ctx context.Context, each func(string), name string, ar
 	c.mu.Lock()
 	if err = cmd.Start(); err == nil {
 		c.cmd = cmd
+		lastAtDisk(cmd.Process.Pid)
 		c.hold()
 	}
 	c.mu.Unlock()
@@ -254,6 +296,12 @@ func (c *compressor) run(ctx context.Context, each func(string), name string, ar
 	return nil
 }
 
+// lastAtDisk lets everyone else read first.
+func lastAtDisk(pid int) {
+	const process, idle = 1, 3 << 13
+	syscall.Syscall(syscall.SYS_IOPRIO_SET, process, uintptr(pid), idle)
+}
+
 // lastWords keeps the last few thousand letters of what a program says.
 type lastWords struct{ b *bytes.Buffer }
 
@@ -264,13 +312,13 @@ func (t *lastWords) Write(p []byte) (int, error) {
 	return t.b.Write(p)
 }
 
-func (c *compressor) stage(name string, done, speed float64) {
+func (c *squeezing) stage(name string, done, speed float64) {
 	c.mu.Lock()
 	c.st.Stage, c.st.Done, c.st.Speed = name, min(max(done, 0), 1), speed
 	c.mu.Unlock()
 }
 
-func (c *compressor) work(ctx context.Context, j squeezeJob) {
+func (c *squeezing) work(ctx context.Context, j squeezeJob) {
 	start := time.Now()
 	r, err := c.squeeze(ctx, j)
 	if err != nil {
@@ -286,7 +334,8 @@ func (c *compressor) work(ctx context.Context, j squeezeJob) {
 	}
 	r.Seconds = math.Round((time.Since(start) - idle).Seconds())
 	c.stop()
-	c.st = squeezeState{File: j.File, Result: r}
+	c.st = squeezeState{File: j.File, Stamp: c.st.Stamp, Result: r}
+	c.holdAll() // the next one may go on
 	c.mu.Unlock()
 }
 
@@ -389,7 +438,7 @@ func (v *contents) picture() (nth int, t *track) {
 	return nth, t
 }
 
-func (c *compressor) look(ctx context.Context, file string) (*contents, error) {
+func (c *squeezing) look(ctx context.Context, file string) (*contents, error) {
 	var raw strings.Builder
 	err := c.run(ctx, func(l string) { raw.WriteString(l + "\n") }, c.probe, "-v", "error", "-show_format", "-show_streams", "-show_chapters", "-of", "json", file)
 	if err != nil {
@@ -435,11 +484,11 @@ func chip() []string {
 }
 
 // encoder are the settings for the track nth of the video tracks. A full picture at least every 4 seconds keeps skipping quick.
-// vpp_qsv, or the usual time base, would move pictures of an uneven film to even times.
+// The quickest preset looks the same at the same quality, and the files are about 5% bigger. vpp_qsv, or the usual time base, would move pictures of an uneven film to even times.
 func encoder(nth, quality int, t *track) []string {
 	n := ":v:" + strconv.Itoa(nth)
 	every := max(24, int(math.Round(fraction(t.Average)*4)))
-	a := []string{"-filter" + n, "scale_vaapi=format=p010,hwmap=derive_device=qsv,format=qsv", "-enc_time_base" + n, "demux", "-c" + n, "hevc_qsv", "-profile" + n, "main10", "-preset" + n, "medium", "-global_quality" + n, strconv.Itoa(quality),
+	a := []string{"-filter" + n, "scale_vaapi=format=p010,hwmap=derive_device=qsv,format=qsv", "-enc_time_base" + n, "demux", "-c" + n, "hevc_qsv", "-profile" + n, "main10", "-preset" + n, "veryfast", "-global_quality" + n, strconv.Itoa(quality),
 		"-extbrc" + n, "1", "-look_ahead_depth" + n, "40", "-b_strategy" + n, "1", "-bf" + n, "7", "-g" + n, strconv.Itoa(every)}
 	for name, v := range map[string]string{"-color_primaries": t.Primaries, "-color_trc": t.Transfer, "-colorspace": t.Space, "-color_range": t.Range} {
 		if v != "" && v != "unknown" && v != "reserved" {
@@ -494,7 +543,7 @@ func atPlaces(n int, seconds float64) (l []float64) {
 	return l
 }
 
-func (c *compressor) squeeze(ctx context.Context, j squeezeJob) (*shrunk, error) {
+func (c *squeezing) squeeze(ctx context.Context, j squeezeJob) (*shrunk, error) {
 	was, err := os.Stat(j.File)
 	if err != nil {
 		return nil, err
@@ -531,7 +580,7 @@ func (c *compressor) squeeze(ctx context.Context, j squeezeJob) (*shrunk, error)
 	return r, nil
 }
 
-func (c *compressor) stood() time.Duration {
+func (c *squeezing) stood() time.Duration {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.since.IsZero() {
@@ -542,7 +591,7 @@ func (c *compressor) stood() time.Duration {
 
 // try makes a few pieces smaller first. It finds the quality that nobody sees a difference with, and whether the file would become
 // smaller at all: grainy films don't always.
-func (c *compressor) try(ctx context.Context, file string, v *contents) (quality int, why string, err error) {
+func (c *squeezing) try(ctx context.Context, file string, v *contents) (quality int, why string, err error) {
 	dir, err := os.MkdirTemp("", "try")
 	if err != nil {
 		return 0, "", err
@@ -643,7 +692,7 @@ func sizeOf(file string) int64 {
 // ---- comparing the two
 
 // score gives a VMAF score per picture for a piece of both files, or for both whole when long is 0.
-func (c *compressor) score(ctx context.Context, was, now string, at, long float64) ([]float64, error) {
+func (c *squeezing) score(ctx context.Context, was, now string, at, long float64) ([]float64, error) {
 	f, err := os.CreateTemp("", "score*.json")
 	if err != nil {
 		return nil, err
@@ -708,7 +757,7 @@ type packets struct {
 	First, Last float64
 }
 
-func (c *compressor) count(ctx context.Context, file string, from, to float64) (map[int]*packets, error) {
+func (c *squeezing) count(ctx context.Context, file string, from, to float64) (map[int]*packets, error) {
 	all, size, read := map[int]*packets{}, float64(max(sizeOf(file), 1)), 0.0
 	err := c.run(ctx, func(l string) {
 		p := strings.Split(l, ",")
@@ -739,7 +788,7 @@ func (c *compressor) count(ctx context.Context, file string, from, to float64) (
 }
 
 // check refuses a copy that isn't complete, or that looks worse than the pieces promised.
-func (c *compressor) check(ctx context.Context, j squeezeJob, was *contents, r *shrunk) error {
+func (c *squeezing) check(ctx context.Context, j squeezeJob, was *contents, r *shrunk) error {
 	c.stage("checking", 0, 0)
 	now, err := c.look(ctx, j.Out)
 	if err != nil {

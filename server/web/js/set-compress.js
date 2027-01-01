@@ -23,10 +23,7 @@ async function back(x) {
 }
 function now(d) {
   if (!d.there) return para('Compressor not running', '', 'var(--bad)');
-  if (d.now) {
-    const s = d.now.paused ? d.waiting || 'Waiting' : `${STAGE[d.now.stage] || ''}, ${Math.round(d.now.done * 100)}%${d.now.speed ? `, ${d.now.speed.toFixed(1)}×` : ''}`;
-    return line(null, d.now.name, s, `<span style="width: min(180px, 30vw)">${bar(d.now.done * 100)}</span>`);
-  }
+  if (d.now.length) return d.now.map((x) => line(null, x.name, x.stage === 'used' ? 'Waiting, being played' : x.paused ? d.waiting || 'Waiting' : `${STAGE[x.stage] || ''}, ${Math.round(x.done * 100)}%${x.speed ? `, ${x.speed.toFixed(1)}×` : ''}`, `<span style="width: min(180px, 30vw)">${bar(x.stage === 'used' ? 100 : x.done * 100)}</span>`)).join('');
   return line(null, !d.on ? 'Off' : d.waiting ? 'Waiting' : d.left ? 'Starting' : 'All done', d.on ? d.waiting : '');
 }
 export const compress = {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -16,18 +17,19 @@ import (
 	"time"
 )
 
+const heatID = "0123456789abcdef0123456789abcdef"
+
 // smallWorld is a Radarr with one film in the old format, a Jellyfin and a compressor.
 type smallWorld struct {
 	*httptest.Server
 	mu       sync.Mutex
 	root     string
 	film     string
-	watching bool
-	paused   time.Duration // for how long the film stands still
-	st       squeezeState
-	goes     []bool
+	watching string // Jellyfin's sessions
+	st       []squeezeState
+	goes     []int
 	jobs     []squeezeJob
-	stopped  int
+	dropped  []string
 	told     []string
 }
 
@@ -48,33 +50,23 @@ func newSmallWorld(t *testing.T) (*smallWorld, *Server) {
 			if r.Header.Get("X-Api-Key") == "" {
 				t.Error("the compressor is asked without a key")
 			}
-			var in struct{ Go bool }
+			var in squeezeTick
 			json.Unmarshal(raw, &in)
-			x.goes = append(x.goes, in.Go)
+			x.goes = append(x.goes, in.Files)
+			x.dropped = append(x.dropped, in.Drop...)
+			x.st = slices.DeleteFunc(x.st, func(st squeezeState) bool { return slices.Contains(in.Drop, st.File) })
 			json.NewEncoder(w).Encode(x.st)
 		case "/job":
-			if r.Method == "DELETE" {
-				x.stopped++
-				x.st = squeezeState{}
-				return
-			}
 			var j squeezeJob
 			json.Unmarshal(raw, &j)
 			x.jobs = append(x.jobs, j)
-			x.st = squeezeState{Busy: true, File: j.File, Stage: "trying"}
+			i, _ := os.Stat(j.File)
+			x.st = append(x.st, squeezeState{File: j.File, Stamp: stampOf(i), Stage: "trying"})
 		case "/Sessions":
-			if x.watching && x.paused > 0 {
-				fmt.Fprintf(w, `[{"NowPlayingItem":{"Id":"a"},"PlayState":{"IsPaused":true},"LastPausedDate":%q}]`, time.Now().Add(-x.paused).UTC().Format("2006-01-02T15:04:05.0000000Z"))
-				return
-			}
-			if x.watching {
-				io.WriteString(w, `[{"NowPlayingItem":{"Id":"a","Path":"/other"}}]`)
-				return
-			}
-			io.WriteString(w, `[{}]`)
+			io.WriteString(w, cmp.Or(x.watching, `[{}]`))
 		case "/Items":
-			json.NewEncoder(w).Encode(map[string]any{"Items": []map[string]string{{"Id": "other", "Path": "/other"}, {"Id": "heat", "Path": x.film}}})
-		case "/Items/heat/Refresh":
+			json.NewEncoder(w).Encode(map[string]any{"Items": []map[string]string{{"Id": "other", "Path": "/other"}, {"Id": heatID, "Path": x.film}}})
+		case "/Items/" + heatID + "/Refresh":
 			x.told = append(x.told, r.URL.RawQuery)
 			w.WriteHeader(http.StatusNoContent)
 		case "/api/v3/command":
@@ -112,7 +104,11 @@ func (x *smallWorld) finish(r shrunk, small string) {
 	if small != "" {
 		os.WriteFile(x.film+smallTail, []byte(small), 0o600)
 	}
-	x.st = squeezeState{File: x.film, Result: &r}
+	for i := range x.st {
+		if x.st[i].File == x.film {
+			x.st[i].Result = &r
+		}
+	}
 }
 
 func content(t *testing.T, file string) string {
@@ -213,67 +209,123 @@ func TestOriginalPutBack(t *testing.T) {
 	}
 }
 
-func TestStandsStillWhileSomeoneWatches(t *testing.T) {
+// converted is a film that Jellyfin converts, in percent of an hour.
+func converted(at, ready float64, more string) string {
+	return fmt.Sprintf(`[{"NowPlayingItem":{"Id":"a","Path":"/other","RunTimeTicks":36000000000},"PlayState":{"PositionTicks":%.0f%s},"TranscodingInfo":{"CompletionPercentage":%.2f}}]`, at*36e7, more, ready)
+}
+
+func TestGoesOnWhileSomeoneWatches(t *testing.T) {
 	x, s := newSmallWorld(t)
 	ctx, set := context.Background(), s.compressSettings()
-	x.watching = true
-	s.compressStep(ctx, set)
-	if len(x.jobs) != 0 || x.goes[0] {
-		t.Fatal("it starts while someone watches")
+	c := s.smaller
+	x.watching = `[{"NowPlayingItem":{"Id":"a","Path":"/other","RunTimeTicks":36000000000},"PlayState":{}}]`
+	if s.compressStep(ctx, set); len(x.jobs) != 1 || x.goes[0] != compressFiles {
+		t.Fatal("a film that is played as it is holds it up", x.goes)
 	}
-	x.watching = false
-	s.compressStep(ctx, set)
-	if x.goes[1] {
-		t.Error("it goes on right after someone watched")
+	// An hour in percent: one is 36 seconds.
+	for _, w := range []struct {
+		watching string
+		files    int
+	}{
+		{converted(50, 50.1, ""), 0}, {converted(50, 51, ""), 1}, {converted(50, 60, ""), compressFiles}, {converted(99, 100, ""), compressFiles},
+		{converted(50, 50.1, `,"IsPaused":true`), 0},
+		{strings.Replace(converted(50, 50.1, `,"IsPaused":true`), `[{`, `[{"LastPausedDate":"2026-01-01T00:00:00Z",`, 1), compressFiles},
+		{strings.Replace(converted(50, 50.1, ""), `"TranscodingInfo":{`, `"TranscodingInfo":{"IsVideoDirect":true,`, 1), compressFiles},
+		{`[{"NowPlayingItem":{"RunTimeTicks":36000000000},"TranscodingInfo":{}}]`, 1}, {"nonsense", 1},
+	} {
+		x.watching = w.watching
+		if n, _ := s.compressRoomFor(ctx); n != w.files {
+			t.Errorf("%s: %d files", w.watching, n)
+		}
 	}
-	s.smaller.seen = time.Now().Add(-2 * compressCalm)
-	s.compressStep(ctx, set)
-	if len(x.jobs) != 1 || !x.goes[2] {
-		t.Fatal("it doesn't go on")
+	x.watching = ""
+	// A start and a skip of a converted film make room at once, going on with it doesn't.
+	open := func(p string) bool {
+		c.opened = time.Time{}
+		s.withCompress(s.engine("jellyfin"), http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/jellyfin"+p, nil))
+		n, _ := s.compressRoomFor(ctx)
+		return n == 0
 	}
-	// Opening a film through Plundarr counts at once.
-	s.withCompress(s.engine("jellyfin"), http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("POST", "/jellyfin/Items/abc/PlaybackInfo?userId=1", nil))
-	select {
-	case <-s.smaller.wake:
-	default:
-		t.Error("nobody is told")
+	hls := "/videos/01234567-89ab-cdef-0123-456789abcdef/hls1/main/%d.mp4?PlaySessionId=p"
+	for _, w := range []struct {
+		p    string
+		room bool
+	}{
+		{fmt.Sprintf(hls, 0), true}, {fmt.Sprintf(hls, 1), false}, {fmt.Sprintf(hls, 2), false}, {fmt.Sprintf(hls, 90), true}, {fmt.Sprintf(hls, 91), false}, {fmt.Sprintf(hls, 10), true},
+		{"/Videos/" + heatID + "/stream.mkv?static=true", false}, {"/Videos/" + heatID + "/stream?container=ts", true}, {"/Items/" + heatID + "/Images/Primary", false},
+	} {
+		if open(w.p) != w.room {
+			t.Error("room or not:", w.p)
+		}
 	}
-	if s.compressStep(ctx, set); x.goes[3] {
-		t.Error("it goes on while a film is opened")
-	}
-	s.smaller.seen = time.Time{}
-	s.withCompress(s.engine("jellyfin"), http.NotFoundHandler()).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/jellyfin/Items/abc/Images/Primary", nil))
-	if !s.smaller.seen.IsZero() {
-		t.Error("a poster counts as watching")
-	}
-	// A film that was paused a moment ago counts, one that has stood still for long doesn't.
-	x.watching, x.paused = true, time.Minute
-	if s.compressWaits(ctx) == "" {
-		t.Error("it doesn't wait for a paused film")
-	}
-	x.paused, s.smaller.seen = 2*compressStill, time.Time{}
-	if why := s.compressWaits(ctx); why != "" {
-		t.Error("it waits for a film nobody watches any more: ", why)
-	}
-	x.watching = false
-	// Unpacking a download too.
-	s.steps.Store("A", "unpacking")
-	if s.compressWaits(ctx) == "" {
-		t.Error("it doesn't wait for a download")
-	}
-	s.steps.Delete("A")
-	// And another job on the server, until that is forgotten.
-	hold := filepath.Join(s.smaller.dir, "hold")
-	os.MkdirAll(s.smaller.dir, 0o700)
+	// Another job on the server gets some room, until it is forgotten.
+	c.opened = time.Time{}
+	hold := filepath.Join(c.dir, "hold")
+	os.MkdirAll(c.dir, 0o700)
 	os.WriteFile(hold, nil, 0o600)
-	s.smaller.seen = time.Time{}
-	if s.compressWaits(ctx) == "" {
-		t.Error("it doesn't wait for another job")
+	if n, _ := s.compressRoomFor(ctx); n != 1 {
+		t.Error("another job gets no room")
 	}
 	old := time.Now().Add(-2 * compressHold)
 	os.Chtimes(hold, old, old)
-	if why := s.compressWaits(ctx); why != "" {
-		t.Error("it waits for a job that is long gone: ", why)
+	if n, _ := s.compressRoomFor(ctx); n != compressFiles {
+		t.Error("it makes room for a job that is long gone")
+	}
+}
+
+func TestNotReplacedWhileInUse(t *testing.T) {
+	x, s := newSmallWorld(t)
+	ctx, set := context.Background(), s.compressSettings()
+	s.compressStep(ctx, set)
+	x.finish(shrunk{OK: true, Was: 17, Now: 5, Score: 96}, "small")
+	x.watching = fmt.Sprintf(`[{"NowPlayingItem":{"Id":"a","Path":%q}}]`, x.film)
+	if s.compressStep(ctx, set); content(t, x.film) != "the original film" || len(x.dropped) != 0 {
+		t.Fatal("a film changes while it is played")
+	}
+	x.watching = ""
+	// A download isn't in Jellyfin's list.
+	s.withCompress(s.engine("jellyfin"), http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		if s.compressStep(ctx, set); content(t, x.film) != "the original film" {
+			t.Error("a film changes while it is downloaded")
+		}
+	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/jellyfin/Items/"+heatID+"/Download", nil))
+	if s.compressStep(ctx, set); content(t, x.film) != "the original film" {
+		t.Error("a film changes right after someone read from it")
+	}
+	s.smaller.used[heatID].at = time.Now().Add(-2 * compressUsed)
+	if s.compressStep(ctx, set); content(t, x.film) != "small" || len(x.dropped) != 1 {
+		t.Error("it never gets its place", x.dropped)
+	}
+}
+
+func TestSeveralAtOnce(t *testing.T) {
+	x, s := newSmallWorld(t)
+	ctx, set := context.Background(), s.compressSettings()
+	h := x.shelf("x264", 17e9/8, "1:00:00")
+	for i := range 5 {
+		f := filepath.Join(x.root, fmt.Sprintf("film %d.mkv", i))
+		os.WriteFile(f, []byte("another film"), 0o644)
+		h.Titles[10+i] = json.RawMessage(strings.Replace(string(h.Titles[4]), x.film, f, 1))
+	}
+	s.library.shelf["radarr"] = h
+	s.smaller.left = s.due()
+	s.compressStep(ctx, set)
+	s.compressStep(ctx, set)
+	if len(x.jobs) != compressFiles || len(s.smaller.jobs) != compressFiles || len(s.smaller.left) != 6-compressFiles {
+		t.Fatal(len(x.jobs), "files at once")
+	}
+	// Plundarr is started again: the work isn't lost.
+	s.smaller.jobs, s.smaller.left = nil, s.due()
+	if s.compressStep(ctx, set); len(x.dropped) != 0 || len(x.jobs) != compressFiles || len(s.smaller.jobs) != compressFiles {
+		t.Error("work is thrown away", x.dropped, len(x.jobs))
+	}
+	x.finish(shrunk{OK: true, Was: 17, Now: 5, Score: 96}, "small")
+	if !s.compressStep(ctx, set) || content(t, x.film) != "small" || len(x.dropped) != 1 || len(x.st) != compressFiles-1 {
+		t.Error("one that is done isn't taken in", x.dropped)
+	}
+	s.smaller.left = s.due()
+	if s.compressStep(ctx, set); len(x.jobs) != compressFiles+1 {
+		t.Error("the next one doesn't start", len(x.jobs))
 	}
 }
 
@@ -301,7 +353,6 @@ func TestCompressLeavesAlone(t *testing.T) {
 		t.Error("the smaller copy is still there")
 	}
 	// Not worth it: remembered, and not tried again.
-	x.st = squeezeState{}
 	s.smaller.left = s.due()
 	s.compressStep(ctx, set)
 	x.finish(shrunk{Skip: true, Why: "It wouldn't get much smaller."}, "")
@@ -333,11 +384,11 @@ func TestCompressSkips(t *testing.T) {
 func TestCompressTurnedOff(t *testing.T) {
 	x, s := newSmallWorld(t)
 	ctx := context.Background()
-	if s.compressStep(ctx, Compress{}); len(x.jobs) != 0 || x.goes[0] {
+	if s.compressStep(ctx, Compress{}); len(x.jobs) != 0 || x.goes[0] != 0 {
 		t.Fatal("it works while it is off")
 	}
 	s.compressStep(ctx, s.compressSettings())
-	if s.compressStep(ctx, Compress{}); x.stopped != 1 {
+	if s.compressStep(ctx, Compress{}); len(x.dropped) != 1 {
 		t.Error("it isn't stopped")
 	}
 	fresh, _ := OpenStore(filepath.Join(t.TempDir(), "p.json"))
@@ -350,7 +401,8 @@ func TestCompressTurnedOff(t *testing.T) {
 // ---- the compressor itself
 
 func TestCompressorStandsStill(t *testing.T) {
-	c := &compressor{key: func() string { return "k" }}
+	c := &squeezing{compressor: &compressor{}}
+	c.jobs = []*squeezing{c}
 	state := func() string {
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -374,10 +426,10 @@ func TestCompressorStandsStill(t *testing.T) {
 		}
 		t.Fatalf("the program is %q instead of %q", state(), s)
 	}
-	tick := func(yes bool) {
+	tick := func(yes int) {
 		c.mu.Lock()
-		c.may, c.heard = yes, time.Now()
-		c.hold()
+		c.files, c.heard = yes, time.Now()
+		c.holdAll()
 		c.mu.Unlock()
 	}
 	ctx, stop := context.WithCancel(context.Background())
@@ -387,15 +439,15 @@ func TestCompressorStandsStill(t *testing.T) {
 	if state() != "" {
 		t.Fatal("it starts without leave")
 	}
-	tick(true)
+	tick(1)
 	want("S")
-	tick(false)
+	tick(0)
 	want("T")
-	tick(true)
+	tick(1)
 	want("S")
 	c.mu.Lock() // Plundarr isn't heard from any more
 	c.heard = time.Now().Add(-2 * leash)
-	c.hold()
+	c.holdAll()
 	c.mu.Unlock()
 	want("T")
 	stop()
@@ -417,7 +469,7 @@ func TestCompressorAsksForItsKey(t *testing.T) {
 		c.ServeHTTP(w, r)
 		return w.Code
 	}
-	if ask("wrong", "POST", "/tick", `{}`) != 401 || ask("right", "POST", "/tick", `{"go":true}`) != 200 {
+	if ask("wrong", "POST", "/tick", `{}`) != 401 || ask("right", "POST", "/tick", `{"files":1}`) != 200 {
 		t.Error("the key doesn't matter")
 	}
 	if ask("right", "POST", "/job", `{"file":"/data/a.mkv","out":"/data/b.mkv"}`) != 400 {

@@ -23,8 +23,11 @@ import (
 )
 
 // Plundarr makes films and episodes in an old format (H.264) smaller, without a visible difference. The compressor does the work (see
-// compressor.go); this part picks the files, makes the compressor stand still while someone watches, and puts the smaller file in the
-// original's place, under the same name. So Radarr, Sonarr and Jellyfin keep what they know about it, such as how far someone watched.
+// compressor.go); this part picks the files, and puts the smaller file in the original's place, under the same name. So Radarr, Sonarr
+// and Jellyfin keep what they know about it, such as how far someone watched.
+//
+// It goes on while people watch. A film that is played as it is doesn't notice. One that Jellyfin converts needs the same graphics chip,
+// so that gets room for as long as it has little ready. A file never changes while someone plays or downloads it.
 //
 // It is off until someone turns it on. The original is kept for some days in a folder next to the new file.
 //
@@ -35,9 +38,13 @@ const (
 	smallTail     = ".small" + comingTail // of a copy that is being made
 	originals     = ".plundarr-original"  // folder; Jellyfin, Radarr and Sonarr pass over names with a dot
 	compressTick  = 2 * time.Second
-	compressCalm  = time.Minute      // after someone watched
-	compressHold  = 5 * time.Minute  // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
-	compressStill = 10 * time.Minute // how long a paused film still counts as watching
+	compressFiles = 3                // at once: two keep the graphics chip busy, while another one is tried or compared
+	compressStart = 6 * time.Second  // a film that is converted gets the chip for itself when it starts, or when someone skips in it
+	compressThin  = 20.0             // seconds that are ready of a converted film: with less, nothing else runs
+	compressThick = 90.0             // with less, one file goes on
+	compressUsed  = 10 * time.Minute // how long a file counts as used after someone read from it
+	compressHold  = 5 * time.Minute  // other jobs on the server touch <config>/compressor/hold while they are busy: one file goes on. Older than this it is forgotten
+	compressStill = 10 * time.Minute // how long a paused film still counts
 	compressAge   = 3 * time.Hour    // a new download is left alone at first: it may still be checked or replaced
 	compressAgain = 24 * time.Hour   // after something went wrong
 	compressTries = 2
@@ -74,6 +81,19 @@ type madeSmall struct {
 	Title    int       `json:"title,omitempty"`
 }
 
+// fileAtWork is a file the compressor is busy with.
+type fileAtWork struct {
+	candidate
+	st squeezeState
+	id string // in Jellyfin
+}
+
+// use is who reads a film through Plundarr.
+type use struct {
+	n  int // now
+	at time.Time
+}
+
 type compress struct {
 	mu     sync.Mutex
 	path   string
@@ -81,12 +101,12 @@ type compress struct {
 	url    string
 	client *http.Client
 	files  map[string]*madeSmall
-	state  squeezeState
 	there  bool // the compressor answers
 	why    string
-	job    *candidate
-	stamp  string
-	seen   time.Time // when someone last watched
+	jobs   []*fileAtWork
+	opened time.Time       // when a film that is converted was started, or skipped in
+	parts  map[string]int  // the last piece that was asked for, of every film that is converted
+	used   map[string]*use // by the film's number in Jellyfin
 	left   []candidate
 	shared int  // files that wait until their torrent is gone
 	relist bool // the settings were changed
@@ -96,7 +116,7 @@ type compress struct {
 
 func newCompress(dir string) *compress {
 	c := &compress{path: filepath.Join(dir, "compress.json"), dir: filepath.Join(dir, "compressor"), url: strings.TrimRight(env("PLUNDARR_COMPRESSOR_URL", ""), "/"),
-		client: &http.Client{Timeout: 5 * time.Second}, files: map[string]*madeSmall{}, wake: make(chan struct{}, 1)}
+		client: &http.Client{Timeout: 5 * time.Second}, files: map[string]*madeSmall{}, parts: map[string]int{}, used: map[string]*use{}, wake: make(chan struct{}, 1)}
 	if raw, err := os.ReadFile(c.path); err == nil {
 		json.Unmarshal(raw, &c.files)
 	}
@@ -167,27 +187,77 @@ func (c *compress) ask(ctx context.Context, method, p string, body, out any) err
 	return json.NewDecoder(res.Body).Decode(out)
 }
 
-// someone is called when a film is opened, so the compressor makes room before Jellyfin starts on it.
-func (c *compress) someone() {
+var (
+	readsFilm = regexp.MustCompile(`(?i)^/(?:emby/)?(?:videos|items|audio)/([0-9a-f-]{32,36})/(stream|download|file|original|master\.|main\.|live\.|hls)`)
+	filmPart  = regexp.MustCompile(`(?i)/hls[^/]*/.*?(\d+)\.(?:ts|mp4|m4s)$`)
+)
+
+func plainID(id string) string { return strings.ToLower(strings.ReplaceAll(id, "-", "")) }
+
+// opens notices who reads which film. The compressor makes room before Jellyfin starts to convert one.
+func (c *compress) opens(r *http.Request) (over func()) {
+	p := strings.TrimPrefix(r.URL.Path, "/jellyfin")
+	m := readsFilm.FindStringSubmatch(p)
+	if m == nil {
+		return func() {}
+	}
+	id, q := plainID(m[1]), r.URL.Query()
 	c.mu.Lock()
-	c.seen = time.Now()
-	c.mu.Unlock()
-	select {
-	case c.wake <- struct{}{}:
-	default:
+	defer c.mu.Unlock()
+	u := c.used[id]
+	if u == nil {
+		u = &use{}
+		c.used[id] = u
+	}
+	u.n, u.at = u.n+1, time.Now()
+	start := false
+	switch kind := strings.ToLower(m[2]); kind {
+	case "hls":
+		if n := filmPart.FindStringSubmatch(p); n != nil {
+			who := id + cmp.Or(q.Get("PlaySessionId"), q.Get("playSessionId"))
+			at, _ := strconv.Atoi(n[1])
+			last, known := c.parts[who]
+			start = !known || at < last-1 || at > last+2
+			if len(c.parts) > 500 {
+				clear(c.parts)
+			}
+			c.parts[who] = at
+		}
+	case "stream":
+		start = !strings.EqualFold(cmp.Or(q.Get("static"), q.Get("Static")), "true")
+	}
+	if start {
+		c.opened = time.Now()
+		select {
+		case c.wake <- struct{}{}:
+		default:
+		}
+	}
+	return func() {
+		c.mu.Lock()
+		u.n, u.at = u.n-1, time.Now()
+		c.mu.Unlock()
 	}
 }
 
-var opensFilm = regexp.MustCompile(`(?i)^(/emby)?(/items/[^/]+/playbackinfo|/videos/.+|/audio/.+|/sessions/playing(/progress)?)$`)
+// inUse says whether someone reads a film, or did a moment ago. The caller has the lock.
+func (c *compress) inUse(id string) bool {
+	for k, u := range c.used {
+		if u.n <= 0 && time.Since(u.at) > compressUsed {
+			delete(c.used, k)
+		}
+	}
+	return c.used[plainID(id)] != nil
+}
 
-// withCompress notices who opens a film through Plundarr. Everyone else is seen in Jellyfin's own list.
+// withCompress notices who reads a film through Plundarr. Everyone else is seen in Jellyfin's own list.
 func (s *Server) withCompress(e *Engine, next http.Handler) http.Handler {
 	if e.ID != "jellyfin" {
 		return next
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.smaller.url != "" && opensFilm.MatchString(strings.TrimPrefix(r.URL.Path, "/jellyfin")) {
-			s.smaller.someone()
+		if s.smaller.url != "" {
+			defer s.smaller.opens(r)()
 		}
 		next.ServeHTTP(w, r)
 	})
@@ -383,118 +453,180 @@ func (s *Server) compressLoop(ctx context.Context) {
 // compressStep says whether the list has to be made again.
 func (s *Server) compressStep(ctx context.Context, set Compress) (again bool) {
 	c := s.smaller
-	why := s.compressWaits(ctx)
-	var st squeezeState
-	err := c.ask(ctx, "POST", "/tick", map[string]bool{"go": set.On && why == ""}, &st)
+	files, why := 0, ""
+	if set.On {
+		files, why = s.compressRoomFor(ctx)
+	}
+	var l []squeezeState
+	err := c.ask(ctx, "POST", "/tick", squeezeTick{Files: files}, &l)
 	c.mu.Lock()
-	c.there, c.why, c.state = err == nil, why, st
-	job := c.job
+	c.there, c.why = err == nil, why
 	c.mu.Unlock()
 	if err != nil {
 		return false
 	}
-	if st.Busy {
-		if !set.On || job == nil { // it was turned off, or Plundarr was started again meanwhile
-			c.ask(ctx, "DELETE", "/job", nil, nil)
-			c.mu.Lock()
-			c.job = nil
-			c.mu.Unlock()
+	var drop []string
+	jobs, busy := []*fileAtWork{}, 0
+	for _, st := range l {
+		x := s.squeezedOf(st)
+		switch {
+		case !set.On || x == nil:
+			drop = append(drop, st.File)
+		case st.Result == nil:
+			jobs, busy = append(jobs, x), busy+1
+		case st.Result.OK && s.beingUsed(ctx, x):
+			jobs = append(jobs, x) // it gets its place later
+		default:
+			s.compressed(ctx, x.candidate, st.Stamp, st.Result, set)
+			drop, again = append(drop, st.File), true
 		}
-		return false
-	}
-	if job != nil {
-		if st.Result != nil && st.File == job.File {
-			s.compressed(ctx, *job, st.Result, set)
-		} // otherwise the compressor was started again, and the file gets another turn
-		c.mu.Lock()
-		c.job = nil
-		c.mu.Unlock()
-		return true
-	}
-	if !set.On || why != "" {
-		return false
-	}
-	return s.compressNext(ctx, set.Also)
-}
-
-// someonePlays says whether Jellyfin plays anything. A film that has stood still for a while doesn't count: people fall asleep.
-func (s *Server) someonePlays(ctx context.Context, x *Session) bool {
-	var l []struct {
-		NowPlayingItem *struct{}
-		LastPausedDate time.Time
-		PlayState      struct{ IsPaused bool }
-	}
-	if s.jelly(ctx, x, "GET", "/Sessions", nil, &l) != nil {
-		return true
-	}
-	for _, p := range l {
-		still := p.PlayState.IsPaused && !p.LastPausedDate.IsZero() && time.Since(p.LastPausedDate) > compressStill
-		if p.NowPlayingItem != nil && !still {
-			return true
-		}
-	}
-	return false
-}
-
-// compressWaits says why nothing may run now.
-func (s *Server) compressWaits(ctx context.Context) string {
-	c := s.smaller
-	if x := s.jellyKey(); x.Token != "" && s.someonePlays(ctx, x) {
-		c.mu.Lock()
-		c.seen = time.Now()
-		c.mu.Unlock()
 	}
 	c.mu.Lock()
-	calm := time.Since(c.seen) > compressCalm
+	again = again || len(c.jobs) > len(jobs) // the compressor may have been started again, and its files get another turn
+	c.jobs = jobs
 	c.mu.Unlock()
-	if !calm {
-		return "Someone is watching."
+	if len(drop) > 0 {
+		if c.ask(ctx, "POST", "/tick", squeezeTick{Files: files, Drop: drop}, nil) != nil {
+			return again
+		}
 	}
-	busy := false
-	s.steps.Range(func(any, any) bool { busy = true; return false })
-	if busy {
-		return "A download is being unpacked."
+	if set.On && !again {
+		s.compressNext(ctx, set.Also, files-busy)
+	}
+	return again
+}
+
+// squeezedOf finds what a file of the compressor is. It may have been started before Plundarr was.
+func (s *Server) squeezedOf(st squeezeState) *fileAtWork {
+	c := s.smaller
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, x := range c.jobs {
+		if x.File == st.File {
+			x.st = st
+			return x
+		}
+	}
+	for i, x := range c.left {
+		if x.File == st.File {
+			c.left = slices.Delete(slices.Clone(c.left), i, i+1)
+			return &fileAtWork{candidate: x, st: st}
+		}
+	}
+	return nil
+}
+
+// beingUsed says whether someone plays or downloads a file. Another one in its place would break that off.
+func (s *Server) beingUsed(ctx context.Context, x *fileAtWork) bool {
+	if x.id == "" {
+		x.id, _ = s.itemOf(ctx, x.File)
+	}
+	c := s.smaller
+	c.mu.Lock()
+	used := x.id != "" && c.inUse(x.id)
+	c.mu.Unlock()
+	return used || s.watched(ctx, x.File)
+}
+
+// compressRoomFor says how many files may be worked on now, and why it isn't the usual number.
+func (s *Server) compressRoomFor(ctx context.Context) (files int, why string) {
+	c := s.smaller
+	c.mu.Lock()
+	starts := time.Since(c.opened) < compressStart
+	c.mu.Unlock()
+	if starts {
+		return 0, "Making room for a stream."
+	}
+	ready := math.Inf(1)
+	if x := s.jellyKey(); x.Token != "" {
+		ready = s.streamsReady(ctx, x)
+	}
+	if ready < compressThin {
+		return 0, "Making room for a stream."
+	}
+	if ready < compressThick {
+		return 1, ""
 	}
 	if i, err := os.Stat(filepath.Join(c.dir, "hold")); err == nil && time.Since(i.ModTime()) < compressHold {
-		return "Another job is reading the films."
+		return 1, ""
 	}
-	return ""
+	return compressFiles, ""
 }
 
-func (s *Server) compressNext(ctx context.Context, also bool) (again bool) {
+// streamsReady is how many seconds are ready of the converted film that has the least. Films that are played as they are don't count,
+// nor one that has stood still for a while.
+func (s *Server) streamsReady(ctx context.Context, x *Session) float64 {
+	var l []struct {
+		NowPlayingItem *struct{ RunTimeTicks float64 }
+		LastPausedDate time.Time
+		PlayState      struct {
+			IsPaused      bool
+			PositionTicks float64
+		}
+		TranscodingInfo *struct {
+			IsVideoDirect        bool
+			CompletionPercentage *float64
+		}
+	}
+	least := math.Inf(1)
+	if s.jelly(ctx, x, "GET", "/Sessions", nil, &l) != nil {
+		return compressThin // it isn't clear, so one file goes on
+	}
+	for _, p := range l {
+		t, still := p.TranscodingInfo, p.PlayState.IsPaused && !p.LastPausedDate.IsZero() && time.Since(p.LastPausedDate) > compressStill
+		if p.NowPlayingItem == nil || t == nil || t.IsVideoDirect || still {
+			continue
+		}
+		if t.CompletionPercentage == nil || p.NowPlayingItem.RunTimeTicks == 0 {
+			least = min(least, compressThin)
+			continue
+		}
+		if *t.CompletionPercentage >= 99.5 {
+			continue // all of it is ready
+		}
+		least = min(least, (*t.CompletionPercentage/100*p.NowPlayingItem.RunTimeTicks-p.PlayState.PositionTicks)/1e7)
+	}
+	return least
+}
+
+// compressNext starts on up to n more files.
+func (s *Server) compressNext(ctx context.Context, also bool, n int) {
 	c := s.smaller
 	c.mu.Lock()
-	l := slices.Clone(c.left)
+	l, need := slices.Clone(c.left), int64(compressRoom)
+	for _, x := range c.jobs {
+		need += x.Size
+	}
 	c.mu.Unlock()
-	for n, x := range l {
-		i, err := os.Lstat(x.File)
-		if err != nil || !i.Mode().IsRegular() || links(i) > 1 {
+	for i := 0; i < len(l) && n > 0; i++ {
+		x := l[i]
+		f, err := os.Lstat(x.File)
+		if err != nil || !f.Mode().IsRegular() || links(f) > 1 {
 			continue // it is shared, or gone
 		}
-		if roomAt(path.Dir(x.File)) < compressRoom+i.Size() {
+		if roomAt(path.Dir(x.File)) < need+f.Size() {
 			c.mu.Lock()
 			c.why = "The disk is too full."
 			c.mu.Unlock()
-			return false
+			return
 		}
 		if err := c.ask(ctx, "POST", "/job", squeezeJob{File: x.File, Out: x.File + smallTail, Also: also}, nil); err != nil {
 			log.Print("error: can't start making a file smaller: ", err)
-			return false
+			return
 		}
 		c.mu.Lock()
-		c.job, c.stamp, c.left = &x, stampOf(i), l[n+1:]
+		c.jobs, c.left = append(c.jobs, &fileAtWork{candidate: x, st: squeezeState{File: x.File, Stage: "trying"}}), l[i+1:]
 		c.mu.Unlock()
-		return false
+		need, n = need+f.Size(), n-1
 	}
-	return false
 }
 
 // compressed takes in what the compressor made.
-func (s *Server) compressed(ctx context.Context, x candidate, r *shrunk, set Compress) {
+func (s *Server) compressed(ctx context.Context, x candidate, stamp string, r *shrunk, set Compress) {
 	c := s.smaller
 	c.mu.Lock()
 	old := c.files[x.File]
-	m := &madeSmall{Stamp: c.stamp, At: time.Now().UTC(), Name: x.name, Was: r.Was, Engine: x.engine.ID, Title: x.title}
+	m := &madeSmall{Stamp: stamp, At: time.Now().UTC(), Name: x.name, Was: r.Was, Engine: x.engine.ID, Title: x.title}
 	c.mu.Unlock()
 	small := x.File + smallTail
 	defer os.Remove(small)
@@ -530,19 +662,27 @@ func (s *Server) compressed(ctx context.Context, x candidate, r *shrunk, set Com
 	s.toldArr(ctx, m)
 }
 
-// readAgain has Jellyfin read what is in a file. It wouldn't by itself, as the file has the time it always had.
-func (s *Server) readAgain(ctx context.Context, file string) error {
-	x := s.jellyKey()
+// itemOf is a file's number in Jellyfin.
+func (s *Server) itemOf(ctx context.Context, file string) (string, error) {
 	var got struct{ Items []struct{ Id, Path string } }
-	if err := s.jelly(ctx, x, "GET", "/Items?Recursive=true&Fields=Path&IncludeItemTypes=Movie,Episode&EnableImages=false&EnableUserData=false", nil, &got); err != nil {
-		return err
+	if err := s.jelly(ctx, s.jellyKey(), "GET", "/Items?Recursive=true&Fields=Path&IncludeItemTypes=Movie,Episode&EnableImages=false&EnableUserData=false", nil, &got); err != nil {
+		return "", err
 	}
 	for _, i := range got.Items {
 		if i.Path == file {
-			return s.jelly(ctx, x, "POST", "/Items/"+i.Id+"/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=None", nil, nil)
+			return i.Id, nil
 		}
 	}
-	return errors.New("it isn't in Jellyfin's library")
+	return "", errors.New("it isn't in Jellyfin's library")
+}
+
+// readAgain has Jellyfin read what is in a file. It wouldn't by itself, as the file has the time it always had.
+func (s *Server) readAgain(ctx context.Context, file string) error {
+	id, err := s.itemOf(ctx, file)
+	if err != nil {
+		return err
+	}
+	return s.jelly(ctx, s.jellyKey(), "POST", "/Items/"+id+"/Refresh?metadataRefreshMode=FullRefresh&imageRefreshMode=None", nil, nil)
 }
 
 // toldArr has Radarr or Sonarr look at the file again.
@@ -706,9 +846,15 @@ func (s *Server) getCompress(w http.ResponseWriter, r *http.Request, _ *Session)
 	}
 	out := map[string]any{"installed": c.url != "", "there": c.there, "on": set.On, "also": set.Also, "keep": set.Keep, "done": n, "saved": saved, "kept": kept, "asItIs": asItIs, "shared": c.shared,
 		"left": len(c.left), "leftSize": left, "leftSeconds": math.Round(seconds), "waiting": c.why, "recent": recent}
-	if c.job != nil && c.state.Busy {
-		out["now"] = map[string]any{"name": c.job.name, "size": c.job.Size, "stage": c.state.Stage, "done": c.state.Done, "speed": c.state.Speed, "paused": c.state.Paused}
+	now := []map[string]any{}
+	for _, x := range c.jobs {
+		stage := x.st.Stage
+		if x.st.Result != nil {
+			stage = "used"
+		}
+		now = append(now, map[string]any{"name": x.name, "size": x.Size, "stage": stage, "done": x.st.Done, "speed": x.st.Speed, "paused": x.st.Paused})
 	}
+	out["now"] = now
 	reply(w, http.StatusOK, out)
 }
 
