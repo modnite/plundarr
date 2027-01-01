@@ -1,6 +1,7 @@
 import json, os, sys, tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import keeper as K
+REAL_CHECK = K.check
 
 d = tempfile.mkdtemp()
 K.HOLD, K.STATE, K.NOTICES = d + '/hold', d + '/s.json', d + '/notices.json'
@@ -114,4 +115,27 @@ def film(*cues):
 import io
 assert K.reads_index(io.BytesIO(film(1, 2, 3))) and not K.reads_index(io.BytesIO(film(1, 2)))
 assert not K.indexed('/nowhere/film.mkv') and not K.indexed('/nowhere/film.mp4')
+
+# a sound track that ends long before the picture
+asked = []
+def last_times(path, back):
+    asked.append(back)
+    return ends[back]
+K.last_times = last_times
+ends = {300: (10144, {0: 10143}), None: (10144, {0: 10143})}
+assert K.stops('x', 0) == '' and asked == [300], 'a good file is read only at its end'
+ends = {300: (10144, {}), None: (10144, {0: 5738})}
+assert K.stops('x', 0) == 'the sound stops at 1:35:38 of 2:49:04'
+ends = {300: (10144, {}), None: (10144, {0: 10143})}
+assert K.stops('x', 0) == '', 'a file that cannot be jumped in is read whole'
+ends = {300: (None, {}), None: (None, {})}
+assert K.stops('x', 0) == ''
+ends = {300: (1320, {0: 1230}), None: (1320, {0: 1230})}
+assert K.stops('x', 0) == '', 'silent credits'
+ends = {300: (2555, {0: 2423}), None: (2555, {0: 2423})}
+assert K.stops('x', 0) == '', 'a dub that leaves out the credits'
+K.look = lambda p: ([{'n': 0, 'lang': 'eng', 'title': ''}], [], [])
+ends = {300: (10144, {}), None: (10144, {0: 5738})}
+r = REAL_CHECK('x', 'en', must=True)
+assert not r['ok'] and r['short'], r
 print('all good')

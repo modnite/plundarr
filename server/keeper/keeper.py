@@ -339,10 +339,50 @@ def fetch(path, said):
     return None, best
 
 
+def last_times(path, back):
+    """The last time of the picture and of each sound track, read from `back` seconds before the end, or from the start with None."""
+    import av
+    with av.open(path) as f:
+        picture = next((s for s in f.streams.video if 'attached_pic' not in str(s.disposition).lower()), None)
+        if not picture or not f.duration:
+            return None, {}
+        sounds = {s.index: i for i, s in enumerate(f.streams.audio)}
+        start = (f.start_time or 0) / 1e6
+        if back is not None:
+            f.seek(int(max(0, start + f.duration / 1e6 - back) * 1e6))
+        seen, heard_to = None, {}
+        for p in f.demux([picture, *f.streams.audio]):
+            if p.pts is None:
+                continue
+            at = float(p.pts * p.time_base) - start
+            if p.stream.index == picture.index:
+                seen = max(seen or 0, at)
+            else:
+                n = sounds[p.stream.index]
+                heard_to[n] = max(heard_to.get(n, 0), at)
+    return seen, heard_to
+
+
+def stops(path, n):
+    """Words when sound track n ends long before the picture does, else ''."""
+    for back in (300, None):  # the last minutes first; only if they look wrong, the whole file
+        seen, heard_to = last_times(path, back)
+        if back is None and not seen:
+            return ''
+        if seen and seen - heard_to.get(n, 0) <= max(180, seen * .04):
+            return ''
+    clock = lambda x: f'{int(x // 3600)}:{int(x % 3600 // 60):02}:{int(x % 60):02}'
+    return f'the sound stops at {clock(heard_to.get(n, 0))} of {clock(seen)}'
+
+
 def check(path, original, get=True, must=False):
     """{'ok': bool, 'how': words}. The file must have English sound, or its own language with English subtitles that fit. With must, only English sound will do."""
     sound, subs, beside = look(path)
     english = next((s for s in sound if s['lang'] in ENG and 'comment' not in s['title'].lower()), None)
+    if sound:
+        short = stops(path, (english or next((s for s in sound if original and same(s['lang'], original)), sound[0]))['n'])
+        if short:
+            return {'ok': False, 'how': short, 'wrong': True, 'short': True}
     if english:
         lang, sure = heard(path, english['n'])
         if lang == 'en' or sure < .7:
@@ -473,7 +513,8 @@ def refuse(state, app, about, f, again, title, r, must, original):
     sent = sent_by(app, about) if n < 3 else None
     if not sent:
         state.setdefault('wanting', {})[again] = {'path': path, 'title': title, 'must': must, 'original': original, 'next': time.time() + DAY}
-        state['notices'][again] = f"{title}: no copy found with English{'' if must else ' or with English subtitles that fit'} ({r['how']}). The last one was kept."
+        want = 'whole sound' if r.get('short') else 'English' if must else 'English or with English subtitles that fit'
+        state['notices'][again] = f"{title}: no copy found with {want} ({r['how']}). The last one was kept."
         return
     state['tries'][again] = n + 1
     os.makedirs(HOLD, exist_ok=True)

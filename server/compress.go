@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -34,10 +35,11 @@ const (
 	smallTail     = ".small" + comingTail // of a copy that is being made
 	originals     = ".plundarr-original"  // folder; Jellyfin, Radarr and Sonarr pass over names with a dot
 	compressTick  = 2 * time.Second
-	compressCalm  = time.Minute     // after someone watched
-	compressHold  = 5 * time.Minute // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
-	compressAge   = 3 * time.Hour   // a new download is left alone at first: it may still be checked or replaced
-	compressAgain = 24 * time.Hour  // after something went wrong
+	compressCalm  = time.Minute      // after someone watched
+	compressHold  = 5 * time.Minute  // other jobs on the server touch <config>/compressor/hold while they need the disk; older than this it is forgotten
+	compressStill = 10 * time.Minute // how long a paused film still counts as watching
+	compressAge   = 3 * time.Hour    // a new download is left alone at first: it may still be checked or replaced
+	compressAgain = 24 * time.Hour   // after something went wrong
 	compressTries = 2
 	compressRoom  = 40 << 30 // free space it never goes under
 	compressLeast = 1200     // kbit/s; under this there is nothing to win
@@ -49,6 +51,8 @@ type Compress struct {
 	On   bool `json:"on"`
 	Keep int  `json:"keep"` // days an original is kept
 	Also bool `json:"also"` // big HEVC files too
+	// Skip are titles to leave alone, as "radarr/12" or "sonarr/34".
+	Skip []string `json:"skip,omitempty"`
 }
 
 const compressKeep = 7
@@ -278,10 +282,10 @@ func (h *shelf) oldFiles(e *Engine, also bool) (l []candidate) {
 // due are the files that still have to be made smaller.
 func (s *Server) due() []candidate {
 	var l []candidate
-	also := s.compressSettings().Also
+	set := s.compressSettings()
 	for _, id := range []string{"radarr", "sonarr"} {
 		if e, h := s.engine(id), s.library.of(id); e != nil && h != nil {
-			l = append(l, h.oldFiles(e, also)...)
+			l = append(l, h.oldFiles(e, set.Also)...)
 		}
 	}
 	slices.SortFunc(l, func(a, b candidate) int {
@@ -292,6 +296,9 @@ func (s *Server) due() []candidate {
 	defer c.mu.Unlock()
 	c.shared, c.relist = 0, false
 	return slices.DeleteFunc(l, func(x candidate) bool {
+		if slices.Contains(set.Skip, x.engine.ID+"/"+strconv.Itoa(x.title)) {
+			return true
+		}
 		i, err := os.Lstat(x.File)
 		if err != nil || !i.Mode().IsRegular() {
 			return true
@@ -315,7 +322,8 @@ func links(i os.FileInfo) uint64 {
 	return 1
 }
 
-func roomAt(dir string) int64 {
+// roomAt is the free space on a disk. The tests say how much that is.
+var roomAt = func(dir string) int64 {
 	var f syscall.Statfs_t
 	if syscall.Statfs(dir, &f) != nil {
 		return 0
@@ -409,10 +417,29 @@ func (s *Server) compressStep(ctx context.Context, set Compress) (again bool) {
 	return s.compressNext(ctx, set.Also)
 }
 
+// someonePlays says whether Jellyfin plays anything. A film that has stood still for a while doesn't count: people fall asleep.
+func (s *Server) someonePlays(ctx context.Context, x *Session) bool {
+	var l []struct {
+		NowPlayingItem *struct{}
+		LastPausedDate time.Time
+		PlayState      struct{ IsPaused bool }
+	}
+	if s.jelly(ctx, x, "GET", "/Sessions", nil, &l) != nil {
+		return true
+	}
+	for _, p := range l {
+		still := p.PlayState.IsPaused && !p.LastPausedDate.IsZero() && time.Since(p.LastPausedDate) > compressStill
+		if p.NowPlayingItem != nil && !still {
+			return true
+		}
+	}
+	return false
+}
+
 // compressWaits says why nothing may run now.
 func (s *Server) compressWaits(ctx context.Context) string {
 	c := s.smaller
-	if x := s.jellyKey(); x.Token != "" && s.anyoneWatching(ctx, x) {
+	if x := s.jellyKey(); x.Token != "" && s.someonePlays(ctx, x) {
 		c.mu.Lock()
 		c.seen = time.Now()
 		c.mu.Unlock()
@@ -689,6 +716,7 @@ func (s *Server) saveCompress(w http.ResponseWriter, r *http.Request, _ *Session
 	in := struct {
 		On, Also *bool
 		Keep     *int
+		Skip     *[]string
 	}{}
 	if !readJSON(w, r, &in) {
 		return
@@ -706,6 +734,9 @@ func (s *Server) saveCompress(w http.ResponseWriter, r *http.Request, _ *Session
 	}
 	if in.Keep != nil {
 		set.Keep = *in.Keep
+	}
+	if in.Skip != nil {
+		set.Skip = *in.Skip
 	}
 	if err := s.store.Change(func(d *data) { d.Compress = &set }); err != nil {
 		failErr(w, err)

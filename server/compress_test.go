@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +23,7 @@ type smallWorld struct {
 	root     string
 	film     string
 	watching bool
+	paused   time.Duration // for how long the film stands still
 	st       squeezeState
 	goes     []bool
 	jobs     []squeezeJob
@@ -30,6 +32,9 @@ type smallWorld struct {
 }
 
 func newSmallWorld(t *testing.T) (*smallWorld, *Server) {
+	was := roomAt
+	roomAt = func(string) int64 { return 1 << 40 }
+	t.Cleanup(func() { roomAt = was })
 	x := &smallWorld{root: t.TempDir()}
 	x.film = filepath.Join(x.root, "Heat (1995)", "Heat (1995).mkv")
 	os.MkdirAll(filepath.Dir(x.film), 0o755)
@@ -58,6 +63,10 @@ func newSmallWorld(t *testing.T) (*smallWorld, *Server) {
 			x.jobs = append(x.jobs, j)
 			x.st = squeezeState{Busy: true, File: j.File, Stage: "trying"}
 		case "/Sessions":
+			if x.watching && x.paused > 0 {
+				fmt.Fprintf(w, `[{"NowPlayingItem":{"Id":"a"},"PlayState":{"IsPaused":true},"LastPausedDate":%q}]`, time.Now().Add(-x.paused).UTC().Format("2006-01-02T15:04:05.0000000Z"))
+				return
+			}
 			if x.watching {
 				io.WriteString(w, `[{"NowPlayingItem":{"Id":"a","Path":"/other"}}]`)
 				return
@@ -237,6 +246,16 @@ func TestStandsStillWhileSomeoneWatches(t *testing.T) {
 	if !s.smaller.seen.IsZero() {
 		t.Error("a poster counts as watching")
 	}
+	// A film that was paused a moment ago counts, one that has stood still for long doesn't.
+	x.watching, x.paused = true, time.Minute
+	if s.compressWaits(ctx) == "" {
+		t.Error("it doesn't wait for a paused film")
+	}
+	x.paused, s.smaller.seen = 2*compressStill, time.Time{}
+	if why := s.compressWaits(ctx); why != "" {
+		t.Error("it waits for a film nobody watches any more: ", why)
+	}
+	x.watching = false
 	// Unpacking a download too.
 	s.steps.Store("A", "unpacking")
 	if s.compressWaits(ctx) == "" {
@@ -289,6 +308,25 @@ func TestCompressLeavesAlone(t *testing.T) {
 	s.compressStep(ctx, set)
 	if m := s.smaller.files[x.film]; m == nil || m.OK || m.Failed != 0 || len(s.due()) != 0 {
 		t.Error(m)
+	}
+}
+
+func TestCompressSkips(t *testing.T) {
+	_, s := newSmallWorld(t)
+	l := s.due()
+	if len(l) == 0 {
+		t.Fatal("nothing to do")
+	}
+	id := fmt.Sprintf("%s/%d", l[0].engine.ID, l[0].title)
+	w := httptest.NewRecorder()
+	s.saveCompress(w, httptest.NewRequest("PUT", "/plundarr/v1/compress", strings.NewReader(`{"skip":["`+id+`"]}`)), nil)
+	for _, c := range s.due() {
+		if c.engine.ID == l[0].engine.ID && c.title == l[0].title {
+			t.Error("a skipped title is still due", w.Code, w.Body)
+		}
+	}
+	if set := s.compressSettings(); !set.On || set.Keep != compressKeep || len(set.Skip) != 1 {
+		t.Error("the rest of the settings changed", set)
 	}
 }
 
@@ -432,6 +470,28 @@ func TestCompressorChecks(t *testing.T) {
 	}
 	if sameContents(was, read("hevc", "bt709", "")) == nil || sameContents(was, read("hevc", "bt2020", "Surround")) == nil || sameContents(was, read("h264", "bt709", "Surround")) == nil {
 		t.Error("a difference isn't noticed")
+	}
+	// mp4 keeps the chapters in a track as well, and makes that anew.
+	names := track{Index: 2, Kind: "data", Codec: "bin_data", Tag: "text"}
+	small := read("hevc", "bt709", "Surround")
+	small.Streams = append(small.Streams, names)
+	if err := sameContents(was, small); err != nil {
+		t.Error(err)
+	}
+	if strings.Contains(strings.Join(wholeArgs(was, "a", "b", 22), " "), "-map -0:") {
+		t.Error("it leaves out a track")
+	}
+	was.Streams = append(was.Streams, names)
+	// And a cover comes last in the copy.
+	cover := track{Index: 2, Kind: "video", Codec: "mjpeg", Disposition: map[string]int{"attached_pic": 1}}
+	old, anew := *was, *small
+	old.Streams = append(slices.Clone(old.Streams[:2]), cover, names)
+	anew.Streams = append(slices.Clone(anew.Streams), cover)
+	if err := sameContents(&old, &anew); err != nil {
+		t.Error(err)
+	}
+	if !strings.Contains(strings.Join(wholeArgs(was, "a", "b", 22), " "), "-map -0:2 ") {
+		t.Error("the chapters come twice")
 	}
 	if s, l := sumUp([]float64{100, 90, 80, 90}); s != 90 || l != 80 {
 		t.Error(s, l)
