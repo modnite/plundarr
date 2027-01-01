@@ -20,8 +20,8 @@ import (
 	"time"
 )
 
-// Plundarr can have an address on the internet. Whoever comes in from there can sign in, watch and add things as at
-// home, but settings that could take over the server stay at home, and nothing of Jellyfin answers without a sign-in.
+// Plundarr can have an address on the internet. Whoever signs in there can do everything they can do at home, settings
+// included, and nothing of Jellyfin answers without a sign-in.
 
 // publicAddress is Plundarr's own https address that works everywhere, such as https://plundarr.example.com. Empty when it has none.
 func publicAddress() string {
@@ -112,40 +112,10 @@ func denied(w http.ResponseWriter, code int, msg string) {
 	reply(w, code, map[string]string{"error": msg, "message": msg})
 }
 
-// homeSetting says whether a request to Plundarr itself, Radarr, Sonarr or Prowlarr could change how the server works or
-// show what it keeps secret. "p" is in small letters.
-func homeSetting(method, p string) bool {
-	read := method == http.MethodGet || method == http.MethodHead || method == http.MethodOptions
-	if rest, ok := strings.CutPrefix(p, "/plundarr/v1/"); ok {
-		first, more, _ := strings.Cut(rest, "/")
-		switch first {
-		case "setup", "engines", "backups", "open-backup", "connect", "logs":
-			return true
-		case "indexers":
-			return more != "" || !read // the feeds are for Radarr and Sonarr
-		case "downloads", "watching", "tmdb", "roles", "compress":
-			return !read
-		case "devices":
-			return method == http.MethodPost // removing one is fine
-		case "arriving":
-			return more == "settings" && !read
-		}
-		return false
-	}
-	for _, id := range []string{"radarr", "sonarr", "prowlarr"} {
-		rest, ok := strings.CutPrefix(p, "/"+id+"/api/")
-		if !ok || read {
-			continue
-		}
-		_, rest, _ = strings.Cut(rest, "/")
-		first, _, _ := strings.Cut(rest, "/")
-		switch first {
-		// Each of these can make the server run a program, call another address or write somewhere else.
-		case "config", "notification", "downloadclient", "indexer", "indexerproxy", "importlist", "applications", "metadata", "rootfolder", "remotepathmapping", "system":
-			return true
-		}
-	}
-	return false
+// homeOnlyPath says whether something stays at home: claiming a server that nobody has set up yet, as there is no account to
+// sign in with, and the feeds Radarr and Sonarr read. "p" is in small letters.
+func homeOnlyPath(p string) bool {
+	return p == "/plundarr/v1/setup/claim" || strings.HasPrefix(p, "/plundarr/v1/indexers/")
 }
 
 var (
@@ -155,9 +125,6 @@ var (
 	jellyfinOpen = []string{"/system/info/public", "/system/ping", "/branding/configuration", "/branding/css", "/branding/css.css", "/branding/splashscreen",
 		"/quickconnect/enabled", "/quickconnect/connect"}
 	jellyfinSignIn = []string{"/users/authenticatebyname", "/users/authenticatewithquickconnect", "/quickconnect/initiate"}
-	// With these someone who guessed an administrator's password could take over the server itself.
-	jellyfinHome = []string{"/startup", "/packages", "/repositories", "/plugins", "/environment", "/backup", "/auth/keys", "/system/configuration", "/system/restart",
-		"/system/shutdown", "/system/logs", "/library/virtualfolders"}
 )
 
 // jellyfinPath is how Jellyfin reads a path: it doesn't look at capitals and also answers under two old names.
@@ -246,7 +213,7 @@ func (s *Server) goodToken(ctx context.Context, token string) bool {
 // answerOutside looks at a request from the internet first. It returns false when it answered itself.
 func (s *Server) answerOutside(w http.ResponseWriter, r *http.Request) bool {
 	low := strings.ToLower(path.Clean(r.URL.Path))
-	if homeSetting(r.Method, low) {
+	if homeOnlyPath(low) {
 		denied(w, http.StatusForbidden, homeOnly)
 		return false
 	}
@@ -264,12 +231,6 @@ func (s *Server) answerOutside(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	p := jellyfinPath(rest)
-	for _, h := range jellyfinHome {
-		if p == h || strings.HasPrefix(p, h+"/") {
-			denied(w, http.StatusForbidden, homeOnly)
-			return false
-		}
-	}
 	read := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch {
 	case read && (slices.Contains(jellyfinOpen, p) || jellyfinPicture.MatchString(p)), p == "/system/ping":

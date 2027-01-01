@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -72,10 +73,10 @@ func TestWhatAnswersFromOutside(t *testing.T) {
 	}{
 		{"GET", "/", nil, 200},
 		{"GET", "/healthz", nil, 200},
-		{"GET", "/plundarr/v1/engines", nil, 403},
-		{"GET", "/plundarr/v1/backups/x.zip", nil, 403},
+		{"GET", "/plundarr/v1/engines", nil, 401},
+		{"GET", "/plundarr/v1/backups/x.zip", nil, 401},
 		{"POST", "/plundarr/v1/setup/claim", nil, 403},
-		{"POST", "/plundarr/v1/devices/code", nil, 403},
+		{"POST", "/plundarr/v1/devices/code", nil, 401},
 		{"GET", "/plundarr/v1/indexers/3/api?apikey=" + key, nil, 403},
 		{"GET", "/plundarr/v1/address", device, 200},
 		{"GET", "/plundarr/v1/address", own, 401},
@@ -83,10 +84,11 @@ func TestWhatAnswersFromOutside(t *testing.T) {
 		{"GET", "/radarr/api/v3/movie", own, 401},
 		{"GET", "/radarr/api/v3/movie", nil, 401},
 		{"POST", "/radarr/api/v3/movie", device, 200},
-		{"POST", "/radarr/api/v3/notification", device, 403},
-		{"POST", "/Radarr/api/v3/notification", device, 403},
-		{"PUT", "/radarr/api/v3/config/mediamanagement", device, 403},
-		{"POST", "/radarr/API/V3/DownloadClient/test", device, 403},
+		{"POST", "/radarr/api/v3/notification", device, 200},
+		{"POST", "/radarr/api/v3/notification", nil, 401},
+		{"POST", "/radarr/api/v3/notification", own, 401},
+		{"PUT", "/radarr/api/v3/config/mediamanagement", device, 200},
+		{"PUT", "/radarr/api/v3/config/host", device, 404},
 		{"GET", "/radarr/api/v3/downloadclient", device, 200},
 		{"GET", "/jellyfin/System/Info/Public", nil, 200},
 		{"GET", "/jellyfin/Items/abc/Images/Primary", nil, 200},
@@ -100,9 +102,10 @@ func TestWhatAnswersFromOutside(t *testing.T) {
 		{"GET", "/jellyfin/Items", token, 200},
 		{"GET", "/jellyfin/Items", bad, 401},
 		{"OPTIONS", "/jellyfin/Items", nil, 200},
-		{"POST", "/jellyfin/Packages/Installed/x", token, 403},
-		{"POST", "/jellyfin/emby/packages/installed/x", token, 403},
-		{"GET", "/jellyfin/System/Logs", token, 403},
+		{"POST", "/jellyfin/Packages/Installed/x", bad, 401},
+		{"POST", "/jellyfin/emby/packages/installed/x", nil, 401},
+		{"GET", "/jellyfin/System/Logs", nil, 401},
+		{"GET", "/jellyfin/System/Logs", token, 200},
 		{"GET", "/jellyfin/Items/a%2F..%2F..%2FSystem%2FInfo/Images/Primary", nil, 400},
 	} {
 		if w := from(front, abroad, x.method, x.path, "{}", x.h); w.Code != x.want {
@@ -117,6 +120,90 @@ func TestWhatAnswersFromOutside(t *testing.T) {
 		if w := from(front, "192.168.1.5", "GET", p, "", h); w.Code != 200 {
 			t.Error(p, "at home:", w.Code)
 		}
+	}
+}
+
+// Whoever may do something at home may do it from anywhere, and nobody else may.
+func TestSettingsWorkFromOutside(t *testing.T) {
+	front, _, _ := setup(t)
+	in := func(name string) map[string]string {
+		w := from(front, abroad, "POST", "/plundarr/v1/login", `{"username":"`+name+`","password":"right"}`, nil)
+		if w.Code != 200 {
+			t.Fatal(name, "can't sign in:", w.Code, w.Body.String())
+		}
+		return map[string]string{"Cookie": strings.Split(w.Header().Get("Set-Cookie"), ";")[0]}
+	}
+	boss, guest := in("boss"), in("guest")
+	for _, x := range [][3]string{
+		{"GET", "/plundarr/v1/engines", ""},
+		{"GET", "/plundarr/v1/logs", ""},
+		{"GET", "/plundarr/v1/backups", ""},
+		{"GET", "/plundarr/v1/devices", ""},
+		{"POST", "/plundarr/v1/devices", `{"name":"Phone"}`},
+		{"POST", "/plundarr/v1/devices/code", `{"name":"Phone"}`},
+		{"PUT", "/plundarr/v1/roles/abc", `{"role":"watch"}`},
+		{"PUT", "/radarr/api/v3/config/naming", "{}"},
+		{"POST", "/radarr/api/v3/notification", "{}"},
+		{"POST", "/radarr/api/v3/rootfolder", "{}"},
+		{"GET", "/radarr/api/v3/filesystem?path=/", ""},
+	} {
+		if w := from(front, abroad, x[0], x[1], x[2], boss); w.Code != 200 {
+			t.Errorf("%s %s as an administrator: %d (%s)", x[0], x[1], w.Code, strings.TrimSpace(w.Body.String()))
+		}
+		if w := from(front, abroad, x[0], x[1], x[2], guest); w.Code != 403 && w.Code != 404 {
+			t.Errorf("%s %s as someone else: %d", x[0], x[1], w.Code)
+		}
+		if w := from(front, abroad, x[0], x[1], x[2], nil); w.Code != 401 && w.Code != 404 {
+			t.Errorf("%s %s without a sign-in: %d", x[0], x[1], w.Code)
+		}
+	}
+	for _, p := range []string{"/jellyfin/Users/New", "/jellyfin/Packages/Installed/x", "/jellyfin/System/Configuration", "/jellyfin/Library/VirtualFolders", "/jellyfin/Auth/Keys"} {
+		if w := from(front, abroad, "POST", p, "{}", boss); w.Code != 200 { // Jellyfin itself decides who may
+			t.Errorf("%s: %d", p, w.Code)
+		}
+		if w := from(front, abroad, "POST", p, "{}", nil); w.Code != 401 {
+			t.Errorf("%s without a sign-in: %d", p, w.Code)
+		}
+	}
+}
+
+// A phone that is removed can't change anything any more, wherever it is.
+func TestRemovedDeviceIsRefusedAtOnce(t *testing.T) {
+	front, store, _ := setup(t)
+	d, key, _ := store.AddDevice("phone", "boss")
+	h := map[string]string{"X-Api-Key": key}
+	try := func() int { return from(front, abroad, "POST", "/radarr/api/v3/notification", "{}", h).Code }
+	if c := try(); c != 200 {
+		t.Fatal("before:", c)
+	}
+	if ok, err := store.RemoveDevice(d.ID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if c := try(); c != 401 {
+		t.Error("after:", c)
+	}
+}
+
+// Nobody on the internet can claim a server that isn't set up yet, also when they come in through a proxy.
+func TestFirstSetupStaysAtHome(t *testing.T) {
+	wizard = "false"
+	old := trustedProxies
+	trustedProxies = func() []netip.Prefix { return readProxies("192.168.240.1") }
+	defer func() { wizard, trustedProxies = "true", old }()
+	front, _, _ := setup(t)
+	claim := func(ip, said string) int {
+		return from(front, ip, "POST", "/plundarr/v1/setup/claim", "", map[string]string{"X-Forwarded-For": said}).Code
+	}
+	for _, said := range []string{abroad, "192.168.1.5, " + abroad} {
+		if c := claim("192.168.240.1", said); c != 403 {
+			t.Errorf("%s through the proxy: %d", said, c)
+		}
+	}
+	if c := claim(abroad, "192.168.1.5"); c != 403 {
+		t.Error("with a made-up address:", c)
+	}
+	if c := claim("192.168.240.1", "192.168.1.5"); c != 200 {
+		t.Error("from home through the proxy:", c)
 	}
 }
 

@@ -297,9 +297,11 @@ export const indexers = {
 // ======== people and devices
 const ROLES = [['admin', 'Can change settings'], ['add', 'Can watch and add titles'], ['watch', 'Can watch only']];
 const roleOf = (u, roles) => (u.Policy.IsAdministrator ? 'admin' : roles[u.Id] || 'add');
+const taken = (name, but) => (use('jellyfin', 'Users').data || []).some((x) => x.Id !== but && x.Name.toLowerCase() === name.toLowerCase());
 function person(u, roles, libs) {
   const d = u ? { name: u.Name, role: roleOf(u, roles), all: u.Policy.EnableAllFolders, libs: [...(u.Policy.EnabledFolders || [])], off: u.Policy.IsDisabled, pw: '' } : { name: '', role: 'add', all: true, libs: [], off: false, pw: '' };
   const me = u && u.Id === S.me.userId;
+  let made = null; // added already, when only what comes after it went wrong
   dialog(() => ({
     title: u ? u.Name : 'Add person', w: 500,
     body: cols(1, inp('Name', d.name, (v) => { d.name = v; }) + inp(u ? 'New password' : 'Password', d.pw, (v) => { d.pw = v; }, { pw: true, ph: u ? 'Leave empty to keep the present one' : '', help: u ? '' : 'They sign in with this here, on phones and TVs, and in Jellyfin.' }))
@@ -307,10 +309,13 @@ function person(u, roles, libs) {
       + (d.role === 'admin' ? '' : line(null, 'All libraries', '', sw(d.all, 'All libraries', (v) => { d.all = v; if (!v && !d.libs.length) d.libs = libs.map((x) => x.ItemId); }), { min: 46 }) + (d.all ? '' : libs.map((x) => line(null, x.Name, '', sw(d.libs.includes(x.ItemId), x.Name, (v) => { d.libs = v ? [...d.libs, x.ItemId] : d.libs.filter((i) => i !== x.ItemId); }), { min: 46, x: 'padding-left: 14px' })).join('')))
       + (u && !me ? line(null, 'Can sign in', '', sw(!d.off, 'Can sign in', (v) => { d.off = !v; }), { min: 46 }) : ''),
     foot: primary(u ? 'check' : 'plus', u ? 'Save' : 'Add', { f: async () => {
-      if (!d.name.trim()) throw new Error('Give them a name.');
-      const x = u || await jf.post('Users/New', { Name: d.name.trim(), Password: d.pw || undefined });
-      if (u && d.name.trim() !== u.Name) await jf.post('Users', { ...u, Name: d.name.trim() }, { userId: u.Id });
-      if (u && d.pw) await jf.post('Users/Password', { NewPw: d.pw }, { userId: u.Id });
+      const name = d.name.trim();
+      if (!name) throw new Error('Give them a name.');
+      if (!/^[\p{L}\p{M}\p{N}_ '.@+-]+$/u.test(name) || /^\.\.?$/.test(name)) throw new Error('Use only letters, numbers, spaces and - _ . @ + \' in the name.');
+      if (taken(name, (u || made || {}).Id)) throw new Error(`There is already someone called ${name}.`);
+      const old = u || made, x = old || (made = await jf.post('Users/New', { Name: name, Password: d.pw || undefined }));
+      if (old && name !== old.Name) { await jf.post('Users', { ...old, Name: name }, { userId: old.Id }); old.Name = name; }
+      if (old && d.pw) await jf.post('Users/Password', { NewPw: d.pw }, { userId: old.Id });
       if (!me) await jf.post(`Users/${x.Id}/Policy`, { ...x.Policy, IsAdministrator: d.role === 'admin', EnableAllFolders: d.role === 'admin' || d.all, EnabledFolders: d.all ? [] : d.libs, IsDisabled: d.off });
       if (!me) await own.put('roles/' + x.Id, { role: d.role === 'admin' ? '' : d.role, signOut: d.off });
       await stale('jellyfin/Users', 'plundarr/roles', 'plundarr/sessions');
