@@ -207,6 +207,46 @@ func TestFirstSetupStaysAtHome(t *testing.T) {
 	}
 }
 
+// Jellyfin keeps guest on four devices at once. Whoever is refused reads why, and gets in by itself once there is a place.
+func TestTooManyGuests(t *testing.T) {
+	front, _, _ := setup(t)
+	defer func() { full = false }()
+	sign := func(ip string) *httptest.ResponseRecorder {
+		return from(front, ip, "POST", "/plundarr/v1/login", `{"username":"guest","password":"right"}`, nil)
+	}
+	for _, ip := range []string{abroad, "192.168.1.5"} {
+		full = false
+		w := sign(ip)
+		cookie := map[string]string{"Cookie": strings.Split(w.Header().Get("Set-Cookie"), ";")[0]}
+		full = true
+		for range 30 { // the password was right, so this is no guessing
+			if w := sign(ip); w.Code != 403 || !strings.Contains(w.Body.String(), fullText) {
+				t.Fatal("sign-in:", w.Code, w.Body.String())
+			}
+		}
+		front.Config.Handler.(*Server).asked = nil // as if it was asked long ago
+		for _, p := range []string{"/plundarr/v1/me", "/jellyfin/Items", "/radarr/api/v3/movie"} {
+			if w := from(front, ip, "GET", p, "", cookie); w.Code != 403 || !strings.Contains(w.Body.String(), fullText) {
+				t.Errorf("%s: %d %s", p, w.Code, w.Body.String())
+			}
+		}
+		if w := from(front, ip, "GET", "/plundarr/v1/state", "", cookie); !strings.Contains(w.Body.String(), fullText) {
+			t.Error("state:", w.Body.String())
+		}
+		full = false
+		if w := from(front, ip, "GET", "/plundarr/v1/me", "", cookie); w.Code != 200 {
+			t.Error("with a free place:", w.Code)
+		}
+	}
+	full = true
+	for client, want := range map[string]int{"Plundarr": 403, "Jellyfin Web": 401} {
+		h := map[string]string{"Authorization": `MediaBrowser Client="` + client + `", Token="jf-guest"`}
+		if w := from(front, abroad, "GET", "/jellyfin/Items", "", h); w.Code != want || strings.TrimSpace(w.Body.String()) != fullText {
+			t.Errorf("%s: %d %s", client, w.Code, w.Body.String())
+		}
+	}
+}
+
 func TestGuessingFromOutside(t *testing.T) {
 	front, _, seen := setup(t)
 	apps := func(ip, user, pass string) int {

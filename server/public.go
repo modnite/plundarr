@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/subtle"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net"
@@ -172,30 +173,34 @@ type tokenSeen struct {
 	until time.Time
 }
 
-func (s *Server) goodToken(ctx context.Context, token string) bool {
+// goodToken also says what to tell someone whose sign-in is good but has to wait.
+func (s *Server) goodToken(ctx context.Context, token string) (bool, string) {
 	if token == "" || len(token) > 200 {
-		return false
+		return false, ""
 	}
 	k := hashKey(token)
 	s.tokens.mu.Lock()
 	seen, ok := s.tokens.m[k]
 	s.tokens.mu.Unlock()
 	if ok && time.Now().Before(seen.until) {
-		return seen.good
+		return seen.good, ""
 	}
 	ctx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	e := s.engine("jellyfin")
 	if e == nil || strings.ContainsAny(token, "\"\r\n") {
-		return false
+		return false, ""
 	}
 	// Only the sign-in itself: with a name beside it, Jellyfin would give the phone or TV it belongs to that name.
 	err := s.call(ctx, "Jellyfin", "GET", e.Addr()+"/Users/Me", map[string]string{"Authorization": `MediaBrowser Token="` + token + `"`}, nil, nil)
+	if full := (*fullError)(nil); errors.As(err, &full) {
+		return false, full.msg
+	}
 	code := codeOf(err)
 	// A key made in Jellyfin's settings belongs to nobody, so Jellyfin answers 400: it knows the key, but not a person.
 	good := err == nil || code == http.StatusBadRequest
 	if !good && code != http.StatusUnauthorized && code != http.StatusForbidden {
-		return false // Jellyfin didn't really answer: ask again next time
+		return false, "" // Jellyfin didn't really answer: ask again next time
 	}
 	life := time.Minute
 	if good {
@@ -207,7 +212,7 @@ func (s *Server) goodToken(ctx context.Context, token string) bool {
 		s.tokens.m = map[string]tokenSeen{}
 	}
 	s.tokens.m[k] = tokenSeen{good, time.Now().Add(life)}
-	return good
+	return good, ""
 }
 
 // answerOutside looks at a request from the internet first. It returns false when it answered itself.
@@ -246,7 +251,20 @@ func (s *Server) answerOutside(w http.ResponseWriter, r *http.Request) bool {
 	token := jellyfinToken(r)
 	if x := s.session(r); x != nil && x.Token != "" && !ownJellyfinKey(r) {
 		token = x.Token
-	} else if !s.goodToken(r.Context(), token) {
+	} else if full := s.waiting(r); full != "" {
+		denied(w, http.StatusForbidden, full)
+		return false
+	} else if good, full := s.goodToken(r.Context(), token); full != "" {
+		// Plundarr shows the message. Other apps only go back to their sign-in page after a 401.
+		code := http.StatusUnauthorized
+		if strings.Contains(r.Header.Get("Authorization"), `Client="Plundarr"`) {
+			code = http.StatusForbidden
+		}
+		w.Header().Set(limitHeader, "1")
+		w.Header().Set("Access-Control-Allow-Origin", "*")
+		http.Error(w, full, code)
+		return false
+	} else if !good {
 		denied(w, http.StatusUnauthorized, "Sign in first.")
 		return false
 	}
@@ -313,7 +331,7 @@ type codeWriter struct {
 }
 
 func (c *codeWriter) WriteHeader(code int) {
-	if c.good != nil && code == http.StatusOK {
+	if c.good != nil && (code == http.StatusOK || c.Header().Get(limitHeader) != "") { // the password was right
 		c.good()
 	}
 	c.good = nil

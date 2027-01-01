@@ -67,6 +67,8 @@ func (s *Server) state(w http.ResponseWriter, r *http.Request) {
 	needed, err := s.setupState(r.Context())
 	if err != nil {
 		out["error"] = err.Error()
+	} else if full := s.waiting(r); full != "" {
+		out["error"] = full
 	}
 	out["needsSetup"] = needed || x != nil && x.Setup
 	reply(w, 200, out)

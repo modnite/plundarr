@@ -36,7 +36,8 @@ export async function json(method, url, opts) {
   const res = await request(method, url, { headers, body, timeout: opts.timeout });
   if (res.status < 200 || res.status >= 300) {
     let msg;
-    if (res.status === 401) msg = 'The key or sign-in was rejected (401).';
+    if (res.status === 403 && / is already online on /.test(res.text || '') && res.text.length < 200) msg = res.text;
+    else if (res.status === 401) msg = 'The key or sign-in was rejected (401).';
     else if (res.status === 404) msg = 'Not found (404). Check the address, port and URL base.';
     else msg = 'Server answered ' + res.status + '.';
     throw new HttpError(res.status, msg, res.text);
