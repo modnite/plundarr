@@ -369,7 +369,7 @@ export function playJellyfin(item, resume) {
       if (stopped) return;
       Array.prototype.slice.call(document.querySelectorAll('.layer')).reverse().forEach((l) => { if (l._back) l._back(); });
       loading.style.display = 'none'; showPrompt(null);
-      const box = h('div', { class: 'perr' }, emptyPage(null, "This won't play right now", text, [button('Try again', () => { box.remove(); el.classList.remove('failed'); hideOsd(); again(); }, { icon: 'restart', w: 360, autofocus: true }), button('Back', () => finish(), { icon: 'back', w: 280 })]));
+      const box = h('div', { class: 'perr' }, emptyPage(/ already watching as /.test(text) ? 'full' : 'wontplay', "This won't play right now", text, [button('Try again', () => { box.remove(); el.classList.remove('failed'); hideOsd(); again(); }, { icon: 'restart', w: 360, autofocus: true }), button('Back', () => finish(), { icon: 'back', w: 280 })]));
       el.classList.add('failed'); el.appendChild(box);
       focus(box.querySelector('.f'));
     };

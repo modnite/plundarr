@@ -1,6 +1,6 @@
 // The player: the title and a few words on top, the seek line and the buttons at the bottom, and a small panel above the button that opened it.
 import { draw, drawn, esc, on, toast, clock, bytes, layers, pad } from './ui.js';
-import { phone, upright, narrow, ic, flex, t, cut, B, sw, bar, big, bb, mrow, line, step, seg, ask, back, loading, prose, GL } from './kit.js';
+import { phone, upright, narrow, ic, flex, t, cut, B, sw, bar, big, bb, mrow, line, step, seg, ask, back, loading, prose, parrot, GL } from './kit.js';
 import { jf } from './api.js';
 import { S, TICKS, jfItem, jfImage, episodeAfter, loadMatches, loadSessions, can } from './data.js';
 import { pref, palette, zoom } from './prefs.js';
@@ -549,7 +549,7 @@ function promptBox() {
   const n = p.next, bar2 = controls(), name = [n.episode != null ? n.episode + '.' : '', n.name].filter(Boolean).join(' ');
   return `<div data-key="prompt" style="position: absolute; ${phone() ? small.promptAt(true, bar2) : `right: 48px; width: 340px; ${bar2 ? 'bottom: 192px' : 'top: 50%; transform: translateY(-50%)'}`}">${bar2 ? '' : `<span class="wide" style="display: block; position: relative; overflow: hidden; height: ${phone() ? small.promptPic() : 190}px; border-radius: 18px; background: #26262B"><img src="${jfImage(n.id, 'Primary', 380)}" alt=""></span>`}<div style="margin-top: 14px; font-size: 17px; font-weight: 500; color: var(--lt)">Next episode in ${p.seconds}</div>${cut(name, 28, 500, 'var(--fg)', 'margin-bottom: 14px')}<div style="${flex} gap: 10px">${big('play', 'Play now', { on: 1, x: 'flex: 1', f: accept })}${big('', p.credits ? 'Watch credits' : 'Cancel', { x: 'flex: 1', f: () => { P.stay = true; } })}</div></div>`;
 }
-const mid = (inner) => `<div style="position: absolute; left: 0; right: 0; top: 34%; display: flex; flex-direction: column; align-items: center; text-align: center; pointer-events: auto">${inner}</div>`;
+const mid = (inner, at = 'top: 34%') => `<div style="position: absolute; left: 0; right: 0; ${at}; display: flex; flex-direction: column; align-items: center; text-align: center; pointer-events: auto">${inner}</div>`;
 const SHADE = 'linear-gradient(#000A, #0000 26%, #0000 48%, #0008 70%, #000D)';
 function view() {
   if (!P) return '';
@@ -558,7 +558,7 @@ function view() {
 ${P.casting && cast.on && !P.error ? mid(ic('cast', 60, '', '', 1.2) + t('Playing on ' + cast.name, 28, 400, '', 'margin-top: 18px')) : ''}
 ${P.waiting && !P.error ? `<div role="status" aria-label="Loading" style="position: absolute; left: 50%; ${phone() ? small.spinAt() : 'top: 45%'}; margin: -24px 0 0 -24px">${ic('refresh', 48, 'opacity: .85', 'spin')}</div>` : ''}
 ${sync.group && P.group === 'Waiting' && !P.waiting ? mid(t('Waiting for everyone to be ready', 20, 500, '', 'text-shadow: 0 0 6px #000')) : ''}
-${P.error ? `<div role="alert">${mid(t(P.error === NO ? 'This won’t play in this browser' : 'This won’t play right now', upright() ? narrow() ? 18 : 22 : 32, 400) + `<p style="margin: 8px 40px 26px; font-size: 18px; color: var(--lt)">${esc(P.error)}</p><div style="${flex} ${phone() ? 'flex-wrap: wrap; justify-content: center; padding: 0 20px; ' : ''}gap: 12px">${big('restart', 'Try again', { on: 1, x: 'width: 170px', f: () => (P.item ? load(P.startAt, {}).catch((e) => fail(e.message)) : begin(P.id, 'resume')) })}${P.item ? big('tv', 'Another device', { x: 'width: 190px', f: show('cast') }) : ''}</div>`)}</div>` : ''}
+${P.error ? `<div role="alert">${mid(parrot(/ already watching as /.test(P.error) ? 'full' : 'wontplay') + `<div style="height: 18px"></div>` + t(P.error === NO ? 'This won’t play in this browser' : 'This won’t play right now', upright() ? narrow() ? 18 : 22 : 32, 400) + `<p style="margin: 8px 40px 26px; font-size: 18px; color: var(--lt)">${esc(P.error)}</p><div style="${flex} ${phone() ? 'flex-wrap: wrap; justify-content: center; padding: 0 20px; ' : ''}gap: 12px">${big('restart', 'Try again', { on: 1, x: 'width: 170px', f: () => (P.item ? load(P.startAt, {}).catch((e) => fail(e.message)) : begin(P.id, 'resume')) })}${P.item ? big('tv', 'Another device', { x: 'width: 190px', f: show('cast') }) : ''}</div>`, 'top: 50%; transform: translateY(-50%)')}</div>` : ''}
 <div style="pointer-events: auto; ${up ? '' : 'visibility: hidden'}">${topBar()}${P.item && !P.error ? bottomBar() : ''}</div>
 <div style="pointer-events: auto">${P.item && !P.error ? promptBox() : ''}</div>
 ${P.panel ? panelBox() : ''}</div>`;

@@ -557,15 +557,27 @@ fun DotLine(text: String, dot: Color, modifier: Modifier = Modifier) = Row(
     SlimText(text, 15.5.sp, FontWeight.Medium, fit = true)
 }
 
-/** A page that says what is wrong or empty and what to do: a glyph, a title, one or two lines, then the buttons side by side. */
+/** The parrot, in the pose that goes with what the page says ([pose] is one of the parrot_ drawings). Smaller on a phone held sideways. */
 @Composable
-fun MessagePage(title: String, text: String, modifier: Modifier = Modifier, glyph: ImageVector? = null, scroll: Boolean = true, buttons: (@Composable () -> Unit)? = null) = Column(
+fun Parrot(pose: Int, modifier: Modifier = Modifier) {
+    val small = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp < 480
+    androidx.compose.foundation.Image(
+        androidx.compose.ui.res.painterResource(pose), null,
+        modifier.height(if (LocalIsTv.current) 196.dp else if (small) 104.dp else 163.dp), contentScale = androidx.compose.ui.layout.ContentScale.Fit,
+    )
+}
+
+/** A page that says what is wrong or empty and what to do: the parrot or a glyph, a title, one or two lines if they are needed, then the buttons side by side. */
+@Composable
+fun MessagePage(title: String, text: String = "", modifier: Modifier = Modifier, glyph: ImageVector? = null, scroll: Boolean = true, parrot: Int? = null, buttons: (@Composable () -> Unit)? = null) = Column(
     modifier.fillMaxWidth().then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier).padding(horizontal = 20.dp, vertical = 24.dp),
     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
 ) {
     val tv = LocalIsTv.current
-    if (glyph != null) Icon(glyph, null, Modifier.padding(bottom = 18.dp).size(if (tv) 60.dp else 54.dp))
+    if (parrot != null) Parrot(parrot, Modifier.padding(bottom = if (tv) 16.dp else 20.dp))
+    else if (glyph != null) Icon(glyph, null, Modifier.padding(bottom = 18.dp).size(if (tv) 60.dp else 54.dp))
     SlimText(title, if (tv) 30.sp else 24.sp, if (tv) FontWeight.Normal else FontWeight.Medium, fit = true)
-    Prose(text, Modifier.widthIn(max = if (tv) 620.dp else 300.dp).padding(top = 8.dp, bottom = 24.dp), if (tv) 18.sp else 16.5.sp, align = androidx.compose.ui.text.style.TextAlign.Center)
-    if (buttons != null) { if (tv) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() } else ButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), gap = 10.dp) { buttons() } }
+    if (text.isBlank()) Spacer(Modifier.height(22.dp))
+    else Prose(text, Modifier.widthIn(max = if (tv) 620.dp else 300.dp).padding(top = 8.dp, bottom = 24.dp), if (tv) 18.sp else 16.5.sp, align = androidx.compose.ui.text.style.TextAlign.Center)
+    if (buttons != null) { if (tv) Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) { buttons() } else ButtonRow(Modifier.widthIn(max = 420.dp).fillMaxWidth(), gap = 10.dp, alone = 200.dp) { buttons() } }
 }

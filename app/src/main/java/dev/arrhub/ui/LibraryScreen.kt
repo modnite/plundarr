@@ -90,6 +90,10 @@ enum class LibShow(val label: String, val button: String = label) {
 
     /** These can be narrowed to what you haven't watched. */
     val canNarrow get() = this == HAVE || this == MISSING || this == LOW
+
+    /** What it says with nothing in it, and the parrot for the two that are good news. */
+    fun noneTitle(narrowed: Boolean) = if (this == MISSING && !narrowed) "Nothing is missing" else if (this == UNWATCHED) "You've watched everything" else "None right now"
+    fun nonePose(narrowed: Boolean): Int? = if (this == MISSING && !narrowed) dev.arrhub.R.drawable.parrot_complete else if (this == UNWATCHED) dev.arrhub.R.drawable.parrot_watched else null
 }
 
 /** Not watched yet. Something missing that Jellyfin doesn't know hasn't been watched either. */
@@ -201,12 +205,8 @@ fun LibraryScreen(
                 LibraryHeader(name)
                 MessagePage(
                     if (failed.unreachable) "Can't reach your ${name.lowercase()}" else "${client.service.displayName} didn't open the library",
-                    when {
-                        !failed.unreachable -> failed.message
-                        onOpenDownloads != null -> "Check your connection. What you have downloaded still plays."
-                        else -> "Check your connection, or the address under Settings, Servers."
-                    },
-                    Modifier.weight(1f).padding(bottom = LocalNavSpace.current), Glyph.Servers,
+                    if (failed.unreachable) "" else failed.message,
+                    Modifier.weight(1f).padding(bottom = LocalNavSpace.current), Glyph.Servers, parrot = if (failed.unreachable) dev.arrhub.R.drawable.parrot_offline else null,
                 ) {
                     MainButton("Try again", loader.reload, icon = Glyph.Restart)
                     if (onOpenDownloads != null) SideButton("Downloads", onOpenDownloads, icon = Glyph.Download)
@@ -215,7 +215,7 @@ fun LibraryScreen(
             loader.state !is Load.Ok -> Column(Modifier.fillMaxSize()) { LibraryHeader(name); Box(Modifier.weight(1f)) { LoadContent(loader) { } } }
             all.isEmpty() -> Column(Modifier.fillMaxSize()) {
                 LibraryHeader(name)
-                MessagePage("Nothing here yet", "Search for a ${if (movies) "movie" else "show"} you like and press Add.", Modifier.weight(1f).padding(bottom = LocalNavSpace.current), if (movies) Glyph.Film else Glyph.Tv) {
+                MessagePage("Nothing here yet", modifier = Modifier.weight(1f).padding(bottom = LocalNavSpace.current), parrot = dev.arrhub.R.drawable.parrot_empty) {
                     MainButton("Search", onSearch, icon = Glyph.Search)
                 }
             }
@@ -277,7 +277,7 @@ fun LibraryScreen(
                                     if (narrowed && !selecting) full("only") { SlimText("${show.name(movies)}, unwatched", 16.5.sp, FontWeight.Medium, modifier = Modifier.padding(bottom = if (columns == 1) 8.dp else 0.dp)) }
                                     val what = if (selecting && show == LibShow.HOME) recent else shown
                                     if (what.isEmpty()) full("none") {
-                                        MessagePage("None right now", "No ${name.lowercase()} are in “${show.name(movies)}${if (narrowed) ", unwatched" else ""}”.", Modifier.padding(top = 80.dp), if (movies) Glyph.Film else Glyph.Tv) {
+                                        MessagePage(show.noneTitle(narrowed), if (show.nonePose(narrowed) != null) "" else "No ${name.lowercase()} are in “${show.name(movies)}${if (narrowed) ", unwatched" else ""}”.", Modifier.padding(top = 40.dp), if (movies) Glyph.Film else Glyph.Tv, scroll = false, parrot = show.nonePose(narrowed)) {
                                             MainButton("Show all", { show = LibShow.ALL; showPrefs.save(show) }, icon = Glyph.Check)
                                         }
                                     }

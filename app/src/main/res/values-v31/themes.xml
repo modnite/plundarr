@@ -1,0 +1,9 @@
+<resources>
+    <!-- From Android 12 on the system draws the opening screen itself. -->
+    <style name="Plundarr" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenBackground">@android:color/black</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/parrot_splash</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/parrot_brand</item>
+    </style>
+</resources>

@@ -4,6 +4,14 @@ body{margin:0;background:var(--bg);color:var(--fg);font-family:"Albert Sans",sys
 body:has(#app>[data-key=gate]){min-width:0}
 .pg{padding:26px 48px 48px}
 .pg0{padding:0 48px}
+/* The opening screen, until the first page is there. */
+#boot{position:fixed;inset:0;z-index:9;background:var(--bg,#000);color:var(--fg,#fff)}
+#boot svg{position:absolute;left:50%;transform:translateX(-50%)}
+#boot .bird{height:240px;top:calc(50% - 120px)}
+#boot .word{height:30px;bottom:72px}
+@media (max-width:700px){#boot .bird{height:190px;top:calc(50% - 95px)}#boot .word{height:28px;bottom:64px}}
+@media (max-height:500px){#boot .bird{height:160px;top:calc(50% - 90px)}#boot .word{height:24px;bottom:28px}}
+body:has(#boot){min-width:0}
 #app{position:relative;zoom:var(--z)}
 button,input,textarea{font-family:inherit;color:inherit;line-height:inherit}
 input::placeholder,textarea::placeholder{color:var(--ph);opacity:1}

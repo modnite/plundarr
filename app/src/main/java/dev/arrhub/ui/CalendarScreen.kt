@@ -87,7 +87,7 @@ fun CalendarScreen(clients: List<ArrClient>, place: TvActivityPlace? = null, onO
             ActionButton("Later", null, { startEpochDay += 7 }, after = dev.arrhub.ui.Glyph.ChevronRight)
         }
         LoadContent(loader) { agenda ->
-            if (agenda.entries.isEmpty()) MessagePage("Nothing due", "Nothing you follow comes out in these two weeks.", Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), dev.arrhub.ui.Glyph.Calendar)
+            if (agenda.entries.isEmpty()) MessagePage("Nothing due", modifier = Modifier.fillMaxSize().padding(bottom = LocalNavSpace.current), parrot = dev.arrhub.R.drawable.parrot_nothingdue)
             else LazyColumn(contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp + LocalNavSpace.current), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 items(agenda.unreachable) { UnreachableLabel(it, 0L) }
                 items(agenda.entries) { e -> DayCard(e) { open(e) } }
@@ -129,7 +129,7 @@ private fun DayCard(e: dev.arrhub.api.CalendarEntry, onClick: () -> Unit) {
 /** What comes out, on a TV: two cards across, each with its day at the left and its picture at the right. */
 @Composable
 private fun TvCalendar(loader: Loader<Agenda>, place: TvActivityPlace?, open: (dev.arrhub.api.CalendarEntry) -> Unit) = LoadContent(loader) { agenda ->
-    if (agenda.entries.isEmpty()) MessagePage("Nothing due", "Nothing you follow comes out in these two weeks.", Modifier.fillMaxSize().padding(bottom = 60.dp), dev.arrhub.ui.Glyph.Calendar, scroll = false)
+    if (agenda.entries.isEmpty()) MessagePage("Nothing due", modifier = Modifier.fillMaxSize().padding(bottom = 60.dp), scroll = false, parrot = dev.arrhub.R.drawable.parrot_nothingdue)
     else androidx.compose.foundation.lazy.grid.LazyVerticalGrid(
         androidx.compose.foundation.lazy.grid.GridCells.Fixed(2), contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 48.dp, end = 48.dp, top = 16.dp, bottom = 40.dp),
         horizontalArrangement = Arrangement.spacedBy(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp),

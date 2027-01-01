@@ -26,8 +26,8 @@ const word = (g, s, f) => B(`${g ? ic(g, 17) : ''}${s}`, `${flex} gap: 8px; heig
 let part = 'play';
 export function remoteView(id, page) {
   const l = S.sessions, x = l.find((s) => s.Id === at) || l.find((s) => s.NowPlayingItem) || l[0];
-  if (!x && page) return page(`<div style="margin-bottom: 14px">${backB('Activity', '#/activity')}</div>` + hd('TV remote') + empty('Nothing is playing', 'Start something on a phone or TV, and its controls show up here.', '', 'tv'));
-  if (!x) return empty('Nothing is playing', 'Start something on a phone or TV, and its controls show up here.', '', 'tv');
+  if (!x && page) return page(`<div style="margin-bottom: 14px">${backB('Activity', '#/activity')}</div>` + hd('TV remote') + empty('Nothing is playing', '', '', 'remote'));
+  if (!x) return empty('Nothing is playing', '', '', 'remote');
   const n = x.NowPlayingItem, ps = x.PlayState || {}, len = n ? (n.RunTimeTicks || 0) / TICKS : 0, canDo = (c) => (x.SupportedCommands || []).includes(c);
   // Between two answers the time keeps running here.
   const pos = jump != null ? jump : Math.min(len, (ps.PositionTicks || 0) / TICKS + (n && !ps.IsPaused && seen ? (Date.now() - seen) / 1000 : 0));
@@ -38,7 +38,7 @@ export function remoteView(id, page) {
   const streams = (n && n.MediaStreams) || [], subs = streams.filter((s) => s.Type === 'Subtitle'), auds = streams.filter((s) => s.Type === 'Audio'), trackName = (s) => [langName(s.Language) || s.DisplayTitle || 'Track ' + s.Index, s.Type === 'Audio' && s.Channels > 2 ? (s.Channels - 1) + '.1' : ''].filter(Boolean).join(' '), cur = (a, i) => { const s = a.find((y) => y.Index === i); return s ? trackName(s) : null; };
   const track = (g, s, all, now, cmd, off) => line(g, s, '', '', { v: cur(all, now) || (off ? 'Off' : 'Default'), f: (e, el) => choose(el, [...(off ? [['-1', 'Off']] : []), ...all.map((y) => [String(y.Index), y.DisplayTitle || trackName(y)])], now == null || now < 0 ? '-1' : String(now), (v) => general(x, cmd, { Index: v }), { w: 380 }) });
   const loud = (d) => () => { ps.VolumeLevel = Math.max(0, Math.min(100, ps.VolumeLevel + d)); return general(x, 'SetVolume', { Volume: String(ps.VolumeLevel) }); }, vol = ps.VolumeLevel != null && canDo('SetVolume');
-  const now = !n ? empty('Nothing is playing', 'Start something on ' + x.DeviceName + ', and its controls show up here.', '', 'tv')
+  const now = !n ? empty('Nothing is playing', '', '', 'remote')
     : `<div style="position: relative">${wide(jfImage(n.Id, n.Type === 'Episode' ? 'Primary' : 'Backdrop', 700), nameOf(n), 'display: block; height: 240px; border-radius: 20px', '<span style="position: absolute; inset: 0; background: linear-gradient(transparent 40%, #000000CC)"></span>')}<div style="position: absolute; left: 22px; right: 22px; bottom: 16px; color: #FFFFFF">${t(nameOf(n), 26, 400, 'inherit', 'display: block; overflow: hidden; text-overflow: ellipsis')}${t(n.SeriesName ? [epWords(n.ParentIndexNumber, n.IndexNumber), n.Name].filter(Boolean).join(' · ') : String(n.ProductionYear || ''), 16, 400, 'inherit')}</div></div>
 <div style="position: relative; height: 24px; margin-top: 11px; ${flex}"><span style="display: block; width: 100%; height: 5px; border-radius: 3px; background: var(--rail)"><span style="display: block; height: 5px; border-radius: 3px; background: var(--accent); width: ${len ? 100 * pos / len : 0}%"></span></span><span style="position: absolute; left: ${len ? 100 * pos / len : 0}%; margin-left: -9px; width: 18px; height: 18px; border-radius: 50%; background: var(--accent)"></span>${B('', 'position: absolute; inset: 0; width: 100%; height: 100%', { l: 'Move to another moment', f: (e, el) => { const r = el.getBoundingClientRect(); return seek(len * (e.clientX - r.left) / r.width); } })}</div>
 <div style="${flex} justify-content: space-between; font-size: 15px; font-weight: 500"><span>${timecode(pos)}</span><span>${left(len - pos)}</span></div>

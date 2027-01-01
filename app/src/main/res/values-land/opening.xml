@@ -1,0 +1,7 @@
+<resources>
+    <dimen name="opening_w">147dp</dimen>
+    <dimen name="opening_h">160dp</dimen>
+    <dimen name="opening_word_w">89dp</dimen>
+    <dimen name="opening_word_h">24dp</dimen>
+    <dimen name="opening_word_up">32dp</dimen>
+</resources>

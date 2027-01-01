@@ -37,7 +37,7 @@ export function renderSearch(v) {
     clear(inside);
     v.classList.toggle('picking', picks.on);
     if (state === 'busy') { inside.appendChild(h('div', { class: 'blank' }, spinner())); return; }
-    if (state === 'start') { inside.appendChild(emptyPage('search', 'What do you want to watch?', 'Type the name of a movie or a show.', [button('Type a name', type, { icon: 'search' })])); return; }
+    if (state === 'start') { inside.appendChild(emptyPage('whattowatch', 'What do you want to watch?', '', [button('Type a name', type, { icon: 'search' })])); return; }
     if (picks.on) {
       const grid = h('div', { class: 'cards foundgrid' }, free.map((it) => {
         const c = poster(it, () => { picks.toggle(it.key); mark(); }, null, { status: { text: kind(it) } });
@@ -50,7 +50,7 @@ export function renderSearch(v) {
     }
     errors.forEach(([service, message]) => inside.appendChild(h('div', { class: 'line sorry' }, h('span', { text: "Can't search " + (service === 'RADARR' ? 'Radarr' : 'Sonarr') + ': ' + message }), button('Try again', () => run(text), { icon: 'restart', small: true }))));
     if (!mine.length && !free.length) {
-      if (!errors.length) inside.appendChild(emptyPage('search', 'No movie or show by that name', 'Check the spelling and try again.', [button('Type again', type, { icon: 'search' })]));
+      if (!errors.length) inside.appendChild(emptyPage('notfound', 'No movie or show by that name', '', [button('Type again', type, { icon: 'search' })]));
       return;
     }
     const cols = h('div', { class: 'scols' });

@@ -70,7 +70,7 @@ export function prowlarrPage(onEdit) {
       if (!keep) clear(box).appendChild(spinner());
       return Promise.all([c.call('GET', 'indexer'), c.call('GET', 'indexerstatus').catch(() => []), c.call('GET', 'health').catch(() => [])]).then(([list, status, health]) => { if (el.parentNode) draw(list || [], status || [], health || []); }, (e) => {
         if (!el.parentNode) return;
-        clear(box).appendChild(emptyPage('srv', "Can't reach Prowlarr", e.message, [button('Try again', () => load(), { icon: 'restart' }), onEdit ? button('Change server', () => { el._back(); onEdit(); }) : null].filter(Boolean)));
+        clear(box).appendChild(emptyPage('offline', "Can't reach Prowlarr", '', [button('Try again', () => load(), { icon: 'restart' }), onEdit ? button('Change server', () => { el._back(); onEdit(); }) : null].filter(Boolean)));
       });
     };
     const draw = (list, status, health) => {

@@ -379,6 +379,7 @@ private fun ErrorView(message: String, tv: Boolean, onAgain: () -> Unit, onBack:
     LaunchedEffect(Unit) { delay(60); runCatching { first.requestFocus() } }
     if (!tv) Box(Modifier.padding(start = 24.dp, top = 18.dp)) { WordButton("Back", Glyph.Back, onBack) }
     Column(Modifier.align(Alignment.Center).padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        dev.arrhub.ui.Parrot(if (" already watching as " in message) dev.arrhub.R.drawable.parrot_full else dev.arrhub.R.drawable.parrot_wontplay, Modifier.padding(bottom = if (tv) 16.dp else 20.dp))
         SlimText("This won’t play right now", if (tv) 32.sp else 27.sp, if (tv) FontWeight.Normal else FontWeight.Medium, OnPicture, fit = true)
         dev.arrhub.ui.Prose(message, Modifier.widthIn(max = if (tv) 640.dp else 500.dp).padding(top = 8.dp, bottom = if (tv) 26.dp else 22.dp), if (tv) 18.sp else 17.sp, SoftOnPicture, androidx.compose.ui.text.style.TextAlign.Center)
         Row(horizontalArrangement = Arrangement.spacedBy(if (tv) 12.dp else 10.dp)) {

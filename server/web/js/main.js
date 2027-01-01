@@ -1,5 +1,5 @@
 // Where the app starts: sign-in or setup first, then the pages and the keyboard.
-import { draw, setView, layers, esc } from './ui.js';
+import { draw, drawn, setView, layers, esc } from './ui.js';
 import { onSignedOut, own, forget } from './api.js';
 import { S, start, refresh, linked } from './data.js';
 import { route, startRouter, where, escape, dock } from './shell.js';
@@ -68,4 +68,18 @@ document.addEventListener('keydown', (e) => {
   ready = true;
   if (st.user && !st.setup) { S.me = st; await enter(); own.get('me').then((m) => { S.me = m; draw(); }).catch(() => {}); } else signIn('', st);
   draw();
+  opened();
 })();
+
+/** Takes the opening screen away: with the library there if that is where it opens, and at once when someone touches it. */
+function opened() {
+  const boot = document.getElementById('boot'), until = Date.now() + 4000, off = () => { boot.remove(); ['pointerdown', 'keydown', 'wheel'].forEach((k) => removeEventListener(k, off, true)); };
+  ['pointerdown', 'keydown', 'wheel'].forEach((k) => addEventListener(k, off, true));
+  const look = () => {
+    if (!boot.isConnected) return;
+    const p = gate() ? '' : where().name, waits = p === 'movies' ? !S.movies && !S.err.radarr && linked('radarr') : p === 'shows' ? !S.shows && !S.err.sonarr && linked('sonarr') : false;
+    if (waits && Date.now() < until) { setTimeout(look, 30); return; }
+    drawn(() => requestAnimationFrame(off));
+  };
+  look();
+}
