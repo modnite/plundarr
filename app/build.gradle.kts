@@ -13,8 +13,8 @@ android {
         applicationId = "dev.arrhub"
         minSdk = 26
         targetSdk = 35
-        versionCode = 70
-        versionName = "2.0.14"
+        versionCode = 71
+        versionName = "2.0.15"
         // Phones, TVs and emulators; no device runs the 32-bit PC libraries.
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64") }
     }
